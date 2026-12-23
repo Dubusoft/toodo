@@ -167,7 +167,8 @@ export type CloseResult = {
   readonly review?: { readonly jobId: string; readonly outcome: ReviewDecisionOutcome };
 };
 
-/** Posts the close confirmation in the card's place, then settles the decision and its receipts. */
+/** Posts the close confirmation in the card's place (none for a quiet close), then settles the decision and its
+ * receipts. */
 export const closeOwnerDecision = async (ctx: DecisionContext, id: string, options: CloseOptions): Promise<CloseResult> => {
   const { stateDir } = ctx.config;
   const { receipts } = ctx;
@@ -206,7 +207,7 @@ export const closeOwnerDecision = async (ctx: DecisionContext, id: string, optio
       review = { jobId: d.reviewCap.jobId, outcome };
     } catch (e) { throw new OwnerDecisionError("DECISION_REVIEW_FAILED", `DECISION_REVIEW_FAILED ${id}: ${errLine(e)}; nothing closed`); }
   }
-  if (place) {
+  if (place && !options.quiet) {
     try { await ctx.toodo().reply(parseToodoRef(place), decisionCloseText(d, options, ctx.home)); }
     catch (e) { throw new OwnerDecisionError("DECISION_NOT_CLOSED", `DECISION_NOT_CLOSED ${id} ${errLine(e)}`); }
   }

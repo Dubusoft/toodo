@@ -305,10 +305,13 @@ test("submitting option 2 sends the answer straight to the lane and takes the wa
   expect(await w.route(submission)).toBe("direct");
   expect(w.store.get("decision-d1-r1")?.text).toBe("[dori] Owner answered d1 (Which path?): 2. Replace. Revision r1. Confirm with: ~/.toodo/runner/bin/dori report ack decision-d1-r1");
   expect(w.emitted).toEqual([`DECISION_ANSWER_DIRECT ap-1731-1 d1 r1 choice=2 "Replace" decision-d1-r1 from toodo:thread/1/${submission.id} via form: queued for the lane, nothing to do`]);
-  expect(w.toodo.posts.at(-1)).toMatchObject({ threadId: 1, body: "d1: 2번으로 기록했습니다. 레인 ap-1731-1에 전달하는 중입니다.", handles: [submission.id] });
+  // No receipt post: the submission is marked handled against the card.
+  expect(w.toodo.posts).toHaveLength(1);
+  expect(w.toodo.receipts).toEqual([`handled ${submission.id} reply ${card.id}`]);
   // A restart before the take must not record the submission twice.
   expect(await w.route(submission)).toBe("direct");
-  expect(w.toodo.posts).toHaveLength(2);
+  expect(w.toodo.posts).toHaveLength(1);
+  expect(w.toodo.receipts).toEqual([`handled ${submission.id} reply ${card.id}`]);
   await w.tick();
   expect(w.toodo.awaiting.get(1)).toBe(false);
   expect(w.decision(d.id)?.revisions?.map((r) => `r${r.rev}:${r.choice}`)).toEqual(["r1:2"]);
@@ -351,9 +354,11 @@ test("a reply on the card: a bare number answers the lane directly, any other te
   const v = world();
   await v.ask("ap-1731-1", 1731);
   await v.tick();
-  expect(await v.route(v.say(1, "3"))).toBe("direct");
+  const three = v.say(1, "3");
+  expect(await v.route(three)).toBe("direct");
   expect(v.store.get("decision-d1-r1")?.text).toStartWith("[dori] Owner answered d1 (Which path?): 3. Drop. Revision r1.");
-  expect(v.toodo.posts.at(-1)?.body).toBe("d1: 3번으로 기록했습니다. 레인 ap-1731-1에 전달하는 중입니다.");
+  expect(v.toodo.posts).toHaveLength(1);
+  expect(v.toodo.receipts).toEqual([`handled ${three.id} reply ${v.toodo.posts[0]?.id}`]);
 });
 
 test("`d<ID>: <text>` is a direct answer in the owner's own words; it must name its decision and carry no attachment", async () => {
@@ -364,7 +369,8 @@ test("`d<ID>: <text>` is a direct answer in the owner's own words; it must name 
   expect(await w.route(reply)).toBe("direct");
   expect(w.store.get("decision-d1-r1")?.text).toBe('[dori] Owner answered d1 (Which path?) in their own words: "Use the existing SQLite store". Revision r1. Confirm with: ~/.toodo/runner/bin/dori report ack decision-d1-r1');
   expect(w.emitted).toEqual([`DECISION_ANSWER_DIRECT ap-1731-1 d1 r1 text "Use the existing SQLite store" decision-d1-r1 from toodo:thread/1/${reply.id}: queued for the lane, nothing to do`]);
-  expect(w.toodo.posts.at(-1)).toMatchObject({ body: "d1: 직접 쓴 답을 기록했습니다. 레인 ap-1731-1에 전달하는 중입니다.", handles: [reply.id] });
+  expect(w.toodo.posts).toHaveLength(1);
+  expect(w.toodo.receipts).toEqual([`handled ${reply.id} reply ${w.toodo.posts[0]?.id}`]);
   expect(w.decision("d1")?.answers).toBeUndefined();
   expect(parseAnswerForm({ content: "d1: Keep it", attachments: [{}] })).toBeUndefined();
   expect(parseAnswerForm({ content: "Use the existing SQLite store", attachments: [] })).toBeUndefined();
@@ -402,7 +408,8 @@ test("an answer in the owner's own words corrects an earlier form answer the lan
   expect(await w.route(reply)).toBe("direct");
   expect(w.store.get("decision-d1-r2")?.text).toBe('[dori] Owner changed the answer to d1 (Which path?) to their own words: "Keep both for now". Revision r2 replaces r1; follow r2. Confirm with: ~/.toodo/runner/bin/dori report ack decision-d1-r2');
   expect(w.emitted.at(-1)).toStartWith(`DECISION_ANSWER_CORRECTED ap-1731-1 d1 r2 text "Keep both for now" decision-d1-r2 replaces r1 from toodo:thread/1/${reply.id}:`);
-  expect(w.toodo.posts.at(-1)?.body).toBe("d1: 직접 쓴 답을 바꿔 기록했습니다. 레인 ap-1731-1에 전달하는 중입니다.");
+  expect(w.toodo.posts).toHaveLength(1);
+  expect(w.toodo.receipts.at(-1)).toBe(`handled ${reply.id} reply ${card.id}`);
   expect(w.decision(d.id)?.revisions?.map((r) => `r${r.rev}:${r.choice ?? r.text}`)).toEqual(["r1:2", "r2:Keep both for now"]);
 });
 

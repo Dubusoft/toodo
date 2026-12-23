@@ -314,14 +314,6 @@ export const decisionQuestionAnswer = (
   return { questions: [d.question], answers: label !== undefined ? { q1: { selected: [label] } } : {} };
 };
 
-/** Owner-facing status when a direct answer is first recorded by inbound routing. */
-export const decisionNoticeText = (d: OwnerDecision, r: AnswerRevision): string | undefined => {
-  if (r.form) return `${d.id}: 인터뷰 ${r.rev > 1 ? "정정을" : "답변을"} 기록했습니다. 레인 ${r.target.lane}에 전달하는 중입니다.`;
-  if (r.text) return `${d.id}: 직접 쓴 답을 ${r.rev > 1 ? "바꿔 " : ""}기록했습니다. 레인 ${r.target.lane}에 전달하는 중입니다.`;
-  if (r.choice === undefined) return undefined;
-  return `${d.id}: ${r.choice}번으로 ${r.rev > 1 ? "바꿔 " : ""}기록했습니다. 레인 ${r.target.lane}에 전달하는 중입니다.`;
-};
-
 /** The lead's digest line once the lane acked a direct answer and its decision closes. */
 export const ackedLine = (d: OwnerDecision, r: AnswerRevision): string =>
   `DECISION_ANSWER_ACKED ${r.target.lane} ${d.id} r${r.rev} ${r.form ? "form" : r.text ? ownWordsLabel(r.text) : r.choice === undefined ? "choice=-" : choiceLabel(d, r.choice)} ${r.delivery.id}${r.submitted ? " via form" : ""}: the lane confirmed it received the answer; the decision closes, nothing to do`;
@@ -349,7 +341,8 @@ export const decisionDeliveryTick = async (deps: TickDeps, store: LaneMessageSto
     await deps.enqueue(`decision-acked:${d.id}:r${r.rev}`, ackedLine(d, r));
     try {
       const received = `레인 ${r.target.lane}이 ${r.form ? "인터뷰 답변을" : r.text ? "직접 쓴 답을" : `${r.choice}번을`} 받았습니다`;
-      await closeOwnerDecision(deps, d.id, { text: received, ownerText: received, ...(r.choice === undefined ? {} : { choice: r.choice }) });
+      // Quiet: the owner gave this answer themselves, so the close tells them nothing.
+      await closeOwnerDecision(deps, d.id, { text: received, quiet: true, ...(r.choice === undefined ? {} : { choice: r.choice }) });
       log(`DECISION_CLOSED_ON_ACK ${d.id} r${r.rev} ${r.delivery.id}`);
     } catch (e) {
       if (!(e instanceof OwnerDecisionError && e.code === "DECISION_ALREADY_CLOSED")) log(`DECISION_CLOSE_ON_ACK_FAILED ${d.id} r${r.rev}: ${errLine(e)}; retried next round`);

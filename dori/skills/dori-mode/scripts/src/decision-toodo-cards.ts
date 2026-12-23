@@ -1,4 +1,3 @@
-import { decisionNoticeText } from "./decision-delivery.ts";
 import { answeredEventId, recordOwnerAnswer, routeFormSubmission, routeOwnerMessage } from "./decision-inbound.ts";
 import { answersIn, directAnswer, type OwnerDecision, patchOne, readDecisions } from "./decision-store.ts";
 import {
@@ -169,14 +168,14 @@ const recorded = (stateDir: string, place: string, message: string): boolean =>
   readDecisions(stateDir).decisions.some((d) => d.revisions?.some((r) => r.channel === place && r.message === message)
     || d.answers?.some((a) => a.channel === place && a.message === message));
 
-/** The owner's status line for the direct answer message `message` gave in `place`, when there is one. */
-const directNotice = (stateDir: string, place: string, message: string): string | undefined => {
-  for (const d of readDecisions(stateDir).decisions) {
-    const r = d.revisions?.findLast((x) => x.channel === place && x.message === message);
-    if (r) return decisionNoticeText(d, r);
-  }
-  return undefined;
-};
+/**
+ * The card message of the decision the direct answer message `message` gave in `place` was recorded on, when it has
+ * a card. A newly recorded direct answer is marked handled against it instead of getting a reply: an agent post would
+ * make the server notify the owner of their own answer.
+ */
+const directCard = (stateDir: string, place: string, message: string) =>
+  readDecisions(stateDir).decisions.find((d) => d.revisions?.some((r) => r.channel === place && r.message === message))
+    ?.toodo?.message;
 
 /** Routes decisions first, then unclaimed task-thread messages, before unmatched messages are journaled for the lead. */
 export const routeToodoOwnerMessage = async (routing: LaneThreadRouting, chat: () => ToodoChat, m: ToodoChatMessage): Promise<"direct" | "lead"> => {
@@ -185,8 +184,11 @@ export const routeToodoOwnerMessage = async (routing: LaneThreadRouting, chat: (
   if (m.formOf) {
     const seen = recorded(routing.stateDir, place, id);
     const result = await routeFormSubmission(routing, place, { id, content: m.body, attachments: m.attachments }, m.formOf);
-    const notice = result.notice ?? (!seen && result.side === "direct" ? directNotice(routing.stateDir, place, id) : undefined);
-    if (notice) await chat().reply(m.place, notice, [m.id]);
+    if (result.notice) await chat().reply(m.place, result.notice, [m.id]);
+    else if (!seen && result.side === "direct") {
+      const card = directCard(routing.stateDir, place, id);
+      if (card !== undefined) await chat().markHandled(m.id, { replyId: card });
+    }
     return result.side;
   }
   // Never interpret an unrelated action's label as a typed answer.
@@ -196,8 +198,8 @@ export const routeToodoOwnerMessage = async (routing: LaneThreadRouting, chat: (
     return routeLaneThreadMessage(routing, chat, m);
   const seen = recorded(routing.stateDir, place, id);
   if (await routeOwnerMessage(routing, place, { id, content: m.body, attachments: m.attachments }) === "direct") {
-    const line = seen ? undefined : directNotice(routing.stateDir, place, id);
-    if (line) await chat().reply(m.place, line, [m.id]);
+    const card = seen ? undefined : directCard(routing.stateDir, place, id);
+    if (card !== undefined) await chat().markHandled(m.id, { replyId: card });
     return "direct";
   }
   if (!seen) {
