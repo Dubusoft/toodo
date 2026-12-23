@@ -201,7 +201,7 @@ const targetedReport = async (
  * event it became (eventId), the done claim's `done-claim:<key>:<claim version>` included. A routed milestone also becomes a
  * progress note on the lane's Toodo task when the task can show it (owner-post.ts checkNote).
  * With `openDecision`, a question of an open lane is first offered to it: a question with choices opens (or finds, the
- * row id being its sourceRef) one owner decision thread and becomes an `OWNER_DECISION_OPENED` event (urgent for a question, digest for a request) under
+ * row id being its sourceRef) one owner decision thread and becomes an `OWNER_DECISION_OPENED` event (digest, for a question and a request alike) under
  * `owner-decision-opened:<decision id>` (route `decision`); a free-text question (undefined) is journaled as above, and
  * a throw is a failed routing pass like any other. Each question row opens its own decision on the pass that routes it:
  * one question tool call is one row (a call with several questions travels as one QUESTIONS v1 row), so one call is one

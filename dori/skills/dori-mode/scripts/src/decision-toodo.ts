@@ -27,11 +27,6 @@ export const inTaskThread = (d: Pick<OwnerDecision, "task" | "source" | "lane" |
 export const decisionAnswerPlace = (d: Pick<OwnerDecision, "task" | "source" | "lane" | "origin">): string =>
   inTaskThread(d) ? `#${d.task} 레인 대화` : "이 대화";
 
-/** The lead may settle a technical choice before the owner answers. */
-export const LEAD_FIRST_LINE =
-  "리드 판단: 리드가 먼저 살펴보고, 기술적인 선택이면 대신 정해 레인에 답합니다. "
-  + "먼저 답하시면 오너 답이 우선합니다.";
-
 const tag = (d: Pick<OwnerDecision, "kind">): string => (d.kind === "request" ? "요청" : "결정");
 
 /** The longest line toodo-server keeps for what a thread waits on (update_thread `question`). */
@@ -80,7 +75,6 @@ const toodoCardText = (d: OwnerDecision, home: string, title?: string): string =
       : d.followUp
       ? "답을 기다리는 중: 고르시기 전에는 후속 태스크를 만들지 않습니다."
       : `먼저 진행 중: 추천안(${d.recommend}번)으로 진행하고 있습니다(${d.waiting}). 다르게 정하시면 되돌립니다.`,
-    ...(d.source === "lane" ? [LEAD_FIRST_LINE] : []),
     `폼을 열어 제출하거나, ${where}에 번호나 문장으로 답해 주세요. 열린 질문이 여러 개면 \`${d.id}=번호\` 또는 \`${d.id}: 답변\`으로 적어 주세요.`,
   ].join("\n\n"), home);
 };

@@ -12,7 +12,6 @@ import { decodeFormValue } from "../src/runner/interview-form.ts";
 import {
   OWNER_REMIND_MAX_WAIT_MS, ownerRemindDueAt, remindOwnerDecisions, routeToodoOwnerMessage, toodoAnswerReceipts, toodoDecisionTick,
 } from "../src/decision-toodo-cards.ts";
-import { LEAD_FIRST_LINE } from "../src/decision-toodo.ts";
 import { storePath, withState } from "./fakes.ts";
 
 const cleanups: (() => void)[] = [];
@@ -678,18 +677,6 @@ test("a server without decided gets the lead's lane answer locked with the id on
   await closeOwnerDecision(w.ctx, d.id, { text: "Go with the replacement.", choice: 2 });
   await w.tick();
   expect(w.toodo.closes).toEqual([{ id: w.toodo.posts[0]!.id }]);
-});
-
-test("only a lane's own question card says the lead looks at it first, just before the answer line", async () => {
-  const w = world();
-  await w.ask("ap-1731-1", 1731);
-  await openOwnerDecision(w.ctx, { ...choices, source: "lead", task: 7 });
-  const [lane, lead] = w.toodo.posts;
-  const paragraphs = lane!.body.split("\n\n");
-  const at = paragraphs.indexOf(LEAD_FIRST_LINE);
-  expect(at).toBeGreaterThan(0);
-  expect(paragraphs[at + 1]).toStartWith("폼을 열어 제출하거나");
-  expect(lead!.body).not.toContain("리드 판단:");
 });
 
 const HOUR = 60 * 60_000;
