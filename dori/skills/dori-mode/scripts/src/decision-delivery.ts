@@ -21,6 +21,15 @@ import { errLine } from "./line-text.ts";
  * message into the pane, and closing the decision on the lane's ack belong to their callers.
  */
 
+/**
+ * The structured answer to a lane's open question tool call (runner/omo-watch.ts OmoAnswer less its comment): the
+ * call's question texts in order, as the decision holds them, and the chosen option label per question id `q1`, `q2`...
+ */
+export type DecisionQuestionAnswer = {
+  readonly questions: readonly string[];
+  readonly answers: Readonly<Record<string, { readonly selected: readonly string[] }>>;
+};
+
 /** The lane message id of revision `rev` of decision `id`: `decision-d17-r1`. */
 export const decisionMessageId = (id: string, rev: number): string => `decision-${id}-r${rev}`;
 
@@ -128,8 +137,10 @@ const withDelivery = (d: OwnerDecision, rev: number, patch: Omit<AnswerDelivery,
  * lead steering message it is sent while the lane works (a lane that asked and kept working gets it mid-turn, so it
  * never waits for an idle pane and acks it by hand), but never while the lane shows a question prompt. The exception is
  * a decision that came from the lane's own question tool (doc LANE_QUESTION_TOOL_DOC): the prompt it would wait behind
- * is that very question, and the answer is the text that settles it, so its message omits `refuseWhileAsking`. The
- * reconcile path queues through this function, so a retry after a restart keeps the exception.
+ * is that very question, and the answer is the text that settles it, so its message omits `refuseWhileAsking`. Its
+ * delivery also carries the structured answer (decisionQuestionAnswer), which closes the lane's open question call in
+ * omo; the steer of the text is only the fallback when omo refuses it or cannot be reached. The reconcile path queues
+ * through this function, so a retry after a restart keeps the exception.
  */
 export const queueDecisionAnswer = (stateDir: string, store: LaneMessageStore, id: string, now: number): QueueOutcome => {
   const act = (file: DecisionsFile): { file?: DecisionsFile; result: QueueOutcome } => {
@@ -269,6 +280,38 @@ export const decisionDeliveryRefusal = (stateDir: string, message: Pick<LaneMess
   if (r !== d.revisions?.at(-1) || r.delivery.state !== "queued") return `revision r${r.rev} is no longer the one to deliver (${r.delivery.state})`;
   if (!sameTarget(r.target, decisionTargetOf(lane))) return `lane ${lane.key} was relaunched, replaced or moved`;
   return undefined;
+};
+
+/**
+ * The structured answer lane message `message` carries to the lane's open question call, or undefined: only for a
+ * decision from the lane's own question tool whose newest revision is the message's, has an answer, and replaces no
+ * earlier revision that may have reached the lane (a correction or a withdrawal is steered as text). An answer in the
+ * owner's own words selects nothing; the message text, sent as the comment, carries the words. A choice is 1-based into
+ * the decision's options, or into each form item's options for a call with several questions.
+ */
+export const decisionQuestionAnswer = (
+  stateDir: string, store: Pick<LaneMessageStore, "get">, message: Pick<LaneMessage, "id">,
+): DecisionQuestionAnswer | undefined => {
+  const m = DECISION_MESSAGE_ID.exec(message.id);
+  if (!m) return undefined;
+  const d = readDecisions(stateDir).decisions.find((x) => x.id === m[1]);
+  const revisions = d?.revisions ?? [];
+  const r = revisions.at(-1);
+  if (!d || d.doc !== LANE_QUESTION_TOOL_DOC || !r || r.rev !== Number(m[2]) || !hasAnswer(r)) return undefined;
+  if (revisions.slice(0, -1).some((older) => reachedLane(store.get(older.delivery.id)))) return undefined;
+  if (r.form) {
+    const items = d.form?.items;
+    if (!items?.length) return undefined;
+    const answers: Record<string, { selected: string[] }> = {};
+    items.forEach((item, i) => {
+      const choice = r.form?.find((a) => a.item === item.id)?.choice;
+      const label = choice === undefined ? undefined : item.options[choice - 1];
+      if (label !== undefined) answers[`q${i + 1}`] = { selected: [label] };
+    });
+    return { questions: items.map((item) => item.question), answers };
+  }
+  const label = r.choice === undefined ? undefined : d.options[r.choice - 1];
+  return { questions: [d.question], answers: label !== undefined ? { q1: { selected: [label] } } : {} };
 };
 
 /** Owner-facing status when a direct answer is first recorded by inbound routing. */

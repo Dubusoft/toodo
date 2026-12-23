@@ -4,10 +4,12 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { decisionAnswerText, decisionDeliveryTick, queueDecisionAnswer, reconcileDecisionDeliveries, reconcileDecisionsAtStart, recordAnswerRevision } from "../src/decision-delivery.ts";
+import { decisionAnswerText, decisionDeliveryTick, decisionQuestionAnswer, queueDecisionAnswer, reconcileDecisionDeliveries, reconcileDecisionsAtStart, recordAnswerRevision } from "../src/decision-delivery.ts";
 import { DECISION_TEXT_MAX, decisionTargetOf, readDecisions } from "../src/decision-store.ts";
 import { closeOwnerDecision, type DecisionContext, openLaneDecision, openOwnerDecision } from "../src/owner-decisions.ts";
-import { LANE_QUESTION_TOOL_DOC, serializeDecisionText, type DecisionChoices } from "../src/runner/decision-text.ts";
+import {
+  LANE_QUESTION_TOOL_DOC, serializeDecisionText, serializeQuestionsText, toolQuestionItems, type DecisionChoices,
+} from "../src/runner/decision-text.ts";
 import { ackLaneMessage, SqliteLaneMessages, updateLaneMessage } from "../src/lane-messages.ts";
 import type { ToodoChat, ToodoPlace } from "../src/messenger/toodo-chat.ts";
 import { storePath } from "./fakes.ts";
@@ -156,6 +158,54 @@ test("an answer in the owner's own words reaches the lane quoted in full, a blan
   expect(q2.kind === "queued" && q2.message.text).toBe(
     '[dori] Owner changed the answer to d1 (Which path should we take?) to their own words: "Build a new store". Revision r2 replaces r1; follow r2. Confirm with: ~/.toodo/runner/bin/dori report ack decision-d1-r2',
   );
+});
+
+test("an answer to the lane's question tool carries the chosen label or own words, never a correction or another decision", async () => {
+  const dir = stateDir();
+  const store = new SqliteLaneMessages(storePath(dir));
+  const ctx = context(dir);
+  const ordinary = await openLane(ctx, "ap-955-1");
+  const asked = await openLaneDecision(ctx, laneOf("ap-955-2"), { id: "row-ap-955-2", text: serializeDecisionText({ ...choices, doc: LANE_QUESTION_TOOL_DOC }) });
+  if (!asked) throw new Error("expected a decision card");
+  const id = asked.decision.id;
+  recordAnswerRevision(dir, ordinary, answer("ap-955-1", 1), 10);
+  recordAnswerRevision(dir, id, answer("ap-955-2", 2), 10);
+  queueDecisionAnswer(dir, store, ordinary, 11);
+  queueDecisionAnswer(dir, store, id, 11);
+  const question = ["Which path should we take?"];
+  expect(decisionQuestionAnswer(dir, store, { id: `decision-${ordinary}-r1` })).toBeUndefined();
+  expect(decisionQuestionAnswer(dir, store, { id: "op:ci-1" })).toBeUndefined();
+  expect(decisionQuestionAnswer(dir, store, { id: `decision-${id}-r1` })).toEqual({ questions: question, answers: { q1: { selected: ["Build a replacement"] } } });
+  // r1 never reached the lane, so r2 replaces nothing the lane has: its own words close the call with no label.
+  recordAnswerRevision(dir, id, { ...ownWords("ap-955-2", "Neither, wait"), edit: 1 }, 20);
+  queueDecisionAnswer(dir, store, id, 21);
+  expect(decisionQuestionAnswer(dir, store, { id: `decision-${id}-r1` })).toBeUndefined();
+  expect(decisionQuestionAnswer(dir, store, { id: `decision-${id}-r2` })).toEqual({ questions: question, answers: {} });
+  updateLaneMessage(store, store.get(`decision-${id}-r2`)!, { state: "delivered", deliveredAt: 22 }, 22);
+  recordAnswerRevision(dir, id, answer("ap-955-2", 1, 2), 30);
+  queueDecisionAnswer(dir, store, id, 31);
+  expect(decisionQuestionAnswer(dir, store, { id: `decision-${id}-r3` })).toBeUndefined();
+});
+
+test("a form answer to a lane question call with several questions carries a label per question, in the call's order", async () => {
+  const dir = stateDir();
+  const store = new SqliteLaneMessages(storePath(dir));
+  const items = toolQuestionItems([
+    { question: "Where?", options: ["East", "West"], truncated: false },
+    { question: "Who pays?", options: ["Free", "Team", "Owner"], truncated: false },
+    { question: "When?", options: ["Now", "Later"], truncated: false },
+  ], "lane");
+  if (!items) throw new Error("expected form items");
+  const asked = await openLaneDecision(context(dir), laneOf("ap-955-2"), { id: "row-ap-955-2", text: serializeQuestionsText({ doc: LANE_QUESTION_TOOL_DOC, items }) });
+  if (!asked) throw new Error("expected a decision card");
+  const form = [{ item: "Q3", choice: 2 }, { item: "Q1", choice: 2 }, { item: "Q2", text: "Split it" }] as const;
+  expect(recordAnswerRevision(dir, asked.decision.id, {
+    channel: "toodo:thread/1", message: "m1", edit: 0, content: "form", form, submitted: true, target: decisionTargetOf(laneOf("ap-955-2")),
+  }, 10).kind).toBe("recorded");
+  queueDecisionAnswer(dir, store, asked.decision.id, 11);
+  expect(decisionQuestionAnswer(dir, store, { id: `decision-${asked.decision.id}-r1` })).toEqual({
+    questions: ["Where?", "Who pays?", "When?"], answers: { q1: { selected: ["West"] }, q3: { selected: ["Later"] } },
+  });
 });
 
 test("a withdrawal before anything reached the lane cancels the queued answer and sends nothing", async () => {

@@ -140,13 +140,20 @@ export const LANE_PROMPT_ANSWER_FEATURE = "lane-prompt-answer-v1";
  * connection that announced it, since an older runner refuses it.
  */
 export const LANE_DIR_FEATURE = "lane-dir-v1";
+/**
+ * The hello feature of a runner whose `lane.send` takes `answer`: it answers the lane's open question tool call in omo
+ * with it, and steers the text only when omo refuses or cannot be reached. A feature rather than a proto bump; the
+ * supervisor sends `answer` only to a live connection that announced it (runner/call.ts drops it otherwise), since an
+ * older runner refuses a body with an unknown field.
+ */
+export const LANE_QUESTION_RESPONSE_FEATURE = "lane-question-response-v1";
 /** The features this runner build announces in its hello. */
 export const RUNNER_FEATURES: readonly string[] = [
   LANE_ANSWER_FEATURE, LANE_CONVERSATION_FEATURE, LANE_CONVERSATION_STREAM_FEATURE, LANE_CONVERSATION_TOOL_STATUS_FEATURE,
   LANE_CONVERSATION_TOOL_TITLE_FEATURE, LANE_CONVERSATION_TOOL_PROGRESS_FEATURE, LANE_CONVERSATION_ENTRY_TIME_FEATURE,
   LANE_CONVERSATION_THINKING_TIME_FEATURE, LANE_CONVERSATION_STATUS_FEATURE, LANE_CONVERSATION_LIVE_THOUGHT_FEATURE,
   LANE_CONVERSATION_OLDER_FEATURE, LANE_ASKING_FEATURE, LANE_PROMPT_ANSWER_FEATURE, LANE_DIR_FEATURE, LANE_ACTIVITY_FEATURE,
-  GITHUB_OP_FEATURE,
+  GITHUB_OP_FEATURE, LANE_QUESTION_RESPONSE_FEATURE,
 ];
 /** The first protocol version with the secret frames (`secret.get`, `secret.value`, `secret.run`, `secret.run.result`). */
 export const SECRET_PROTO = 6;
@@ -690,10 +697,16 @@ const COMMAND_SCHEMAS = {
    * `mode` and `refuseWhileAsking` since proto 3. The runner keys its `omo thread send` by `cmdId` less a trailing
    * `:<attempt>` (runner/omo-send.ts `sendMessageId`), so every attempt of one lane message reaches the omo session once.
    * `rpcOnly` since proto 16 (NUDGE_RPC_PROTO): the text goes over omo's thread RPC or not at all; the runner never types it.
+   * `answer` only to a runner that announced LANE_QUESTION_RESPONSE_FEATURE: the owner's answer to the lane's open
+   * question tool call, its `questions` the call's question texts in order and `answers` the labels chosen per question
+   * id (`q1`, ...; a list, since a field spec has no record). When the lane's open call asks exactly those questions,
+   * the runner closes it in omo with `answers` and `text` as the comment; otherwise, or when omo refuses or cannot be
+   * reached, it sends `text` as without `answer`.
    */
   "lane.send": cmd({
     key: req("string"), text: req("string"), verify: req("bool"), mode: opt({ enum: ["verified", "guarded"] }), refuseWhileAsking: opt("bool"),
     rpcOnly: opt("bool"),
+    answer: opt({ object: { questions: req("string[]"), answers: req({ list: { id: req("string"), selected: req("string[]") } }) } }),
   }),
   /**
    * Only to a runner whose live hello announced LANE_PROMPT_ANSWER_FEATURE: answer the prompt lane `key`'s screen shows

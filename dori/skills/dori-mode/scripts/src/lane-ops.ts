@@ -17,6 +17,7 @@ import {
   LANE_STATUS_NAMES_MAX, LANE_STATUS_TEXT_MAX, type LaneConversation, type LaneDir,
 } from "../../../../../src/lib/lane-conversation.ts";
 import { checkLaneFilesBody } from "./lane-file-contract.ts";
+import type { DecisionQuestionAnswer } from "./decision-delivery.ts";
 import type { LaneBriefFiles, LaneFileTree, LaneOutputFiles } from "./runner/protocol.ts";
 import { errText } from "./line-text.ts";
 
@@ -37,6 +38,12 @@ export type SendOptions = {
    * NUDGE_RPC_PROTO is never sent it: the send is "failed" with `RUNNER_OUTDATED ...` (runner/call.ts).
    */
   readonly rpcOnly?: boolean;
+  /**
+   * The owner's answer to the lane's open question tool call, which the runner gives omo instead of steering the text
+   * (the text becomes the answer's comment). runner/call.ts drops it for a runner that did not announce
+   * LANE_QUESTION_RESPONSE_FEATURE, which then steers the text as before.
+   */
+  readonly answer?: DecisionQuestionAnswer;
   /** Hears why a "failed" send failed: the runner's refusal (input line busy, no prompt, ...) or why the runner could not be reached. */
   readonly onFailed?: (detail: string) => void;
 };
@@ -565,6 +572,12 @@ export const laneOps = (call: RunnerCall, deps: { readonly now: () => number; re
           ...(opts.mode ? { mode: opts.mode } : {}),
           ...(opts.refuseWhileAsking !== undefined ? { refuseWhileAsking: opts.refuseWhileAsking } : {}),
           ...(opts.rpcOnly ? { rpcOnly: true } : {}),
+          ...(opts.answer ? {
+            answer: {
+              questions: [...opts.answer.questions],
+              answers: Object.entries(opts.answer.answers).map(([id, { selected }]) => ({ id, selected: [...selected] })),
+            },
+          } : {}),
         }, opts.cmdId ? { cmdId: opts.cmdId } : undefined);
         if (r.state === "failed") return sendFailed(lane.key, label, r.detail, opts.onFailed);
         // The runner cannot tell whether the text was typed: like a send whose read-back did not confirm it.

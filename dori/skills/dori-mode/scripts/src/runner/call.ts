@@ -140,7 +140,7 @@ export type RunnerCallsDeps = {
     "status" | "laneAnswerSupported" | "laneConversationSupported" | "laneConversationStreamSupported" | "laneConversationToolStatusSupported"
     | "laneConversationToolTitleSupported" | "laneConversationToolProgressSupported" | "laneConversationEntryTimeSupported"
     | "laneConversationThinkingTimeSupported" | "laneConversationStatusSupported" | "laneConversationLiveThoughtSupported"
-    | "laneConversationOlderSupported" | "lanePromptAnswerSupported" | "laneDirSupported">>;
+    | "laneConversationOlderSupported" | "lanePromptAnswerSupported" | "laneQuestionResponseSupported" | "laneDirSupported">>;
   readonly attempts?: AttemptLog;
   /** The proto the label said hello with (hub row), undefined when unknown. */
   readonly proto: (label: string) => number | undefined;
@@ -272,6 +272,12 @@ export class RunnerCalls implements RunnerCall {
     // Never downgrade either: an older runner would drop `rpcOnly` and type the text into a working lane's pane.
     if (type === "lane.send" && (body as Omit<SupervisorCommandBodies["lane.send"], "cmdId">).rpcOnly === true && (this.deps.proto(label) ?? 0) < NUDGE_RPC_PROTO) {
       throw new RunnerUnavailable(label, "outdated", `an rpc-only lane.send needs proto ${NUDGE_RPC_PROTO}, the runner speaks ${this.deps.proto(label) ?? "an unknown one"}`);
+    }
+    // An older runner refuses a lane.send with `answer`; without it the runner steers the text, the fallback anyway.
+    const send = body as Omit<SupervisorCommandBodies["lane.send"], "cmdId">;
+    if (type === "lane.send" && send.answer !== undefined && !(this.deps.accept.laneQuestionResponseSupported?.(label) ?? false)) {
+      const { answer: _dropped, ...rest } = send;
+      body = rest as unknown as typeof body;
     }
     if (type === "lane.answer" && !this.lanePromptAnswerSupported(label)) {
       throw new RunnerUnavailable(label, "outdated", "lane.answer needs a runner that announces lane-prompt-answer-v1");

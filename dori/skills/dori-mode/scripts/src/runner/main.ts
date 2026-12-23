@@ -124,6 +124,12 @@ export const runnerEffects = (deps: {
   "lane.send": async (command) => deps.lanes.send(command.body.key, command.body.text, command.body.verify, {
     ...(command.body.mode ? { mode: command.body.mode } : {}), ...(command.body.refuseWhileAsking !== undefined ? { refuseWhileAsking: command.body.refuseWhileAsking } : {}),
     ...(command.body.rpcOnly ? { rpcOnly: true } : {}),
+    ...(command.body.answer ? {
+      answer: {
+        questions: command.body.answer.questions,
+        answers: Object.fromEntries(command.body.answer.answers.map(({ id, selected }) => [id, { selected }])),
+      },
+    } : {}),
     messageId: sendMessageId(command.body.cmdId),
   }),
   "lane.answer": async (command) => deps.lanes.answer(command.body.key, {
@@ -290,8 +296,11 @@ const serveMain = async (values: { label?: string; enroll?: boolean; "enroll-onl
     // Every runner owns its host's lanes: the local runner on the lead host as well as a worker's. A host whose
     // runner-config sets `browser` to false runs no BrowserSkill window check.
     const browserCheck = effectiveBrowser(policy) ? browserWindowCheck(platform.os, { run, clock: realClock, log }) : undefined;
+    // The activity pass samples lanes' questions on this watch, and `lane.send` answers them on it.
+    const omoWatch = new OmoWatch();
     const runnerLanes = new RunnerLanes({
-      runnerDir, run, clock: realClock, policy, publish, remote, sendRpc: laneSendRpc(process.env),
+      runnerDir, run, clock: realClock, policy, publish, remote, sendRpc: laneSendRpc(process.env), log,
+      respond: (session, call, answer) => omoWatch.respond(session, call, answer),
       laneSandboxRoot: cleanupPaths(process.platform, process.env, homedir()).laneSandbox,
       ...(winSample ? { procs: hostProcs } : {}), ...(browserCheck ? { browserCheck } : {}),
     });
@@ -327,7 +336,6 @@ const serveMain = async (values: { label?: string; enroll?: boolean; "enroll-onl
       }),
     });
     // Read-only q.* control frames: answered on this host, never queued or recorded.
-    const omoWatch = new OmoWatch();
     const onQuery = queryDispatcher({
       omoWatch,
       files: (key) => runnerLanes.reportFiles(key),
