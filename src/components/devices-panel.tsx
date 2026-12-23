@@ -5,6 +5,7 @@ import { Heading } from "@astryxdesign/core/Heading";
 import { AccountSettings } from "@/components/account-settings";
 import { breakAtHyphens } from "@/components/break-at-hyphens";
 import { Button } from "@/components/button";
+import { GitHubSettings } from "@/components/github-settings";
 import { formatFull, formatWhen } from "@/lib/timeline";
 import { escapeCloses } from "@/components/workspace-list";
 import { devicesKey, signInPasswordKey } from "@/lib/queries/keys";
@@ -164,10 +165,12 @@ export function DevicesStatus() {
 
 /**
  * Settings > Account & devices. In the app built for the relay it opens with the toodo.dev account block
- * (`AccountSettings`), whose Sign out then stands in for this device's own. Under a "Signed-in devices" heading follow a
- * one-line intro and the devices signed in to this server (this one badged), one row per device name, with that name's older sign-ins folded away under it; devices revoked or expired are folded away below them.
- * Closed "For server admins" help follows, saying how a browser signs in and whether the server password does; the
- * latter is asked of the server only while shown (`active`).
+ * (`AccountSettings`), whose Sign out then stands in for this device's own. The GitHub block (`GitHubSettings`)
+ * follows on a server with the host. Under a "Signed-in devices" heading follow a one-line intro and the devices signed
+ * in to this server (this one badged), one row per device name, with that name's older sign-ins folded away under it;
+ * devices revoked or expired are folded away below them. Closed "For server admins" help follows, saying how a browser
+ * signs in and whether the server password does. The GitHub block and the password are asked of the server only while
+ * shown (`active`).
  */
 export function DevicesPanel({ active = false }: { active?: boolean }) {
   const m = useMessages();
@@ -195,6 +198,7 @@ export function DevicesPanel({ active = false }: { active?: boolean }) {
   return (
     <section aria-label={m.settings.sections.devices} className="flex flex-col gap-5 text-sm break-words-keep">
       {accountShown && <AccountSettings />}
+      <GitHubSettings active={active} />
       <div className="flex flex-col gap-2">
         <Heading level={4} accessibilityLevel={3} weight="semibold">{t.list}</Heading>
         <p className="text-muted-foreground">
