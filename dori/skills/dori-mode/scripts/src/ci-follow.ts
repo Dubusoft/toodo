@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { latestChecks, type RollupCheck } from "./check-rollup.ts";
 import type { FlowDeps } from "./done-flow.ts";
 import { ghJson } from "./gh-json.ts";
-import { githubTargets, type OpenPull, sameRepoHead } from "./github-events.ts";
+import { githubTargets, MERGEABILITY_PAUSE_MS, MERGEABILITY_READS, type OpenPull, sameRepoHead } from "./github-events.ts";
 import { diskGuardPath, sampleHost } from "./host-guard.ts";
 import { launchLane, SandboxRefusal } from "./launch.ts";
 import { RUNNER_LANE_CLI } from "./launch-footer.ts";
@@ -21,14 +21,14 @@ import { OwnerQuestions, questionServer, steeringQuestionId } from "./owner-ques
 import { agentRefusal } from "./pane-state.ts";
 import type { Pane } from "./panes.ts";
 import { mergePausedText, readMergePause } from "./merge-pause.ts";
-import { LANE_KEY, type Lane, statusOf } from "./registry.ts";
+import { claimVersion, LANE_KEY, type Lane, statusOf } from "./registry.ts";
 import { type ReviewGate, reviewEnabledFor } from "./review-gate.ts";
 import { canLaunch } from "./routing.ts";
 import { postSandboxNotice, postSkippedNotices } from "./sandbox-notice.ts";
 import { parseSignal, splitDone } from "./signals.ts";
 
 /**
- * CI follow-up for lane PRs (design 4.5, item 1.4). After each GitHub poll, for every open PR that
+ * CI follow-up for lane PRs (design 4.5, item 1.4). From the latest snapshot, for every open PR that
  * belongs to an open lane (its Done signal names the PR, or a lane worktree has the PR's branch):
  * - checks failing at the head SHA: a lane message with an ID, delivered safely (deliverLaneMessages);
  * - checks green and mergeable into `ciMergeBase`, claimed at its head: the supervisor merges it. A repo outside config
@@ -51,8 +51,7 @@ import { parseSignal, splitDone } from "./signals.ts";
  *   required review, a draft; or green and clean while its lane never claimed at that head) for `mergeStallMin`: urgent
  *   MERGE_STALLED once per head. Pending CI is no stall: the claim's own merge wait (done-flow.ts mergeWait) bounds it.
  * - an open lane PR whose follow-up throws (GitHub access failed, a non-JSON answer, an unreadable store)
- *   CI_FOLLOW_STUCK_POLLS polls in a row: urgent CI_FOLLOW_STUCK once per head, since nothing above can happen for it
- *   until a person fixes that.
+ *   repeatedly or stays unresolved for two issue intervals: urgent CI_FOLLOW_STUCK once per head.
  * Each merge and launch is an operation (operations.ts), keyed by PR and head SHA, so a restart never repeats it. The
  * lanes keep waiting on their own CI; nothing here replaces that wait.
  * With FlowDeps.github set, the PR reads, the merge and the issue read and close go through GitHub's REST API with the
@@ -62,7 +61,8 @@ import { parseSignal, splitDone } from "./signals.ts";
 export type CiEmit = (id: string, line: string) => void;
 
 /** The review gate's part in a merge (design D3, D9, D10). Required: nothing approves a merge by default. */
-export type CiReview = Pick<ReviewGate, "observeSnapshot" | "approval" | "ensureJob" | "recordBaseRace"> & Partial<Pick<ReviewGate, "recordMerge">>;
+export type CiReview = Pick<ReviewGate, "observeSnapshot" | "approval" | "ensureJob" | "recordBaseRace">
+  & Partial<Pick<ReviewGate, "recordMerge" | "decisionVersion">>;
 
 export type MergeLaneRequest = {
   readonly key: string;
@@ -83,14 +83,9 @@ export type CiIo = {
 /** A merge GitHub refused this many times stops retrying and goes to the lead as OPERATION_FAILED. */
 export const MERGE_ATTEMPTS = 3;
 
-/**
- * Reads of a claimed PR, MERGEABILITY_PAUSE_MS apart, while GitHub reports its mergeability UNKNOWN. Every merge into the
- * base makes GitHub recompute it for the other open PRs, so without these re-reads only one PR merges per poll.
- */
-export const MERGEABILITY_READS = 5;
-export const MERGEABILITY_PAUSE_MS = 3_000;
+export { MERGEABILITY_PAUSE_MS, MERGEABILITY_READS };
 
-/** Polls in a row whose follow-up of one PR head threw before the lead hears CI_FOLLOW_STUCK. */
+/** Consecutive attempts at one PR head that threw before the lead hears CI_FOLLOW_STUCK. */
 export const CI_FOLLOW_STUCK_POLLS = 3;
 
 const short = (sha: string): string => sha.slice(0, 7);
@@ -423,7 +418,7 @@ export const claimGate = (lane: Lane, pull: Pick<OpenPull, "repo" | "number" | "
 
 const observedMerge = (view: PrView): Observed => (view.state === "MERGED" ? "done" : view.state === "OPEN" || view.state === "CLOSED" ? "not-done" : "unknown");
 
-/** Follows every open lane PR once per poll; one instance per supervisor (it remembers PRs that wait for a permanent reason). */
+/** Keeps local actions and deadlines moving even when the PR snapshot is unchanged. */
 export class CiFollowUp {
   readonly ops: OperationStore;
   readonly messages: LaneMessageStore;
@@ -432,10 +427,13 @@ export class CiFollowUp {
   /** Subjects of this poll's conflicting PRs whose live lane was asked to rebase; any other rebase message is stale. */
   private rebasing = new Set<string>();
   /** Subjects (PR at a head) this process saw stalled, with when it first saw it; dropped once a poll finds it moving. */
-  private readonly stalls = new Map<string, { readonly since: number; alerted: boolean }>();
+  private readonly stalls = new Map<string, { readonly since: number; alerted: boolean; why: string; hint: string }>();
   private stalledNow = new Set<string>();
-  /** Subjects whose follow-up threw on every poll since `count` polls ago; dropped once a poll follows it or no longer lists it. */
-  private readonly failures = new Map<string, { count: number; alerted: boolean }>();
+  /** Failed attempts and the age of the first failure, so a quiet PR can still reach the lead. */
+  private readonly failures = new Map<string, { count: number; alerted: boolean; since: number; why: string }>();
+  private readonly decisions = new Map<string, { readonly version: string; readonly paused: boolean }>();
+  private readonly waitingForTurn = new Set<string>();
+  private readonly reportedMerges = new Set<string>();
   /** The delivery pass in progress: the GitHub poll's and the supervisor's own pass never run at once. */
   private delivering: Promise<void> = Promise.resolve();
 
@@ -452,8 +450,9 @@ export class CiFollowUp {
     this.messages.close();
   }
 
-  async tick(pulls: readonly OpenPull[], emit: CiEmit, merged: readonly MergedPull[] = []): Promise<void> {
-    await this.follow(pulls, emit);
+  async tick(pulls: readonly OpenPull[], emit: CiEmit, merged: readonly MergedPull[] = [],
+    refreshed?: ReadonlySet<string>): Promise<void> {
+    await this.follow(pulls, emit, refreshed);
     await this.closeIssues(merged, emit);
     await this.verifyMerges(merged, emit);
     await this.deliver(emit);
@@ -495,7 +494,7 @@ export class CiFollowUp {
     return owner;
   }
 
-  private async follow(pulls: readonly OpenPull[], emit: CiEmit): Promise<void> {
+  private async follow(pulls: readonly OpenPull[], emit: CiEmit, refreshed?: ReadonlySet<string>): Promise<void> {
     const deps = this.deps;
     // Lanes whose runner could not answer this poll: their PRs may be missing from `owner`, so their messages stay open.
     const unresolved = new Set<string>();
@@ -506,6 +505,7 @@ export class CiFollowUp {
     // Lowest number first (D4): a claim's PRs into one base are reviewed and merged one at a time, in order.
     const ordered = [...pulls].sort((a, b) => a.repo.toLowerCase().localeCompare(b.repo.toLowerCase()) || a.number - b.number);
     const failedNow = new Set<string>();
+    const green = new Set<string>();
     for (const pull of ordered) {
       const lane = owner.get(`${pull.repo.toLowerCase()}#${pull.number}`);
       if (!lane) continue;
@@ -524,7 +524,21 @@ export class CiFollowUp {
           requeueLaneMessage(this.messages, deps.clock.now(), { id: ciMessageId(pull), lane: lane.key, subject: subjectOf(pull), text: ciFailingText(pull, ciMessageId(pull)) });
         }
         if (pull.conflicting) await this.conflict(lane, pull, emit);
-        else if (pull.checks === "green") await this.merge(lane, pull, emit);
+        else if (pull.checks === "green") {
+          const subject = subjectOf(pull);
+          green.add(subject);
+          if (refreshed && !await this.needsGate(lane, pull, refreshed)) {
+            const stall = this.stalls.get(subject);
+            if (stall) this.stall(lane, pull, stall.why, stall.hint, emit);
+            const failure = this.failures.get(subject);
+            if (failure) {
+              failedNow.add(subject);
+              this.failed(lane, pull, failure.why, emit, false);
+            }
+            continue;
+          }
+          await this.merge(lane, pull, emit);
+        }
         else if (pull.checks === "none") {
           const fresh = (await deps.registry.read(lane.key)) ?? lane;
           if (claimGate(fresh, pull).ok) this.stall(fresh, pull, "no checks", "the supervisor merges only after a green check: add or run its checks, or merge it by hand", emit);
@@ -537,6 +551,10 @@ export class CiFollowUp {
       }
     }
     for (const subject of this.failures.keys()) if (!failedNow.has(subject)) this.failures.delete(subject);
+    for (const subject of this.decisions.keys()) if (!green.has(subject)) {
+      this.decisions.delete(subject);
+      this.waitingForTurn.delete(subject);
+    }
     for (const subject of this.stalls.keys()) if (!this.stalledNow.has(subject)) this.stalls.delete(subject);
     // A failing message whose PR moved on (new head, checks no longer failing, merged or closed) is no longer true.
     for (const message of this.messages.list({ states: OPEN_MESSAGE_STATES })) {
@@ -546,6 +564,29 @@ export class CiFollowUp {
       // A rebase request whose PR moved on, stopped conflicting, or went to a merge lane (its lane went down) is stale.
       if (message.id.startsWith("rebase-") && !this.rebasing.has(message.subject)) updateLaneMessage(this.messages, message, { state: "superseded", blocked: "no longer a conflict for this live lane at this head" }, deps.clock.now());
     }
+  }
+
+  /** A claim, a review decision or a resume can make a merge possible without another GitHub event. */
+  private async needsGate(lane: Lane, pull: OpenPull, refreshed: ReadonlySet<string>): Promise<boolean> {
+    const subject = subjectOf(pull);
+    const ref = `${pull.repo.toLowerCase()}#${pull.number}`;
+    const { lane: claimant, claim } = await this.claimant(lane, pull);
+    const paused = readMergePause(this.deps.config.stateDir) !== undefined;
+    const version = JSON.stringify([
+      claimant.key, claimVersion(claimant.claim), statusOf(claimant), claimant.ownerTakeover,
+      this.deps.config.ciMergeBase, this.review.decisionVersion?.(pull.repo, pull.number),
+    ]);
+    const previous = this.decisions.get(subject);
+    this.decisions.set(subject, { version, paused });
+    if (refreshed.has(ref)) {
+      this.settled.delete(subject);
+      return true;
+    }
+    if (!claim.ok) return false;
+    if (previous?.version !== version || (previous.paused && !paused)) return true;
+    return this.waitingForTurn.has(subject) && Boolean(claimant.claim?.pulls?.some((p) =>
+      p.number < pull.number && p.repo.toLowerCase() === pull.repo.toLowerCase()
+        && refreshed.has(`${p.repo.toLowerCase()}#${p.number}`)));
   }
 
   /**
@@ -658,6 +699,7 @@ export class CiFollowUp {
     const base = deps.config.ciMergeBase;
     const target = subjectOf(pull);
     if (this.settled.has(target)) return;
+    this.waitingForTurn.delete(target);
     const spec: OperationSpec = { lane: lane.key, action: "merge", target };
     let merged: PrView | undefined;
     const readBack: ReadBack = async () => {
@@ -666,6 +708,7 @@ export class CiFollowUp {
       return observedMerge(view);
     };
     let op = await this.settle(spec, readBack);
+    if (op?.state === "verified" && this.reportedMerges.has(target)) return;
     // The lane whose claim (and review) the merge rests on: the owner, or the merge lane standing in for it (D12).
     let claimant = lane;
     // A repo outside config `review.repos` merges a claimed green mergeable PR directly: no review job, receipt or record.
@@ -701,7 +744,8 @@ export class CiFollowUp {
         const observed = await this.review.observeSnapshot(pull, fresh);
         const approval = await this.review.approval(claimed, pull, observed);
         if (!approval.approved) {
-          await this.review.ensureJob(claimed, pull, observed, emit);
+          const result = await this.review.ensureJob(claimed, pull, observed, emit);
+          if (result.kind === "waiting") this.waitingForTurn.add(target);
           return;
         }
         // Final base re-read: a base tip that only moved on keeps the approval (the reviewed diff is the same; GitHub's
@@ -742,11 +786,15 @@ export class CiFollowUp {
         this.ops.put(op);
         emit(`ci-merge-failed:${op.id}`, `OPERATION_FAILED ${op.id} merge refused: the head moved past the claimed ${short(pull.sha)}; not retried: ${op.detail}; the lane claims again at its new head ${pull.url}`);
       }
-      if (op.state !== "verified") return;
+      if (op.state !== "verified") {
+        if (op.state === "failed") this.decisions.delete(target);
+        return;
+      }
     }
     const sha = merged?.mergeCommit?.oid ?? (await viewPull(deps, pull, "state,mergeCommit").catch(() => undefined))?.mergeCommit?.oid ?? "unknown";
     emit(`ci-merged:${target}`, `CI_MERGED ${pull.repo}#${pull.number} into ${base} lane=${lane.key} head=${short(pull.sha)} merge=${sha} ${pull.url}`);
     await this.io.merged?.(pull, base);
+    this.reportedMerges.add(target);
     if (sha === "unknown" || !reviewed) return;
     // The owner lane's review status shows the merge (review-status.ts); a failed record only costs that line.
     try { this.review.recordMerge?.(lane, pull, sha); } catch (e) {
@@ -788,7 +836,9 @@ export class CiFollowUp {
     const subject = subjectOf(pull);
     this.stalledNow.add(subject);
     const now = this.deps.clock.now();
-    const seen = this.stalls.get(subject) ?? { since: now, alerted: false };
+    const seen = this.stalls.get(subject) ?? { since: now, alerted: false, why, hint };
+    seen.why = why;
+    seen.hint = hint;
     this.stalls.set(subject, seen);
     const min = this.deps.tunables.mergeStallMin;
     if (seen.alerted || now - seen.since < min * 60_000) return;
@@ -797,17 +847,20 @@ export class CiFollowUp {
   }
 
   /**
-   * Counts this poll's thrown follow-up of `pull`; at CI_FOLLOW_STUCK_POLLS in a row the lead hears CI_FOLLOW_STUCK, once
-   * per PR head in this process (the journal dedupes the same id after a restart).
+   * Count actual failures only. A pass without a read checks the elapsed deadline instead.
    */
-  private failed(lane: Lane, pull: OpenPull, why: string, emit: CiEmit): void {
+  private failed(lane: Lane, pull: OpenPull, why: string, emit: CiEmit, attempted = true): void {
     const subject = subjectOf(pull);
-    const seen = this.failures.get(subject) ?? { count: 0, alerted: false };
+    const now = this.deps.clock.now();
+    const seen = this.failures.get(subject) ?? { count: 0, alerted: false, since: now, why };
     this.failures.set(subject, seen);
-    seen.count++;
-    if (seen.alerted || seen.count < CI_FOLLOW_STUCK_POLLS) return;
+    if (attempted) seen.count++;
+    seen.why = why;
+    const seconds = (CI_FOLLOW_STUCK_POLLS - 1) * this.deps.tunables.githubPollSeconds;
+    if (seen.alerted || (seen.count < CI_FOLLOW_STUCK_POLLS && now - seen.since < seconds * 1_000)) return;
     seen.alerted = true;
-    emit(`ci-follow-stuck:${subject}`, `CI_FOLLOW_STUCK ${pull.repo}#${pull.number} lane=${lane.key} head=${short(pull.sha)} follow-up failed ${seen.count} polls in a row: ${why}; the supervisor cannot message, merge or unstick this PR until that is fixed (GitHub access failed, the state store) ${pull.url}`);
+    const duration = seen.count >= CI_FOLLOW_STUCK_POLLS ? `${seen.count} polls in a row` : `for ${seconds}+ seconds`;
+    emit(`ci-follow-stuck:${subject}`, `CI_FOLLOW_STUCK ${pull.repo}#${pull.number} lane=${lane.key} head=${short(pull.sha)} follow-up failed ${duration}: ${why}; the supervisor cannot message, merge or unstick this PR until that is fixed (GitHub access failed, the state store) ${pull.url}`);
   }
 
   private async conflict(lane: Lane, pull: OpenPull, emit: CiEmit): Promise<void> {

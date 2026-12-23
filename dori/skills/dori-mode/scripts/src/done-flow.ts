@@ -103,6 +103,9 @@ export type FlowDeps = {
    * mergeWaitMaxMin too, until every bound PR reads merged. Absent (`dori watch`), nothing is held.
    */
   readonly reviewHold?: (lane: Lane) => Promise<boolean>;
+  /** Supervisor only: the claim checks already made and the PR and review observations that invalidate them. */
+  readonly claimChecks?: Map<string, string>;
+  readonly claimRevision?: (lane: Lane) => string;
   /**
    * The supervisor's auto report of a clean done claim of a lane config `autoReport` covers (auto-report.ts): the claim is
    * posted to the owner and handed to the lead as digest LANE_DONE_AUTO_REPORTED instead of urgent LANE_DONE_CLAIMED.
@@ -1082,18 +1085,31 @@ const watchLane = async (deps: FlowDeps, listed: Lane, push: Emit): Promise<void
     await deps.registry.patch(lane.key, (current) => (claimVersion(current.claim) === version ? { claim: { ...current.claim!, ...announced } } : undefined));
   }
   const start = await windowStart(deps, lane, claim);
+  const now = deps.clock.now();
+  const inWindow = claimWaitsForLead(deps, lane, claim) && (start === undefined || now - start < windowMs(deps));
+  // The sweep still notices the objection and merge deadlines. Between them only a new observation can settle
+  // a waiting claim. A failed action is not remembered, so a runner coming back can finish it.
+  const checks = deps.claimChecks;
+  const version = checks && deps.claimRevision ? JSON.stringify([
+    claimVersion(claim), deps.claimRevision(lane), inWindow,
+    start !== undefined && now - start >= deps.tunables.mergeWaitMaxMin * 60_000,
+    claim.finalReport === "owed" && now - Date.parse(claim.at) >= deps.tunables.mergeStallMin * 60_000,
+    blockingWait(deps, lane),
+  ]) : undefined;
+  if (version && checks?.get(lane.key) === version) return;
+  const remember = () => { if (version) checks?.set(lane.key, version); };
   let evidence = claim.evidence;
   // Only a claim the lead is asked to judge waits out its window; any other is settled on the pass that announced it.
-  if (claimWaitsForLead(deps, lane, claim) && (start === undefined || deps.clock.now() - start < windowMs(deps))) {
+  if (inWindow) {
     // A merged PR settles the claim: nothing is left to object to, so the lane closes now (its signals still re-read).
     const merged = await mergeConfirmed(deps, lane);
-    if (!merged) return;
+    if (!merged) return remember();
     evidence = `${claim.evidence} (closed at once: ${merged})`;
   }
   // D11: a pending review holds the lane open (no close, objection or worktree cleanup) until every bound PR is merged.
   if (deps.reviewHold && (await deps.reviewHold(lane)) && "why" in (await laneMerges(deps, lane))) {
     await releaseFinalReport(deps, push, lane, claim, "a pending review holds its merge");
-    return;
+    return remember();
   }
   const settled = await settle(deps, lane, evidence, start ?? deps.clock.now());
   if (settled === undefined) {
@@ -1101,8 +1117,9 @@ const watchLane = async (deps: FlowDeps, listed: Lane, push: Emit): Promise<void
     if (claim.finalReport === "owed" && deps.clock.now() - Date.parse(claim.at) >= stallMin * 60_000) {
       await releaseFinalReport(deps, push, lane, claim, `its PR has not merged within ${stallMin} min of the claim (mergeStallMin)`);
     }
-    return;
+    return remember();
   }
+  checks?.delete(lane.key);
   if (!settled.outcomes) {
     await push(settled.line, undefined, laneMeta(lane));
     return;

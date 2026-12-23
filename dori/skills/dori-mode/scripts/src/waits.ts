@@ -5,9 +5,10 @@ import type { Database } from "bun:sqlite";
 
 import { fetchHttp } from "./messenger/http.ts";
 import type { GitHubApi } from "./github-types.ts";
+import type { GitHubPass } from "./github-signals.ts";
 import type { Runner } from "./run.ts";
 import type { EventMeta } from "./supervise-journal.ts";
-import { checkSignal, parseSignal, type Check } from "./signals.ts";
+import { checkSignal, parseSignal, SignalSyntaxError, type Check } from "./signals.ts";
 import { machineLabel, REMOTE_MARGIN_MS, remoteWaitCheck } from "./remote-jobs.ts";
 import { type RunnerCall, RunnerUnavailable } from "./runner/call.ts";
 import { syncDir } from "./durable-write.ts";
@@ -130,6 +131,8 @@ export const readWaitRows = (db: Database): Wait[] =>
 
 /** CLI mutations and sweep commits serialize on one IMMEDIATE transaction; checks never hold it. */
 export class Waits {
+  /** Process-local so the first pass after a restart checks even a wait whose persisted nextAt is in the future. */
+  private checked = new Set<string>();
   /**
    * `remote` checks the waits that name a machine; without it such a check fails as RUNNER_UNAVAILABLE. `github` (the
    * supervisor's GitHub App) reads the local checks' GitHub signals instead of gh.
@@ -234,12 +237,30 @@ export class Waits {
       checkSignal(wait.until, (argv, opts) => run(argv, { ...opts, cwd: wait.cwd, timeoutMs: WAIT_CHECK_MS }), {
         cwd: wait.cwd, http: (req) => fetchHttp({ ...req, signal }), ...(this.github ? { github: this.github } : {}),
       }),
+    pass?: Pick<GitHubPass, "repos" | "issueRepos" | "sync">,
   ): Promise<void> {
     this.reportCorruptWaits(emit);
     const due = this.locked((waits, save) => {
       const at = now();
-      const due = waits.filter((w) => w.outcome || w.nextAt <= at || (w.deadline !== undefined && w.deadline <= at));
-      if (due.length) save(waits.map((w) => due.includes(w) ? { ...w, nextAt: at + w.everyMs } : w));
+      const due = waits.filter((w) => {
+        if (w.outcome || (w.deadline !== undefined && w.deadline <= at)) return true;
+        if (pass) {
+          try {
+            const signal = parseSignal(w.until);
+            if (signal.kind === "pr" || signal.kind === "merged") {
+              return pass.sync || !this.checked.has(w.id) || pass.repos.has(signal.repo.toLowerCase());
+            }
+            if (signal.kind === "closed" && pass.issueRepos.has(signal.repo.toLowerCase())) return true;
+          } catch (error) {
+            // Leave a malformed legacy signal to the normal bounded check and failure policy.
+            if (!(error instanceof SignalSyntaxError)) throw error;
+          }
+        }
+        return w.nextAt <= at;
+      });
+      // An early webhook check must not push back an issue wait's regular deadline.
+      if (due.length) save(waits.map((w) => due.includes(w) && w.nextAt <= at ? { ...w, nextAt: at + w.everyMs } : w));
+      if (pass) this.checked = new Set(waits.map((w) => w.id));
       return due;
     });
     await Promise.all(due.map(async (wait) => {

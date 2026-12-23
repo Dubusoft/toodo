@@ -530,8 +530,12 @@ const toodoChatCheck = async (d: DoctorDeps): Promise<Check[]> => {
 };
 
 const heartbeat = (d: DoctorDeps): Check[] => {
-  const v = gatewayView(readGatewayStatus(d.config.stateDir), d.clock.now());
-  return [v.state === "live" ? ok("heartbeat", v.text) : fail("heartbeat", v.text, restart(d))];
+  const status = readGatewayStatus(d.config.stateDir);
+  const v = gatewayView(status, d.clock.now());
+  const checks = [v.state === "live" ? ok("heartbeat", v.text) : fail("heartbeat", v.text, restart(d))];
+  if (status?.githubEventsLive === false) checks.push(warn("github events", "PR/CI follow waiting for the event queue",
+    "check the host's toodo.dev sign-in and HOST_GITHUB_EVENTS log"));
+  return checks;
 };
 
 const issues = (d: DoctorDeps): Check[] => {

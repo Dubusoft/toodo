@@ -64,7 +64,8 @@ operator sets it up once:
    checks that GitHub granted no more. Owners who installed the App before it asked for write access
    approve the new permissions on GitHub; until then a token that needs them fails with `permissions`.
    The Worker does not subscribe to `push`; pushes to a pull request's base branch are picked up by the
-   Dori supervisor's regular GitHub reconciliation poll.
+   Dori supervisor's full sync at start and when the host's event queue comes back after a gap (there is
+   no periodic reconciliation poll).
 2. Set the Worker secrets with `npx --yes wrangler@4 secret put <name>`: `GITHUB_WEBHOOK_SECRET` (the
    webhook secret), `GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY` (the App's PEM key, PKCS#1 or PKCS#8),
    `GITHUB_CLIENT_ID`, and `GITHUB_CLIENT_SECRET` (the App's OAuth client).

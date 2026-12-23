@@ -7,6 +7,7 @@ import type { FlowDeps } from "./done-flow.ts";
 import { isRecord } from "./guards.ts";
 import { syncDir } from "./durable-write.ts";
 import type { GitHubApi } from "./github-types.ts";
+import type { GitHubPass } from "./github-signals.ts";
 import type { LaneOps } from "./lane-ops.ts";
 import { mapLimit } from "./map-limit.ts";
 import type { Lane } from "./registry.ts";
@@ -27,6 +28,9 @@ export const PRE_SQLITE_GITHUB_FILE = "github-events.json.pre-sqlite";
  * repo with a dozen open PRs overran the poll's time budget (githubTimeoutMs) and the poll ended `exit=124`.
  */
 const PULL_CONCURRENCY = 4;
+/** GitHub computes mergeability lazily after a base move. Bound both the refresh and the final merge check. */
+export const MERGEABILITY_READS = 5;
+export const MERGEABILITY_PAUSE_MS = 3_000;
 /** A cached response's use time is rewritten at most this often, so a 304 costs no write. */
 const CACHE_TOUCH_MS = 24 * 60 * 60_000;
 
@@ -78,7 +82,7 @@ const EMPTY: State = { repos: {}, failures: {} };
 /** The response fields the poll reads. The cache keeps only these: a cached PR is a few hundred bytes, not tens of KB. */
 const READ_FIELDS = new Set([
   "number", "state", "updated_at", "merged_at", "head", "sha", "ref", "repo", "full_name", "html_url", "mergeable", "mergeable_state", "check_runs",
-  "conclusion", "status", "statuses", "id", "user", "login", "type", "submitted_at", "created_at", "pull_request",
+  "conclusion", "status", "statuses", "id", "user", "login", "type", "submitted_at", "created_at", "pull_request", "base",
 ]);
 export const slimBody = (value: unknown): unknown => {
   if (Array.isArray(value)) return value.map(slimBody);
@@ -280,7 +284,7 @@ const scanOf = async (api: Api, repo: string, old: RepoState | undefined, lanes:
  * inspected: its detail, checks, reviews and comments are read. With `listed` (its row of the pull list) closed
  * history is baselined from that row alone and keeps its recorded activity.
  */
-const inspectPull = async (scan: RepoScan, number: number, listed?: Json): Promise<Pull> => {
+const inspectPull = async (scan: RepoScan, number: number, listed?: Json, pause?: FlowDeps["clock"]["sleep"]): Promise<Pull> => {
   const { api, repo, old, lanes, self, owner, emit } = scan;
   const inspect = listed === undefined;
   const prior = old?.pulls[number];
@@ -289,6 +293,12 @@ const inspectPull = async (scan: RepoScan, number: number, listed?: Json): Promi
   // A detail cached before the head repo was kept would answer 304 without it: read it once unconditionally.
   if (inspect && !("repo" in object(detail.head))) {
     delete api.cache[path];
+    detail = object((await api.get(path)).body);
+  }
+  // Retry just the detail, never the check, review or comment lists. A 304 can still describe an unknown result.
+  for (let read = 1; pause && read < MERGEABILITY_READS && detail.state === "open"; read++) {
+    if (detail.mergeable !== null && detail.mergeable !== "UNKNOWN" && text(detail.mergeable_state).toLowerCase() !== "unknown") break;
+    await pause(MERGEABILITY_PAUSE_MS);
     detail = object((await api.get(path)).body);
   }
   const head = object(detail.head);
@@ -369,6 +379,10 @@ export const signalPulls = (signal: GitHubSignal, pulls: Readonly<Record<string,
 type RepoProgress = { readonly cache: Readonly<Record<string, Cached>>; readonly pulls: Readonly<Record<string, Pull>>; readonly done: ReadonlySet<number> };
 
 export class GitHubEvents {
+  private readonly synced = new Set<string>();
+  private readonly revisions = new Map<string, number>();
+  private readonly movedBases = new Map<string, Map<number, string>>();
+  private readonly refreshFailures = new Set<string>();
   private readonly path: string;
   private state: State;
   private readonly partial = new Map<string, RepoProgress>();
@@ -425,11 +439,83 @@ export class GitHubEvents {
     return targets;
   }
 
-  /**
-   * The full poll: every PR and issue of each target repo, or only of `scope.repos` (lowercased) when given, so the
-   * scheduler can poll just the repos that are due. `scope.targets` reuses targets the caller already read.
-   */
-  async tick(deps: FlowDeps, emit: Emit, scope: { readonly repos?: ReadonlySet<string>; readonly targets?: GitHubTargets } = {}): Promise<void> {
+  /** A local merge moves the base even before the host relays its push. Recheck its open siblings once. */
+  merged(pull: Pick<OpenPull, "repo" | "number">, base: string): void {
+    const repo = pull.repo.toLowerCase();
+    const bases = this.movedBases.get(repo) ?? new Map<number, string>();
+    bases.set(pull.number, base);
+    this.movedBases.set(repo, bases);
+    this.revisions.set(`${repo}#${pull.number}`, this.revision(repo, pull.number) + 1);
+  }
+
+  get hasMerges(): boolean { return this.movedBases.size > 0; }
+
+  revision(repo: string, number: number): number {
+    return this.revisions.get(`${repo.toLowerCase()}#${number}`) ?? 0;
+  }
+
+  /** Full PR reads are confined to startup, recovery and targets still missing their first successful sync. */
+  async pass(deps: FlowDeps, emit: Emit, pass: GitHubPass): Promise<ReadonlySet<string>> {
+    const targets = await this.targets(deps);
+    if (pass.sync) {
+      this.synced.clear();
+      this.partial.clear();
+    }
+    const full = new Set([...targets.keys()].filter((repo) => !this.synced.has(repo)));
+    const changed = new Set<string>();
+    const named = [...pass.named];
+    if (full.size) {
+      await this.tick(deps, emit, { targets, repos: full, pullsOnly: true });
+      for (const repo of full) {
+        this.movedBases.delete(repo);
+        const partial = this.partial.get(repo);
+        if (partial) {
+          for (const number of partial.done) changed.add(`${repo}#${number}`);
+          continue;
+        }
+        this.synced.add(repo);
+        this.refreshFailures.delete(repo);
+        for (const number of Object.keys(this.state.repos[repo]?.pulls ?? {})) changed.add(`${repo}#${number}`);
+      }
+    }
+    const signals = named.filter((s) => {
+      if (!s.repo || !full.has(s.repo)) return true;
+      // A full PR sync does not cover issues arriving between issue checks.
+      return !pass.issues && (s.event === "issues" || s.event === "issue_comment")
+        && (s.number === null || !this.state.repos[s.repo]?.pulls[s.number]);
+    });
+    await this.refresh(deps, emit, signals, targets, changed, pass.issues);
+    this.movedBases.clear();
+    if (pass.issues) await this.pollIssues(deps, emit, targets);
+    for (const ref of changed) this.revisions.set(ref, (this.revisions.get(ref) ?? 0) + 1);
+    return changed;
+  }
+
+  /** Issue reads have their own budget and never fetch the user, pull list or PR detail. */
+  private async pollIssues(deps: FlowDeps, emit: Emit, targets: GitHubTargets): Promise<void> {
+    let next = this.state;
+    await Promise.all([...targets.keys()].map(async (repo) => {
+      const old = this.state.repos[repo];
+      const api = new Api(deps.run, old?.cache ?? {}, deps.tunables.githubTimeoutMs, deps.clock.now(),
+        deps.github ? { api: deps.github, repo } : undefined);
+      try {
+        const issues = await this.issues(api, repo, old?.issues, deps.config.githubIssueAuthors, emit);
+        const state = { cache: api.cache, pulls: old?.pulls ?? {}, issues };
+        const failures = { ...next.failures };
+        if (!this.partial.has(repo) && !this.refreshFailures.has(repo)) delete failures[repo];
+        next = { ...next, failures, repos: { ...next.repos, [repo]: state } };
+      } catch (e) {
+        if (!(e instanceof Error)) throw e;
+        next = this.failed(deps, emit, repo, e, next);
+      }
+    }));
+    this.commit({ ...next, polledAt: deps.clock.now() });
+  }
+
+  /** A full snapshot. The supervisor schedules issues separately; a standalone snapshot includes them by default. */
+  async tick(deps: FlowDeps, emit: Emit, scope: {
+    readonly repos?: ReadonlySet<string>; readonly targets?: GitHubTargets; readonly pullsOnly?: boolean;
+  } = {}): Promise<void> {
     const targets = scope.targets ?? await this.targets(deps);
     let next = this.state;
     await Promise.all([...targets].filter(([repo]) => !scope.repos || scope.repos.has(repo)).map(async ([repo, lanes]) => {
@@ -451,10 +537,14 @@ export class GitHubEvents {
           const prior = old?.pulls[number];
           // Closed history is baselined cheaply; continue following previously open PRs through closure.
           const inspect = summary.state === "open" || prior?.state === "open" || Boolean(old && (!prior || prior.updated !== summary.updated_at));
+          // Older caches omitted base.ref. The supervisor needs it to route pushes to the base branch.
+          const path = `repos/${repo}/pulls/${number}`;
+          const cached = api.cache[path]?.body;
+          if (scope.pullsOnly && inspect && isRecord(cached) && !("base" in cached)) delete api.cache[path];
           pulls[number] = await inspectPull(scan, number, inspect ? undefined : summary);
           done.add(number);
         });
-        const issues = await this.issues(api, repo, old?.issues, deps.config.githubIssueAuthors, emit);
+        const issues = scope.pullsOnly ? old?.issues : await this.issues(api, repo, old?.issues, deps.config.githubIssueAuthors, emit);
         // Only commit source progress after every durable enqueue has succeeded.
         // A successful poll also clears this repo's earlier failure marker in the same commit.
         const { [repo]: _recovered, ...failures } = next.failures;
@@ -468,7 +558,7 @@ export class GitHubEvents {
         next = this.failed(deps, emit, repo, e, next);
       }
     }));
-    this.commit({ ...next, polledAt: deps.clock.now() });
+    this.commit(scope.pullsOnly ? next : { ...next, polledAt: deps.clock.now() });
   }
 
   /**
@@ -480,8 +570,10 @@ export class GitHubEvents {
    * reported as the full poll reports it and leaves the others alone. The poll time is not advanced. Each re-read PR
    * is logged with its result, changed or not.
    */
-  async refresh(deps: FlowDeps, emit: Emit, signals: readonly GitHubSignal[], targets?: GitHubTargets): Promise<void> {
+  async refresh(deps: FlowDeps, emit: Emit, signals: readonly GitHubSignal[], targets?: GitHubTargets,
+    changed?: Set<string>, pollingIssues = false): Promise<void> {
     const byRepo = new Map<string, GitHubSignal[]>();
+    for (const repo of this.movedBases.keys()) if (this.synced.has(repo)) byRepo.set(repo, []);
     for (const signal of signals) {
       const repo = signal.repo?.toLowerCase();
       if (repo) byRepo.set(repo, [...byRepo.get(repo) ?? [], signal]);
@@ -496,27 +588,44 @@ export class GitHubEvents {
       const carried = this.partial.get(repo);
       const known = { ...old.pulls, ...carried?.pulls };
       const numbers = new Set<number>();
+      const merged = this.movedBases.get(repo);
+      const bases = new Set(merged?.values());
+      const siblings = new Set<number>();
       let issueList = false;
       for (const signal of repoSignals) {
         const named = signalPulls(signal, known);
         for (const number of named) numbers.add(number);
-        if (named.length === 0 && (signal.event === "issues" || signal.event === "issue_comment")) issueList = true;
+        if (signal.event === "push" && signal.ref) bases.add(signal.ref);
+        if (!pollingIssues && named.length === 0 && (signal.event === "issues" || signal.event === "issue_comment")) issueList = true;
+      }
+      // A base move can change mergeability without a check or pull_request event.
+      if (bases.size) for (const pull of Object.values(known)) {
+        if (pull.state !== "open" || merged?.has(pull.number)) continue;
+        const detail = old.cache[`repos/${repo}/pulls/${pull.number}`]?.body;
+        if (isRecord(detail) && isRecord(detail.base) && bases.has(text(detail.base.ref))) {
+          numbers.add(pull.number);
+          siblings.add(pull.number);
+        }
       }
       if (numbers.size === 0 && !issueList) return;
       const api = new Api(deps.run, old.cache, deps.tunables.githubTimeoutMs, deps.clock.now(), deps.github ? { api: deps.github, repo } : undefined);
       const refreshed: Record<string, Pull> = {};
       try {
-        const scan = await scanOf(api, repo, old, lanes, emit);
-        await mapLimit([...numbers], PULL_CONCURRENCY, async (number) => {
-          let count = 0;
-          const counted = { ...scan, emit: (id: string, line: string) => { scan.emit(id, line); count += 1; } };
-          refreshed[number] = await inspectPull(counted, number);
-          console.log(count === 0 ? `GITHUB_REFRESH ${repo}#${number} unchanged` : `GITHUB_REFRESH ${repo}#${number} changed events=${count}`);
-        });
+        if (numbers.size) {
+          const scan = await scanOf(api, repo, old, lanes, emit);
+          await mapLimit([...numbers], PULL_CONCURRENCY, async (number) => {
+            let count = 0;
+            const counted = { ...scan, emit: (id: string, line: string) => { scan.emit(id, line); count += 1; } };
+            refreshed[number] = await inspectPull(counted, number, undefined, siblings.has(number) ? deps.clock.sleep : undefined);
+            console.log(count === 0 ? `GITHUB_REFRESH ${repo}#${number} unchanged` : `GITHUB_REFRESH ${repo}#${number} changed events=${count}`);
+          });
+        }
         const issues = issueList ? await this.issues(api, repo, old.issues, deps.config.githubIssueAuthors, emit) : old.issues;
         const pulls = { ...old.pulls, ...refreshed };
         const cache = retainHistory(pulls, api.cache, deps.clock.now());
         next = { ...next, repos: { ...next.repos, [repo]: { cache, pulls, ...(issues ? { issues } : {}) } } };
+        for (const number of numbers) changed?.add(`${repo}#${number}`);
+        if (numbers.size) this.refreshFailures.delete(repo);
         // A cut-short full poll resumes from its own snapshot: it gets these PRs and responses too, or it would put
         // back what this refresh replaced.
         if (carried) {
@@ -526,6 +635,7 @@ export class GitHubEvents {
         }
       } catch (e) {
         if (!(e instanceof Error)) throw e;
+        if (numbers.size) this.refreshFailures.add(repo);
         next = this.failed(deps, emit, repo, e, next);
       }
     }));
