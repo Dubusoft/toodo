@@ -150,9 +150,6 @@ export const recordLaneMilestone = async (deps: Pick<FlowDeps, "tunables" | "lan
 /** The report kinds of a lane whose status line is a fixed text (owner-post.ts kindStatusText). */
 export type LaneStatusKind = StatusKind;
 
-/** Where a lane post landed on the Toodo chat: the message as `toodo:<id>` and its place's ref. */
-export type ToodoPosted = { readonly message: string; readonly target: string };
-
 /** Lane states in which a result post's status stands against later report rows of the same claim. */
 const SETTLING: ReadonlySet<string> = new Set(["done-claimed", "verified-done", "closed"]);
 

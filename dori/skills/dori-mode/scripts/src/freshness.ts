@@ -20,12 +20,6 @@ export const scrubForThread = (line: string, home: string): string =>
     .replace(/`/g, "'")
     .trim();
 
-/**
- * A thread post the supervisor makes for a lane (a `dori report progress` row):
- * marked as relayed from the lane, so the owner never reads it as the lane, or the lead, speaking.
- */
-export const relayedText = (key: string, text: string): string => `레인 ${key} 전달: ${text}`;
-
 export type SweepAct = { readonly kind: "nudged" | "idle-escalate" | "working-while-paused" | "warn"; readonly lane: string; readonly detail: string };
 
 /** An act's event line: a lane whose reads or nudge threw is a digest SWEEP_WARN, like a sweep that throws (runSweeps). */

@@ -11,6 +11,9 @@ export type DecisionCliDeps = {
   readonly die: (message: string, code?: number) => never;
 };
 
+/** The tail both refusals share: where the lead asks the owner now that it no longer opens questions or forms. */
+const OWNER_QUESTION_GUIDANCE = `the lead no longer opens owner questions or forms: ask the owner in a plain chat message with dori send (for example "How should I proceed: A or B?"), and record the open question (what you asked, where, and what work waits on it) in memory or the registry so a fresh lead picks it up when the owner's answer arrives as an ordinary INBOUND message`;
+
 /**
  * `dori decision close|interview --answer|list` for the lead (open is refused); a refusal or failure ends the process
  * through die.
@@ -30,7 +33,7 @@ export const decisionMain = async (rest: string[], { flow: deps, die }: Decision
     taskInfo: (task) => new ToodoClient(deps.tunables.toodoEvents).task(task),
   };
   if (sub === "open") {
-    console.error(`DECISION_REFUSED the lead no longer opens owner questions or forms: ask the owner in a plain chat message with dori send (for example "How should I proceed: A or B?"), and record the open question (what you asked, where, and what work waits on it) in memory or the registry so a fresh lead picks it up when the owner's answer arrives as an ordinary INBOUND message`);
+    console.error(`DECISION_REFUSED ${OWNER_QUESTION_GUIDANCE}`);
     return die("usage: dori decision close|interview --answer|list (dori decision open was removed)", 2);
   }
   if (sub === "close") {
@@ -91,7 +94,7 @@ export const decisionMain = async (rest: string[], { flow: deps, die }: Decision
     })();
     const { doc, answer } = parsed.values;
     if (answer === undefined) {
-      console.error(`INTERVIEW_REFUSED opening an interview was removed: the lead no longer opens owner questions or forms: ask the owner in a plain chat message with dori send (for example "How should I proceed: A or B?"), and record the open question (what you asked, where, and what work waits on it) in memory or the registry so a fresh lead picks it up when the owner's answer arrives as an ordinary INBOUND message`);
+      console.error(`INTERVIEW_REFUSED opening an interview was removed: ${OWNER_QUESTION_GUIDANCE}`);
       return die(usage, 2);
     }
     const laneKey = parsed.values.lane?.trim() || undefined;
@@ -108,24 +111,22 @@ export const decisionMain = async (rest: string[], { flow: deps, die }: Decision
       try { return readFileSync(path, "utf8"); }
       catch (e) { return die(`INTERVIEW_REFUSED cannot read ${path} (${e instanceof Error ? e.message : String(e)}); pass the document's path with --doc`, 2); }
     })();
-    if (answer !== undefined) {
-      const parsedAnswer = dd.parseInterviewAnswer(answer, realClock.now())
-        ?? die(`--answer takes dN=@TOKEN from the submitted form\n${usage}`, 2);
-      const { decision: id } = parsedAnswer;
-      const applied = dd.applyInterviewAnswer(text, parsedAnswer);
-      if ("problem" in applied) return die(`INTERVIEW_REFUSED ${applied.problem}; nothing written to ${path}`, 2);
-      // A form's document is written before closing its card, so a failed write cannot lock the owner's answers.
-      writeFileSync(path, applied.text);
-      if (ds.readDecisions(config.stateDir).decisions.some((d) => d.id === id && d.state !== "closed")) {
-        const receipts = toodoAnswerReceipts(config.stateDir, chat);
-        await od.closeOwnerDecision({ ...context, receipts: { ack: (_channel, message) => receipts.ack(message), handled: receipts.handled } }, id, {
-          text: `${basename(path)}에 기록했습니다.`,
-        }).catch((e: unknown) => { if (e instanceof ds.OwnerDecisionError) die(e.message, 1); throw e; });
-        console.log(`DECISION_CLOSED ${id}`);
-      }
-      text = applied.text;
-      console.log(`INTERVIEW_RECORDED ${id} ${applied.closed.map((i) => i.id).join(",")} in ${path}`);
+    const parsedAnswer = dd.parseInterviewAnswer(answer, realClock.now())
+      ?? die(`--answer takes dN=@TOKEN from the submitted form\n${usage}`, 2);
+    const { decision: id } = parsedAnswer;
+    const applied = dd.applyInterviewAnswer(text, parsedAnswer);
+    if ("problem" in applied) return die(`INTERVIEW_REFUSED ${applied.problem}; nothing written to ${path}`, 2);
+    // A form's document is written before closing its card, so a failed write cannot lock the owner's answers.
+    writeFileSync(path, applied.text);
+    if (ds.readDecisions(config.stateDir).decisions.some((d) => d.id === id && d.state !== "closed")) {
+      const receipts = toodoAnswerReceipts(config.stateDir, chat);
+      await od.closeOwnerDecision({ ...context, receipts: { ack: (_channel, message) => receipts.ack(message), handled: receipts.handled } }, id, {
+        text: `${basename(path)}에 기록했습니다.`,
+      }).catch((e: unknown) => { if (e instanceof ds.OwnerDecisionError) die(e.message, 1); throw e; });
+      console.log(`DECISION_CLOSED ${id}`);
     }
+    text = applied.text;
+    console.log(`INTERVIEW_RECORDED ${id} ${applied.closed.map((i) => i.id).join(",")} in ${path}`);
     const items = dd.parseDecisionDoc(text);
     if (items.problems.length) die(`INTERVIEW_REFUSED ${path}: ${items.problems.join("; ")}. Fix the decision section (its form: references/scripts.md, dori report <key> interview)`, 2);
     const name = basename(path);
