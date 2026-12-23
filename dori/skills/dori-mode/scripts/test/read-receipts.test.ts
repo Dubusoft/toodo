@@ -3,8 +3,8 @@ import { appendFileSync, existsSync, mkdtempSync, readdirSync, rmSync, writeFile
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { EVENT_LOG, take, takeOutput, takesDir, writeCursorFile } from "./inbox.ts";
-import { confirm, ConfirmError, requireSkillRead, SKILL_READ_FILE, skillGate, skillToken } from "./read-receipts.ts";
+import { EVENT_LOG, take, takeOutput, takesDir, writeCursorFile } from "../src/inbox.ts";
+import { confirm, ConfirmError, requireSkillRead, SKILL_READ_FILE, skillGate, skillToken } from "../src/read-receipts.ts";
 
 const dirs: string[] = [];
 afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });

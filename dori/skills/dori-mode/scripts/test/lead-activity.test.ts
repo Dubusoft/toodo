@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import type { ChatActivity } from "../../../../../src/lib/api.ts";
-import { activityStep, laneLineText, leadActivityPass, toolDoing } from "./lead-activity.ts";
+import { activityStep, laneLineText, leadActivityPass, toolDoing } from "../src/lead-activity.ts";
 
 test("shell activity follows the first Dori subcommand, not a later command or the summary", () => {
   expect(toolDoing("eval", { code: 'tool.bash({ command: "dori inbox take && dori send" })' })).toBe("messages");
