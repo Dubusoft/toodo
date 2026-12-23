@@ -15,7 +15,8 @@ import {
 } from "../../../src/lib/api.ts";
 import { remoteClient } from "./auth.ts";
 import { AGENT, signInDevice, startTestServer, type TestServer, WEB } from "./http-fixtures.ts";
-import { type LaneBridge, manualLaneKey } from "./lane-terminal.ts";
+import { type LaneBridge } from "./lane-terminal.ts";
+import { manualLaneKey } from "./manual-lane.ts";
 import { createHandler } from "./server.ts";
 
 const REQUEST = "req-0001-abcdef";
