@@ -1,6 +1,7 @@
 import type { ParseArgsOptionsConfig } from "node:util";
 
 import type { FlowDeps } from "../done-flow.ts";
+import type { GitHubApi } from "../github-types.ts";
 import { laneOps, type LaneOps } from "../lane-ops.ts";
 import { machineLabelOf } from "../machine-names.ts";
 import { type Registry, statusOf } from "../registry.ts";
@@ -81,14 +82,16 @@ export const every = async (minutes: number, tick: () => Promise<void>): Promise
 };
 
 // Lead mode: lane mode (DORI_LANE_KEY, or a pane its runner knows) was handled before loadConfig, so every command run with
-// this context runs for the lead and may name any lane.
-export const leadContext = (config: FlowDeps["config"], registry: Registry, command: string, rest: string[], flags: Flags): CliContext => {
+// this context runs for the lead and may name any lane. `github` is the supervisor's GitHubApi (relayed, for the CLI).
+export const leadContext = (
+  config: FlowDeps["config"], registry: Registry, command: string, rest: string[], flags: Flags, github?: GitHubApi,
+): CliContext => {
   // Lane operations go through the supervisor's CLI relay; built on first use, so commands that touch no lane never connect.
   let cliCall: CliRunnerCall | undefined;
   const relay = (): CliRunnerCall => (cliCall ??= cliRunnerCall(cliSocketPath(defaultRunnerDir())));
   let cliOps: LaneOps | undefined;
   const deps: FlowDeps = {
-    run, clock: realClock, registry, config, tunables: BUILT_IN,
+    run, clock: realClock, registry, config, tunables: BUILT_IN, ...(github ? { github } : {}),
     get ops(): LaneOps { return cliOps ??= laneOps(relay(), { now: realClock.now, log: (line) => { console.error(line); } }); },
   };
   // `--machine` takes the name the owner gave a machine as well as its label, and every command reads the label.
