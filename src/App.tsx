@@ -32,6 +32,7 @@ import { useDoriConnected } from "@/components/dori-config-panel";
 import { ErrorBoundary } from "@/components/error-boundary";
 import { ExitOnBack } from "@/components/exit-on-back";
 import { InstallBanner } from "@/components/install-banner";
+import { ServerCompatBanner } from "@/components/server-compat-banner";
 import { showTaskWork } from "@/components/task-with-lane";
 import { NeedsAttention } from "@/components/needs-attention";
 import { usePushPromptAfterSignIn } from "@/components/notifications-panel";
@@ -650,6 +651,7 @@ export default function App() {
             )}
           >
             <div className="contents print:hidden">
+              <ServerCompatBanner />
               <InstallBanner />
             </div>
             {/* Another lane shown on the Agents page clears what failed there, as moving to another view does. */}

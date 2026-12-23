@@ -93,6 +93,17 @@ vi.mock("@/lib/bindings", () => ({
   },
 }));
 
+// The app checks the server's version once signed in (`ServerCompatBanner`): the mocked server is one this build
+// supports, and the check sends no request of its own, even in a test that stores a token.
+vi.mock("@/platform/server-compat", async (original) => {
+  const actual = await original<typeof import("@/platform/server-compat")>();
+  const version = actual.MIN_SERVER_VERSION;
+  return {
+    ...actual,
+    checkServer: async () => ({ status: "compatible", version, features: actual.featuresOf(version) }),
+  };
+});
+
 export const mocked = vi.mocked(commands);
 export const mockedEvents = vi.mocked(events, { deep: true });
 

@@ -19,6 +19,9 @@ export const updateCheckKey = ["update-check"];
 
 export const appInfoKey = ["app-info"];
 
+/** The version check of the server the app is signed in to (`checkServer`), which `ServerCompatBanner` shows. */
+export const serverCheckKey = ["server-check"];
+
 export const signInPasswordKey = ["sign-in-password"];
 
 export const hostSupervisorKey = ["host-supervisor"];
