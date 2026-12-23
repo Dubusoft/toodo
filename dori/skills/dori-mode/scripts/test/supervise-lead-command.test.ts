@@ -27,7 +27,7 @@ test("a cold start points the lead at the full SKILL.md and puts leadArgs on the
   expect(f.prompt()).toContain(LEAD_SKILL);
   expect(f.prompt()).toContain("Supervised mode: do not start inbound pollers or sweeps.");
   const command = f.command() ?? "";
-  expect(command).toMatch(/omo '?--permission-preset'? '?full-access'? '?--session-id'? \S+ '?--session-dir'? \S+ '?--approve'? '?--model'?/);
+  expect(command).toMatch(/omo '?--permission-preset'? '?full-access'? '?--session-id'? \S+ '?--session-dir'? \S+ '?--approve'? '?--exclude-tools'? '?ask_user_question'? '?--model'?/);
   expect(command).toContain("test/lead-default");
 });
 
@@ -60,9 +60,9 @@ test.each([true, false])("leadDiet=%s: the lead launch carries the slim omo flag
   const list = LEAD_DIET_EXCLUDED_TOOLS.join(",");
   expect(command.includes("SENPI_PROMPT_SURFACE=chat")).toBe(leadDiet);
   expect(command.includes("--no-skills")).toBe(leadDiet);
-  expect(command.includes("--exclude-tools")).toBe(leadDiet);
+  expect(command.match(/--exclude-tools/g)).toHaveLength(1);
   expect(command.includes(list)).toBe(leadDiet);
-  expect(command).not.toMatch(/--exclude-tools['"]?\s+\S*ask_user_question/);
+  expect(command).toMatch(/--exclude-tools['"]?\s+\S*ask_user_question/);
   if (leadDiet) expect(command).toMatch(/DORI_SUPERVISED=1 DO_NOT_TRACK=1 '?SENPI_PROMPT_SURFACE=chat'? .*'?--approve'? '?--no-skills'? '?--exclude-tools'? \S+ '?--model'?/);
   const lane = defaultConfig().agentCommand.join(" ");
   expect(lane).not.toContain("--no-skills");
@@ -72,7 +72,7 @@ test.each([true, false])("leadDiet=%s: the lead launch carries the slim omo flag
 
 const WITH_THINKING = ["omo", "--model", "{model}", "--thinking", "medium", "{prompt}"];
 
-/** The lead's agent argv after `--session-dir <dir>`, up to the `@prompt` file. */
+/** The lead's agent argv after `--session-dir <dir>` and the always-on `--exclude-tools`, up to the `@prompt` file. */
 const leadAgent = async (extra: Record<string, unknown>) => {
   const f = fixture({ defaultModel: "test/lane-default", leadDiet: false, ...extra });
   f.noAgent();
@@ -80,7 +80,7 @@ const leadAgent = async (extra: Record<string, unknown>) => {
   const supervisor = new Supervisor(f.deps);
   supervisor.enqueue("card", "INBOUND card");
   await supervisor.flush();
-  return /--session-dir \S+ (.*) @\S+$/.exec(f.command() ?? "")?.[1];
+  return /--session-dir \S+ (?:--exclude-tools ask_user_question )?(.*) @\S+$/.exec(f.command() ?? "")?.[1];
 };
 
 test.each([

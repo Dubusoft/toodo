@@ -31,9 +31,11 @@ import {
   type DecisionChoices,
 } from "../src/runner/decision-text.ts";
 import { encodeFormValue } from "../src/runner/interview-form.ts";
+import { interviewForm, parseDecisionDoc } from "../src/runner/decision-doc.ts";
+import { ToodoClient, ToodoWriter } from "../src/toodo-client.ts";
 import { eventClass } from "../src/event-policy.ts";
 import type { ToodoWrite } from "../src/toodo-client.ts";
-import type { ToodoChat, ToodoPlace } from "../src/messenger/toodo-chat.ts";
+import { type ToodoChat, type ToodoPlace, toodoChat } from "../src/messenger/toodo-chat.ts";
 import { depsFor, fakeClock, newWorld } from "./fakes.ts";
 
 const dirs: string[] = [];
@@ -107,7 +109,7 @@ test("a lead interview holds a corrected form submission and closes without a nu
   expect(notes.notes[0]?.note).toContain('직접 입력 "Corrected"');
 });
 
-test("the lead interview CLI opens a form for two items, records it, and posts the summary in the task thread", async () => {
+test("the lead interview CLI refuses to open a form, records an open one's answers, and posts the summary in the task thread", async () => {
   const dir = stateDir();
   const tokenFile = join(dir, "mcp-token");
   const path = join(dir, "plan.md");
@@ -143,7 +145,14 @@ test("the lead interview CLI opens a form for two items, records it, and posts t
   const interview = (extra: string[] = []) => decisionMain(["interview", "--doc", path, "--task", "77", ...extra],
     { flow: { ...flow, tunables: { ...flow.tunables, toodoEvents: { ...flow.tunables.toodoEvents, ...toodoWriter } } },
       die: (message) => { throw new Error(message); } });
-  expect(await interview()).toBe(0);
+  await expect(interview()).rejects.toThrow("--answer dN=@TOKEN");
+  expect(readDecisions(dir).decisions).toEqual([]);
+  // An interview a lead opened before opening was removed is still open in the store.
+  const form = interviewForm(parseDecisionDoc(readFileSync(path, "utf8")), path);
+  if (!form || "problem" in form) throw new Error("the plan has no interview form");
+  const ctx: DecisionContext = { config: flow.config, now: () => 0, home: dir, toodo: () => toodoChat(toodoWriter),
+    taskNotes: new ToodoWriter(toodoWriter), taskInfo: (id) => new ToodoClient({ ...flow.tunables.toodoEvents, ...toodoWriter }).task(id) };
+  await openOwnerDecision(ctx, { ...form, source: "lead", task: 77 });
   expect(readDecisions(dir).decisions[0]?.form?.items.map((item) => item.id)).toEqual(["D1", "D2"]);
   const token = encodeFormValue([{ item: "D1", choice: 1 }, { item: "D2", text: "Three days" }]);
   expect(await interview(["--answer", `d1=@${token}`])).toBe(0);

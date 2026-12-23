@@ -50,6 +50,10 @@ export const INTERVIEW_TEXT_HEAD = "INTERVIEW v1";
  * text steered into the session, which is how the answer reaches the waiting tool call.
  */
 export const LANE_QUESTION_TOOL_DOC = "lane question tool";
+/**
+ * The `DOC:` of a decision an older supervisor opened from the lead's question tool. The lead no longer has that tool;
+ * the doc stays so such decisions, still in the store, keep showing as tool questions.
+ */
 export const LEAD_QUESTION_TOOL_DOC = "lead question tool";
 
 export type InterviewChoices = DecisionChoices & { readonly form: InterviewForm };
@@ -236,8 +240,8 @@ export type ToolQuestion = {
   readonly optionDescriptions?: readonly (string | null)[];
 };
 
-/** Who asked a tool question: a lane's omo session or the lead's. */
-export type ToolAsker = "lane" | "lead";
+/** Who asked a tool question: only a lane's omo session has the question tool. */
+export type ToolAsker = "lane";
 
 /**
  * The decision a question from `asker`'s question tool becomes: blocking, its source doc the asker's tool doc, and a
@@ -245,7 +249,7 @@ export type ToolAsker = "lane" | "lead";
  * range; the owner's form marks no option for a tool question (owner-decisions.ts questionItem).
  */
 export const toolQuestionChoices = ({ question, options, truncated, optionDescriptions }: ToolQuestion, asker: ToolAsker): DecisionChoices => ({
-  question, options, ...(optionDescriptions ? { optionDescriptions } : {}), recommend: 1, blocking: true, doc: asker === "lane" ? LANE_QUESTION_TOOL_DOC : LEAD_QUESTION_TOOL_DOC,
+  question, options, ...(optionDescriptions ? { optionDescriptions } : {}), recommend: 1, blocking: true, doc: LANE_QUESTION_TOOL_DOC,
   reason: `Asked in the ${asker}'s question tool; the ${asker} gave no recommendation.`
     + (truncated ? ` Only the first ${options.length} options are shown.` : ""),
   waiting: `The ${asker}'s question tool waits for this answer.`,

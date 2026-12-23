@@ -276,20 +276,6 @@ export class ToodoChat {
     if (status !== "open") await this.mcp.call("update_thread", { id: thread, status: "open" });
   }
 
-  /** The lead's questions share a thread in the first channel, never a task's thread. */
-  async leadQuestionThread(saved?: number): Promise<ToodoPlace> {
-    if (saved !== undefined) {
-      const threads = await this.mcp.call("list_threads", { channel_id: TOODO_DEFAULT_ROOM.id });
-      if (!Array.isArray(threads)) throw new ToodoChatError("toodo-server list_threads did not answer a thread list");
-      if (threads.some((t) => isRecord(t) && t.id === saved && t.taskId == null)) return { kind: "thread", id: saved };
-    }
-    const created = await this.mcp.call("create_thread", { lead_questions: true, title: "Dori 질문" });
-    if (!isRecord(created) || !isId(created.id) || created.taskId != null) {
-      throw new ToodoChatError("toodo-server create_thread returned no task-less thread");
-    }
-    return { kind: "thread", id: created.id };
-  }
-
   /**
    * The thread of task `taskId`: its existing thread (reopened when closed), else a new one titled `title`. A task has
    * one thread (toodo-server refuses a second), so the existing one is looked up first.

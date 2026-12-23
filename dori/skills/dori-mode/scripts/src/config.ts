@@ -287,7 +287,17 @@ export const LEAD_DIET_EXCLUDED_TOOLS: readonly string[] = [
 
 /** Lead-only launch additions for `leadDiet`: the env assignments and the omo flags. */
 export const LEAD_DIET_ENV = ["SENPI_PROMPT_SURFACE=chat"] as const;
-export const LEAD_DIET_ARGS = ["--no-skills", "--exclude-tools", LEAD_DIET_EXCLUDED_TOOLS.join(",")] as const;
+export const LEAD_DIET_ARGS = ["--no-skills"] as const;
+
+/**
+ * Tools every lead omo session excludes, whatever `leadDiet` says: the lead asks the owner in plain Toodo chat messages
+ * (dori send) and takes the answer as an inbound message, never through omo's question tool. Lanes keep the tool.
+ */
+export const LEAD_EXCLUDED_TOOLS: readonly string[] = ["ask_user_question"];
+
+/** The one `--exclude-tools` flag of a lead launch: LEAD_EXCLUDED_TOOLS, plus LEAD_DIET_EXCLUDED_TOOLS with `leadDiet`. */
+export const leadExcludeToolsArgs = (leadDiet: boolean): string[] =>
+  ["--exclude-tools", [...(leadDiet ? LEAD_DIET_EXCLUDED_TOOLS : []), ...LEAD_EXCLUDED_TOOLS].join(",")];
 
 /** One lead model: "provider/model", or an object whose `thinking` replaces `leadThinking` for this model only. */
 export type LeadModelEntry = string | { readonly model: string; readonly thinking?: string };

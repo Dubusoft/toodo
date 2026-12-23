@@ -114,12 +114,6 @@ export const openOwnerDecision = async (ctx: DecisionContext, spec: DecisionSpec
       const decision = { ...known, form: { items: [questionItem(known, "D1")] } };
       return { file: { ...file, decisions: file.decisions.map((d) => d === known ? decision : d) }, result: { decision } };
     }
-    // A multi-question form has a generic heading: only a replay of its call identifies it.
-    if (spec.source === "lead" && spec.doc === LEAD_QUESTION_TOOL_DOC && spec.sourceRef && !spec.form) {
-      const same = file.decisions.find((d) => d.source === "lead" && d.doc === LEAD_QUESTION_TOOL_DOC
-        && d.state === "open" && d.question === spec.question);
-      if (same) return { result: { decision: same, duplicateOf: same.id } };
-    }
     // A multi-question form has a generic heading: only a replay of its report identifies it.
     if (spec.source === "lane" && spec.lane && (!spec.form || spec.form.path)) {
       const same = file.decisions.find((d) => d.state !== "closed" && d.lane === spec.lane && d.question === spec.question);

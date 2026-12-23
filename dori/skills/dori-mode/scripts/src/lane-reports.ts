@@ -262,11 +262,11 @@ export const routeReports = async (
         route = "late";
       } else if (deferred) {
         eventId = `lane-request:${report.id}`;
-        await enqueue(eventId, `LANE_REQUEST_NONBLOCKING ${lane.key} ${summary(deferred.need)} (why: ${summary(deferred.reason)}; going ahead: ${summary(deferred.waiting)}${deferred.file ? `; file ${deferred.file}` : ""}): not posted to the owner; ask the owner yourself with dori decision open --request only when it is really needed`, laneMeta(lane));
+        await enqueue(eventId, `LANE_REQUEST_NONBLOCKING ${lane.key} ${summary(deferred.need)} (why: ${summary(deferred.reason)}; going ahead: ${summary(deferred.waiting)}${deferred.file ? `; file ${deferred.file}` : ""}): not posted to the owner; ask the owner yourself in a plain chat message with dori send only when it is really needed`, laneMeta(lane));
         route = "journal";
       } else if (legacy) {
         eventId = `lane-question-not-posted:${report.id}`;
-        await enqueue(eventId, `LANE_QUESTION_NOT_POSTED ${lane.key} ${summary(legacy.question)}: not posted to the owner; it came from a dori older than the question tool path (dori report question). Next: update the runner of machine ${lane.runner ?? "local"} with dori runner upgrade, then tell the lane with dori lane send ${lane.key} to ask again with ask_user_question; if that lane cannot use the question tool, ask the owner yourself with ask_user_question`, laneMeta(lane));
+        await enqueue(eventId, `LANE_QUESTION_NOT_POSTED ${lane.key} ${summary(legacy.question)}: not posted to the owner; it came from a dori older than the question tool path (dori report question). Next: update the runner of machine ${lane.runner ?? "local"} with dori runner upgrade, then tell the lane with dori lane send ${lane.key} to ask again with ask_user_question; if that lane cannot use the question tool, ask the owner yourself in a plain chat message with dori send and record the open question in memory or the registry`, laneMeta(lane));
         route = "journal";
       } else if (secretAsked) {
         eventId = `lane-request-not-posted:${report.id}`;

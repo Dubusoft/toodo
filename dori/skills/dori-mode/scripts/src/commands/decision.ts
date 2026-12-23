@@ -1,6 +1,6 @@
 import { type CliCommand, die } from "./context.ts";
 
-/** `dori decision open|close|list`: decision-cli.ts reads its own flags. */
+/** `dori decision close|interview --answer|list` (open is refused): decision-cli.ts reads its own flags. */
 export const decisionCommand: CliCommand = {
   options: {},
   ownFlags: true,
