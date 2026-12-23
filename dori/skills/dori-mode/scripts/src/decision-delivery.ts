@@ -18,8 +18,10 @@ import { errLine } from "./line-text.ts";
  * revision pinned to the target the decision recorded when it opened, carrying its delivery intent; the lane message
  * `decision-d<ID>-r<n>` is queued in the same transaction that records the intent as queued (queueDecisionAnswer). The
  * intent itself is recorded before the message exists: reconcileDecisionDeliveries compares intent, queue, ack and close after a restart and repairs the gap
- * without typing anything twice. Classifying an inbound owner message and calling recordAnswerRevision, typing the
- * message into the pane, and closing the decision on the lane's ack belong to their callers.
+ * without typing anything twice. A queued answer whose every send keeps failing (DECISION_DELIVERY_HANDOVER_MS) is
+ * handed over to the lead as undelivered, once per revision, and a queued revision carries its message's blocked reason.
+ * Classifying an inbound owner message and calling recordAnswerRevision, typing the message into the pane, and closing
+ * the decision on the lane's ack belong to their callers.
  */
 
 /**
@@ -178,6 +180,12 @@ export const queueDecisionAnswer = (stateDir: string, store: LaneMessageStore, i
   return store.database ? updateDecisionsIn(store.database, act) : updateDecisions(stateDir, act);
 };
 
+/**
+ * How long a queued answer's sends may keep failing before the lead takes the answer over: shorter than the lane
+ * message escalation (ciConfirmMin), so the lead gets one decision-level DECISION_ANSWER_UNDELIVERED line instead.
+ */
+export const DECISION_DELIVERY_HANDOVER_MS = 10 * 60_000;
+
 type ReconcileAction = {
   readonly decision: string;
   readonly rev: number;
@@ -201,8 +209,11 @@ const undeliveredLine = (a: ReconcileAction): string =>
  * is not final, an acked lane message marks it acked; a closed decision supersedes it (and its queued message); a target
  * missing from `lanes` (the open lanes' current targets) or no longer equal marks it undelivered and supersedes a queued
  * message; an `intended` newest revision is queued (queueDecisionAnswer), or recorded as queued when its message already
- * exists; a `queued` intent whose message is gone is undelivered, never queued again. A final intent whose message is
- * still queued has that message superseded. Returns what it changed.
+ * exists; a `queued` intent whose message is gone is undelivered, never queued again. A `queued` newest intent whose
+ * message is still queued and whose sends have failed for DECISION_DELIVERY_HANDOVER_MS (its failingSince) is
+ * undelivered too, its message superseded, so the lead relays the answer; until then the revision's reason follows the
+ * message's blocked text (written only on change). A final intent whose message is still queued has that message superseded.
+ * Returns what it changed; a reason that only followed the message is not an action.
  */
 export const reconcileDecisionDeliveries = (stateDir: string, store: LaneMessageStore, lanes: ReadonlyMap<string, DecisionTarget>, now: number): ReconcileAction[] => {
   const actions: ReconcileAction[] = [];
@@ -239,6 +250,13 @@ export const reconcileDecisionDeliveries = (stateDir: string, store: LaneMessage
       }
       if (state === "queued") {
         if (!m) { const reason = "its lane message is missing from the queue"; settle("undelivered", reason); note("undelivered", reason); }
+        else if (m.state === "queued" && r === revisions.at(-1)) {
+          if (m.failingSince !== undefined && now - m.failingSince >= DECISION_DELIVERY_HANDOVER_MS) {
+            const blocked = (m.blocked ?? "send failed").replace(/\s+/g, " ").trim().slice(0, 240);
+            const reason = `delivery kept failing for ${Math.floor((now - m.failingSince) / 60_000)} min: ${blocked}`;
+            supersedeQueued(reason); settle("undelivered", reason); note("undelivered", reason);
+          } else if (m.blocked !== undefined && m.blocked !== r.delivery.reason) settle("queued", m.blocked);
+        }
         continue;
       }
       if (m) { settle("queued"); note("recorded"); continue; }

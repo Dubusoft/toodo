@@ -26,6 +26,8 @@ export type LaneMessage = {
   readonly escalatedAt?: number;
   /** Why the last delivery attempt did not send (busy, paused, missing pane, ...). */
   readonly blocked?: string;
+  /** When the current run of failed send attempts began; cleared by a successful delivery. */
+  readonly failingSince?: number;
   /**
    * A lead steering message (a done-claim notice, an objection) or an owner's direct decision answer: sent whatever the
    * pane shows, and the lane's runner alone decides whether its pane takes it (never over other text or without a
