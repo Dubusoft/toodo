@@ -33,44 +33,50 @@ test("Status changes after a record name both statuses and the tasks made ready"
   storage.concludeTask(b, "Not needed", null);
   const concluded = storage.statusChangesAfter(after.cursor);
   expect(concluded.changes.map(({ task, to }) => [task, to])).toEqual([[b, "done"]]);
-  expect(concluded.ready).toEqual([]);
+  expect(concluded.ready).toEqual([{ task: waitsOnBoth, workspace: ws.id, unblockedBy: b, at: 200 }]);
   const cursor = storage.statusCursor();
   const empty = { changes: [], ready: [], cursor };
   expect(storage.statusChangesAfter(cursor)).toEqual(empty);
   expect(storage.statusChangesAfter({ statusChange: cursor.statusChange + 5, adoption: cursor.adoption + 5 })).toEqual(empty);
 });
 
-test("Adopting work concluded as not adopted makes its dependents ready once", () => {
+test("Concluding the last prerequisite as not adopted makes its dependents ready, and outcome corrections do not", () => {
   const storage = memoryStorage();
   const ws = workspace(storage);
-  const [corrected, shipped, shipper, open, waitsCorrected, waitsShipped, waitsBoth] = [
-    "Corrected", "Shipped with another", "Shipper", "Open", "Waits on corrected", "Waits on shipped", "Waits on both",
+  const [dropped, shipped, shipper, open, waitsDropped, waitsShipped, waitsBoth] = [
+    "Dropped", "Shipped with another", "Shipper", "Open", "Waits on dropped", "Waits on shipped", "Waits on both",
   ].map((title) => storage.createTask(newTask(ws, title)).id);
-  storage.addDependency(waitsCorrected, corrected);
+  storage.addDependency(waitsDropped, dropped);
   storage.addDependency(waitsShipped, shipped);
-  storage.addDependencies(waitsBoth, [corrected, open]);
+  storage.addDependencies(waitsBoth, [dropped, open]);
   storage.setTaskStatus(shipper, "in_progress");
   storage.completeTask(shipper, null, []);
-  storage.concludeTask(corrected, "Not needed", null);
-  storage.concludeTask(shipped, "Not needed", null);
-  const concluded = storage.statusChangesAfter(origin);
-  expect(concluded.ready).toEqual([]);
+  const created = storage.statusCursor();
   storage.setClock(() => 200);
-  storage.setTaskOutcome(corrected, "completed", "Adopted after all", "Outcome changed");
-  const adopted = storage.statusChangesAfter(concluded.cursor);
-  expect(adopted.changes).toEqual([]);
-  expect(adopted.ready).toEqual([{ task: waitsCorrected, workspace: ws.id, unblockedBy: corrected, at: 200 }]);
+  storage.concludeTask(dropped, "Not needed", null);
+  storage.concludeTask(shipped, "Not needed", null);
+  const concluded = storage.statusChangesAfter(created);
+  expect(concluded.changes.map(({ task, to }) => [task, to])).toEqual([[dropped, "done"], [shipped, "done"]]);
+  expect(concluded.ready).toEqual([
+    { task: waitsDropped, workspace: ws.id, unblockedBy: dropped, at: 200 },
+    { task: waitsShipped, workspace: ws.id, unblockedBy: shipped, at: 200 },
+  ]);
   storage.setClock(() => 300);
+  storage.setTaskOutcome(dropped, "completed", "Adopted after all", "Outcome changed");
   storage.concludeTask(shipped, "Shipped with the shipper", shipper);
-  const shippedWith = storage.statusChangesAfter(adopted.cursor);
-  expect(shippedWith.changes).toEqual([]);
-  expect(shippedWith.ready).toEqual([{ task: waitsShipped, workspace: ws.id, unblockedBy: shipped, at: 300 }]);
+  const corrected = storage.statusChangesAfter(concluded.cursor);
+  expect(corrected).toEqual({ changes: [], ready: [], cursor: concluded.cursor });
+  storage.setClock(() => 400);
+  storage.setTaskStatus(open, "in_progress");
+  storage.completeTask(open, null, []);
+  const opened = storage.statusChangesAfter(corrected.cursor);
+  expect(opened.ready).toEqual([{ task: waitsBoth, workspace: ws.id, unblockedBy: open, at: 400 }]);
   const cursor = storage.statusCursor();
-  expect(shippedWith.cursor).toEqual(cursor);
+  expect(opened.cursor).toEqual(cursor);
   expect(storage.statusChangesAfter(cursor)).toEqual({ changes: [], ready: [], cursor });
 });
 
-test("Deleting the task with the latest records hides no later status change or adoption", () => {
+test("Deleting the task with the latest records hides no later status change", () => {
   const storage = memoryStorage();
   const ws = workspace(storage);
   const [kept, waits, deleted] = ["Kept", "Waits on kept", "Deleted"]

@@ -98,7 +98,6 @@ test("Task details and search hits link only live tasks", () => {
   expect(details.task.dependsOn).toEqual([schema.id, auth.id]);
   expect(ids(details.dependsOn)).toEqual([schema.id, auth.id]);
   expect(details.blockedBy).toEqual([
-    { id: schema.id, workspaceId: ws.id, title: "Schema", status: "done", resolution: "not_adopted" },
     { id: auth.id, workspaceId: ws.id, title: "Auth", status: "planned", resolution: null },
   ]);
   expect(details.ready).toBe(false);

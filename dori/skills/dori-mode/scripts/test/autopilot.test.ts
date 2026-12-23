@@ -142,10 +142,10 @@ test("an open prerequisite sharing the task's owner: ref is flagged as a sibling
   expect(candidatesJson({ paused: false, slots: 1, verdicts: [v] }).candidates[0]?.siblingChain).toEqual([5]);
 });
 
-test("a missing prerequisite refuses prerequisite-missing; a not_adopted one prerequisite-not-adopted", () => {
+test("a missing prerequisite refuses prerequisite-missing; a not_adopted one counts as done", () => {
   const t = task(13, { dependsOn: [5] });
   expect(outcome(ctx([t]), 13)).toEqual(["REFUSE", ["prerequisite-missing"]]);
-  expect(outcome(ctx([t, merged(5, { resolution: "not_adopted" })]), 13)).toEqual(["REFUSE", ["prerequisite-not-adopted"]]);
+  expect(outcome(ctx([t, merged(5, { resolution: "not_adopted" })]), 13)).toEqual(["LAUNCH", []]);
 });
 
 test("a prerequisite in another workspace refuses cross-workspace-prerequisite", () => {

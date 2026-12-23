@@ -8,7 +8,7 @@ import { task } from "../../commands/types.ts";
 import { taskId } from "../../domain/model.ts";
 import { debugString, trim } from "../../domain/rust.ts";
 import type { Storage } from "../../storage/storage.ts";
-import { describeLinks, Links, taskDetails, type TaskLink } from "./queries.ts";
+import { describeLinks, Links, receipt, taskDetails, type TaskLink } from "./queries.ts";
 import type * as R from "./requests.ts";
 import { liveWorkspace, storedTask, taskGuidelines } from "./workspaces.ts";
 
@@ -205,12 +205,9 @@ export async function completeTask(storage: Storage, request: ReturnType<typeof 
   return task(await complete(storage, taskId(request.id), request.note, request.refs));
 }
 
-/** A task concluded without merging, with the tasks that its conclusion leaves blocked. */
+/** A task concluded without merging, with what its conclusion means for the tasks that depend on it. */
 export type ConcludedTask = B.Task & {
-  /** Tasks that depend on the concluded task and stay blocked by it, since work that was not
-   * adopted is not there to build on. */
-  blockedDependents: TaskLink[];
-  /** What the conclusion means for those tasks and what to do next. */
+  /** What the conclusion means for the tasks that depend on it and what to do next. */
   message: string;
 };
 
@@ -223,23 +220,25 @@ export function concludeTask(storage: Storage, request: ReturnType<typeof R.conc
     request.outcome ?? "not_adopted",
     request.shipped_with === null ? null : taskId(request.shipped_with),
   );
+  if (concluded.resolution !== "not_adopted") {
+    return { ...task(concluded), message: `task ${concluded.id} is done; call get_task to read its outcome and references` };
+  }
   const links = new Links(storage, [concluded.id]);
-  const notAdopted = concluded.resolution === "not_adopted";
-  const blockedDependents = notAdopted
-    ? links.links(links.dependents(concluded.id).filter((id) => {
-      const dependent = links.tasks.get(id);
-      return dependent !== undefined && dependent.status !== "done";
-    }))
-    : [];
-  const message = notAdopted
-    ? conclusionMessage(concluded.id, blockedDependents)
-    : `task ${concluded.id} is done; call get_task to read its outcome and references`;
-  return { ...task(concluded), blockedDependents, message };
+  const dependents = links.links(links.dependents(concluded.id).filter((id) => {
+    const dependent = links.tasks.get(id);
+    return dependent !== undefined && dependent.status !== "done";
+  }));
+  const ready = dependents.filter((dependent) => receipt(storage, dependent.id).ready);
+  return { ...task(concluded), message: conclusionMessage(concluded.id, dependents, ready) };
 }
 
-/** What concluding task `id` means for `dependents`, the tasks that depend on it. */
-function conclusionMessage(id: number, dependents: readonly TaskLink[]): string {
-  const [first] = dependents;
-  if (first === undefined) return `task ${id} is done as not_adopted; no task depends on it.`;
-  return `task ${id} is done as not_adopted, which blocks every task that depends on it: ${describeLinks(dependents)}. For each, call remove_dependency (e.g. {"task_id": ${first.id}, "depends_on": ${id}}) if it can go ahead without this work, or conclude_task ${id} with outcome shipped_with and shipped_with set to the completed task id if another merged pull request shipped it.`;
+/** What concluding task `id` as not adopted means for `dependents`, the unfinished tasks that depend on it, of
+ * which `ready` can start now: it is done, so none of them waits on it any longer. */
+function conclusionMessage(id: number, dependents: readonly TaskLink[], ready: readonly TaskLink[]): string {
+  if (dependents.length === 0) return `task ${id} is done as not_adopted; no unfinished task depends on it.`;
+  let message = `task ${id} is done as not_adopted, so ${describeLinks(dependents)} no longer ${waitWord(dependents)} on it.`;
+  if (ready.length > 0) {
+    message += ` ${describeLinks(ready)} ${ready.length === 1 ? "is" : "are"} ready now: start_task (or resume_task for a paused task) can begin ${ready.length === 1 ? "it" : "them"}.`;
+  }
+  return message;
 }

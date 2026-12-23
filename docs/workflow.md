@@ -30,7 +30,7 @@ planned ------------------------- conclude_task ---------------------> done (not
 | `planned` | Nobody works on the task: it wasn't started yet, or it was paused. |
 | `in_progress` | Someone recorded the start of the work with `start_task` (or "Start" in the app). |
 | `in_review` | The work awaits review. The executor sets this with `update_task` and `status: "in_review"`, usually with a `pr:` ref once it opened a pull request. A Dori lane does it when it claims done. |
-| `done` | Finished. Its `resolution` says how: `completed`, or `not_adopted` (concluded without adopting the work; dependents stay blocked). Tasks finished before the tracker-only model may read `merged`. |
+| `done` | Finished. Its `resolution` says how: `completed`, or `not_adopted` (concluded without adopting the work; it still releases its dependents). Tasks finished before the tracker-only model may read `merged`. |
 
 A `planned` task that was worked on before shows as **paused**. Pausing isn't a separate
 state: `pause_task` moves an `in_progress` or `in_review` task back to `planned` and
@@ -60,9 +60,9 @@ and agents must not put every task, or a batch of tasks, on wait at once, e.g. b
 they ran out of usage; such a stop is not a property of the tasks.
 
 Whether a `planned` task can be started isn't a state either. It is **ready** once every
-task it depends on is `done`, none of them `not_adopted`. MCP's `list_tasks` and
+task it depends on is `done`, whatever its resolution. MCP's `list_tasks` and
 `get_task` give each task `ready` and `blockedBy`, the prerequisites that aren't done
-yet or weren't adopted.
+yet.
 
 Every state change is recorded with its time in the task's status history, and a status
 event can carry a note: the start reason, the pause reason, or the completion note. That
@@ -187,17 +187,18 @@ same.
 
 Work that ends without being adopted, typically research, is concluded instead.
 `conclude_task` takes a required note (what was tried, what was found, why it isn't
-adopted) and ends the task as `not_adopted`. Its dependents stay blocked until someone
-removes the dependency or changes the plan. A `planned` task can be concluded as well,
-without starting it first, e.g. an idea that is dropped before anyone works on it; its
+adopted) and ends the task as `not_adopted`. The work wasn't needed, so its dependents
+are released as if it had completed; each one becomes ready once its other dependencies
+are done too, and the last one announces it with a `task-ready` event. A `planned` task
+can be concluded as well, without starting it first, e.g. an idea that is dropped before anyone works on it; its
 prerequisites don't have to be done. In the app, "Conclude" does the same.
 
 When another task's work shipped this one, call `conclude_task` with outcome
 `shipped_with` and `shipped_with` set to that task's id. The task counts as done and no
 longer holds back its dependents; each one becomes ready once its other dependencies are
 done too. This also corrects a task already concluded as `not_adopted`, as does Set
-outcome (`set_task_outcome`) with `completed`; either releases its dependents the same
-way and announces those it makes ready with a `task-ready` event.
+outcome (`set_task_outcome`) with `completed`. Since a `not_adopted` task already
+released its dependents, the correction changes no readiness and sends no `task-ready`.
 
 The completion note can be edited later in the app.
 

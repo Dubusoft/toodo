@@ -143,9 +143,7 @@ function describe(failure: StorageFailure): string {
       return `a task of the plan links to plan task ${failure.index}, but the plan has ${failure.tasks} tasks (indexes 0 to ${Math.max(0, failure.tasks - 1)})`;
     case "dependencies_not_done": {
       const { task } = failure;
-      const blockers = failure.blockers.map(({ id, resolution, status }) => resolution === "not_adopted"
-        ? `#${id} is done as not_adopted (remove_dependency task_id ${task} depends_on ${id} to unblock, or conclude_task id ${id} with outcome shipped_with and shipped_with set to the completed task id)`
-        : `#${id} is ${status} (wait for it)`);
+      const blockers = failure.blockers.map(({ id, status }) => `#${id} is ${status} (wait for it)`);
       return `task ${task} cannot start yet: ${blockers.join("; ")}; call complete_task for those prerequisite ids first`;
     }
     case "prerequisite_of_done_task":

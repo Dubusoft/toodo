@@ -30,10 +30,6 @@ export function recordEvent(db: Database, event: {
     [event.task]);
 }
 
-export function recordAdoption(db: Database, task: TaskId, at: number): void {
-  db.run("INSERT INTO task_adoptions (task_id, at) VALUES (?1, ?2)", [task, at]);
-}
-
 export function statusCursor(storage: Storage): StatusCursor {
   const row = storage.db.query<StatusCursor, []>(`
     SELECT (SELECT coalesce(max(id), 0) FROM task_events) AS statusChange,
@@ -67,6 +63,8 @@ export function statusChangesAfter(storage: Storage, after: StatusCursor): Statu
       id, task: taskId(task_id), workspace: workspaceId(workspace_id),
       from: previous === null ? null : parseTaskStatus(previous), to: parseTaskStatus(status), at,
     }));
+    // No adoption is recorded anymore, since every resolution of a done task releases its dependents; the rows an
+    // older server recorded after `after` are still announced.
     const adoptions = db.query<AdoptionRow, [number]>(`
       SELECT id, task_id, at FROM task_adoptions WHERE id > ?1 ORDER BY id
     `).all(after.adoption);

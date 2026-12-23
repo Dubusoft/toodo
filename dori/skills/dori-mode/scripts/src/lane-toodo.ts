@@ -107,8 +107,8 @@ const dependencyPauseCleared = async (reader: Pick<ToodoClient, "taskMoves" | "t
 
 /**
  * Resumes the task of every live lane (LIVE_LANE_STATUSES) that toodo-server paused for a newly added prerequisite once
- * every prerequisite is done (merged or completed): the task is planned, was started, and its latest move is that
- * `Waiting on ` pause, so a manual pause or a dori lane pause is never undone. A resume is one LANE_TASK_RESUMED line;
+ * every prerequisite is done (merged, completed, or not adopted): the task is planned, was started, and its latest move
+ * is that `Waiting on ` pause, so a manual pause or a dori lane pause is never undone. A resume is one LANE_TASK_RESUMED line;
  * a lane whose task cannot be read or resumed is one TOODO_TASK_STATUS_FAILED line, never thrown. A task left as it is
  * logs nothing.
  */

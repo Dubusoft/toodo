@@ -74,7 +74,8 @@ export type TaskType = "feat" | "fix" | "modify" | "refactor" | "docs" | "test" 
  * - `merged`: its pull request was merged into the base branch.
  * - `completed`: its completion criteria were met without a pull request or a merge.
  * - `not_adopted`: the work was concluded without merging, e.g. research whose result was
- *   not adopted. Its completion note says why; dependents stay blocked. */
+ *   not adopted, or work found not to be needed. Its completion note says why; it is done, so it no longer holds
+ *   back its dependents. */
 export type TaskResolution = "merged" | "completed" | "not_adopted";
 
 /** What a note left on a task records: `progress` made while working on the task, a

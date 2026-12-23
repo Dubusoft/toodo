@@ -167,7 +167,7 @@ export function makeCommands(invoke: Invoke) {
 		 *  resolution and `note`, required, its completion note; the earlier outcome is kept as
 		 *  a progress note. Merged needs a recorded merge, its own pull request's or the one it
 		 *  shipped with; for work another task or pull request shipped, use
-		 *  `complete_task_merged_with`. Not adopted keeps its dependents waiting.
+		 *  `complete_task_merged_with`. Every outcome of a done task releases its dependents alike.
 		 */
 		setTaskOutcome: (id: TaskId, resolution: TaskResolution, note: string) => typedError<Task, CommandError>(invoke("set_task_outcome", { id, resolution, note })),
 		/**

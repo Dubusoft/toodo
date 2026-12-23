@@ -3,7 +3,7 @@ import { complete, conclude, reopen, transitionTo, TransitionError } from "../do
 import type { TaskStatus } from "../domain/status.ts";
 import { StorageError } from "./errors.ts";
 import type { Storage } from "./storage.ts";
-import { recordAdoption, recordEvent } from "./task-events.ts";
+import { recordEvent } from "./task-events.ts";
 import { ensureTaskReady, requireTask } from "./task-query.ts";
 import { invalidData } from "./task-rows.ts";
 import { addNote, writeRefs } from "./tasks.ts";
@@ -68,8 +68,8 @@ export function concludeTask(storage: Storage, id: TaskId, note: string, shipped
       const reference = `task:${shippedWith}`;
       writeRefs(db, id, task.refs.includes(reference) ? task.refs : [...task.refs, reference]);
     }
+    // Correcting not_adopted to shipped_with changes no status, and its dependents were already ready.
     if (changesStatus) recordEvent(db, { task: id, status: "done", resolution, at, reason: note });
-    else recordAdoption(db, id, at);
     return requireTask(db, id);
   }, "deferred");
 }
@@ -95,8 +95,8 @@ export function setTaskOutcome(
   return storage.transaction(() => {
     const task = requireTask(db, id);
     if (task.status !== "done") throw invalidData(`task ${id} is ${task.status}; only a done task has an outcome`);
+    // Every resolution of a done task releases its dependents alike, so a correction makes none of them ready.
     db.run("UPDATE tasks SET resolution = ?2, completion_note = ?3 WHERE id = ?1", [id, resolution, completionNote]);
-    if (task.resolution === "not_adopted" && resolution !== "not_adopted") recordAdoption(db, id, at);
     addNote(db, id, { kind: "progress", body: note, at });
     return requireTask(db, id);
   }, "deferred");
