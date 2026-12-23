@@ -7,12 +7,11 @@ import { GitHubSettings } from "@/components/github-settings";
 import { I18nProvider } from "@/lib/i18n";
 import type { GitHubInstallation, GitHubView } from "@/lib/remote-access";
 import { openUrl } from "@/web/opener";
-import { credentials } from "@/web/session";
+import { setToken } from "@/web/session";
 
 const serverFetch = vi.hoisted(() => vi.fn<(path: string, init?: RequestInit) => Promise<Response>>());
 vi.mock("@/web/connection", async (original) => ({ ...(await original<typeof import("@/web/connection")>()), serverFetch }));
 vi.mock("@/web/opener", () => ({ openUrl: vi.fn() }));
-vi.mock("@/web/session", async (original) => ({ ...(await original<typeof import("@/web/session")>()), credentials: vi.fn() }));
 
 const SIGNED_IN = { Authorization: "Bearer device-token" };
 const INSTALL_URL = "https://github.com/apps/toodo-connector-for-github/installations/new";
@@ -55,7 +54,7 @@ function renderPanel() {
 describe("GitHubSettings", () => {
   setUpApp();
   beforeEach(() => {
-    vi.mocked(credentials).mockReturnValue(SIGNED_IN);
+    setToken("device-token");
   });
 
   it("shows nothing on a server without the host, which answers 404", async () => {
