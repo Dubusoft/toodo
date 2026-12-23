@@ -40,7 +40,11 @@ const callReport = (questions: readonly OmoQuestion[]): string | undefined => {
   return items && formReport(items);
 };
 
-/** Pin working sessions for questions even without an activity subscriber. Only sending lines needs hub opt-in. */
+/**
+ * Pin the sessions of live lanes for questions even without an activity subscriber. A lane is live while the lead's
+ * notice is "working" or "not-done" (back at work after an objection); a paused, done-claimed, verified or closed
+ * lane is not watched. Only sending lines needs hub opt-in.
+ */
 export const laneActivityPass = (deps: {
   readonly watch: Pick<OmoWatch, "activity" | "release" | "questions" | "takeClosed">;
   readonly client: Pick<RunnerClient, "activity" | "connected">;
@@ -69,10 +73,13 @@ export const laneActivityPass = (deps: {
     if (send !== sender) sent.clear();
     sender = send;
     const records = deps.lanes.records();
-    const working = (record: LaneRecord) => (record.notice?.status ?? "working") === "working";
+    const live = (record: LaneRecord) => {
+      const status = record.notice?.status ?? "working";
+      return status === "working" || status === "not-done";
+    };
     for (const [key, { id, tokenHash }] of sessions) {
       const record = records[key];
-      if (!record || !working(record) || record.tokenHash !== tokenHash) {
+      if (!record || !live(record) || record.tokenHash !== tokenHash) {
         drop(key, id);
         continue;
       }
@@ -82,7 +89,7 @@ export const laneActivityPass = (deps: {
       if (sent.get(key) !== line && send({ key, ...item })) sent.set(key, line);
     }
     if (resolving) return;
-    const active = Object.values(records).filter(working);
+    const active = Object.values(records).filter(live);
     if (!active.length || (deps.now() < checkAt && active.every(({ key }) => sessions.has(key)))) return;
     resolving = true;
     try {
@@ -92,7 +99,7 @@ export const laneActivityPass = (deps: {
       const current = deps.lanes.records();
       for (const { key, tokenHash } of active) {
         const record = current[key];
-        if (!record || record.tokenHash !== tokenHash || !working(record)) continue;
+        if (!record || record.tokenHash !== tokenHash || !live(record)) continue;
         const id = found.get(key);
         const previous = sessions.get(key)?.id;
         if (previous === id) continue;

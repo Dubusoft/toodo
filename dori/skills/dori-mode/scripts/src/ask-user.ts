@@ -226,5 +226,5 @@ export const askingLine = (key: string, q: ScreenQuestion): string => {
   const options = q.options.length ? ` | options: ${q.options.join(" / ")}` : "";
   const more = q.pending > 1 ? ` | ${q.pending} questions pending` : "";
   const body = redactSecrets(clean(`${q.header ? `[${q.header}] ` : ""}${q.question}${options}${more}`)).slice(0, 400);
-  return `LANE_ASKING ${key} waits on an on-screen question, not dori report: ${body}`;
+  return `LANE_ASKING ${key} waits on an on-screen question (the owner sees it in the lane panel; do not dismiss or re-ask it): ${body}`;
 };

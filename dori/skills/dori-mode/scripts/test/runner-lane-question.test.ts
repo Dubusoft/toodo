@@ -136,6 +136,21 @@ test("a call mixing a question with options and one without is one form", async 
   ]);
 });
 
+test("a lane back at work after an objection still reports its question, and a paused lane does not", async () => {
+  const t = await setup();
+  await t.lanes.notify({ cmdId: "n1", key, status: "not-done" });
+  t.calls.set("call", [question]);
+  await t.pass();
+  expect(t.events.filter(([type]) => type === "lane.report")).toEqual([
+    ["lane.report", { key, kind: "question", text: expect.stringMatching(/^DECISION v2\n/) }],
+  ]);
+  await t.lanes.notify({ cmdId: "n2", key, status: "paused" });
+  t.events.length = 0;
+  t.calls.set("other", [{ question: "Which?", options: ["A", "B"], truncated: false }]);
+  await t.pass();
+  expect(t.events.filter(([type]) => type === "lane.report")).toEqual([]);
+});
+
 test("a call with a question already reported on its own is not reported again as a whole", async () => {
   const t = await setup();
   t.calls.set("call", [question]);
