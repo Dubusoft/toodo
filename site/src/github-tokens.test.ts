@@ -93,7 +93,7 @@ test("each purpose mints exactly its permission profile", async () => {
   const { auth } = await server(f);
   const mints = github(f);
   const expected = {
-    "pr-create": { metadata: "read", pull_requests: "write" },
+    "pr-create": { metadata: "read", contents: "read", pull_requests: "write" },
     merge: { metadata: "read", contents: "write", pull_requests: "write" },
     "issue-close": { metadata: "read", issues: "write" },
     push: { metadata: "read", contents: "write", workflows: "write" },
@@ -217,7 +217,7 @@ test("a token GitHub mints without a token, a future expiry, or within the profi
     body => ({ token: "ghs_x", expires_at: new Date(f.now() * 1000).toISOString(), permissions: body["permissions"] }),
     () => ({ token: "ghs_x", expires_at: future() }),
     () => ({ token: "ghs_x", expires_at: future(),
-      permissions: { metadata: "read", pull_requests: "write", contents: "read" } }),
+      permissions: { metadata: "read", contents: "read", pull_requests: "write", issues: "write" } }),
     () => ({ token: "ghs_x", expires_at: future(), permissions: { metadata: "write", pull_requests: "write" } }),
     () => ({ token: "ghs_x", expires_at: future(), permissions: { metadata: "read", administration: "read" } }),
     body => ({ token: "ghs_x", expires_at: future(), permissions: body["permissions"],

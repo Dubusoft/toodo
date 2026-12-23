@@ -14,7 +14,7 @@ export const PERMISSION_PROFILES = {
   observe: {
     metadata: "read", pull_requests: "read", issues: "read", checks: "read", statuses: "read", actions: "read",
   },
-  "pr-create": { metadata: "read", pull_requests: "write" },
+  "pr-create": { metadata: "read", contents: "read", pull_requests: "write" },
   merge: { metadata: "read", contents: "write", pull_requests: "write" },
   "issue-close": { metadata: "read", issues: "write" },
   push: { metadata: "read", contents: "write", workflows: "write" },
