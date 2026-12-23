@@ -14,7 +14,7 @@ export const findSchedule = (specs: SourceSpecs, name: string): ScheduleSpec => 
 };
 
 /** A `--command` / form value as an argv: a shell line runs with `sh -c`, `[...]` is a JSON argv array. */
-export const commandArgvOf = (command: string): unknown => {
+const commandArgvOf = (command: string): unknown => {
   if (!command.startsWith("[")) return ["sh", "-c", command];
   try { return JSON.parse(command) as unknown; } catch { throw new SourceError("a command starting with [ must be a JSON argv array"); }
 };
@@ -49,7 +49,7 @@ export const editSchedule = (specs: SourceSpecs, name: string, edit: ScheduleEdi
 };
 
 /** Every scheduled job with its next and last run, as the web app shows them. */
-export const scheduledJobs = (stateDir: string, now: number): ScheduledJob[] => {
+const scheduledJobs = (stateDir: string, now: number): ScheduledJob[] => {
   const status = readSourceStatus(stateDir)?.sources ?? {};
   return new SourceSpecs(stateDir).list().filter((spec): spec is ScheduleSpec => spec.type === "schedule").map((spec) => {
     const entry = status[spec.name];

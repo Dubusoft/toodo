@@ -22,7 +22,7 @@ import {
 import { ensureRunnerSubdir, RUNNER_PATHS, writeRunnerFile } from "./runner/fs-safety.ts";
 
 /** The bridge's file name in the runner's `bin` directory. */
-export const OMO_DAG_BRIDGE_FILE = "omo-dag-bridge.js";
+const OMO_DAG_BRIDGE_FILE = "omo-dag-bridge.js";
 
 /** The extension's source: a plain ES module that imports only node built-ins, with lane-dag.ts's limits inlined. */
 export const OMO_DAG_BRIDGE_SOURCE = `// Written by dori (omo-dag-bridge.ts); rewritten when it changes. Writes this omo session's workflow runs to $${LANE_DAG_ENV}.

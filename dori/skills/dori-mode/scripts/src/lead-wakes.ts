@@ -24,7 +24,7 @@ export type Wake = {
 };
 
 /** The trigger of a wake that carried no event (a lead restart by request, or to make owner messages readable). */
-export const RESTART_TRIGGER = "(restart)";
+const RESTART_TRIGGER = "(restart)";
 
 /**
  * Who a wake was for: `owner` (a person's message, its reminder, or an event-less restart), `lane` (lane work: reports,
@@ -69,7 +69,7 @@ function* sessionRecords(file: string, keep: (line: string) => boolean): Generat
 const isAssistant = (record: SessionRecord): boolean => record.type === "message" && record.message?.role === "assistant";
 
 /** Assistant records (model calls) in an omo session file at or after `since`. */
-export const callsSince = (file: string, since: number): number => {
+const callsSince = (file: string, since: number): number => {
   let calls = 0;
   for (const { at, record } of sessionRecords(file, (line) => line.includes('"assistant"'))) if (isAssistant(record) && at >= since) calls++;
   return calls;

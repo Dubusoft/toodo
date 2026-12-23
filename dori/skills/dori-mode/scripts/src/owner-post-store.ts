@@ -23,7 +23,7 @@ export type OwnerPostRecord = {
   readonly existing?: number;
 };
 
-export const OWNER_POSTS_DIR = "owner-posts";
+const OWNER_POSTS_DIR = "owner-posts";
 
 export const digestOf = (text: string): string => new Bun.CryptoHasher("sha256").update(text).digest("hex");
 

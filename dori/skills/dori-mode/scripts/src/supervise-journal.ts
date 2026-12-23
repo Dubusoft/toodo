@@ -139,10 +139,10 @@ export class SuperviseError extends Error {}
 export class TransientSuperviseError extends SuperviseError {}
 
 /** The window of the restart cap (delivery.restartMaxPerHour). */
-export const RESTART_CAP_WINDOW_MS = 60 * 60_000;
+const RESTART_CAP_WINDOW_MS = 60 * 60_000;
 
 /** How often retention runs (from reportTick, once per loop pass at most). */
-export const RETAIN_EVERY_MS = 60 * 60_000;
+const RETAIN_EVERY_MS = 60 * 60_000;
 
 /** The bytes of `path` from `from` to `to`. */
 const readRange = (path: string, from: number, to: number): Buffer => {

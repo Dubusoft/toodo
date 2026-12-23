@@ -33,7 +33,7 @@ export const loginCommand = (provider: Provider): string =>
   `omo --mode rpc (sign in ${provider.id}${provider.authType === "api_key" ? " with an API key" : ""})`;
 
 /** A sign-in the owner does not finish within this time ends failed. */
-export const PROVIDER_LOGIN_TIMEOUT_MS = 15 * 60_000;
+const PROVIDER_LOGIN_TIMEOUT_MS = 15 * 60_000;
 const AUTH_CHECK_TIMEOUT_MS = 30_000;
 const PROVIDER_LIST_TIMEOUT_MS = 30_000;
 /** How often a sign-in that omo cancelled while its session was still starting (`session closed`) is started again. */
@@ -79,7 +79,7 @@ export const routeChoice = (provider: string, options: readonly string[]): strin
   return routes === undefined ? "owner" : routes.map((re) => options.find((o) => re.test(o))).find((o) => o !== undefined);
 };
 
-export type ProviderLoginEnd = { readonly state: "succeeded" | "failed" | "cancelled"; readonly error: string | null };
+type ProviderLoginEnd = { readonly state: "succeeded" | "failed" | "cancelled"; readonly error: string | null };
 
 export type ProviderLoginHandle = {
   /** Passes the owner's answer to the question the sign-in waits on; throws when it waits on none or it is not a choice. */

@@ -6,7 +6,7 @@ import { toodoChat } from "./messenger/toodo-chat.ts";
 import { realClock } from "./run.ts";
 import { ToodoClient, ToodoWriter } from "./toodo-client.ts";
 
-export type DecisionCliDeps = {
+type DecisionCliDeps = {
   readonly flow: FlowDeps;
   readonly die: (message: string, code?: number) => never;
 };

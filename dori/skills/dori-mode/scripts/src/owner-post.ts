@@ -39,7 +39,7 @@ export type PostState = {
 };
 
 /** The stages that report an outcome or a done claim (even without a PR), and can settle its report obligation. */
-export const RESULT_STAGES: ReadonlySet<Stage> = new Set<Stage>(["claimed", "pr-open", "merged", "report", "review-failed", "not-adopted", "cancelled"]);
+const RESULT_STAGES: ReadonlySet<Stage> = new Set<Stage>(["claimed", "pr-open", "merged", "report", "review-failed", "not-adopted", "cancelled"]);
 export const isResultStage = (stage: Stage): boolean => RESULT_STAGES.has(stage);
 
 export type NextBy = "lead" | "lane" | "auto";
@@ -71,11 +71,11 @@ export type OwnerPost = {
   readonly followUps?: readonly FollowUp[];
 };
 
-export const SLOT_MAX = 140;
+const SLOT_MAX = 140;
 /** The most characters of one summary line. */
 export const SUMMARY_MAX = 300;
-export const NOTE_MAX = 1000;
-export const MAX_LINKS = 3;
+const NOTE_MAX = 1000;
+const MAX_LINKS = 3;
 
 export type ProblemCode =
   | "EMPTY" | "MULTILINE" | "TOO_LONG" | "ESCAPED" | "LABEL_FORGED" | "EXEC_DETAIL" | "URL_IN_TEXT" | "BAD_LINK" | "DEPLOY_CLAIM"
@@ -275,7 +275,7 @@ const LABELS = [...Object.values(RETIRED_SUMMARY_LABELS).flatMap((l) => SUMMARY_
   "후속 작업 제안", "後続作業の提案", "后续工作建议", "Suggested follow-up work"];
 
 /** The refusal for a secret of `kind` in `slot`: names the kind, never the value, and where the owner keeps secrets. */
-export const secretProblem = (kind: SecretKind, slot: string): Problem => ({
+const secretProblem = (kind: SecretKind, slot: string): Problem => ({
   slot, code: "SECRET",
   detail: `it holds ${kind === "stored" ? "a value from the secret store" : "a credential (a token, key or password)"}; `
     + "never send a secret to the owner: remove it and send again. A secret value is never sent or requested; the owner stores secrets himself in Toodo Settings > Dori > Details > Work secret keys, and work uses the stored ones through dori secret exec",
@@ -340,7 +340,7 @@ const postSlot = (slot: string, text: string, ctx: CheckContext, opts: { readonl
   [...checkSlot(slot, text, ctx, opts), ...toneProblems(text, ctx, slot)];
 
 /** The problems of one public slot's text (a title, a sentence), as checkOwnerPost judges each slot. */
-export const slotProblems = (text: string, ctx: CheckContext = {}): Problem[] => checkSlot("text", text, ctx);
+const slotProblems = (text: string, ctx: CheckContext = {}): Problem[] => checkSlot("text", text, ctx);
 
 /** Every problem of `post`; empty means it may be shown. */
 export const checkOwnerPost = (post: OwnerPost, ctx: CheckContext = {}): Problem[] => {
@@ -604,7 +604,7 @@ export const taskSubject = (lane: { readonly key: string; readonly title?: strin
 };
 
 /** The supervisor's fixed next steps, in the owner's language. */
-export type FixedNext = "autoMerge" | "checkTask";
+type FixedNext = "autoMerge" | "checkTask";
 const NEXT: Readonly<Record<Language, Readonly<Record<FixedNext, string>>>> = {
   ko: { autoMerge: "리뷰와 병합 조건이 맞으면 수퍼바이저가 병합합니다.", checkTask: "작업 완료 기록을 확인합니다." },
   ja: { autoMerge: "レビューとマージ条件がそろえばスーパーバイザーがマージします。", checkTask: "タスクの完了記録を確認します。" },
@@ -615,7 +615,7 @@ export const fixedNext = (next: FixedNext, language: string | undefined): string
 
 
 /** The two sandbox facts a lane's thread shows: the lane runs without isolation, or it did not start. */
-export type SandboxNotice = "unsandboxed" | "refused";
+type SandboxNotice = "unsandboxed" | "refused";
 const SANDBOX: Readonly<Record<Language, Readonly<Record<SandboxNotice, { readonly text: string; readonly lead: string }>>>> = {
   ko: { unsandboxed: { text: "이 작업은 격리 없이 실행 중입니다.", lead: "격리 없이 실행해도 되는지 확인합니다." }, refused: { text: "이 작업은 격리 환경을 준비하지 못해 시작하지 않았습니다.", lead: "실행 환경을 확인합니다." } },
   ja: { unsandboxed: { text: "この作業は隔離なしで実行中です。", lead: "隔離なしで実行してよいか確認します。" }, refused: { text: "この作業は隔離環境を用意できず、開始していません。", lead: "実行環境を確認します。" } },

@@ -34,7 +34,7 @@ export type ProjectSummary = {
   readonly ownerTodos: readonly OwnerTodo[];
 };
 
-export type SummaryReader = Pick<ToodoClient, "tasksWhere" | "tasksByIds" | "workspace">;
+type SummaryReader = Pick<ToodoClient, "tasksWhere" | "tasksByIds" | "workspace">;
 
 /** A prerequisite that no longer holds its dependent back: done and adopted. */
 const finished = (t: ToodoTask): boolean => t.status === "done" && t.resolution !== "not_adopted";

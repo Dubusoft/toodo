@@ -109,7 +109,7 @@ export const sdNotify = async (state: string, env: Readonly<Record<string, strin
 /** A background task or the foreground loop showing no progress this long withholds the systemd watchdog. */
 export const WATCHDOG_STALL_MS = 15 * 60_000;
 /** How often the watchdog is considered, independent of the loop (so one long sweep does not trip WatchdogSec). */
-export const WATCHDOG_PET_MS = 60_000;
+const WATCHDOG_PET_MS = 60_000;
 /**
  * A supervisor task whose current pass has run this long is reported by name (TASK_STALLED) while the other
  * tasks keep running; past WATCHDOG_STALL_MS it withholds the watchdog as task:<name>, so systemd restarts the supervisor.
@@ -124,16 +124,16 @@ export const TASK_ALERT_MS = 5 * 60_000;
 export const SUPERVISOR_TASKS = ["inbound", "delivery", "notices", "sweeps", "polling", "reports"] as const;
 export type SupervisorTask = (typeof SUPERVISOR_TASKS)[number];
 /** The seventh task: liveness, lane events, runner admin, journal pruning; it reopens a hub that failed to open. */
-export const RUNNERS_TASK = "runners";
+const RUNNERS_TASK = "runners";
 /** The autopilot tick's task (autopilot-tick.ts); it judges only while the toodo source is enabled. */
-export const AUTOPILOT_TASK = "autopilot";
-export const AUTOPILOT_PASS_MS = 5_000;
+const AUTOPILOT_TASK = "autopilot";
+const AUTOPILOT_PASS_MS = 5_000;
 /** The task that pushes the Toodo app's status panel snapshot (status-panel.ts). */
-export const STATUS_PANEL_TASK = "status-panel";
+const STATUS_PANEL_TASK = "status-panel";
 /** How often the runners task runs; the hub itself answers frames as they arrive. */
-export const RUNNERS_PASS_MS = 5_000;
+const RUNNERS_PASS_MS = 5_000;
 /** How often the polling task delivers queued lane messages (lead steering, CI, rebase), apart from the GitHub poll. */
-export const LANE_MESSAGES_PASS_MS = 30_000;
+const LANE_MESSAGES_PASS_MS = 30_000;
 
 /**
  * Decides when systemd may be told WATCHDOG=1: only while the foreground loop has made progress (a finished pass, or a
@@ -235,7 +235,7 @@ const ensureLeadPane = async (deps: FlowDeps, supervisor: Supervisor): Promise<F
  * request runs on to that call's own timeout (up to runTimeoutMs); the stop goes on without it, so systemd's stop and
  * with it a restart never wait on a pass.
  */
-export const STOP_TASKS_GRACE_MS = 3_000;
+const STOP_TASKS_GRACE_MS = 3_000;
 
 /**
  * `dori supervise` exits this long after SIGTERM/SIGINT however far shutdown got: past the task grace and the local

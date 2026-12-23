@@ -20,7 +20,7 @@ const num = (s: string | undefined, fallback: number): number => {
   return Number.isFinite(n) ? n : fallback;
 };
 
-export const loadNow = (): number => loadavg()[0] ?? 0;
+const loadNow = (): number => loadavg()[0] ?? 0;
 
 /** One row of the Windows sampler's process table: `rss` in KB, `created` in ms since the epoch (0 when unknown). */
 export type WinProc = { readonly pid: number; readonly ppid: number; readonly rss: number; readonly name: string; readonly cmd: string; readonly created: number };
@@ -72,9 +72,9 @@ export const readWinSample = async (run: Runner, argv: readonly string[]): Promi
 };
 
 /** A sample taken for the host is reused for the process table while it is at most this old. */
-export const WIN_SAMPLE_REUSE_MS = 10_000;
+const WIN_SAMPLE_REUSE_MS = 10_000;
 
-export type WinSampleSource = { readonly host: WinSampleLoader; readonly procs: WinSampleLoader };
+type WinSampleSource = { readonly host: WinSampleLoader; readonly procs: WinSampleLoader };
 
 /**
  * One sampler spawn per guard tick: `host` always runs `load` and keeps the result, `procs` reuses it while it is at
@@ -179,7 +179,7 @@ export const criticalReasons = (s: Pick<HostSample, "memFreePct" | "swapFreeGb" 
 };
 
 /** Free memory must recover this many points above the threshold before the low-memory flag clears. */
-export const MEM_LOW_CLEAR_MARGIN_PCT = 2;
+const MEM_LOW_CLEAR_MARGIN_PCT = 2;
 
 /** Low memory latches below the threshold and clears only at threshold + MEM_LOW_CLEAR_MARGIN_PCT. */
 export const memIsLow = (s: HostSample, t: GuardThresholds, wasLow = false): boolean =>

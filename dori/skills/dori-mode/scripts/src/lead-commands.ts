@@ -59,7 +59,7 @@ export const leadHostCommands = (text: string): string[] => {
 };
 
 /** One lead tool call that ran forbidden host commands. */
-export type LeadCommandHit = { readonly id: string; readonly at: string; readonly tool: "bash" | "eval"; readonly commands: readonly string[] };
+type LeadCommandHit = { readonly id: string; readonly at: string; readonly tool: "bash" | "eval"; readonly commands: readonly string[] };
 
 const sourceOf = (call: Record<string, unknown>): { tool: "bash" | "eval"; text: string } | undefined => {
   const args = call["arguments"];

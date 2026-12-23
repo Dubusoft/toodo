@@ -88,7 +88,7 @@ export type RunnerHubHandle = {
   close(): void;
 };
 
-export type RunnerHubOptions = Pick<HubHooks, "onHeartbeat" | "onHello" | "onEvent" | "onSecret" | "onGitHubOp" | "onClosedLanes" | "onActivity"> & {
+type RunnerHubOptions = Pick<HubHooks, "onHeartbeat" | "onHello" | "onEvent" | "onSecret" | "onGitHubOp" | "onClosedLanes" | "onActivity"> & {
   /** Discovery and reconnect dependencies; production reads runner-endpoints.json. */
   readonly network?: Partial<DialingOptions>;
   /** hostId of a local runner identity created here (default `os.hostname()`). */

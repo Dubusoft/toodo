@@ -14,7 +14,7 @@ import {
   HC_INITIAL_CREDIT, type HcAttachment, type HcObserver, type HcTerminalConnection, type HcWatchControl,
 } from "./runtime/hc-terminal.ts";
 
-export type WebTerminalDeps = {
+type WebTerminalDeps = {
   readonly registry: Registry;
   readonly ops: LaneOps;
   readonly hcMachine: (runner: string) => string | undefined;

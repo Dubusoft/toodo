@@ -12,7 +12,7 @@ const MANAGED_PANES_FILE = "herdr-panes.json";
 /** Config keys an older dori read pane ids from; config.json no longer reads them (setup drops them). */
 export const LEGACY_PANE_KEYS = ["leadPane", "laneWorkspace", "workspaces"] as const;
 
-export type ManagedPanes = {
+type ManagedPanes = {
   readonly leadPane?: string;
   /** Set once the state is authoritative: the legacy config keys are no longer read. */
   readonly migrated?: boolean;

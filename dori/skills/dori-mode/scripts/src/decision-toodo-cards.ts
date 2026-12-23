@@ -15,7 +15,7 @@ import { OwnerQuestions } from "./owner-questions.ts";
 /** Whether `d` waits on the owner: open (the lead holds no answer) with no direct answer on its way to the lane. */
 const waitsOnOwner = (d: OwnerDecision): boolean => d.state === "open" && directAnswer(d) === undefined;
 
-export type ToodoDecisionDeps = {
+type ToodoDecisionDeps = {
   readonly stateDir: string;
   readonly chat: () => ToodoChat;
   readonly home: string;
@@ -93,8 +93,8 @@ export const toodoDecisionTick = async (deps: ToodoDecisionDeps): Promise<void> 
 };
 
 /** Owner reminders are sent only while the wall-clock hour in displayTimeZone is in [FROM, TO). */
-export const OWNER_REMIND_FROM_HOUR = 9;
-export const OWNER_REMIND_TO_HOUR = 21;
+const OWNER_REMIND_FROM_HOUR = 9;
+const OWNER_REMIND_TO_HOUR = 21;
 /** The longest wait between two reminders of one card. */
 export const OWNER_REMIND_MAX_WAIT_MS = 7 * 24 * 60 * 60_000;
 const REMIND_QUESTION_CHARS = 120;
@@ -111,7 +111,7 @@ export const ownerRemindDueAt = (d: Pick<OwnerDecision, "openedAt" | "remindAt" 
     : d.remindedAt + Math.min(afterMs * 2 ** (d.reminders ?? 1), OWNER_REMIND_MAX_WAIT_MS);
 
 /** The owner's reminder of the cards `due` in one chat place, in the owner's language (Korean, else English). */
-export const ownerReminderText = (due: readonly OwnerDecision[], now: number, language: string | undefined): string => {
+const ownerReminderText = (due: readonly OwnerDecision[], now: number, language: string | undefined): string => {
   const ko = factLanguage(language) === "ko";
   const waited = (d: OwnerDecision): string => {
     const ms = now - d.openedAt;
@@ -125,7 +125,7 @@ export const ownerReminderText = (due: readonly OwnerDecision[], now: number, la
   return [ko ? "아직 답을 기다리는 질문이 있어요." : "Still waiting for your answer:", ...due.map(item)].join("\n");
 };
 
-export type OwnerRemindDeps = Pick<ToodoDecisionDeps, "stateDir" | "chat" | "log"> & {
+type OwnerRemindDeps = Pick<ToodoDecisionDeps, "stateDir" | "chat" | "log"> & {
   readonly now: number;
   /** Tunables ownerRemindAfterMin; 0 sends none. */
   readonly afterMin: number;

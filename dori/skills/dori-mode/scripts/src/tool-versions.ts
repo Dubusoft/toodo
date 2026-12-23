@@ -10,10 +10,10 @@ export type ToolVersions = { readonly hc: string | null; readonly omo: string | 
  * bundle). `gh` and `ghAuth` are always null: Dori reaches GitHub through its GitHub App alone, and the two stay in the
  * shape for the supervisors and web apps that still read it.
  */
-export type GitTools = { readonly git: string | null; readonly gh: string | null; readonly ghAuth: boolean | null };
+type GitTools = { readonly git: string | null; readonly gh: string | null; readonly ghAuth: boolean | null };
 
 /** omo's version (`omo 5.1.84 (engine: ...)` -> 5.1.84), or undefined when omo is not on the PATH or fails. */
-export const omoVersion = async (run: Runner): Promise<string | undefined> => {
+const omoVersion = async (run: Runner): Promise<string | undefined> => {
   const r = await run(["omo", "--version"]).catch(() => undefined);
   return r?.code === 0 ? /^omo (\S+)/.exec(r.out.trim())?.[1] : undefined;
 };

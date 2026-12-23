@@ -145,7 +145,7 @@ const providerOf = (model: string): string | undefined => model.includes("/") ? 
 const bareOf = (model: string): string => model.slice(model.indexOf("/") + 1);
 
 /** Same model, where a side that names no provider (`claude-sonnet-5-5`) matches on the bare name. */
-export const sameModel = (live: string, expected: string): boolean =>
+const sameModel = (live: string, expected: string): boolean =>
   live === expected || ((!providerOf(live) || !providerOf(expected)) && bareOf(live) === bareOf(expected));
 
 /**
@@ -153,7 +153,7 @@ export const sameModel = (live: string, expected: string): boolean =>
  * `… claude-opus-5-5 • effort low`, or without the provider tag when the pane is narrow (`claude-sonnet-5-5:medium`).
  * A provider tag, when shown, must be the expected model's provider.
  */
-export const barShowsModel = (screen: string, expected: string): boolean => {
+const barShowsModel = (screen: string, expected: string): boolean => {
   const provider = providerOf(expected);
   const name = bareOf(expected).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const shown = new RegExp(`(?:^|\\s)(?:\\(([^()@\\s]+)@[^()\\s]*\\)\\s+)?${name}(?=:|\\s|$)`);

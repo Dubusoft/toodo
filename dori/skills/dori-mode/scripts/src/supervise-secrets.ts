@@ -8,9 +8,9 @@ import { type Lane, statusOf } from "./registry.ts";
 import { queueSteering } from "./ci-follow.ts";
 
 /** How long the store must stay quiet before a rescan: every change in that window makes one notice per lane. */
-export const SECRET_NOTICE_DEBOUNCE_MS = 2_000;
+const SECRET_NOTICE_DEBOUNCE_MS = 2_000;
 
-export type SecretWatchDeps = {
+type SecretWatchDeps = {
   readonly registry: Pick<FlowDeps["registry"], "open">;
   readonly messages: () => LaneMessageStore;
   readonly store?: Pick<SecretStore, "dir" | "list" | "read">;

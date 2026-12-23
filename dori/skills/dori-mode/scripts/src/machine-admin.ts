@@ -51,7 +51,7 @@ import { gitTools, toolVersions, type ToolVersions } from "./tool-versions.ts";
  * kills processes (heavyKill), so it is changed on that machine; and on the host a file holding any other key replaces
  * the policy the local runner derives from config.json (runner/local-policy.ts).
  */
-export const EDITABLE_RUNNER_KEYS: ReadonlySet<string> = new Set(PLACEMENT_ONLY_KEYS);
+const EDITABLE_RUNNER_KEYS: ReadonlySet<string> = new Set(PLACEMENT_ONLY_KEYS);
 
 /** `dori runner install`: bundling, then up to three ssh passes of INSTALL_TIMEOUT_MS (Windows: longer) each. */
 const RUNNER_INSTALL_TIMEOUT_MS = 30 * 60_000;
@@ -65,7 +65,7 @@ const FOLLOW_EVERY_MS = 500;
 /** A runner's tool job that cannot be read for this long (its runner gone) ends failed. */
 const FOLLOW_GIVE_UP_MS = 2 * 60_000;
 
-export type MachineAdminDeps = {
+type MachineAdminDeps = {
   readonly stateDir: string;
   readonly guardMachines: Readonly<Record<string, string>>;
   readonly runnerDir: string;

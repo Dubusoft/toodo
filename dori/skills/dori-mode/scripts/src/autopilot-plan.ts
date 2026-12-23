@@ -59,7 +59,7 @@ const DEPLOY_BRANCH = /^(main|master|production|prod|stable|release|release[/-].
  * on the owner's explicit word, so a task may not name one as its base (the repo's own base is exempt; planTask checks
  * it first).
  */
-export const deployBranch = (name: string, mergeBase: string, repoFacts?: RepoFacts): boolean =>
+const deployBranch = (name: string, mergeBase: string, repoFacts?: RepoFacts): boolean =>
   DEPLOY_BRANCH.test(name) || (repoFacts !== undefined && !repoFacts.hasMergeBase && name === mergeBase);
 
 export const CONTRACT_REF_KEYS = ["repo", "base", "branch", "mode", "model", "machine", "oracle", "blog", "issue", "done", "autoClose", "deliverable"] as const;
@@ -111,7 +111,7 @@ export const judgeMode = (task: Pick<ToodoTask, "title" | "description" | "crite
 /** Hex digits of a contract version and of a guideline snapshot hash. */
 const VERSION_LENGTH = 12;
 
-export const REVIEW_REASONS = ["repo-missing", "repo-mismatch", "ref-invalid", "ref-conflict", "base-not-allowed", "approval-stale"] as const;
+const REVIEW_REASONS = ["repo-missing", "repo-mismatch", "ref-invalid", "ref-conflict", "base-not-allowed", "approval-stale"] as const;
 export type ReviewReason = (typeof REVIEW_REASONS)[number];
 /** What the lead does about `repo-mismatch`, shown beside the reason. */
 export const REPO_MISMATCH_FIX =
@@ -164,7 +164,7 @@ export type AutopilotContract = {
   readonly approvedVersion: string | null;
 };
 
-export type PlanInput = {
+type PlanInput = {
   readonly task: ToodoTask;
   /** Toodo tasks by id; the task's dependencies are looked up here for the brief. */
   readonly tasks: ReadonlyMap<number, ToodoTask>;
@@ -265,7 +265,7 @@ const ISSUE = /^[\w.-]+\/[\w.-]+#[1-9]\d*$/;
  * single-signal Done; a task lane (`dori launch --task`) derives a Done that may close its issue too. The other fields
  * are the launch's own flags, which win over the task's refs.
  */
-export type ContractOptions = {
+type ContractOptions = {
   readonly autopilot: boolean;
   readonly done?: string;
   readonly mode?: LaneMode;
@@ -354,7 +354,7 @@ const bullet = (text: string): string => `- ${text.trim().replace(/\n/g, "\n  ")
  * the repo's own base: a contract on the repo's default branch (a repo without the merge base), one on a feature base
  * (the owner merges its PR) and one without CI each get a line saying so.
  */
-export const renderBrief = (
+const renderBrief = (
   task: ToodoTask, contract: AutopilotContract, tasks: ReadonlyMap<number, ToodoTask>, mergeBase: string, ownBase: string = mergeBase,
 ): string => {
   const out: string[] = [`# ${task.title.trim()} (Toodo #${task.id})`, "", task.description.trim(), "", "## 완료 기준"];

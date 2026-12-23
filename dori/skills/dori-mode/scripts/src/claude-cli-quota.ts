@@ -132,7 +132,7 @@ export const omoSdkClaude = (runtimeRoot = join(homedir(), ".omo", "binary-runti
 const FOREIGN_AUTH_ENV = ["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"];
 
 /** How long one `claude -p /usage` may run (it takes a few seconds) before the account is left unread. */
-export const CLI_READ_TIMEOUT_MS = 10_000;
+const CLI_READ_TIMEOUT_MS = 10_000;
 
 /** One account's usage windows from a CLI read, or why the read failed (a short reason for the account's hold). */
 export type CliUsage = NonNullable<QuotaResult["windows"]> | { readonly failed: string };
@@ -164,7 +164,7 @@ export const claudeCliUsageRead = (executable: () => string | undefined = omoSdk
   }
 };
 
-export type ClaudeCliReadsOptions = {
+type ClaudeCliReadsOptions = {
   /** The Claude CLI accounts omo has; read only when some Claude result needs a CLI read. */
   readonly accounts: () => readonly ClaudeCliAccount[];
   /** The newest good read the shared cache holds for an account, with when it was made (quota-cache.ts). */

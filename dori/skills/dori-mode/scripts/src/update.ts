@@ -18,7 +18,7 @@ const WEB_PATHS = ["src", "public", "index.html", "vite.config.ts", "package.jso
 const ACTIVE_POLLS = 10;
 const ACTIVE_POLL_MS = 1_000;
 
-export type UpdateDeps = {
+type UpdateDeps = {
   readonly run: Runner;
   readonly sleep: (ms: number) => Promise<void>;
   readonly log: (line: string) => void;
@@ -46,7 +46,7 @@ export type UpdateDeps = {
   /** Installs the template over an outdated supervisor boot-prep script (boot-prep-install.ts); returns the line to log, if any. */
   readonly refreshBootPrep?: () => string | undefined;
 };
-export type UpdateOptions = {
+type UpdateOptions = {
   readonly packageDir: string;
   readonly branch: "main" | "dev";
   readonly force: boolean;
@@ -69,7 +69,7 @@ export type UpdateOptions = {
 };
 
 /** The GitHub releases Toodo installs from (scripts/install.sh reads the same TOODO_RELEASE_URL). */
-export const TOODO_RELEASES = "https://github.com/Dubusoft/toodo/releases";
+const TOODO_RELEASES = "https://github.com/Dubusoft/toodo/releases";
 
 /**
  * The release options of `dori update` when `root`, the directory that holds dori/, is a release bundle's dori-src/

@@ -40,16 +40,16 @@ import type { Event, Journal, JournalCore, LaneOutcome } from "./supervise-journ
 
 export const REPORTED_DIR = "reported";
 /** The open obligations as the supervisor last saw them, for readers without its store (`dori inbox take`). */
-export const UNREPORTED_FILE = "unreported.json";
+const UNREPORTED_FILE = "unreported.json";
 /** Reminders after the first wait reportTimeoutMin, then twice as long each time, up to this. */
-export const REPORT_REPEAT_MAX_MS = 60 * 60_000;
+const REPORT_REPEAT_MAX_MS = 60 * 60_000;
 /** A reported outcome is kept this long, so a later outcome event of the same lane stays deduplicated. */
-export const REPORTED_KEEP_MS = 7 * 24 * 60 * 60_000;
+const REPORTED_KEEP_MS = 7 * 24 * 60 * 60_000;
 export const OUTCOME_LINE_MAX = 300;
 
 const LANE_KEY = /^[\w.-]+$/;
 
-export class ReportedError extends Error {}
+class ReportedError extends Error {}
 
 const CLAIM = "LANE_DONE_CLAIMED ";
 const AUTO_REPORTED = "LANE_DONE_AUTO_REPORTED ";
@@ -81,10 +81,10 @@ export const outcomeLane = (line: string): string | undefined =>
 const riderLane = (line: string): string | undefined => keyOf(line.startsWith(AUTOPILOT_DONE) ? / lane=(\S+)/.exec(line)?.[1] : undefined);
 
 /** The lane whose done claim was rejected: `LANE_NOT_DONE <key> ...`. */
-export const rejectedLane = (line: string): string | undefined => keyOf(line.startsWith(REJECTED) ? line.split(" ")[1] : undefined);
+const rejectedLane = (line: string): string | undefined => keyOf(line.startsWith(REJECTED) ? line.split(" ")[1] : undefined);
 
 /** Where `dori reported` posted the report: the message id and its target (a Toodo chat ref). */
-export type ReportedPost = { readonly message: string; readonly target: string };
+type ReportedPost = { readonly message: string; readonly target: string };
 
 /**
  * The lead's receipt that it told the owner about lane `lane`'s outcome: tmp, fsync, rename, then both directories.
@@ -98,7 +98,7 @@ export const recordReported = (stateDir: string, lane: string, at: number, note?
 };
 
 /** `message` and `target` are absent in receipts written before `dori reported` posted the report itself. */
-export type ReportedReceipt = {
+type ReportedReceipt = {
   readonly path: string; readonly lane: string; readonly at: number; readonly note?: string; readonly message?: string; readonly target?: string;
   /** The lane's claim (its `at`) the post answered: the receipt closes only that claim's obligation. Absent: any. */
   readonly claim?: string;

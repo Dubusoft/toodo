@@ -15,9 +15,9 @@ import { readStoreView, SQLITE_FILE } from "./store.ts";
  * - review-status.json the merges the supervisor recorded (`merges`)
  */
 
-export const REVIEW_AUDIT_FILES = [SQLITE_FILE, REVIEW_EXEMPT_FILE, REVIEW_STATUS_FILE] as const;
+const REVIEW_AUDIT_FILES = [SQLITE_FILE, REVIEW_EXEMPT_FILE, REVIEW_STATUS_FILE] as const;
 
-export type ReviewViolationKind =
+type ReviewViolationKind =
   /** A merge whose PR head has neither a reviewer pass bound to its snapshot nor an exempt receipt. */
   | "merge_without_approval"
   /** A merge whose only pass at that head had gone stale (head/base changed) before the merge. */
@@ -31,7 +31,7 @@ export type ReviewViolationKind =
   /** More than one running job for one snapshot key. */
   | "duplicate_running";
 
-export type ReviewViolation = {
+type ReviewViolation = {
   readonly kind: ReviewViolationKind;
   readonly repo: string;
   readonly prNumber: number;
@@ -42,7 +42,7 @@ export type ReviewViolation = {
 };
 
 /** Distribution of one latency in ms; null as a whole when there is no sample. */
-export type LatencySummary = {
+type LatencySummary = {
   readonly count: number;
   readonly minMs: number;
   readonly medianMs: number;
@@ -51,7 +51,7 @@ export type LatencySummary = {
 };
 
 /** Per-job latencies; a leg with no stored timestamps is null. */
-export type JobLatency = {
+type JobLatency = {
   readonly jobId: string;
   readonly repo: string;
   readonly prNumber: number;
@@ -62,9 +62,9 @@ export type JobLatency = {
   readonly startToCompleteMs: number | null;
 };
 
-export type PrRounds = { readonly repo: string; readonly prNumber: number; readonly findingsRounds: number; readonly passed: boolean };
+type PrRounds = { readonly repo: string; readonly prNumber: number; readonly findingsRounds: number; readonly passed: boolean };
 
-export type ReviewAuditStats = {
+type ReviewAuditStats = {
   readonly jobs: number | null;
   readonly merges: number | null;
   readonly perJob: readonly JobLatency[] | null;
@@ -84,7 +84,7 @@ export type ReviewAuditStats = {
   readonly exemptions: number | null;
 };
 
-export type ReviewAudit = {
+type ReviewAudit = {
   readonly stateDir: string;
   readonly filesRead: readonly string[];
   readonly violations: readonly ReviewViolation[];

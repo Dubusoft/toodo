@@ -24,7 +24,7 @@ export type TaskLaunchDeps = Pick<FlowDeps, "config" | "tunables" | "run" | "git
 };
 
 /** The launch's own flags, which win over the task's refs and title. */
-export type TaskLaunchRequest = {
+type TaskLaunchRequest = {
   readonly key: string;
   readonly task: number;
   readonly title?: string;
@@ -37,7 +37,7 @@ export type TaskLaunchRequest = {
 };
 
 /** A task launch ready for admission, and the base branch its worktree starts from (a task with a repository). */
-export type PreparedTaskLaunch = { readonly launch: TaskLaunch; readonly base?: string };
+type PreparedTaskLaunch = { readonly launch: TaskLaunch; readonly base?: string };
 
 /** The largest brief a lane takes (prepareLeadLaneBrief's limit). */
 const BRIEF_MAX_BYTES = 65536;

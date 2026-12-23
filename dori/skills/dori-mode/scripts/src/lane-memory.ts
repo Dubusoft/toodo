@@ -98,7 +98,7 @@ export const winProcs = (rows: readonly WinProc[], seeds: ReadonlyMap<number, st
 };
 
 /** Where `sampleProcs` reads a Windows process table: the sampler run and the lane shell pids. */
-export type WinProcSource = { readonly sample: WinSampleLoader; readonly seeds: () => ReadonlyMap<number, string> };
+type WinProcSource = { readonly sample: WinSampleLoader; readonly seeds: () => ReadonlyMap<number, string> };
 
 /**
  * Reads every process on this host with its lane. Linux only for now (the lane comes from /proc/<pid>/environ); on

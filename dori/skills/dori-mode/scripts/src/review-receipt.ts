@@ -443,7 +443,7 @@ export type AcceptReviewInput = {
   readonly untrustedRoots: readonly string[];
 };
 
-export type AcceptReviewResult =
+type AcceptReviewResult =
   | { ok: true; receipt: ReviewReceipt }
   | { ok: false; code: ReceiptRejectCode; detail: string };
 

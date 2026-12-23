@@ -29,15 +29,15 @@ import type { RunnerCall } from "./runner/call.ts";
  * or editing a job moves its `since` to that moment (schedule-admin.ts), so the slots it passed meanwhile never catch up.
  */
 
-export const SCHEDULE_TZ = "Asia/Seoul";
-export const SCHEDULE_MIN_EVERY_SEC = 60;
+const SCHEDULE_TZ = "Asia/Seoul";
+const SCHEDULE_MIN_EVERY_SEC = 60;
 /** A due slot older than this when first seen was missed (the supervisor was down or stalled): catchUp decides. */
-export const SCHEDULE_GRACE_MS = 5 * 60_000;
-export const SCHEDULE_TIMEOUT_SEC = 600;
-export const SCHEDULE_MAX_TIMEOUT_SEC = 3_600;
+const SCHEDULE_GRACE_MS = 5 * 60_000;
+const SCHEDULE_TIMEOUT_SEC = 600;
+const SCHEDULE_MAX_TIMEOUT_SEC = 3_600;
 export const SCHEDULE_ACTION = "schedule-run";
 export const SCHEDULE_FAILED = "SCHEDULE_FAILED";
-export const SCHEDULE_DESCRIPTION_MAX = 500;
+const SCHEDULE_DESCRIPTION_MAX = 500;
 export const RUN_NOW_DIR = "schedule-now";
 const MANUAL = "now@";
 
@@ -154,7 +154,7 @@ export const nextSlot = (spec: ScheduleSpec, after: number): number | undefined 
 const MAX_COUNTED = 600_000;
 
 /** The newest slot in (after, now] and how many slots that range holds; undefined when none is due. */
-export const dueSlot = (spec: ScheduleSpec, after: number, now: number): { readonly slot: number; readonly count: number } | undefined => {
+const dueSlot = (spec: ScheduleSpec, after: number, now: number): { readonly slot: number; readonly count: number } | undefined => {
   const first = nextSlot(spec, after);
   if (first === undefined || first > now) return undefined;
   if (spec.everySec !== undefined) {
@@ -227,7 +227,7 @@ export const validateSchedule = (r: Record<string, unknown>, name: string, kind:
 };
 
 /** "cron 0 9 * * * Asia/Seoul" or "every 3600s". */
-export const scheduleWhen = (spec: ScheduleSpec): string => spec.cron !== undefined ? `cron ${spec.cron} ${spec.tz}` : `every ${spec.everySec}s`;
+const scheduleWhen = (spec: ScheduleSpec): string => spec.cron !== undefined ? `cron ${spec.cron} ${spec.tz}` : `every ${spec.everySec}s`;
 
 /** `dori schedule run-now`: a request the supervisor runs as its own row on its next pass. */
 export const queueRunNow = (stateDir: string, name: string, now: number): void => {
@@ -258,7 +258,7 @@ export const scheduleRow = (spec: ScheduleSpec, status: Partial<SourceStatus> | 
   };
 };
 
-export type SchedulePatch = Partial<Pick<SourceStatus, "lastSlot" | "lastRunAt" | "lastResult" | "waiting">>;
+type SchedulePatch = Partial<Pick<SourceStatus, "lastSlot" | "lastRunAt" | "lastResult" | "waiting">>;
 
 export type HeavySlots = { readonly take: (label: string) => Promise<string | undefined>; readonly release: (slot: string) => void };
 
@@ -271,7 +271,7 @@ export type ScheduleDeps = {
 };
 
 /** What the source registry gives the runner: per-job journaling and status. */
-export type ScheduleHost = {
+type ScheduleHost = {
   readonly stateDir: string;
   readonly now: () => number;
   readonly run: Runner;

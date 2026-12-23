@@ -23,7 +23,7 @@ import { type LeadLifecycle, PAUSED } from "./supervise-lead-lifecycle.ts";
 export const POINTER_PREFIX = "[dori] supervisor:";
 export const POINTER_TAIL = "Not an owner message. Run dori inbox take, then continue your task.";
 export const OWNER_POINTER_TAIL = "Owner message waiting. Run dori inbox take and answer it before lane events.";
-export const REPUSH_MAX_MS = 10 * 60_000;
+const REPUSH_MAX_MS = 10 * 60_000;
 
 type Untaken = { readonly id: string; readonly line: string; readonly meta?: { readonly lane?: string } };
 

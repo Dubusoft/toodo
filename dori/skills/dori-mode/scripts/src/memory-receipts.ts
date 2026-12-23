@@ -15,15 +15,15 @@ import type { Runner } from "./run.ts";
  * commits the move as a plain git commit, which omo keeps committing on top of.
  */
 
-export class MemoryReceiptsError extends Error {}
+class MemoryReceiptsError extends Error {}
 
 /** A repo is trimmed once it holds more receipts than this... */
-export const RECEIPTS_ARCHIVE_AT = 400;
+const RECEIPTS_ARCHIVE_AT = 400;
 /** ...down to this many, the newest by the commit that first added them. */
 export const RECEIPTS_KEEP = 200;
 export const RECEIPTS_EVERY_MS = 60 * 60_000;
 
-export const AGREEMENTS_FILE = join("system", "agreements.md");
+const AGREEMENTS_FILE = join("system", "agreements.md");
 export const RECEIPTS_ARCHIVE_FILE = join("reference", "agreement-receipts-archive.md");
 export const RECEIPTS_COMMIT_MESSAGE = "chore(memory): archive old agreement receipts out of system/";
 const ARCHIVE_HEADER = "---\ndescription: Archived agreement-event receipts moved out of system/agreements.md, which omo only appends to\n---\n";
@@ -36,7 +36,7 @@ const receiptLine = (hash: string): string => `<!-- agreement-event: ${hash} -->
 export const receiptsIn = (text: string): string[] =>
   text.split("\n").flatMap((line) => { const m = RECEIPT.exec(line); return m?.[1] ? [m[1]] : []; });
 
-export type ReceiptSplit = {
+type ReceiptSplit = {
   /** agreements.md without the moved receipt lines; every other line is kept byte for byte. */
   readonly text: string;
   /** The moved hashes, sorted. */
@@ -59,7 +59,7 @@ export const splitReceipts = (text: string, addedAt: ReadonlyMap<string, number>
 };
 
 /** The archive with `moved` appended after what it already holds; receipts it already has are not written twice. */
-export const appendToArchive = (archive: string | undefined, moved: readonly string[]): string => {
+const appendToArchive = (archive: string | undefined, moved: readonly string[]): string => {
   const base = archive ?? ARCHIVE_HEADER;
   const have = new Set(receiptsIn(base));
   const fresh = moved.filter((hash) => !have.has(hash)).map(receiptLine);
@@ -71,7 +71,7 @@ export const appendToArchive = (archive: string | undefined, moved: readonly str
  * When each receipt was first added: one `git log -p` over agreements.md's history, oldest commit first, so the first
  * `+` line naming a hash is the commit that added it. omo rewrites the file sorted, so line order says nothing.
  */
-export const receiptAges = async (run: Runner, repo: string): Promise<Map<string, number>> => {
+const receiptAges = async (run: Runner, repo: string): Promise<Map<string, number>> => {
   const r = await run(["git", "-C", repo, "log", "--reverse", "--format=%x00%ct", "-p", "--unified=0", "--no-color", "--no-ext-diff", "--", AGREEMENTS_FILE], { timeoutMs: 60_000 });
   if (r.code !== 0) throw gitError("log", r);
   const ages = new Map<string, number>();
@@ -96,7 +96,7 @@ const fsStep = <V>(what: string, step: () => V): V => {
   catch (e) { throw new MemoryReceiptsError(`${what}: ${e instanceof Error ? e.message : String(e)}`); }
 };
 
-export type RepoOutcome =
+type RepoOutcome =
   | { readonly kind: "under"; readonly total: number }
   /** omo is mid-write (an index lock or uncommitted changes); tried again next round. */
   | { readonly kind: "busy"; readonly reason: string }
@@ -106,7 +106,7 @@ export type RepoOutcome =
  * Archives one repo's old receipts and commits both files, only from a clean worktree with no index lock. A failed
  * add or commit restores both paths to HEAD, so the worktree is left as it was found; the error is then thrown.
  */
-export const archiveRepoReceipts = async (run: Runner, repo: string): Promise<RepoOutcome> => {
+const archiveRepoReceipts = async (run: Runner, repo: string): Promise<RepoOutcome> => {
   const agreementsPath = join(repo, AGREEMENTS_FILE);
   const text = fsStep(`read ${AGREEMENTS_FILE}`, () => readFileSync(agreementsPath, "utf8"));
   const total = new Set(receiptsIn(text)).size;

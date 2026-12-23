@@ -16,7 +16,7 @@ import { formAnswerFits, type FormAnswer } from "./runner/interview-form.ts";
 export type InboundSide = "direct" | "lead";
 
 /** The owner message fields routing reads. */
-export type RoutedMessage = {
+type RoutedMessage = {
   readonly id: string;
   readonly content: string;
   readonly attachments: readonly unknown[];
@@ -67,7 +67,7 @@ const takesReply = (d: OwnerDecision): boolean => !d.form || d.options.length > 
  * `channel`, or among several the only one still waiting on the owner (open, no direct answer on its way to the lane: one already answered there is
  * corrected by its form or `d<ID>=<N>`). Never the newest question by guess.
  */
-export const answeredDecision = (decisions: readonly OwnerDecision[], channel: string, form: AnswerForm): OwnerDecision | undefined => {
+const answeredDecision = (decisions: readonly OwnerDecision[], channel: string, form: AnswerForm): OwnerDecision | undefined => {
   if (form.id !== undefined) {
     const named = decisions.find((d) => d.id === form.id);
     return named && takesReply(named) && waiting(named) ? named : undefined;
@@ -217,7 +217,7 @@ export const routeFormSubmission = async (
 };
 
 /** What an owner message in a decision thread says about its target. */
-export type AnswerHint = { readonly content?: string };
+type AnswerHint = { readonly content?: string };
 
 /**
  * The decision an owner message in thread `channel` answers. With one waiting decision there, that one; with several (a

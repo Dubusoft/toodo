@@ -184,7 +184,7 @@ export const reviewShown = (screen: string): boolean => {
 /** An answer to an on-screen prompt: a 0-based index into its `options`, or a text in the user's own words. */
 export type ScreenAnswer = { readonly option: number } | { readonly text: string };
 /** One step of an answer: keys pressed together (`hc keys`), or a text typed into the blocked prompt and submitted. */
-export type AnswerStep = { readonly keys: readonly PromptKey[] } | { readonly text: string };
+type AnswerStep = { readonly keys: readonly PromptKey[] } | { readonly text: string };
 
 const DIGITS = ["1", "2", "3", "4", "5", "6", "7", "8", "9"] as const;
 

@@ -13,7 +13,7 @@ import { LEAD_SKILL } from "./supervise-lead-lifecycle.ts";
 
 export const SKILL_READ_FILE = "skill-read.json";
 /** The token on the skill's last non-empty line; a token anywhere else does not count. */
-export const SKILL_TOKEN_LINE = /`dori confirm (skill-[0-9a-f]{8})`/;
+const SKILL_TOKEN_LINE = /`dori confirm (skill-[0-9a-f]{8})`/;
 const SKILL_TOKEN = /^skill-[0-9a-f]{8}$/;
 /** Sessions kept in skill-read.json, newest last. */
 const SESSIONS_MAX = 20;
@@ -42,7 +42,7 @@ const readSkillReads = (stateDir: string): SkillRead[] => {
 const readNext = (path: string): string =>
   `read ${path} in full with the Read tool (when Read stops before the file's last line, read on with offset until you reach it) and run the dori confirm command its last line names`;
 
-export type SkillGate = { readonly refusal?: string; readonly warning?: string };
+type SkillGate = { readonly refusal?: string; readonly warning?: string };
 
 /**
  * Whether `session` may run `dori send` and `dori launch`: open with no session (the owner's shell, the supervisor,

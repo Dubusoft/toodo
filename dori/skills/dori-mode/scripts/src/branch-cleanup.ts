@@ -22,11 +22,11 @@ export const BRANCH_DELETE = "branch-delete";
 export const REMOTE_BRANCH_DELETE = "remote-branch-delete";
 
 /** Never deleted, whatever a PR says (besides the PR's own base). */
-export const PROTECTED_BRANCHES: ReadonlySet<string> = new Set(["main", "master", "dev", "develop", "trunk", "release", "staging", "production"]);
+const PROTECTED_BRANCHES: ReadonlySet<string> = new Set(["main", "master", "dev", "develop", "trunk", "release", "staging", "production"]);
 
 export type Binding = { readonly repo: string; readonly n: string; readonly base: string; readonly branch: string; readonly sha: string };
 /** A merged signal whose PR could not be bound: its repo's worktrees and branches are kept. */
-export type Unbound = { readonly repo: string; readonly n: string; readonly error: string };
+type Unbound = { readonly repo: string; readonly n: string; readonly error: string };
 
 /**
  * One local branch to delete: `root`, a checkout of the repository that outlives the close's worktree removals (the
@@ -44,7 +44,7 @@ export type WorktreeFact = {
 };
 
 /** The close's effect runner (done-flow's `act`): one recorded operation; `cmdId` is the runner command id of this attempt. */
-export type BranchAct = (action: string, target: string, effect: (cmdId: string) => Promise<Ran>, readBack: ReadBack) =>
+type BranchAct = (action: string, target: string, effect: (cmdId: string) => Promise<Ran>, readBack: ReadBack) =>
   Promise<{ readonly state: OperationState; readonly err: string; readonly out: string; readonly id?: string; readonly detail?: string }>;
 
 const short = (sha: string): string => sha.slice(0, 10);
@@ -127,7 +127,7 @@ export type BranchPlan = {
   readonly adopted: readonly string[];
 };
 
-export type BranchPlanOptions = {
+type BranchPlanOptions = {
   /** The merge base (`ciMergeBase`): each worktree's branch is also bound to a PR merged from it into this base. */
   readonly base?: string;
   /**
@@ -225,7 +225,7 @@ const sharedBy = (others: readonly Lane[], t: Binding): string | undefined => {
   }))?.key;
 };
 
-export type BranchResult = {
+type BranchResult = {
   readonly line: string;
   readonly step?: Awaited<ReturnType<BranchAct>>;
   readonly kept?: string;

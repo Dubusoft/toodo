@@ -11,7 +11,7 @@ import type { Event, LaneOutcome } from "./supervise-journal.ts";
  */
 
 /** What the store holds about one event id, whichever backend it is. */
-export type TraceSources = {
+type TraceSources = {
   readonly event?: Event;
   /** Pruned by retention: the body is gone, the dedupe tombstone remains. */
   readonly tombstoned?: boolean;
@@ -23,8 +23,8 @@ export type TraceSources = {
   readonly outcome?: LaneOutcome;
 };
 
-export type TraceStep = { readonly step: string; readonly at?: number; readonly detail?: string };
-export type Trace = {
+type TraceStep = { readonly step: string; readonly at?: number; readonly detail?: string };
+type Trace = {
   readonly id: string;
   readonly line?: string;
   readonly meta?: Event["meta"];

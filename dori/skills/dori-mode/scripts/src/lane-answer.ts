@@ -20,14 +20,14 @@ import type { Lane } from "./registry.ts";
  * (`takeover`), the prompt is gone or another one shows (`stale`), the prompt cannot take the answer (`invalid`), or
  * the runner cannot answer prompts (`unsupported`). A failure without a refusal is the runner's or the pane's.
  */
-export type LaneAnswerResult = {
+type LaneAnswerResult = {
   readonly ok: boolean;
   readonly line: string;
   readonly refusal?: "stale" | "takeover" | "invalid" | "unsupported";
 };
 
 /** Who answers: the lead (`dori lane answer`) or the owner (the web app's lane panel). */
-export type LaneAnswerFrom = "lead" | "owner";
+type LaneAnswerFrom = "lead" | "owner";
 
 const choiceText = (answer: LaneAnswerInput): string => ("option" in answer ? `option ${answer.option + 1}` : "an own answer");
 

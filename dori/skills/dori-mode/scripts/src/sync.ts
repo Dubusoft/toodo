@@ -3,8 +3,8 @@ import { mapLimit } from "./map-limit.ts";
 import type { Pane } from "./panes.ts";
 import { type Lane, statusOf } from "./registry.ts";
 
-export type SyncRow = { readonly key: string; readonly thread: string; readonly pane: string; readonly session: string; readonly status: string };
-export type SyncResult = { readonly rows: SyncRow[]; readonly drift: string[]; readonly unregistered: SyncRow[] };
+type SyncRow = { readonly key: string; readonly thread: string; readonly pane: string; readonly session: string; readonly status: string };
+type SyncResult = { readonly rows: SyncRow[]; readonly drift: string[]; readonly unregistered: SyncRow[] };
 
 // Each session resolution is one runner query; cap the fan-out.
 const RESOLVE_CONCURRENCY = 4;

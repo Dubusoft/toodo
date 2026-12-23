@@ -19,7 +19,7 @@ import { errLine } from "./line-text.ts";
  * already reached directly (DECISION_ANSWER_DIRECT, delivered or acked) gets nothing more.
  */
 
-export const relayMessageId = (id: string): string => `decision-close-${id}`;
+const relayMessageId = (id: string): string => `decision-close-${id}`;
 
 /**
  * The lane's text: the decision, the owner's choice when the close records one, and the lead's close text as written

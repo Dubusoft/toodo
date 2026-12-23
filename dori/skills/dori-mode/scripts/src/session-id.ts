@@ -86,7 +86,7 @@ export const sessionDirFor = (sessionsDir: string, cwd: string): string => join(
 export const sessionDirOf = (hit: Pick<SessionHit, "dir">, sessionsDir: string, cwd: string): string => hit.dir ?? sessionDirFor(sessionsDir, cwd);
 
 /** The filesystem reads `findSessionFile` makes (default: node's `readdirSync`, and `statSync` of regular files). */
-export type SessionFileFs = {
+type SessionFileFs = {
   readonly listDir?: (dir: string) => readonly string[];
   readonly stat?: (path: string) => { readonly size: number; readonly mtimeMs: number } | undefined;
 };
@@ -124,7 +124,7 @@ export const findSessionFile = (
  * What `resolveSession` reads through. `platform` is the host OS of the process table; only win32 changes anything (a
  * Windows command line, and no `ps`), and callers that do not pass it are resolved as on POSIX.
  */
-export type SessionDeps = {
+type SessionDeps = {
   readonly run: Runner; readonly sessionsDir: string; readonly listDir?: (dir: string) => readonly string[]; readonly platform?: string;
 };
 

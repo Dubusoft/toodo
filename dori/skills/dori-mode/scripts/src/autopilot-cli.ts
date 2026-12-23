@@ -31,7 +31,7 @@ import { contractFixes } from "./autopilot-tick.ts";
  * refuses to reserve, and refuses to settle a reservation an executor sequence owns, so one task never has two launchers.
  */
 
-export const AUTOPILOT_USAGE = [
+const AUTOPILOT_USAGE = [
   "usage: dori autopilot candidates [--tasks 12,13] [--json]",
   "       dori autopilot launch <taskId> [--launched <laneKey> | --failed | --ambiguous] [--note TEXT]",
   "       dori autopilot rearm <taskId> [--note TEXT]",
@@ -66,13 +66,13 @@ const pauseText = (p: Pause): string => `since ${p.since}${p.reason ? `: ${p.rea
  * The hold file: present while a runner upgrade holds launches. Unlike a pause it expires on its own (`until`), so a
  * crashed upgrade never stops autopilot for good.
  */
-export const autopilotHoldPath = (stateDir: string): string => join(stateDir, "autopilot-hold.json");
+const autopilotHoldPath = (stateDir: string): string => join(stateDir, "autopilot-hold.json");
 
 /** The launch lock every autopilot launch holds through its whole sequence, `lane.start` included. */
 export const autopilotLaunchLockPath = (stateDir: string): string => join(stateDir, "autopilot-launch.lock.sqlite");
 
 /** What stops launches: a pause, or a hold (the only one with `until`, epoch ms). */
-export type LaunchStop = Pause & { readonly until?: number };
+type LaunchStop = Pause & { readonly until?: number };
 
 /**
  * Holds autopilot launches until `until` (epoch ms): a runner upgrade holds them so a runner restart never lands on a

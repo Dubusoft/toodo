@@ -43,7 +43,7 @@ export type DecisionContext = {
 };
 
 /** A task as read through DecisionContext.taskInfo: its info (undefined when Toodo has no such task), or why the read failed. */
-export type TaskRead = { readonly info?: Pick<ToodoTask, "title" | "status">; readonly error?: string };
+type TaskRead = { readonly info?: Pick<ToodoTask, "title" | "status">; readonly error?: string };
 
 /** Reads `task` once; undefined when there is no task or no lookup. */
 export const readTask = async (ctx: Pick<DecisionContext, "taskInfo">, task: number | undefined): Promise<TaskRead | undefined> =>
@@ -160,7 +160,7 @@ export const openOwnerDecision = async (ctx: DecisionContext, spec: DecisionSpec
   }
 };
 
-export type CloseResult = {
+type CloseResult = {
   readonly decision: OwnerDecision;
   readonly resolved?: string;
   readonly answers?: AnswerOutcome;
@@ -281,7 +281,7 @@ type DecisionPlaceRecord = Pick<OwnerDecision, "channel" | "thread" | "toodo">;
 const decisionChatRef = (d: DecisionPlaceRecord): string | undefined =>
   d.toodo?.place ?? (d.channel === TOODO_DECISION_CHANNEL ? d.thread : undefined);
 
-export const decisionRef = (d: DecisionPlaceRecord): string => decisionChatRef(d) ?? "-";
+const decisionRef = (d: DecisionPlaceRecord): string => decisionChatRef(d) ?? "-";
 
 /** A question tool's form has no document. Only an explicit interview needs a recording command. */
 export const interviewRecordingText = (
@@ -385,7 +385,7 @@ export const ownerDecisionTick = async (deps: TickDeps): Promise<void> => {
   }
 };
 
-export type StaleCloseDeps = DecisionContext & {
+type StaleCloseDeps = DecisionContext & {
   /**
    * Every registry lane, open and archived (registry.list): a closed one ends the wait of its decisions, and so does a
    * relaunch of an open one for the questions its earlier session asked.
@@ -485,7 +485,7 @@ const questionItem = (choices: DecisionChoices, id: string) => questionFormItem(
  * heading naming the count, and the tool's doc kept so the answer is sent while that question is shown
  * (decision-delivery.ts queueDecisionAnswer).
  */
-export const toolQuestionsSpec = ({ doc, items }: ToolQuestions): DecisionChoices & Pick<DecisionSpec, "form"> => ({
+const toolQuestionsSpec = ({ doc, items }: ToolQuestions): DecisionChoices & Pick<DecisionSpec, "form"> => ({
   question: `질문 ${items.length}개에 답해 주세요`, waiting: "The question tool waits for these answers.", blocking: true,
   options: [], recommend: 0, reason: "", doc, form: { items },
 });

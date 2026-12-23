@@ -39,7 +39,7 @@ export type LaneMessage = {
   readonly updatedAt: number;
 };
 
-export const LANE_MESSAGE_ID = /^[\w.-]{1,120}$/;
+const LANE_MESSAGE_ID = /^[\w.-]{1,120}$/;
 export const OPEN_MESSAGE_STATES: readonly LaneMessageState[] = ["queued", "delivered"];
 
 export class LaneMessageError extends Error {}

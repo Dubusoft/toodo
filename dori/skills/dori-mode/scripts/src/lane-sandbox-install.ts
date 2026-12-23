@@ -102,7 +102,7 @@ export const laneSandboxScript = (template: string): string =>
   renderLaneSandbox(readFileSync(template, "utf8"), template);
 
 /** Shares rendering with the standalone runner, where the template text is embedded in its bundle. */
-export const renderLaneSandbox = (text: string, name: string): string => {
+const renderLaneSandbox = (text: string, name: string): string => {
   if (!CREDENTIALS_BLOCK.test(text)) throw new Error(`${name} has no "# BEGIN CREDENTIALS" ... "# END CREDENTIALS" block`);
   if (!ROOT_BLOCK.test(text)) throw new Error(`${name} has no "# BEGIN ROOT" ... "# END ROOT" block`);
   return text.replace(CREDENTIALS_BLOCK, credentialsBlock()).replace(ROOT_BLOCK, rootBlock());

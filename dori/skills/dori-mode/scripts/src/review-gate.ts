@@ -57,12 +57,12 @@ export const REVIEW_TIMEOUT_MS = 15 * 60_000;
  */
 export const REVIEW_RUN_TIMEOUT_MS = 30 * 60_000;
 /** Per PR: review runs that may go stale on a head or merge base change and be scheduled again; one more escalates. */
-export const REVIEW_STALE_RESCHEDULES = 2;
+const REVIEW_STALE_RESCHEDULES = 2;
 /** Per PR: time from the first review request after which a needed new job escalates instead. */
 export const REVIEW_TOTAL_MS = 60 * 60_000;
 
 /** Common review criteria; with the author lane's brief (criterion G1) they make the canonical criteria text (D2). */
-export const REVIEW_CRITERIA = [
+const REVIEW_CRITERIA = [
   "# Review criteria",
   "",
   "- C1 Correctness: the change does what its goal states, handles its edge cases and breaks no existing behavior.",
@@ -108,7 +108,7 @@ const rollupOf = (rollup: Rollup): "green" | "pending" | "red" => {
 };
 
 /** A PR the gate looks at; `sha` is the observed head (absent: the head GitHub shows now). */
-export type ReviewPull = Pick<OpenPull, "repo" | "number"> & { readonly sha?: string; readonly url?: string };
+type ReviewPull = Pick<OpenPull, "repo" | "number"> & { readonly sha?: string; readonly url?: string };
 
 /** What {@link ReviewGate.observeSnapshot} read: the snapshot identity and the inputs a job for it is built from. */
 export type ObservedReview = {
@@ -201,15 +201,15 @@ export const defaultReviewGateIo = (deps: FlowDeps): ReviewGateIo => ({
   objectAuthor: async (lane, reasons) => { await objectDone(deps, lane, reasons); },
 });
 
-export type ReviewEmit = (id: string, line: string) => void;
+type ReviewEmit = (id: string, line: string) => void;
 
-export type ApprovalResult =
+type ApprovalResult =
   | { readonly approved: true; readonly jobId: string; readonly receipt: ReviewReceipt }
   /** T6: the snapshot is a non-code edit the exemption policy admits; no reviewer ran. */
   | { readonly approved: true; readonly exempt: ExemptReceipt }
   | { readonly approved: false; readonly reason: string };
 
-export type EnsureResult =
+type EnsureResult =
   /** claimGate refused: no job. */
   | { readonly kind: "refused"; readonly why: string }
   /** D4: a lower-numbered PR of the same claim and base goes first. */
@@ -223,14 +223,14 @@ export type EnsureResult =
   /** The PR's last review ended in findings and the claiming lane has no valid answer yet: it was objected. */
   | { readonly kind: "awaiting-response"; readonly jobId: string; readonly why: string };
 
-export type BaseRaceResult =
+type BaseRaceResult =
   | { readonly raced: false; readonly why: string }
   | { readonly raced: true; readonly approvedBaseSha: string; readonly mergedOntoSha: string };
 
 const LIVE = new Set(["queued", "running", "completed"]);
 
 /** What a PR used of its review limits, over every record of that repo#PR (any author lane, claim or reopen). */
-export type PrBudget = { readonly findingsRounds: number; readonly staleReschedules: number; readonly firstRequestAt?: number };
+type PrBudget = { readonly findingsRounds: number; readonly staleReschedules: number; readonly firstRequestAt?: number };
 
 /**
  * The PR's review budget: rounds that ended in findings (a findings record made stale by the fix push still counts),
@@ -246,7 +246,7 @@ export const prBudget = (records: readonly ReviewJobRecord[]): PrBudget => {
 };
 
 /** Why the PR may get no more automatic review jobs, else undefined. */
-export const capReason = (budget: PrBudget, now: number): string | undefined => {
+const capReason = (budget: PrBudget, now: number): string | undefined => {
   if (budget.findingsRounds >= MAX_REVIEW_ROUNDS) return `${budget.findingsRounds} review rounds ended with findings (limit ${MAX_REVIEW_ROUNDS})`;
   if (budget.staleReschedules > REVIEW_STALE_RESCHEDULES) {
     return `${budget.staleReschedules} review runs went stale on head or merge base changes (limit ${REVIEW_STALE_RESCHEDULES} re-schedules)`;
@@ -267,7 +267,7 @@ type Answer =
   | { readonly ok: false; readonly prior: ReviewJobRecord; readonly receipt: ReviewReceipt; readonly problem: string };
 
 /** D4: the claimed PRs of `lane` in `pull`'s repo with a lower number, lowest first (candidates that go before `pull`). */
-export const reviewPredecessors = (lane: Lane, pull: Pick<OpenPull, "repo" | "number">): { readonly repo: string; readonly number: number }[] =>
+const reviewPredecessors = (lane: Lane, pull: Pick<OpenPull, "repo" | "number">): { readonly repo: string; readonly number: number }[] =>
   (lane.claim?.pulls ?? []).filter((p) => sameRepo(p.repo, pull.repo) && p.number < pull.number).sort((a, b) => a.number - b.number)
     .map((p) => ({ repo: p.repo, number: p.number }));
 

@@ -198,7 +198,7 @@ const endLocked = async (deps: FlowDeps, { task, laneKey }: ManualLaneEnd, cause
   } finally { release(); }
 };
 
-export const manualTerminalGone = async (deps: Pick<FlowDeps, "ops">, lane: Lane): Promise<boolean> => {
+const manualTerminalGone = async (deps: Pick<FlowDeps, "ops">, lane: Lane): Promise<boolean> => {
   if (!lane.pane || lane.recoveryPending || lane.launchUnconfirmed) return false;
   try { await deps.ops.webTerminal(lane, lane.pane); return false; }
   catch (e) { return webTerminalGone(e, lane.key); }

@@ -70,7 +70,7 @@ type Json = Record<string, unknown>;
 /** In `<stateDir>`: the config keys setup has already shown, so a later run asks only new ones. */
 export const SETUP_KEYS_FILE = "setup-keys.json";
 /** The config keys the core setup flow owns (asks, or takes from flags); the generic key pass skips them. */
-export const SETUP_CORE_KEYS = ["defaultModel", "leadModel", "leadCwd", "stateDir", "githubIssueAuthors", "ignorePanes"] as const;
+const SETUP_CORE_KEYS = ["defaultModel", "leadModel", "leadCwd", "stateDir", "githubIssueAuthors", "ignorePanes"] as const;
 
 const labelOf = (key: string): string => {
   const spec = DORI_CONFIG_KEYS.find((s) => s.key === key);
@@ -99,7 +99,7 @@ const keepPending = (source: Json, pruned: Json, pending: readonly string[]): Js
  * Schema step 11's check (a `dropsNoOps` step): the values of a config.json that leave what loadConfig resolves, and the
  * lead's argv, unchanged when removed, against `home`'s built-in defaults. A value that makes any difference is kept.
  */
-export const noOpValues = (home: string): NoOpValues => (config) => {
+const noOpValues = (home: string): NoOpValues => (config) => {
   const base = defaultConfig(home);
   const defaults = base as unknown as Json;
   const next: Json = { ...config };
@@ -244,10 +244,10 @@ export const saveConfig = (path: string, existing: Json, next: Json, log?: (line
 const modeOf = (path: string): number => statSync(path).mode & 0o777;
 
 /** The distinct entries of a comma- or space-separated list. */
-export const parseList = (text: string): string[] => [...new Set(text.split(/[\s,]+/).map((s) => s.trim()).filter(Boolean))];
+const parseList = (text: string): string[] => [...new Set(text.split(/[\s,]+/).map((s) => s.trim()).filter(Boolean))];
 
 /** Fills a template's `@NAME@` markers (the format templates/hc-core.service shares with `dori runner install`). */
-export const fillMarkers = (text: string, values: Readonly<Record<string, string>>): string =>
+const fillMarkers = (text: string, values: Readonly<Record<string, string>>): string =>
   text.replace(/@(\w+)@/g, (_, name: string) => {
     const v = values[name];
     if (v === undefined) throw new SetupError(`template value @${name}@ is missing`);
@@ -256,7 +256,7 @@ export const fillMarkers = (text: string, values: Readonly<Record<string, string
   });
 
 /** The values the unit templates take; hc must be on PATH (hc-core.service runs it). */
-export const templateValues = (d: SetupDeps, workDir: string): Record<string, string> => {
+const templateValues = (d: SetupDeps, workDir: string): Record<string, string> => {
   if (!d.bins.hc) throw new SetupError(`hc is not on PATH; install it (curl -fsSL ${HC_INSTALL_URL} | sh) before turning on autostart`);
   const bins = [dirname(d.bins.dori), dirname(d.bins.hc), join(d.home, ".bun", "bin"), join(d.home, ".local", "bin"), "/usr/local/bin", "/usr/bin", "/bin"];
   return {
@@ -277,7 +277,7 @@ export const templateValues = (d: SetupDeps, workDir: string): Record<string, st
  * The autostart files for this host's units (hostServices): hc-core.service (its `@HC_BIN@` and `@PATH@` filled), the
  * supervisor, the failure notifier and the boot prep script.
  */
-export const renderAutostart = (d: SetupDeps, workDir: string): Map<string, { content: string; mode: number }> => {
+const renderAutostart = (d: SetupDeps, workDir: string): Map<string, { content: string; mode: number }> => {
   const values = templateValues(d, workDir);
   const out = new Map<string, { content: string; mode: number }>();
   for (const unit of [...hostServices(), NOTIFY_UNIT]) {

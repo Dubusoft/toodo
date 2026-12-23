@@ -144,7 +144,7 @@ export type SharedThreadLane = Lane & { readonly threadSharedWith?: readonly str
 
 export class LaunchError extends Error {}
 
-export type SandboxRefusalCode = "SANDBOX_MISSING" | "SANDBOX_BROKEN" | "SANDBOX_UNAVAILABLE";
+type SandboxRefusalCode = "SANDBOX_MISSING" | "SANDBOX_BROKEN" | "SANDBOX_UNAVAILABLE";
 
 /** A launch refused because its lane would run without a working sandbox; the message starts `<code> <key>: `. */
 export class SandboxRefusal extends LaunchError {
@@ -231,7 +231,7 @@ const gitOf = async (deps: FlowDeps, key: string, dir: string): Promise<{ readon
  * its origin remote names none of the Done line's repos (unless allowRepoMismatch). A directory outside git is not
  * checked. Remote lanes are not checked: their directory is not on this host. The git facts come from the local runner.
  */
-export const validatePlacement = async (deps: FlowDeps, input: LaunchInput, cwd: string): Promise<void> => {
+const validatePlacement = async (deps: FlowDeps, input: LaunchInput, cwd: string): Promise<void> => {
   if (input.machine) return;
   const { top, origin } = await gitOf(deps, input.key, cwd);
   if (!top) return;

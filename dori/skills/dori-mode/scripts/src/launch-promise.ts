@@ -12,7 +12,7 @@ import type { JournalCore } from "./supervise-journal.ts";
  * event, and the receipt is dropped.
  */
 
-export const LAUNCH_PROMISE_DIR = "launch-promises";
+const LAUNCH_PROMISE_DIR = "launch-promises";
 /** A pane sampled right after the send can still read the ending turn as idle; the event waits this long after the message. */
 export const LAUNCH_PROMISE_GRACE_MS = 20_000;
 const PHRASE_MAX = 80;
@@ -51,7 +51,7 @@ export const launchPromise = (text: string): string | undefined => {
   return undefined;
 };
 
-export type LaunchPromiseReceipt = { readonly path: string; readonly at: number; readonly place: string; readonly message: string; readonly phrase: string };
+type LaunchPromiseReceipt = { readonly path: string; readonly at: number; readonly place: string; readonly message: string; readonly phrase: string };
 
 /** `dori send`'s receipt that its posted message `message` at `place` promised a launch. */
 export const recordLaunchPromise = (stateDir: string, at: number, place: string, message: string, phrase: string): string =>
@@ -72,7 +72,7 @@ export const settleLaunchPromises = (stateDir: string, now: number): void => {
   for (const receipt of pendingLaunchPromises(stateDir)) if (receipt.at <= now) dropFile(receipt.path);
 };
 
-export const launchPromiseLine = (r: Pick<LaunchPromiseReceipt, "place" | "message" | "phrase">): string =>
+const launchPromiseLine = (r: Pick<LaunchPromiseReceipt, "place" | "message" | "phrase">): string =>
   `LAUNCH_PROMISE_UNKEPT ${r.place} msg=${r.message} "${r.phrase.replace(/"/g, "'")}": your message promised to launch work, ` +
   `but your turn ended with no dori launch or dori wait since; run dori launch <key> --task <id> for the promised work now, ` +
   `or register dori wait <key> --until SIGNAL --note TEXT if it waits on something, or tell the owner in ${r.place} that it was not started and why`;

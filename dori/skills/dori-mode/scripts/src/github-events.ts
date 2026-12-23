@@ -16,7 +16,7 @@ import { GITHUB_FILE, headOf, importGithub, loadGithub, retireGithubFile, saveGi
 import { githubRepoFromRemote } from "./git-remote.ts";
 import type { GitHubSignal } from "../../../../../host/src/protocol.ts";
 
-export class GitHubError extends Error {}
+class GitHubError extends Error {}
 
 export { GITHUB_FILE, PRE_SQLITE_GITHUB_FILE, githubSummary, importGithub, loadGithub, retireGithubFile, slimBody } from "./github-state.ts";
 /**
@@ -41,7 +41,7 @@ export const sameRepoHead = (pull: { readonly repo: string; readonly headRepo?: 
   pull.headRepo !== undefined && pull.headRepo.toLowerCase() === pull.repo.toLowerCase();
 type Targets = { numbers: Set<number>; branches: Set<string> };
 /** Per followed repo (lowercased), the PR numbers and branches the lanes name in it. */
-export type GitHubTargets = Map<string, Targets>;
+type GitHubTargets = Map<string, Targets>;
 
 type Emit = (id: string, line: string) => void;
 
@@ -276,7 +276,7 @@ const PULL_EVENT = /^(?:pull_request|check_run$|check_suite$|workflow_run$)/;
  * The PR numbers a signal names in a repo's snapshot: its number when that is a PR, else the open PRs whose head is
  * its commit, else the open PRs on its branch (a push moves the head, so the snapshot still has the old commit).
  */
-export const signalPulls = (signal: GitHubSignal, pulls: Readonly<Record<string, Pick<Pull, "number" | "state" | "sha" | "branch">>>): readonly number[] => {
+const signalPulls = (signal: GitHubSignal, pulls: Readonly<Record<string, Pick<Pull, "number" | "state" | "sha" | "branch">>>): readonly number[] => {
   const { number } = signal;
   if (number !== null && Number.isInteger(number) && number > 0 && (pulls[number] !== undefined || PULL_EVENT.test(signal.event))) return [number];
   const open = Object.values(pulls).filter((pull) => pull.state === "open");

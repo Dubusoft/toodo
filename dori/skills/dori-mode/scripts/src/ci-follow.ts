@@ -55,7 +55,7 @@ import { parseSignal, splitDone } from "./signals.ts";
  * lanes keep waiting on their own CI; nothing here replaces that wait.
  */
 
-export type CiEmit = (id: string, line: string) => void;
+type CiEmit = (id: string, line: string) => void;
 
 /** The review gate's part in a merge (design D3, D9, D10). Required: nothing approves a merge by default. */
 export type CiReview = Pick<ReviewGate, "observeSnapshot" | "approval" | "ensureJob" | "recordBaseRace">
@@ -104,25 +104,25 @@ export const mergeLaneKey = (pull: Pick<OpenPull, "repo" | "number">): string =>
 
 export const rebaseMessageId = (pull: OpenPull): string => `rebase-${repoName(pull.repo)}-${pull.number}-${short(pull.sha)}`;
 
-export const rebaseText = (pull: OpenPull, base: string, id: string): string =>
+const rebaseText = (pull: OpenPull, base: string, id: string): string =>
   `[LEAD] ${pull.repo}#${pull.number} conflicts with ${base} at ${short(pull.sha)} (${pull.url}). Your lane is live, so no merge lane is started: rebase your branch onto origin/${base} yourself, resolve every conflict keeping the intent of both sides, run the tests, push (--force-with-lease, your own branch only) and keep your own CI wait. Confirm you got this message: dori report ack ${id}`;
 
 /** A merged PR from the last pass (GitHubEvents.mergedPulls), for closing the issue its lane was bound to. */
-export type MergedPull = Pick<OpenPull, "repo" | "number" | "url" | "headRepo"> & { readonly branch?: string };
+type MergedPull = Pick<OpenPull, "repo" | "number" | "url" | "headRepo"> & { readonly branch?: string };
 
 export const MERGE_VERIFY = "merge-verify";
 
 /** `owner/repo#N` (a lane's ghIssue, a close-issue target): repo and number, or undefined when it is not one. */
-export const parseIssueRef = (ref: string): { readonly repo: string; readonly number: number } | undefined => {
+const parseIssueRef = (ref: string): { readonly repo: string; readonly number: number } | undefined => {
   const m = /^([\w.-]+\/[\w.-]+)#([1-9]\d*)$/.exec(ref.trim());
   return m?.[1] && m[2] ? { repo: m[1], number: Number(m[2]) } : undefined;
 };
 
-export const ciFailingText = (pull: OpenPull, id: string): string =>
+const ciFailingText = (pull: OpenPull, id: string): string =>
   `[LEAD] CI is failing on ${pull.repo}#${pull.number} at ${short(pull.sha)} (${pull.url}). Keep your own CI wait: read the failing check, fix it, push and wait for green again. Confirm you got this message: dori report ack ${id}`;
 
 /** Why a pane may not receive an autonomous message now; undefined when it may (exists, runs an agent, idle). */
-export const paneRefusal = (lane: Lane, panes: readonly Pane[] | Error): string | undefined => {
+const paneRefusal = (lane: Lane, panes: readonly Pane[] | Error): string | undefined => {
   if (statusOf(lane) === "paused") return "lane paused";
   if (!lane.pane) return "lane has no pane";
   if (panes instanceof Error) return `pane list unreadable: ${panes.message.slice(0, 120)}`;

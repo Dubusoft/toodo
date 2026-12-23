@@ -44,7 +44,7 @@ export const OWNER_REF = /^owner:\S+$/;
  * a thread that must hold at least one owner message, or `invalid` for a value starting with `toodo` in no known form.
  * The same grammar warns when the task is written: server/src/mcp/tools/autopilot-contract.ts.
  */
-export type OwnerRefTarget =
+type OwnerRefTarget =
   | { readonly kind: "message"; readonly message: number; readonly channel?: number; readonly thread?: number }
   | { readonly kind: "thread"; readonly thread: number }
   | { readonly kind: "invalid" };
@@ -150,10 +150,10 @@ export type AutopilotConfig = {
   readonly quotaProvider?: string;
 };
 
-export const TICK_SEC_MIN = 30;
-export const TICK_SEC_MAX = 3600;
-export const QUOTA_CACHE_SEC_MIN = 30;
-export const QUOTA_CACHE_SEC_MAX = 900;
+const TICK_SEC_MIN = 30;
+const TICK_SEC_MAX = 3600;
+const QUOTA_CACHE_SEC_MIN = 30;
+const QUOTA_CACHE_SEC_MAX = 900;
 
 export const DEFAULT_AUTOPILOT: AutopilotConfig = {
   executor: false,
@@ -226,9 +226,9 @@ export const AUTO_RETRY_LIMIT = 3;
  * paused (or reopened) back to planned since then and no wait was set after that pause, `waiting` while a wait set after
  * the pause runs, `released` once that wait has ended (its next launch runs again); undefined when it was not paused since.
  */
-export type OwnerSignal = "paused" | "waiting" | "released";
+type OwnerSignal = "paused" | "waiting" | "released";
 
-export const ownerSignal = (task: ToodoTask, attemptAt: number): OwnerSignal | undefined => {
+const ownerSignal = (task: ToodoTask, attemptAt: number): OwnerSignal | undefined => {
   if (task.pausedAt === null || task.pausedAt * 1000 < attemptAt) return undefined;
   if (task.waitSetAt === null || task.waitSetAt < task.pausedAt) return "paused";
   return task.wait !== null ? "waiting" : "released";
@@ -243,7 +243,7 @@ export const ownerSignal = (task: ToodoTask, attemptAt: number): OwnerSignal | u
  * its number); `retryLimit` when the contract changed but AUTO_RETRY_LIMIT attempts were taken since the last re-arm,
  * so it stays uncovered.
  */
-export type LedgerState = {
+type LedgerState = {
   readonly attempts: number; readonly last: number; readonly through: number; readonly ambiguous: boolean; readonly live: boolean;
   readonly signal?: OwnerSignal; readonly changed?: true; readonly retryLimit?: true;
 };
@@ -285,7 +285,7 @@ const rowLive = (op: Operation, openLanes: ReadonlySet<string>): boolean => {
 };
 
 /** The task fingerprint recorded at a launch attempt's reservation (`data.fingerprint`), else undefined (a row written before it was recorded). */
-export const fingerprintOf = (op: Operation): string | undefined => {
+const fingerprintOf = (op: Operation): string | undefined => {
   try {
     const data = JSON.parse(op.data ?? "") as unknown;
     return isRecord(data) && typeof data.fingerprint === "string" ? data.fingerprint : undefined;
@@ -312,7 +312,7 @@ export const releaseAttempt = (op: Operation): string => {
 };
 
 /** The machine a launch attempt was reserved on (`data.machine`), else undefined (a row written before it was recorded). */
-export const reservedMachineOf = (op: Operation): string | undefined => {
+const reservedMachineOf = (op: Operation): string | undefined => {
   try {
     const data = JSON.parse(op.data ?? "") as unknown;
     return isRecord(data) && typeof data.machine === "string" ? data.machine : undefined;
@@ -622,7 +622,7 @@ export type JudgeContext = {
   readonly ownerRefFailures: ReadonlyMap<string, string>;
 };
 
-export type JudgeInput = JudgeContext & { readonly taskId: number };
+type JudgeInput = JudgeContext & { readonly taskId: number };
 
 const REFUSE_SET: ReadonlySet<string> = new Set(REFUSE_REASONS);
 const ORDER: readonly Reason[] = [...REFUSE_REASONS, ...HOLD_REASONS];

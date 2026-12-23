@@ -19,7 +19,7 @@ export const OMO_INSTALL_URL = "https://get.omo.dev/install.sh";
 /** omo's Windows installer (into %USERPROFILE%\.local\bin, which it adds to the user's PATH). */
 export const OMO_WINDOWS_INSTALL_URL = "https://get.omo.dev/install.ps1";
 
-export const TOOL_INSTALL_TIMEOUT_MS = 10 * 60_000;
+const TOOL_INSTALL_TIMEOUT_MS = 10 * 60_000;
 const VERSION_TIMEOUT_MS = 10_000;
 
 /**
@@ -78,7 +78,7 @@ export const envRunner = (
 };
 
 /** What an install job runs: its argv, the command line its log opens with, and how long it may take. */
-export type ToolCommand = { readonly argv: readonly string[]; readonly command: string; readonly timeoutMs: number };
+type ToolCommand = { readonly argv: readonly string[]; readonly command: string; readonly timeoutMs: number };
 
 /**
  * The command of an install job on `platform`: hc's installer or `hc update`, omo's installer or `omo update`. An
@@ -100,7 +100,7 @@ export const jobLog = (command: string, output: string, limit: number): string =
   return log.length > limit ? log.slice(-limit) : log;
 };
 
-export type StreamedJobEnd = { readonly exitCode: number; readonly output: string; readonly cancelled: boolean };
+type StreamedJobEnd = { readonly exitCode: number; readonly output: string; readonly cancelled: boolean };
 
 /**
  * Starts `argv` (through toolArgv on `platform`) in `cwd` and `env`, killed after `timeoutMs` or by the returned `kill`

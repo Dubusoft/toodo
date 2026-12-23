@@ -30,7 +30,7 @@ export class SecretStoreError extends Error {
   }
 }
 
-export type SecretStoreDeps = { readonly dir?: string; readonly run?: Runner; readonly log?: (line: string) => void };
+type SecretStoreDeps = { readonly dir?: string; readonly run?: Runner; readonly log?: (line: string) => void };
 
 const EXTENSIONS: readonly { readonly ext: string; readonly backend: SecretBackend }[] = [
   { ext: ".cred", backend: "cred" },

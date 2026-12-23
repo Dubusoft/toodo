@@ -21,7 +21,7 @@ export type SweepView = {
 };
 
 /** Concurrent runtime calls per machine in a round. */
-export const SWEEP_CONCURRENCY = 4;
+const SWEEP_CONCURRENCY = 4;
 /** One screen read per pane serves every sweep: the largest any of them asks for (remote reports, freshness posts). */
 export const SWEEP_SCREEN_LINES = 200;
 /** A cached screen older than this is read again even when the pane's revision and scroll extent are unchanged. */
@@ -37,7 +37,7 @@ export const passthroughView = (ops: LaneOps): SweepView => ({
 });
 
 /** A gate for the calls of one machine: at most `limit` at once; once `deadlineAt` has passed a call is not started and rejects. */
-export type CallGate = <T>(call: () => Promise<T>) => Promise<T>;
+type CallGate = <T>(call: () => Promise<T>) => Promise<T>;
 
 /**
  * At most `limit` calls at once; once `deadlineAt` has passed a call is not started and rejects. A freed slot is
@@ -67,10 +67,10 @@ export const boundedCalls = (limit: number, deadlineAt: number, now: () => numbe
 type Seen = { readonly token: string; readonly screenToken?: string; readonly readAt?: number; readonly screen?: string; readonly lines?: number; readonly infoToken?: string; readonly info?: Ran };
 
 /** Reads kept across rounds, keyed by machine and pane; a screen is valid while the pane's revision and scroll extent are unchanged and it is younger than SWEEP_SCREEN_MAX_AGE_MS. */
-export type SweepCache = Map<string, Seen>;
+type SweepCache = Map<string, Seen>;
 export const newSweepCache = (): SweepCache => new Map();
 
-export type RoundOptions = {
+type RoundOptions = {
   readonly now: () => number;
   /** Per machine: no runner call of this round starts later than this many ms after the round began. */
   readonly deadlineMs: number;

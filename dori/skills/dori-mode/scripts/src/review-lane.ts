@@ -16,11 +16,11 @@ import { GATE_REVIEWER_AGENT, type ReviewJob } from "./review-receipt.ts";
 
 /** File names the review lane writes into DORI_LANE_OUT; the gate reads them from the installed lane reports. */
 export const REVIEW_RESULT_FILE = "review-result.json";
-export const REVIEW_BODY_FILE = "review-body.json";
+const REVIEW_BODY_FILE = "review-body.json";
 export const REVIEW_REPORT_FILE = "review-report.md";
 
 /** What the brief points the lane at: the snapshot worktree and the supervisor-written inputs. */
-export type ReviewBriefInputs = {
+type ReviewBriefInputs = {
   readonly url: string;
   readonly title: string;
   readonly snapshotPath: string;

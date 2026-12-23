@@ -12,12 +12,12 @@ import { laneFollowUps, laneOutputFiles, laneSummary, OwnerPostRefused, type Pub
 import { type FollowUp, type NextBy, type OwnerPost, type PostSummary, renderOwnerPost } from "./owner-post.ts";
 
 /** Where a lane stands, read from its records, with the links and commits a post about it may name. */
-export type LaneState = { readonly state: PostState; readonly links: readonly string[]; readonly shas: readonly string[]; readonly why?: string };
+type LaneState = { readonly state: PostState; readonly links: readonly string[]; readonly shas: readonly string[]; readonly why?: string };
 
 const pullUrl = (repo: string, number: number): string => `https://github.com/${repo}/pull/${number}`;
 
 /** The task's state as toodo reads it now: done, open, or unknown when it cannot be read (a lane with no task is open). */
-export const readTaskState = async (deps: Pick<FlowDeps, "tunables">, lane: Lane, want?: "completed" | "not_adopted"): Promise<TaskState> => {
+const readTaskState = async (deps: Pick<FlowDeps, "tunables">, lane: Lane, want?: "completed" | "not_adopted"): Promise<TaskState> => {
   if (lane.task === undefined) return "open";
   try {
     const record = await new ToodoWriter(deps.tunables.toodoWriter).read(lane.task);
@@ -103,7 +103,7 @@ export const deriveLaneState = async (deps: FlowDeps, lane: Lane): Promise<LaneS
  * (claimed), the merge commits, the lane's ending, or the text itself. The supervisor's posts use the same
  * anchors, so the lead reporting a fact the supervisor already posted is a duplicate, never a second post.
  */
-export const anchorOf = (lane: Lane, state: LaneState, body: string): string => {
+const anchorOf = (lane: Lane, state: LaneState, body: string): string => {
   switch (state.state.stage) {
     case "pr-open": return claimVersion(lane.claim) ?? "-";
     case "claimed": return `${claimVersion(lane.claim)}-text-${digestOf(body).slice(0, 16)}`;

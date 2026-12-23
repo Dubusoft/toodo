@@ -40,7 +40,7 @@ export const REVIEW_UNSUPPORTED = "REVIEW_UNSUPPORTED";
  * macOS, whose lane-sandbox has no review profile (lane-sandbox-macos.sh exits on LANE_SANDBOX_PROFILE=review). A runner
  * too old to report its profiles is not refused here; its own policy check still refuses the start.
  */
-export const reviewRefusal = async (ops: Pick<FlowDeps["ops"], "observeMachine">, machine: string): Promise<string | undefined> => {
+const reviewRefusal = async (ops: Pick<FlowDeps["ops"], "observeMachine">, machine: string): Promise<string | undefined> => {
   const seen = await ops.observeMachine(machine === LOCAL_MACHINE ? undefined : machine);
   // lane-ops' q.machine.observe guard does not check `profiles` yet, so its shape is checked here.
   if (Array.isArray(seen.profiles) && !seen.profiles.includes("review")) {
@@ -67,7 +67,7 @@ type TaskWorkspace = { readonly machine: string | null; readonly repository: str
 export type WorkspaceLookup = (task: number) => Promise<TaskWorkspace | undefined>;
 
 /** The WorkspaceLookup over toodo-server's read API (the autopilot reader's url and token). */
-export const toodoWorkspaceLookup = (deps: Pick<FlowDeps, "tunables">): WorkspaceLookup => async (task) => {
+const toodoWorkspaceLookup = (deps: Pick<FlowDeps, "tunables">): WorkspaceLookup => async (task) => {
   const client = new ToodoClient(deps.tunables.toodoEvents);
   const found = await client.task(task);
   return found === undefined ? undefined : client.workspace(found.workspaceId);
@@ -155,7 +155,7 @@ export const placeLaunch = async (
 };
 
 /** `dori launch --worktree <repo>`'s base when `--base` is not given. */
-export const DEFAULT_WORKTREE_BASE = "origin/dev";
+const DEFAULT_WORKTREE_BASE = "origin/dev";
 
 /**
  * `--worktree <repo>`'s base from the repo's real facts (`origin/<merge base>`, else `origin/<default branch>`);
@@ -172,7 +172,7 @@ export const defaultWorktreeBase = async (deps: FlowDeps, worktree: string, done
  * `--worktree <repo> [--base <remote>/<branch>]`: `repo` is owner/repo or the bare repo name. `reuse` takes an existing
  * path as the worktree instead of refusing it: the autopilot executor resuming its own launch.
  */
-export type LaunchWorktree = { readonly repo: string; readonly base: string; readonly reuse?: boolean; readonly installBy?: number };
+type LaunchWorktree = { readonly repo: string; readonly base: string; readonly reuse?: boolean; readonly installBy?: number };
 
 /** The lane git ref a launch worktree op runs under: the new lane's key on the placed machine's runner. */
 const worktreeRef = (key: string, machine: string | undefined) => ({ key, ...(machine ? { machine } : {}) });
@@ -267,7 +267,7 @@ export const admitLaunch = async (deps: FlowDeps, input: LaunchInput, placed: Pl
   return { kind: "launched", lane: r.lane, startup: r.startup, notes: r.notes, notices: await postSkippedNotices(deps, r.lane, r.notes) };
 };
 
-export type MachineHosts = {
+type MachineHosts = {
   /** The machine a launch with no placement flag goes to (placement.defaultMachine). */
   readonly defaultMachine: string;
   /** Each target machine's can-launch summary, before any reservation is subtracted. */

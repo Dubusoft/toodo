@@ -92,7 +92,7 @@ export const launchDrift = (cmd: string, expected: readonly string[]): readonly 
  * pane still shows what its old occupant printed above (the previous lead's own words, or the escape-sequence replies a
  * broken terminal typed), which says nothing about the new process. The whole screen when the launch line is not on it.
  */
-export const screenSinceLaunch = (screen: string, session: string): string => {
+const screenSinceLaunch = (screen: string, session: string): string => {
   const lines = screen.split("\n");
   const at = lines.findLastIndex((line) => line.includes(session));
   return at < 0 ? screen : lines.slice(at + 1).join("\n");

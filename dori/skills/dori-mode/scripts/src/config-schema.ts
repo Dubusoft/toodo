@@ -10,7 +10,7 @@ export const CONFIG_SCHEMA_KEY = "schemaVersion";
 /** The version this dori writes. Raise it together with a new CONFIG_MIGRATIONS entry. */
 export const CONFIG_SCHEMA_VERSION = 11;
 
-export type ConfigMigration = {
+type ConfigMigration = {
   /** The version a file has after this step. */
   readonly to: number;
   /** Old key -> new key: the value moves to the new key unless that key already has one. */
@@ -89,7 +89,7 @@ export const CONFIG_MIGRATIONS: readonly ConfigMigration[] = [
 export class ConfigSchemaError extends Error {}
 
 /** The schema version `raw` was written with; throws ConfigSchemaError when it is not a whole number >= 0. */
-export const configSchemaVersion = (raw: Json): number => {
+const configSchemaVersion = (raw: Json): number => {
   const v = raw[CONFIG_SCHEMA_KEY];
   if (v === undefined) return 0;
   if (typeof v !== "number" || !Number.isInteger(v) || v < 0) throw new ConfigSchemaError(`${CONFIG_SCHEMA_KEY} must be a whole number, not ${JSON.stringify(v)}`);
@@ -105,7 +105,7 @@ export const removalReason = (key: string): string => {
   return "no longer read from config.json";
 };
 
-export type SchemaMigrated = {
+type SchemaMigrated = {
   /** `raw` with the pending steps' renames applied, without CONFIG_SCHEMA_KEY. */
   readonly next: Json;
   readonly from: number;
