@@ -1,9 +1,8 @@
-// Manual lanes from the web app: `POST /api/tasks/:id/manual-start` opens a lane whose agent waits for the owner and
-// starts the task in it (a planned task, never started or paused, unless an autopilot lane's ref is on it), and the
-// owner-only web terminal of a lane: `POST /api/lanes/:key/terminal` reserves the lane's one writer (a lease and a single-use ticket), `GET /api/lanes/:key/terminal` with the ticket attaches it and
-// streams the terminal's output as server-sent events, and `POST /api/lanes/:key/terminal/:id/actions` sends input,
-// resizes, credits rendered output, or closes. A manual lane's writer (a `wm-<task>-<hex10>` key) needs the task its
-// start linked still in progress on it. The writer of any other lane is the owner taking over an autopilot lane, which
+// The owner-only web terminal of a lane: `POST /api/lanes/:key/terminal` reserves the lane's one writer (a lease and a
+// single-use ticket), `GET /api/lanes/:key/terminal` with the ticket attaches it and streams the terminal's output as
+// server-sent events, and `POST /api/lanes/:key/terminal/:id/actions` sends input, resizes, credits rendered output, or
+// closes. `POST /api/lanes/:key/end` closes a manual lane (`manual-lane.ts` opens one). A manual lane's writer (a
+// `wm-<task>-<hex10>` key) needs the task its start linked still in progress on it. The writer of any other lane is the owner taking over an autopilot lane, which
 // no task links: the supervisor treats the lane as a web-manual one while that writer stays attached and hands it back
 // to its automatic flow once the writer detaches, and it alone decides whether the lane can be taken over.
 // `POST /api/lanes/:key/terminal/watch` reserves a watch-only viewer of any open lane's hc terminal instead (autopilot
@@ -21,7 +20,7 @@
 // relayed included, with no linked task required. Nothing here logs a body, terminal bytes, a ticket, or the
 // environment; an audit line holds the caller, lease, lane, mode, time, decision and byte counts.
 
-import { createHash, randomBytes } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import {
   LANE_TERMINAL_INPUT_MAX_BYTES,
   LANE_TERMINAL_MAX_SIZE,
@@ -38,28 +37,23 @@ import {
   type LaneTerminalRefusal,
   type LaneTerminalReply,
   type LaneTerminalRequest,
-  MANUAL_START_REQUEST_ID,
   type ManualLaneDiscard,
   type ManualLaneDiscardReply,
   type ManualLaneEnd,
   type ManualLaneEndReply,
   type ManualLaneStage,
   type ManualLaneStageReply,
-  type ManualLaneStartNoLane,
-  type ManualLaneStartReply,
 } from "../../../src/lib/api.ts";
 import type {
   LaneAnswerReply, LaneAnswerRequest, LaneConversationReply, LaneConversationRequest, LaneDirReply, LaneDirRequest,
   LaneSendReply, LaneSendRequest,
 } from "../../../src/lib/lane-conversation.ts";
-import { commandError } from "../commands/errors.ts";
-import { mergeRefs, task as taskView } from "../commands/types.ts";
 import { isExpiredAt } from "../domain/device.ts";
-import { type Task, taskId, workspaceId, type WorkspaceId } from "../domain/model.ts";
+import { type Task, taskId } from "../domain/model.ts";
 import { listDevices } from "../storage/devices.ts";
-import { requireTask } from "../storage/task-query.ts";
 import { json, text } from "../surface/auth.ts";
 import type { Caller } from "./auth.ts";
+import { keyTask } from "./manual-lane.ts";
 import type { Services } from "./services.ts";
 
 /** What the core asks the supervisor for manual lanes (the host's `SupervisorHost`); each call rejects when it cannot answer. */
@@ -82,7 +76,7 @@ export type LaneBridge = {
 };
 
 /** What a connection tells the caller rule: from this machine, or forwarded by the relay uplink. */
-type Reach = { readonly local: boolean; readonly relayed: boolean };
+export type Reach = { readonly local: boolean; readonly relayed: boolean };
 
 /** The largest body of a manual start or a terminal open. */
 export const LANE_OPEN_BODY_LIMIT = 1024;
@@ -99,30 +93,15 @@ const RECHECK_MS = 30_000;
 /** How often an idle stream gets a comment, so proxies and browsers keep it open. */
 const KEEP_ALIVE_MS = 15_000;
 
-/** A manual lane's key: `wm-<task>-<first 10 hex of sha256(requestId)>`, as the supervisor names it. */
-export function manualLaneKey(task: number, requestId: string): string {
-  return `wm-${task}-${createHash("sha256").update(requestId).digest("hex").slice(0, 10)}`;
-}
-
-/** The task a manual lane key names, or `null` for a key that is not a manual lane's. */
-function keyTask(key: string): number | null {
-  const match = /^wm-(\d{1,15})-[0-9a-f]{10}$/.exec(key);
-  return match === null ? null : Number(match[1]);
-}
-
-const NO_STORE = { "cache-control": "no-store" } as const;
+export const NO_STORE = { "cache-control": "no-store" } as const;
 
 /**
  * A 5xx the server itself decided. The web app takes a non-JSON 502/503/504 for a failing gateway in front of the server
  * (`isGatewayFailure`) and starts its reachability probe, so these carry a JSON `message` instead of text.
  */
-const serverFailure = (status: 502 | 503, message: string): Response => json(status, { message }, NO_STORE);
+export const serverFailure = (status: 502 | 503, message: string): Response => json(status, { message }, NO_STORE);
 
-/** A manual start that can open no lane though nothing failed (`ManualLaneStartNoLane`): the task stays as it was, and the message says what to fix. */
-const noLane = (status: 503, code: ManualLaneStartNoLane["code"], message: string): Response =>
-  json(status, { code, message } satisfies ManualLaneStartNoLane, NO_STORE);
-
-const UNAVAILABLE = (): Response => serverFailure(503, "Toodo API: the Dori supervisor does not run in this server or cannot answer now; retry once it runs.");
+export const UNAVAILABLE = (): Response => serverFailure(503, "Toodo API: the Dori supervisor does not run in this server or cannot answer now; retry once it runs.");
 
 /** The next step a writer refused for another one's control takes. */
 const RELEASE_THERE = "release control in that browser, then take control again";
@@ -145,10 +124,10 @@ const isSize = (value: unknown): value is number =>
 
 const isSeq = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 1;
 
-const isObject = (value: unknown): value is Record<string, unknown> =>
+export const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
-function parseJson(body: string): unknown {
+export function parseJson(body: string): unknown {
   try {
     return JSON.parse(body);
   } catch {
@@ -194,9 +173,9 @@ function parseAction(body: string): { action: LaneTerminalAction; bytes: Uint8Ar
 }
 
 /** A caller as the audit line and the bindings name it. */
-const callerName = (caller: Caller): string => (caller.kind === "shared" ? "web" : `device:${caller.id}`);
+export const callerName = (caller: Caller): string => (caller.kind === "shared" ? "web" : `device:${caller.id}`);
 
-function audit(decision: string, fields: Record<string, string | number>): void {
+export function audit(decision: string, fields: Record<string, string | number>): void {
   const detail = Object.entries(fields).map(([key, value]) => `${key}=${value}`).join(" ");
   console.log(`toodo-server: lane terminal ${decision} at=${new Date().toISOString()} ${detail}`);
 }
@@ -239,8 +218,6 @@ export class LaneRoutes {
   readonly #services: Services;
   readonly #bridge: LaneBridge | null;
   readonly #now: () => number;
-  /** Tasks with a manual start in flight. */
-  readonly #starting = new Set<number>();
   readonly #tickets = new Map<string, Ticket>();
   readonly #leases = new Map<string, Lease>();
 
@@ -356,114 +333,6 @@ export class LaneRoutes {
    */
   #writable(key: string): boolean {
     return keyTask(key) === null || this.#linkedTask(key) !== null;
-  }
-
-  /** `POST /api/tasks/:id/manual-start`. */
-  async manualStart(caller: Caller, reach: Reach, id: number, body: string | null): Promise<Response> {
-    const refusal = this.#refuse(caller, reach);
-    if (refusal !== null) return refusal;
-    if (body === null) return text(413, `Toodo API: a manual start is at most ${LANE_OPEN_BODY_LIMIT} bytes.\n`, NO_STORE);
-    const parsed = parseJson(body);
-    const requestId = isObject(parsed) ? parsed.requestId : undefined;
-    if (typeof requestId !== "string" || !MANUAL_START_REQUEST_ID.test(requestId)) {
-      return text(400, "Toodo API: the body is not a manual start: send { \"requestId\": <8 to 64 of A-Z a-z 0-9 _ -> }.\n", NO_STORE);
-    }
-    const bridge = this.#bridge;
-    if (bridge === null) {
-      return noLane(503, "no-supervisor", "Toodo API: this server runs no Dori supervisor, so no lane can open; run Dori on this server, then start the task again.");
-    }
-    const { storage } = this.#services;
-    const current = storage.getTask(taskId(id));
-    if (current === null) return text(404, `Toodo API: there is no task ${id}.\n`, NO_STORE);
-    const laneKey = manualLaneKey(id, requestId);
-    if (current.status === "in_progress" && current.refs.includes(`lane:${laneKey}`)) {
-      return json(200, { outcome: "started", task: taskView(current), laneKey } satisfies ManualLaneStartReply, NO_STORE);
-    }
-    if (this.#starting.has(id)) return text(409, `Toodo API: task ${id} is being started already.\n`, NO_STORE);
-    const preflight = this.#startable(current, current.workspaceId);
-    if (preflight !== null) return text(409, `Toodo API: ${preflight}.\n`, NO_STORE);
-    const workspace = storage.getWorkspace(current.workspaceId);
-    this.#starting.add(id);
-    try {
-      let staged: ManualLaneStageReply;
-      try {
-        staged = await bridge.stage({ task: id, requestId });
-      } catch {
-        audit("start unavailable", { caller: callerName(caller), task: id });
-        return UNAVAILABLE();
-      }
-      audit(`start ${staged.outcome}`, { caller: callerName(caller), task: id, ...(staged.outcome === "staged" || staged.outcome === "unconfirmed" ? { lane: staged.laneKey } : {}) });
-      switch (staged.outcome) {
-        case "held":
-          return json(200, staged satisfies ManualLaneStartReply, NO_STORE);
-        case "unconfirmed":
-          return json(200, staged satisfies ManualLaneStartReply, NO_STORE);
-        case "failed":
-          return serverFailure(502, `Toodo API: the lane did not start: ${staged.detail}`);
-        case "staged":
-          return await this.#commit(bridge, id, requestId, staged.laneKey, current.workspaceId, workspace?.machine ?? null);
-      }
-    } finally {
-      this.#starting.delete(id);
-    }
-  }
-
-  /** Why `found` cannot be started by a manual start now, or `null` when it can. */
-  #startable(found: Task, workspace: WorkspaceId, machine?: string | null): string | null {
-    if (found.status !== "planned") return `task ${found.id} is ${found.status}, not planned`;
-    // A paused task resumes through a manual lane too, unless an autopilot lane (a `lane:` ref no manual key matches) resumes it.
-    const autopilot = found.refs.find((ref) => ref.startsWith("lane:") && keyTask(ref.slice("lane:".length)) === null);
-    if (autopilot !== undefined) return `task ${found.id} is paused in lane ${autopilot.slice("lane:".length)}; resume it instead`;
-    if (found.workspaceId !== workspace) return `task ${found.id} moved to another workspace`;
-    const space = this.#services.storage.getWorkspace(found.workspaceId);
-    if (space === null || space.archivedAt !== null) return `the workspace of task ${found.id} is archived`;
-    if (machine !== undefined && space.machine !== machine) return `the workspace of task ${found.id} moved to another machine`;
-    try {
-      this.#services.storage.ensureReady(found.id);
-    } catch (error) {
-      return commandError(error).message;
-    }
-    return null;
-  }
-
-  /** Starts task `id` in lane `laneKey` after one more check of the task and its workspace; on losing it, discards the lane. */
-  async #commit(
-    bridge: LaneBridge, id: number, requestId: string, laneKey: string, workspace: WorkspaceId, machine: string | null,
-  ): Promise<Response> {
-    const { storage } = this.#services;
-    const reason = `Started from the web app in lane ${laneKey}`;
-    let started: ReturnType<typeof taskView> | null = null;
-    try {
-      started = storage.transaction(() => {
-        const found = requireTask(storage.db, taskId(id));
-        if (this.#startable(found, workspace, machine) !== null) return null;
-        // Keep the task's own refs, and swap the lane an earlier manual start left on it for this one.
-        const earlier = found.refs.filter((ref) => ref.startsWith("lane:"));
-        return taskView(storage.startTask(found.id, reason, mergeRefs(found.refs, [`lane:${laneKey}`], earlier)));
-      }, "immediate");
-    } catch {
-      started = null;
-    }
-    if (started !== null) {
-      this.#services.tasksChanged(workspaceId(started.workspaceId));
-      this.#services.pushWorker?.tasksSeen();
-      return json(200, { outcome: "started", task: started, laneKey } satisfies ManualLaneStartReply, NO_STORE);
-    }
-    const now = storage.getTask(taskId(id));
-    if (now !== null && now.status === "in_progress" && now.refs.includes(`lane:${laneKey}`)) {
-      return json(200, { outcome: "started", task: taskView(now), laneKey } satisfies ManualLaneStartReply, NO_STORE);
-    }
-    let discarded: ManualLaneDiscardReply;
-    try {
-      discarded = await bridge.discard({ laneKey, requestId });
-    } catch (error) {
-      discarded = { outcome: "unconfirmed", detail: error instanceof Error ? error.message : String(error) };
-    }
-    audit(`start lost, lane ${discarded.outcome}`, { task: id, lane: laneKey });
-    if (discarded.outcome === "unconfirmed") {
-      return json(200, { outcome: "unconfirmed", laneKey, detail: discarded.detail } satisfies ManualLaneStartReply, NO_STORE);
-    }
-    return text(409, `Toodo API: task ${id} changed or was started elsewhere while its lane opened; the lane was closed.\n`, NO_STORE);
   }
 
   #dropExpiredTickets(): void {

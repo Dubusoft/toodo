@@ -36,6 +36,7 @@ import * as files from "./files.ts";
 import { conversation as laneConversation, answer as laneAnswer, dir as laneDir, LANE_SEND_BODY_LIMIT, send as laneSend } from "./lane-conversation.ts";
 import { LANE_ACTION_BODY_LIMIT, LANE_OPEN_BODY_LIMIT, type LaneBridge, LaneRoutes } from "./lane-terminal.ts";
 import * as machines from "./machines.ts";
+import { ManualLaneRoutes } from "./manual-lane.ts";
 import * as remote from "./remote.ts";
 import * as runnerEnroll from "./runner-enroll.ts";
 import * as push from "./push.ts";
@@ -251,6 +252,7 @@ export function createHandler(options: RouterOptions): Handler {
   const serverUpdateBridge = options.serverUpdate ?? null;
   const hostStatus = options.hostStatus ?? null;
   const lanes = new LaneRoutes(services, options.lanes ?? null);
+  const manualLanes = new ManualLaneRoutes(services, options.lanes ?? null, lanes);
   const laneKey = (raw: string, run: (key: string) => Promise<Response>) => {
     const key = segment(raw);
     return key === null ? NOT_FOUND() : run(key);
@@ -314,7 +316,7 @@ export function createHandler(options: RouterOptions): Handler {
     ["DELETE", /^\/api\/dori\/secrets\/([^/]+)$/, (request, caller, [name], connection) =>
       doriSecrets ? secretName(name!, async (decoded) => doriSecrets.remove(caller, connection, decoded, await secretsBody(request))) : NOT_FOUND()],
     ["POST", /^\/api\/tasks\/([^/]+)\/manual-start$/, (request, caller, [id], connection) =>
-      int(id!, async (value) => lanes.manualStart(caller, connection, value, await smallBody(request, LANE_OPEN_BODY_LIMIT)))],
+      int(id!, async (value) => manualLanes.start(caller, connection, value, await smallBody(request, LANE_OPEN_BODY_LIMIT)))],
     ["GET", /^\/api\/supervisor\/lanes\/([^/]+)\/conversation$/, (request, caller, [key], connection) =>
       lanes.refuseWatch(caller, connection)
         ?? laneKey(key!, (decoded) => laneConversation(options.lanes ?? null, decoded, request, connection.keepOpen))],
