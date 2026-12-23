@@ -19,7 +19,7 @@ const SESSION_FILE = /^(\d{4}-\d\d-\d\dT\d\d)-(\d\d)-(\d\d)-(\d{3})Z_([0-9a-f-]{
 const START_WINDOW_MS = 180_000;
 
 /** Every process of a Windows host as `<pid> <ppid> <command line>` lines, from Win32_Process: Windows has no `ps`. */
-const WIN32_PROC_TABLE = [
+export const WIN32_PROC_TABLE = [
   "powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
   "Get-CimInstance Win32_Process | ForEach-Object { '{0} {1} {2}' -f $_.ProcessId, $_.ParentProcessId, $_.CommandLine }",
 ];

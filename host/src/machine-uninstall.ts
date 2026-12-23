@@ -79,13 +79,24 @@ export const forgetLink = async (d: Deps, path: string, what: string): Promise<s
 export const forgetRemoteAccess = (d: Deps, dataDir: string): Promise<string | undefined> =>
   forgetLink(d, join(dataDir, REMOTE_STATE_FILE), "this machine");
 
+/**
+ * Windows has no `ps`: this lists every process as `<pid> <command line>` from Win32_Process, as Dori's process table
+ * does (session-id.ts WIN32_PROC_TABLE). Windows withholds other users' command lines, so those come out empty and are
+ * skipped, which keeps the listing to this user's processes in practice.
+ */
+const WIN32_PROCESSES = [
+  "powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
+  "Get-CimInstance Win32_Process | ForEach-Object { '{0} {1}' -f $_.ProcessId, $_.CommandLine }",
+];
+
 /** The pid and command line of each process of this user. */
 const processes = async (d: Deps): Promise<{ readonly pid: number; readonly args: string }[]> => {
-  const ran = await d.run(["ps", "-ww", "-U", String(d.uid), "-o", "pid=,args="]);
+  const windows = d.platform === "win32";
+  const ran = await d.run(windows ? WIN32_PROCESSES : ["ps", "-ww", "-U", String(d.uid), "-o", "pid=,args="]);
   if (ran.code !== 0) return [];
-  return ran.out.split("\n").flatMap((line) => {
+  return ran.out.split(windows ? /\r?\n/ : "\n").flatMap((line) => {
     const match = /^\s*(\d+)\s+(.*)$/.exec(line);
-    return match ? [{ pid: Number(match[1]), args: match[2] ?? "" }] : [];
+    return match && !(windows && match[2]?.trim() === "") ? [{ pid: Number(match[1]), args: match[2] ?? "" }] : [];
   });
 };
 
@@ -98,6 +109,8 @@ const cwdOf = async (d: Deps, pid: number): Promise<string | undefined> => {
       return undefined;
     }
   }
+  // No working directory of a Windows process can be read from outside it.
+  if (d.platform === "win32") return undefined;
   const ran = await d.run(["lsof", "-a", "-p", String(pid), "-d", "cwd", "-Fn"]);
   return ran.out.split("\n").find((line) => line.startsWith("n"))?.slice(1);
 };
@@ -107,13 +120,13 @@ const cwdOf = async (d: Deps, pid: number): Promise<string | undefined> => {
  * when the service did not take them down), and the worker runner of `home`, by its absolute path or, in an hc
  * terminal, by the relative one from `home`.
  */
-const leftovers = async (d: Deps, home: string, lib: string): Promise<{ readonly pid: number; readonly args: string }[]> => {
+export const leftovers = async (d: Deps, home: string, lib: string): Promise<{ readonly pid: number; readonly args: string }[]> => {
   const found = [];
   // A process reports its working directory with symbolic links resolved (/var is /private/var on macOS).
   const homes = [home, existsSync(home) ? realpathSync(home) : home];
   for (const proc of await processes(d)) {
     if (proc.pid === process.pid) continue;
-    if (proc.args.includes(`${lib}/`)) found.push(proc);
+    if (proc.args.includes(`${lib}/`) || (d.platform === "win32" && proc.args.includes(`${lib}\\`))) found.push(proc);
     else if (proc.args.includes(`${join(runnerDir(home, (name) => d.env[name]), WORKER_RUNNER)} runner serve`)) found.push(proc);
     else if (WORKER_RUNNER_RELATIVE.test(proc.args) && homes.includes((await cwdOf(d, proc.pid)) ?? "")) found.push(proc);
   }

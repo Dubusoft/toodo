@@ -12,6 +12,7 @@ import { createDatabase, openWriter } from "../../server/src/storage/database.ts
 import { HC_VERSION, OMO_VERSION } from "./dori-install.ts";
 import { init, uninstall, update } from "./install.ts";
 import type { Deps } from "./install/lifecycle.ts";
+import { leftovers } from "./machine-uninstall.ts";
 import { type Install, paths, readInstall } from "./install/paths.ts";
 import { renderTaskScript, renderTaskXml, taskName } from "./install/task-windows.ts";
 import { renderPlist } from "./install/unit-launchd.ts";
@@ -693,6 +694,28 @@ describe("uninstall", () => {
     await orphan.exited;
     expect(orphan.signalCode === "SIGTERM" || orphan.signalCode === "SIGKILL").toBe(true);
     expect(lines.some((line) => line.startsWith("Stopping bun ") && line.endsWith(`(pid ${orphan.pid})`))).toBe(true);
+  });
+
+  test("finds a process of the release on Windows from Win32_Process without ps or lsof", async () => {
+    const ran: string[][] = [];
+    const lib = "C:\\Users\\me\\AppData\\Local\\toodo\\lib";
+    const listing = [
+      `4242 "C:\\bun.exe" ${lib}\\dori-src\\cli.ts runner serve`,
+      `4343 C:\\bun.exe ${lib}/dori-src/cli.ts`,
+      "4444 C:\\other\\app.exe",
+      "4545 ",
+      "",
+    ].join("\r\n");
+    const d: Deps = {
+      ...deps(() => false),
+      platform: "win32",
+      run: async (argv) => {
+        ran.push([...argv]);
+        return { code: 0, out: argv[0] === "powershell.exe" ? listing : "" };
+      },
+    };
+    expect((await leftovers(d, home, lib)).map(({ pid }) => pid)).toEqual([4242, 4343]);
+    expect(ran.map((argv) => argv[0])).toEqual(["powershell.exe"]);
   });
 });
 

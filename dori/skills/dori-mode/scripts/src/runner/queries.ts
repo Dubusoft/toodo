@@ -18,7 +18,7 @@ import type { Clock, Runner } from "../run.ts";
 import { hcPaneAbsent } from "../runtime/hc.ts";
 import { type ObserveSpawn, plainRow, readStyled, spawnObserve } from "../runtime/hc-paint.ts";
 import { sessionRuntime } from "../runtime/index.ts";
-import { findSessionFile, procTable, resolvePaneSession, resolveSession, sessionDirOf } from "../session-id.ts";
+import { findSessionFile, procTable, resolvePaneSession, sessionDirOf } from "../session-id.ts";
 import { checkDone, type SignalIo } from "../signals.ts";
 import { gitTools, toolVersions } from "../tool-versions.ts";
 import { gitFacts } from "./lane-git.ts";
@@ -156,7 +156,7 @@ export const laneInspect = async (deps: QueryDeps, body: Body<"q.lane.inspect">)
     else {
       const sessionsDir = body.sessionsDir ?? deps.sessionsDir ?? defaultSessionsDir();
       const lookup = { run: deps.run, sessionsDir, platform: deps.os ?? platform() };
-      const hit = await resolvePaneSession(pane.pane_id, cwd, await procTable(deps.run), lookup, record?.startedAt);
+      const hit = await resolvePaneSession(pane.pane_id, cwd, await procTable(deps.run, lookup.platform), lookup, record?.startedAt);
       session = { id: hit.id, via: hit.via };
     }
   }
@@ -203,7 +203,8 @@ export const SESSION_RESOLUTION_TIMEOUT_MS = 5_000;
 
 /**
  * `q.lane.conversation`: lane `key`'s own omo session, resolved from its pane and cwd as `lane.send` resolves it
- * (runner/lanes.ts `send`). `omoThreadRead` tries the subscribed terminal before the CLI and adds deliveries from
+ * (runner/lanes.ts `send`): the agent below the pane's shell, on Windows from Win32_Process, else the session file
+ * written since the launch. `omoThreadRead` tries the subscribed terminal before the CLI and adds deliveries from
  * the session's JSONL file (`sessionDirOf`). A closed lane (no record, no pane or no omo running in its pane) reads
  * only its file (`findSessionFile`), first in the sessions directory, then in the adjacent `sessions-archive` where
  * cleanup moves old sessions. It never waits or runs omo. With `olderPages` the window says where its oldest
@@ -212,7 +213,7 @@ export const SESSION_RESOLUTION_TIMEOUT_MS = 5_000;
  * `before` with `after` or below 0, a closed lane without a session file, or a failed read throws an error saying so.
  */
 export const queryLaneConversation = async (
-  deps: Pick<QueryDeps, "run" | "lane" | "sessionsDir" | "omoWatch" | "exists" | "readSession">,
+  deps: Pick<QueryDeps, "run" | "lane" | "sessionsDir" | "os" | "omoWatch" | "exists" | "readSession">,
   body: Body<"q.lane.conversation">,
 ): Promise<QueryResults["q.lane.conversation"]> => {
   if (!LANE_KEY.test(body.key)) throw new Error(`RUNNER_LANE_KEY_INVALID ${JSON.stringify(body.key)}`);
@@ -224,7 +225,10 @@ export const queryLaneConversation = async (
   const sessionsDir = deps.sessionsDir ?? defaultSessionsDir();
   const resolveRun: Runner = (argv, opts) => deps.run(argv, { ...opts, timeoutMs: opts?.timeoutMs ?? SESSION_RESOLUTION_TIMEOUT_MS });
   const readSession = deps.readSession ?? readSessionTail;
-  const hit = record?.pane ? await resolveSession(record.pane, cwd, await procTable(resolveRun), { run: resolveRun, sessionsDir }) : undefined;
+  const os = deps.os ?? platform();
+  const hit = record?.pane
+    ? await resolvePaneSession(record.pane, cwd, await procTable(resolveRun, os), { run: resolveRun, sessionsDir, platform: os }, record.startedAt)
+    : undefined;
   const titles = body.toolTitle === true ? { titles: true } : {};
   // Entries carry the times their session recorded them only for one that asks (`entryTime`), closed lanes included.
   const times = body.entryTime === true ? { times: true } : {};

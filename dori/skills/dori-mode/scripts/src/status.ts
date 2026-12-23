@@ -343,7 +343,7 @@ const leadState = async (d: StatusDeps): Promise<LeadState> => {
     if (!found.agent) return { pane, state: "cold", note: "no agent running in the lead pane" };
     const cwd = found.cwd ?? d.config.leadCwd;
     const lookup = { run: d.run, sessionsDir: d.tunables.sessionsDir, platform: d.platform ?? process.platform };
-    const hit = await resolvePaneSession(pane, cwd, await procTable(d.run), lookup);
+    const hit = await resolvePaneSession(pane, cwd, await procTable(d.run, lookup.platform), lookup);
     if (!hit.id) return { pane, state: "unknown", note: "cannot resolve the lead session" };
     const dir = sessionDirOf(hit, d.tunables.sessionsDir, cwd);
     const files = await Array.fromAsync(new Bun.Glob("*.jsonl").scan({ cwd: dir, absolute: true, onlyFiles: true }));

@@ -59,9 +59,9 @@ export function requiresRpc(deps: Pick<RunnerLanesDeps, "policy" | "sendRpc">, r
 }
 
 /**
- * The omo session of a lane whose pane is current: the agent's below the pane's shell, or on Windows, which has no
- * `ps` to list that tree, the session file written since this launch (session-id.ts resolvePaneSession). "" when
- * none is found.
+ * The omo session of a lane whose pane is current: the agent's below the pane's shell. On Windows, which has no
+ * `ps`, that tree comes from Win32_Process, and the session file written since this launch is the fallback when the
+ * agent's command line names no session (session-id.ts resolvePaneSession). "" when none is found.
  */
 export async function laneSession(
   deps: Pick<RunnerLanesDeps, "sessionsDir" | "platform">, record: LaneRecord, run: Runner, table: readonly PsProc[],
@@ -72,7 +72,7 @@ export async function laneSession(
 
 export async function sendRpc(ctx: LaneSendContext, record: LaneRecord, text: string, messageId?: string, refuseWhileAsking?: boolean) {
   const { run } = ctx.deps;
-  const session = await laneSession(ctx.deps, record, run, await procTable(run));
+  const session = await laneSession(ctx.deps, record, run, await procTable(run, ctx.deps.platform ?? process.platform));
   // A question can start while the process table and session files are being read.
   if (refuseWhileAsking && toolAsking(ctx.samples, record)) return { kind: "asking" as const };
   return session
