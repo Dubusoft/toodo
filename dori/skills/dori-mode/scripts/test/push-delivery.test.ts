@@ -723,6 +723,22 @@ test.each([true, false])("a question answer uses only the watched session's RPC 
   expect(f.enters()).toBe(0);
 });
 
+test("a question answer goes to the session the lead holds after /new, not the one its argv names", async () => {
+  const f = fixture();
+  f.onRpc(RPC_OK);
+  const held = "22222222-2222-4222-8222-222222222222";
+  const dir = sessionDirFor(join(f.state.dir, "sessions"), "/repo");
+  writeFileSync(join(dir, `2027-01-15T09-00-00-000Z_${held}.jsonl`), "{}\n");
+  mkdirSync(join(dir, "session-holders", held), { recursive: true });
+  writeFileSync(join(dir, "session-holders", held, "101.json"), "{}");
+  const supervisor = await askingLead(f, held);
+  const [card] = readDecisions(f.state.dir).decisions;
+  if (!card) throw new Error("missing decision");
+  const lines = await logged(() => supervisor.leadQuestions.answer({ ...card, answers: [{ channel: "toodo:thread/9", message: "101", at: 1, choice: 2 }] }));
+  expect(f.rpcCalls().map((args) => args[3])).toEqual([held]);
+  expect(lines.some((line) => line.includes("lead question changed"))).toBe(false);
+});
+
 test("an omo lead gets the pointer over omo thread RPC, nothing typed, and the turn it starts is a wake", async () => {
   const f = fixture({ delivery: delivery() });
   f.onRpc(RPC_OK);

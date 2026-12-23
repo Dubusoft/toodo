@@ -347,6 +347,52 @@ test("messages authenticate a separate read on the subscribed path and handle la
   expect(alarms.size).toBe(0);
 });
 
+test("respond answers an open question on the subscribed path and tells success from omo's refusal", async () => {
+  const secret = Buffer.alloc(32, 0xff);
+  const path = "/fake/rpc/tui/t.sock";
+  let next = Promise.withResolvers<FakePeer>();
+  const watch = new OmoWatch({
+    agentDir: "/fake", timers: { set: (fn) => fn, clear: () => {} }, list: async (dir) => dir.endsWith("/tui") ? ["t.sock"] : [],
+    read: async (file) => file === `${path}.secret` ? secret : Buffer.alloc(0),
+    connect: (target) => {
+      const peer = new FakePeer();
+      queueMicrotask(() => {
+        peer.emit("connect");
+        if (target !== path) next.reject(new Error("wrong endpoint"));
+        else next.resolve(peer);
+        next = Promise.withResolvers<FakePeer>();
+      });
+      return peer;
+    },
+  });
+  cleanups.push(async () => watch.close());
+  const response = { answers: { q1: { selected: ["West"] } }, comment: "[dori] Owner answered" };
+  expect(await watch.respond(id, "call", response)).toEqual({ ok: false, reason: "no endpoint" });
+  const initial = watch.wait(id);
+  const observer = await next.promise;
+  observer.reply("p", { mode: "tui", capabilities: ["tui_observer"] });
+  observer.reply("l", { sessions: [{ sessionId: id }] });
+  observer.reply("s", { snapshot: [{ sessionId: id }] });
+  (await next.promise).reply("st", {}, false);
+  await initial;
+
+  const applied = watch.respond(id, "call", response);
+  const peer = await next.promise;
+  expect(peer.writes).toEqual([secret, `${JSON.stringify({
+    id: "a", type: "extension_ui_response", uiRequestId: "call", answers: { q1: { selected: ["West"] } }, comment: "[dori] Owner answered",
+  })}\n`]);
+  peer.emit("data", `${JSON.stringify({ id: "a", type: "response", command: "extension_ui_response", success: true, disposition: "applied" })}\n`);
+  expect(await applied).toEqual({ ok: true });
+  expect(peer.destroyed).toBe(true);
+
+  const late = watch.respond(id, "call", response);
+  (await next.promise).emit("data", `${JSON.stringify({
+    id: "a", type: "response", command: "extension_ui_response", success: false, error: "unknown_request", disposition: "unknown",
+  })}\n`);
+  expect(await late).toEqual({ ok: false, reason: "unknown_request" });
+  expect(observer.destroyed).toBe(false);
+});
+
 test("the lane line follows the newest item and retains the last reply without exposing technical text", async () => {
   const t = await terminal({ now: () => 42 });
   const initial = await t.watch.wait(id);

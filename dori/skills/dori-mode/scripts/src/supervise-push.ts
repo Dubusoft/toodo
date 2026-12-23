@@ -8,7 +8,6 @@ import { dueDecisions, markDecisionsPushed } from "./decision-obligations.ts";
 import { type InputState, inputState as boxState, paneRow, type Pane, PASTE_PLACEHOLDER, readScreen, sendVerified, squash } from "./panes.ts";
 import { sessionRuntime } from "./runtime/index.ts";
 import { omoSendKey, type OmoSendResult, omoThreadSend } from "./runner/omo-send.ts";
-import { procTable, resolveSession } from "./session-id.ts";
 import { type Event, type InboxPush, type Journal, type JournalCore, type LaneOutcome, type Obligation, TransientSuperviseError } from "./supervise-journal.ts";
 import { type LeadLifecycle, PAUSED } from "./supervise-lead-lifecycle.ts";
 
@@ -279,18 +278,18 @@ export class PushDelivery {
   private async sendRpc(
     pane: Pane | undefined, text: string, messageId: string, current?: (session: string) => boolean,
   ): Promise<OmoSendResult> {
-    const { config, run, tunables } = this.core.deps;
+    const { config, run } = this.core.deps;
     let cwd;
-    let hit;
+    let session;
     try {
       cwd = (pane ?? await paneRow(run, config.leadPane))?.cwd ?? config.leadCwd;
-      hit = await resolveSession(config.leadPane, cwd, await procTable(run), { run, sessionsDir: tunables.sessionsDir });
+      session = await this.lead.sessionId();
     } catch (e) {
       return { kind: "unavailable", reason: `lead session not resolved: ${e instanceof Error ? e.message : String(e)}` };
     }
-    if (!hit.id) return { kind: "unavailable", reason: "no omo session in the lead pane" };
-    if (current && !current(hit.id)) return { kind: "unavailable", reason: "lead question changed" };
-    return omoThreadSend(run, { session: hit.id, cwd, text, key: omoSendKey("lead", text, messageId) });
+    if (!session) return { kind: "unavailable", reason: "no omo session in the lead pane" };
+    if (current && !current(session)) return { kind: "unavailable", reason: "lead question changed" };
+    return omoThreadSend(run, { session, cwd, text, key: omoSendKey("lead", text, messageId) });
   }
 
   /**

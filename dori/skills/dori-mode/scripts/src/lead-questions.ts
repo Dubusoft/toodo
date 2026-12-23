@@ -7,9 +7,10 @@ import { parseAnswerForm } from "./decision-inbound.ts";
 import { answeredLine, type DecisionContext, openOwnerDecision, toolQuestionsSpec } from "./owner-decisions.ts";
 import { redactSecrets } from "./redact.ts";
 import { DECISION_OPTIONS_MIN, LEAD_QUESTION_TOOL_DOC, toolQuestionChoices, toolQuestionItems } from "./runner/decision-text.ts";
-import type { OmoWatch } from "./runner/omo-watch.ts";
+import type { OmoAnswer, OmoWatch } from "./runner/omo-watch.ts";
 
 type Calls = ReturnType<OmoWatch["questions"]>;
+type Responder = Pick<OmoWatch, "respond">;
 type Context = Omit<DecisionContext, "toodo"> & { readonly toodo: () => ToodoChat };
 type Steer = (text: string, key: string, current: (session: string) => boolean) => Promise<boolean>;
 
@@ -31,6 +32,8 @@ const questionThread = async (dir: string, chat: ToodoChat): Promise<string> => 
 export class LeadQuestions {
   private session?: string;
   private calls: Calls = new Map();
+  /** Answers the session's open question calls over its omo endpoint; an answer is steered without it. */
+  private responder?: Responder;
   /** The decision each call opened, or null once the call was refused. */
   private readonly decisions = new Map<string, string | null>();
 
@@ -59,11 +62,21 @@ export class LeadQuestions {
     if (!session || !call) return;
     const current = (id: string) => id === session && id === this.session && this.calls.has(call)
       && this.decisions.get(call) === d.id;
-    // A form decision (a call with several questions) answers every item at once; its answer text lists them all.
+    const key = `decision-${d.id}-r${d.answers.length}`;
+    // A form decision (a call with several questions) answers every item at once; its answer text lists them all, own
+    // words included, so the comment carries those. Item `Qn` answers the call's question `qn`.
     if (d.options.length === 0) {
-      if (!d.answers.some((a) => a.form !== undefined)) return;
+      const form = d.answers.findLast((a) => a.form !== undefined)?.form;
+      if (!form) return;
       const text = `[dori] Owner answered ${redactSecrets(answeredLine(d))}`;
-      await this.steer(text, `decision-${d.id}-r${d.answers.length}`, current);
+      const answers: Record<string, { selected: string[] }> = {};
+      d.form?.items.forEach((item, i) => {
+        const choice = form.find((a) => a.item === item.id)?.choice;
+        const label = choice === undefined ? undefined : item.options[choice - 1];
+        if (label !== undefined) answers[`q${i + 1}`] = { selected: [label] };
+      });
+      if (await this.respond(d, session, call, { answers, comment: text }, current)) return;
+      await this.steer(text, key, current);
       return;
     }
     // A typed reply is stored by reference only. Include its value in this steer without persisting its body.
@@ -74,13 +87,30 @@ export class LeadQuestions {
     const value = typed === undefined ? last : choice && choice <= d.options.length
       ? { ...last, choice } : { ...last, text: typed };
     const text = `[dori] Owner answered ${redactSecrets(answeredLine({ ...d, answers: [value] }))}`;
-    await this.steer(text, `decision-${d.id}-r${d.answers.length}`, current);
+    const label = value.choice === undefined ? undefined : d.options[value.choice - 1];
+    // The answer line clips own words, so the comment carries them whole after it.
+    const response: OmoAnswer = label !== undefined ? { answers: { q1: { selected: [label] } }, comment: text }
+      : { answers: {}, comment: value.text ? `${text}\n\n${redactSecrets(value.text)}` : text };
+    if (await this.respond(d, session, call, response, current)) return;
+    await this.steer(text, key, current);
   }
 
-  async sample(ctx: Context, session: string | undefined, calls: Calls): Promise<void> {
+  /** Closes the lead's omo question with the answer itself; false when omo refused it or could not be reached. */
+  private async respond(
+    d: OwnerDecision, session: string, call: string, response: OmoAnswer, current: (session: string) => boolean,
+  ): Promise<boolean> {
+    if (!this.responder || !current(session)) return false;
+    const result = await this.responder.respond(session, call, response);
+    if (result.ok) console.log(`LEAD_QUESTION_ANSWERED ${d.id} ${call}: closed in omo`);
+    else console.log(`LEAD_QUESTION_ANSWER_STEERED ${d.id} ${call}: omo answer failed (${result.reason})`);
+    return result.ok;
+  }
+
+  async sample(ctx: Context, session: string | undefined, calls: Calls, responder?: Responder): Promise<void> {
     if (session !== this.session) this.decisions.clear();
     this.session = session;
     this.calls = calls;
+    this.responder = responder;
     for (const call of this.decisions.keys()) if (!calls.has(call)) this.decisions.delete(call);
     if (!session) return;
     for (const [call, questions] of calls) {

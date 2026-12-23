@@ -105,6 +105,16 @@ export type OmoQuestion = {
   readonly truncated: boolean;
 };
 
+/**
+ * An answer to an open question call: the labels chosen per question id (`q1`, `q2`, ... in the order of the call's
+ * questions) and a comment, which alone completes an answer with no choice.
+ */
+export type OmoAnswer = {
+  readonly answers: Readonly<Record<string, { readonly selected: readonly string[] }>>;
+  readonly comment?: string;
+};
+export type OmoResponse = { readonly ok: true } | { readonly ok: false; readonly reason: string };
+
 /** Mask before clipping so the cut cannot turn a credential into an unrecognizable fragment. */
 const questionText = (text: string, max: number): string =>
   oneLine(redactSecrets(text), max).replace(/[\uD800-\uDBFF]$/, "").trimEnd();
@@ -442,8 +452,18 @@ class Session {
   async messages(): Promise<unknown[] | undefined> {
     const socket = this.socket;
     if (!socket || !this.path) return undefined;
-    const data = await request(this.deps, this.path, { id: "m", type: "get_messages", sessionId: this.id }, this.pendingReads);
+    const data = dataOf(await request(this.deps, this.path, { id: "m", type: "get_messages", sessionId: this.id }, this.pendingReads));
     return this.socket === socket && Array.isArray(data?.messages) ? data.messages : undefined;
+  }
+
+  /** Answers open question `call` on the subscribed endpoint; without one nothing is sent. */
+  async respond(call: string, response: OmoAnswer): Promise<OmoResponse> {
+    if (!this.path) return { ok: false, reason: "no endpoint" };
+    const frame = { id: "a", type: "extension_ui_response", uiRequestId: call, ...response } as const;
+    const row = await request(this.deps, this.path, frame, this.pendingReads);
+    if (!row) return { ok: false, reason: "unreachable" };
+    return row.success === true ? { ok: true }
+      : { ok: false, reason: typeof row.error === "string" && row.error ? row.error : "refused" };
   }
 
   /**
@@ -462,7 +482,8 @@ class Session {
     this.timers.clear(this.statusTimer);
     this.statusTimer = undefined;
     const read = ++this.reads;
-    void request(this.deps, path, { id: "st", type: "get_state", observe: true }, this.pendingReads).then((data) => {
+    void request(this.deps, path, { id: "st", type: "get_state", observe: true }, this.pendingReads).then((row) => {
+      const data = dataOf(row);
       this.statusReading = false;
       if (this.stopped || this.path !== path) return;
       if (data?.sessionId === this.id) {
@@ -716,6 +737,14 @@ export class OmoWatch {
     return this.session(id).activity();
   }
 
+  /**
+   * Answers open question call `call` of watched session `id` with one `extension_ui_response` on its endpoint: `ok`
+   * once omo applied it, else omo's error code, `no endpoint` or `unreachable` (refused connection or no reply in time).
+   */
+  async respond(id: string, call: string, response: OmoAnswer): Promise<OmoResponse> {
+    return this.sessions.get(id)?.respond(call, response) ?? { ok: false, reason: "no endpoint" };
+  }
+
   /** A live view for a pinned lane, so a steer need not wait for the next activity sample. */
   questions(id: string): ReadonlyMap<string, readonly OmoQuestion[]> {
     return this.session(id).questions;
@@ -803,9 +832,16 @@ class MessageLines {
   }
 }
 
-type RequestFrame = { id: "st"; type: "get_state"; observe: true } | { id: "m"; type: "get_messages"; sessionId: string };
+type RequestFrame = { id: "st"; type: "get_state"; observe: true } | { id: "m"; type: "get_messages"; sessionId: string }
+  | ({ id: "a"; type: "extension_ui_response"; uiRequestId: string } & OmoAnswer);
 
-/** Authenticate a fresh connection for one read. A refusal or deadline leaves the subscription untouched. */
+const dataOf = (row: Record<string, unknown> | undefined): Record<string, unknown> | undefined =>
+  row?.success === true && isRecord(row.data) ? row.data : undefined;
+
+/**
+ * Authenticate a fresh connection for one request and resolve to its response row, or undefined when no reply came. A
+ * refusal or deadline leaves the subscription untouched.
+ */
 const request = (
   deps: OmoWatchDeps, path: string, frame: RequestFrame, pending: Set<() => void>,
 ): Promise<Record<string, unknown> | undefined> => {
@@ -839,7 +875,7 @@ const request = (
           for (const line of lines.push(chunk)) {
             const row = parse(line);
             if (row?.type !== "response" || row.id !== frame.id) continue;
-            return finish(row.success === true && isRecord(row.data) ? row.data : undefined);
+            return finish(row);
           }
         } catch (error) {
           if (!(error instanceof Error)) throw error;

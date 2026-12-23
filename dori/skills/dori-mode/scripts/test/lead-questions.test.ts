@@ -4,7 +4,7 @@ import { readDecisions } from "../src/decision-store.ts";
 import { routeToodoOwnerMessage } from "../src/decision-toodo-cards.ts";
 import { LeadQuestions } from "../src/lead-questions.ts";
 import { ToodoChat, type ToodoChatMessage } from "../src/messenger/toodo-chat.ts";
-import { OmoWatch } from "../src/runner/omo-watch.ts";
+import { type OmoAnswer, type OmoResponse, OmoWatch } from "../src/runner/omo-watch.ts";
 import { withState } from "./fakes.ts";
 
 const cleanups: (() => void)[] = [];
@@ -60,7 +60,11 @@ const fixture = () => {
     store: () => { throw new Error("unexpected lane"); }, log: (line) => { throw new Error(line); },
     emit: async (_, line) => { events.push(line); },
   }, ctx.toodo, message);
-  return { ctx, lead, created, threads, posts, events, steers, route, cards: () => readDecisions(dir).decisions };
+  const responses: { id: string; call: string; response: OmoAnswer }[] = [];
+  const responder = (result: OmoResponse) => ({
+    respond: async (id: string, call: string, response: OmoAnswer) => { responses.push({ id, call, response }); return result; },
+  });
+  return { ctx, lead, created, threads, posts, events, steers, route, responses, responder, cards: () => readDecisions(dir).decisions };
 };
 
 const reply: ToodoChatMessage = { id: 10, body: "2", author: "user", attachments: [], place: { kind: "thread", id: 41 } };
@@ -177,6 +181,37 @@ test.each([true, false])("the form answer is journaled once and steered only bef
   expect(w.events[0]).toContain("dori decision close d1 --choice 2");
   expect(w.steers).toEqual(live ? [{ key: "decision-d1-r1", text: `[dori] Owner answered ${w.events[0]}` }] : []);
   expect(w.cards()[0]?.state).toBe("answered");
+});
+
+test("a form answer closes the lead's omo question itself and is not steered", async () => {
+  const w = fixture();
+  await w.lead.sample(w.ctx, "lead", calls(), w.responder({ ok: true }));
+  expect(await w.route({ ...reply, formOf: { messageId: 1, answers: [{ item: "D1", choice: 2 }] } })).toBe("lead");
+  expect(w.responses).toMatchObject([{ id: "lead", call: "call", response: { answers: { q1: { selected: ["West"] } } } }]);
+  expect(w.responses[0]?.response.comment).toStartWith("[dori] Owner answered OWNER_DECISION_ANSWERED - d1 ");
+  expect(w.steers).toEqual([]);
+});
+
+test("an answer omo refuses is steered as before", async () => {
+  const w = fixture();
+  await w.lead.sample(w.ctx, "lead", calls(), w.responder({ ok: false, reason: "unknown_request" }));
+  await w.route({ ...reply, formOf: { messageId: 1, answers: [{ item: "D1", choice: 2 }] } });
+  expect(w.responses).toHaveLength(1);
+  expect(w.steers.map((s) => s.key)).toEqual(["decision-d1-r1"]);
+  expect(w.steers[0]?.text).toBe(w.responses[0]?.response.comment);
+});
+
+test("a two-question form answers q1 and q2 in order, own words in the comment", async () => {
+  const w = fixture();
+  await w.lead.sample(w.ctx, "lead", twoQuestions(), w.responder({ ok: true }));
+  await w.route({ ...reply, formOf: { messageId: 1, answers: [{ item: "Q1", choice: 2 }, { item: "Q2", choice: 3 }] } });
+  expect(w.responses.map((r) => r.response.answers)).toEqual([{ q1: { selected: ["West"] }, q2: { selected: ["Team"] } }]);
+  const later = fixture();
+  await later.lead.sample(later.ctx, "lead", twoQuestions(), later.responder({ ok: true }));
+  await later.route({ ...reply, formOf: { messageId: 1, answers: [{ item: "Q1", text: "North" }, { item: "Q2", choice: 1 }] } });
+  expect(later.responses[0]?.response.answers).toEqual({ q2: { selected: ["Free"] } });
+  expect(later.responses[0]?.response.comment).toContain("North");
+  expect(later.steers).toEqual([]);
 });
 
 /** Feed observer frames in memory; no timer, terminal or listening socket participates. */
