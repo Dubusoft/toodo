@@ -356,6 +356,9 @@ Run from the repository root unless noted. Package manager is npm.
 - Server: `bun server/src/main.ts` (creates the database of `TOODO_DATA_DIR` when it is
   missing)
 - Audit (dependencies): `npm audit`
+- Mobile app version: `npm run bump:mobile <major|minor|patch|X.Y.Z>` (raises `mobile/package.json`'s version and
+  records the native side in `mobile/native-version.json`), `npm run check-mobile-version` (fails when native code
+  changed without a new mobile version; the bundle script and the `Android` and `iOS` workflows run it)
 
 After changing a command signature, change `src/lib/api.ts` with the server; `npm run
 typecheck` fails while the two disagree, and `server/src/http/rpc.test.ts` checks that the

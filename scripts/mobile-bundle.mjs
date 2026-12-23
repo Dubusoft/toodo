@@ -17,6 +17,8 @@
 // channel: --keep <channel> (repeatable) downloads that channel's published manifest and bundle from
 // --from into <out>/<channel>/. A channel that is not published yet (404) is skipped; any other failure
 // fails the script, so a deploy never wipes a published channel.
+// Before anything else the script runs the native version check of scripts/mobile-version.mjs: a bundle is matched to
+// the native version, so it is never published while the native side changed without a new mobile version.
 // Usage: node scripts/mobile-bundle.mjs [--channel production] [--out app/updates/dist/mobile-updates]
 //        [--keep <channel>]... [--from https://app.toodo.dev/mobile-updates]
 //        [--cli <path to the Capgo CLI's index.js>, run with node instead of npx]
@@ -24,6 +26,7 @@ import { spawnSync } from 'node:child_process';
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { checkNativeVersion } from './mobile-version.mjs';
 
 const USAGE =
   'Usage: node scripts/mobile-bundle.mjs [--channel <name>] [--out <dir>] [--keep <channel>]... [--from <base URL>] ' +
@@ -144,6 +147,8 @@ async function fetchOrFail(url) {
 }
 
 async function main() {
+  const nativeProblem = checkNativeVersion(process.cwd());
+  if (nativeProblem) fail(nativeProblem);
   const args = parseArgs(process.argv.slice(2));
   const key = process.env.MOBILE_UPDATE_PRIVATE_KEY;
   if (!key) fail('MOBILE_UPDATE_PRIVATE_KEY is not set');

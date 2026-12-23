@@ -623,7 +623,11 @@ Secrets: `ANDROID_UPLOAD_KEYSTORE_B64` (the base64 PKCS12 keystore), `ANDROID_UP
 `GOOGLE_SERVICES_JSON` (the Firebase `google-services.json` contents). The `versionCode`
 (`TOODO_ANDROID_VERSION_CODE`) is the workflow's run number plus 100, so it only increases; the `versionName` is
 the app version, `mobile/package.json`'s `version`, which `app/build.gradle` reads and the iOS app shares (the root
-`package.json` version is the server's). Raise it once a version has shipped to the stores. The signed AAB is
+`package.json` version is the server's). Raise it once a version has shipped to the stores, with
+`npm run bump:mobile <major|minor|patch|X.Y.Z>`, which also records the native side in
+`mobile/native-version.json`. Live-update bundles are matched to this version, so the workflow first runs the check
+of `npm run check-mobile-version` and fails when the native side (`mobile/android`, `mobile/ios`, the Capacitor
+config, or the app's dependencies) changed without a new version. The signed AAB is
 always kept as the `toodo-android-aab-<versionCode>` artifact. A new Play app takes its first AAB only by hand in Play Console, so the
 upload to the internal testing track runs only when the repository variable `PLAY_UPLOAD` is `true`, which the
 owner sets after that first upload; `PLAY_RELEASE_STATUS` (default `completed`; a draft app needs `draft`) sets the
