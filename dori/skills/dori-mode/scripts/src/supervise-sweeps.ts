@@ -11,6 +11,7 @@ import { freshnessTick, sweepActLine } from "./freshness.ts";
 import { recoverLanes, type RecoveryEnqueue } from "./recover.ts";
 import { sweepManualLanes } from "./manual-start.ts";
 import { memorySizeTrigger, memorySweep } from "./memory-check.ts";
+import { receiptSweep } from "./memory-receipts.ts";
 import { alertReasons, type GuardState, guardTick, type HostSample, memIsLow } from "./host-guard.ts";
 import { AutoUpdate, releaseUpdates } from "./auto-update.ts";
 import { releaseInstallOf } from "./update.ts";
@@ -154,6 +155,8 @@ export const supervisorSweeps = (
     // The size trigger runs every round in its own unit, so a failing daily check never costs its urgent line.
     ["memory-size", async () => memorySizeTrigger(deps, home)],
     ["memory", async () => memorySweep(deps, home)],
+    // Hourly: old omo agreement-event receipts move out of every agent repo's system/ into reference/, committed.
+    ["memory-receipts", async () => receiptSweep(deps, home)],
     // `dori update --dev` after a merge of dori's own repo into dev (a release: `dori update` once npm has a newer version
     // of its channel), in its own unit on the next pass, whatever lanes are open.
     ["auto-update", async (emit) => {
