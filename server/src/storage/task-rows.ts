@@ -8,7 +8,7 @@ import type { TaskEvent } from "../domain/timeline.ts";
 import { StorageError } from "./errors.ts";
 
 export const TASK_SELECT = `SELECT t.id, t.workspace_id, t.type, t.title, t.description,
-  t.status, t.completion_note, t.resolution, t.issue_number, t.issue_url, t.estimate_unit,
+  t.status, t.completion_note, t.resolution, t.estimate_unit,
   t.estimate_amount, t.due_date, t.wait_until, t.wait_status, t.autopilot_at
   FROM tasks t JOIN workspaces w ON w.id = t.workspace_id`;
 
@@ -21,8 +21,6 @@ export type TaskRow = {
   readonly status: string;
   readonly completion_note: string | null;
   readonly resolution: string | null;
-  readonly issue_number: number | null;
-  readonly issue_url: string | null;
   readonly estimate_unit: string | null;
   readonly estimate_amount: number | null;
   readonly due_date: string | null;
@@ -91,7 +89,6 @@ export function taskFromRow(row: TaskRow, details: TaskDetails): Task {
     resolution: row.resolution === null ? null : parseStoredVariant(RESOLUTIONS, row.resolution, "task resolution"),
     dependsOn: new Set([...details.dependsOn].sort((a, b) => a - b)),
     completionNote: row.completion_note,
-    issue: row.issue_number === null ? null : { number: row.issue_number, url: row.issue_url ?? "" },
     estimate: parseEstimate(row.estimate_unit, row.estimate_amount),
     dueDate: due === null ? null : planValue(() => DueDate.parse(due)),
     refs: [...details.refs], wait, autopilotAt: row.autopilot_at,

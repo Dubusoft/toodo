@@ -103,9 +103,6 @@ export type Task = {
   /** How the task ended; set exactly when it is `done`. */
   readonly resolution: TaskResolution | null;
   readonly dependsOn: ReadonlySet<TaskId>;
-  /** The GitHub issue of the workspace repository this task works on; its pull request
-   * closes it on merge. */
-  readonly issue: LinkedIssue | null;
   /** The expected size of the task, if the user or an agent estimated it. */
   readonly estimate: Estimate | null;
   /** The day the task should be done by, if it has one. */
@@ -140,10 +137,5 @@ export type TaskWait = {
   readonly status: TaskStatus;
 };
 
-/** A GitHub issue linked to a task. */
-export type LinkedIssue = {
-  readonly number: number;
-  readonly url: string;
-};
 
 

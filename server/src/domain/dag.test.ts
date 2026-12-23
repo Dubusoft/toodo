@@ -26,7 +26,6 @@ function task(
     status,
     resolution,
     dependsOn: new Set(dependsOn.map(taskId)),
-    issue: null,
     estimate: null,
     dueDate: null,
     labels: [],

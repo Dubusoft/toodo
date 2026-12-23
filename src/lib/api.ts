@@ -1059,12 +1059,6 @@ export type LaneTerminalOpen = {
 	rows: number,
 };
 
-/**  A GitHub issue of the workspace repository linked to a task. */
-export type LinkedIssue = {
-	number: number,
-	url: string,
-};
-
 /**
  *  The answer to `POST /api/tasks/:id/manual-start`: `started` once the lane's agent waits
  *  idle and the task is in progress with the ref `lane:<laneKey>` (the same answer for a
@@ -1471,8 +1465,6 @@ export type Task = {
 	resolution: TaskResolution | null,
 	/**  Tasks this task depends on, in ascending ID order. */
 	dependsOn: TaskId[],
-	/**  The GitHub issue this task works on; its pull request closes it on merge. */
-	issue: LinkedIssue | null,
 	/**  The expected size of the task, if estimated. */
 	estimate: Estimate | null,
 	/**  The day the task should be done by, as `YYYY-MM-DD` in local time. */

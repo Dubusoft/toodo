@@ -71,7 +71,6 @@ function task(id: number, workspace: Workspace, title: string, overrides: Partia
     status: "planned",
     resolution: null,
     dependsOn: [],
-    issue: null,
     estimate: null,
     dueDate: null,
     labels: [],

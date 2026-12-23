@@ -119,8 +119,6 @@ export const details = {
     openRelated: (label: string) => `Open related task ${label}`,
     removeRelated: (related: number, id: number) => `Remove related task #${related} from #${id}`,
     estimate: (estimate: string) => `Estimate ${estimate}`,
-    issueOf: (id: number) => `Issue of #${id}`,
-    issue: "Issue",
   },
   refKinds: {
     lane: "Lane",

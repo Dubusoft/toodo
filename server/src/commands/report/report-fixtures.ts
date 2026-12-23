@@ -44,7 +44,6 @@ export function entry(id: number, outcome: ReviewOutcome): ReviewEntry {
       status: "in_progress",
       resolution: null,
       dependsOn: [],
-      issue: null,
       estimate: null,
       dueDate: null,
       labels: [],

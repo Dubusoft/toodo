@@ -320,7 +320,6 @@ function demoCommands(data: DemoData, now: () => Timestamp): Map<string, (args: 
         status: "planned",
         resolution: null,
         dependsOn: [],
-        issue: null,
         estimate: fields.estimate,
         dueDate: fields.dueDate?.trim() || null,
         labels: [...new Set(fields.labels ?? [])].sort(),

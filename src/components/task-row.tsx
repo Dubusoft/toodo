@@ -57,7 +57,6 @@ import {
 } from "@/components/task-common";
 import { TaskEditForm } from "@/components/task-edit-form";
 import { ConcludeForm, ReopenForm, OutcomeForm, ShippedByForm, CompletionNote } from "@/components/task-outcome-forms";
-import { TaskIssue } from "@/components/task-issue";
 import { WaitForm, waitLabel } from "@/components/task-wait";
 import { breakAtHyphens } from "@/components/break-at-hyphens";
 
@@ -738,7 +737,6 @@ export const TaskRow = memo(function TaskRow({
       {detailed && <Suspense fallback={null}><TaskPlan task={task} /></Suspense>}
       {detailed && <Suspense fallback={null}><TaskTimeline task={task} detailed /></Suspense>}
       {detailed && <Suspense fallback={null}><TaskTechnicalInfo task={task} /></Suspense>}
-      {detailed && task.issue !== null && <TaskIssue task={task} />}
       {detailed && <Suspense fallback={null}><TaskNotes task={task} detailed /></Suspense>}
       {detailed && <Suspense fallback={null}><TaskAttachments task={task} /></Suspense>}
       {final && !editing && (detailed || addingNote) && (
