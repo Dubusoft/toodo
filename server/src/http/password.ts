@@ -14,6 +14,7 @@
 //   checked, so neither guessing in parallel nor a right password gets past them.
 
 import { chmodSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { MIN_PASSWORD_LENGTH } from "../../../src/lib/api.ts";
 import { CommandError, commandError, rejected } from "../commands/errors.ts";
 import { type FailedAttempts, json, text, tooMany } from "../surface/auth.ts";
 import { failed } from "./auth.ts";
@@ -23,10 +24,6 @@ import type { DeviceRequest } from "./sign-in.ts";
 
 /** The file in the data directory that holds the hash of the server password. */
 export const WEB_PASSWORD_FILE = "web-password";
-
-/** The shortest password accepted, in characters: it is guessed online only, behind the attempt limits, so
- * length rather than character classes is what keeps it out of reach. */
-export const MIN_PASSWORD_LENGTH = 12;
 
 /** The longest password accepted, in characters, which bounds the work of hashing what a stranger sends. */
 export const MAX_PASSWORD_LENGTH = 256;
