@@ -1,0 +1,174 @@
+import { useMemo, useRef, useSyncExternalStore } from "react";
+import { SendHorizontal, SquareTerminal } from "lucide-react";
+import { ChatComposerInput } from "@astryxdesign/core/Chat";
+import { Button, IconButton } from "@/components/button";
+import { hasTouchKeyboard, useTriggerMenuAboveComposer } from "@/components/chat/composer";
+import { laneDirTrigger } from "@/components/lane-conversation/mention";
+import { QuestionCard } from "@/components/lane-conversation/question-card";
+import { type LaneSends } from "@/components/lane-conversation/sends";
+import { useMessages } from "@/lib/i18n";
+import { LANE_SEND_TEXT_MAX } from "@/lib/lane-conversation";
+import { toneText } from "@/lib/status-styles";
+import type { SupervisorLaneQuestion } from "@/lib/supervisor-status";
+import { cn } from "@/lib/utils";
+import { reachability, subscribeReachability } from "@/web/connection";
+
+/**
+ * The composer under lane `laneKey`'s conversation sends only to the open lane.
+ * Enter or Send sends it and Shift+Enter starts a new line, though on a touch keyboard, as in the chat, Enter starts a
+ * new line and only Send sends. Its text is `draft`, which its caller keeps. Nothing is sent while the text is empty,
+ * while it is longer than a lane takes (LANE_SEND_TEXT_MAX, which it says), or while the server is unreachable. A sent
+ * text leaves the input for the conversation at once (`onSend`), which delivers it to the lane and says there what
+ * became of it, so the next one can be typed and sent meanwhile.
+ * An `@` opens a menu just above the input box that completes the path of a file or folder in the lane's working
+ * folder (`laneDirTrigger`); while it lists any, Enter or Tab picks the one highlighted.
+ * While the lane waits on a question or approval prompt that the status lists (`question`), a card that answers it
+ * takes the composer's place (`QuestionCard`). While it waits on one the status does not list (`asking` from an older
+ * supervisor, or a send refused for one until the lane lists the prompt answered, `refusedAsking`), a hint to answer it
+ * in the Terminal tab, with a button that opens the tab (`onShowTerminal`), takes that place instead. While the lane's
+ * own question tool waits on an answer its form card in the conversation takes (`questionInForm`), a line pointing at
+ * that form takes the place, so the question has one answer path. While the owner holds the lane's terminal
+ * (`takeover`), a note says the lane takes no messages.
+ */
+export function Composer({
+  laneKey,
+  lane,
+  refusedAsking,
+  onSend,
+}: {
+  laneKey: string;
+  lane: OpenLane;
+  refusedAsking: boolean;
+  onSend: (text: string) => void;
+}) {
+  const m = useMessages();
+  const t = m.details.lane.conversation;
+  const reach = useSyncExternalStore(subscribeReachability, reachability);
+  // The `@` menu opens above the input box, as the chat's `#` menu does, and keeps the folders it read while it lasts.
+  const box = useRef<HTMLDivElement>(null);
+  useTriggerMenuAboveComposer(box);
+  const triggers = useMemo(() => [laneDirTrigger(laneKey, m, box)], [laneKey, m]);
+  const { asking, question, questionInForm, draft, onDraftChange } = lane;
+  const text = draft.trim();
+  const tooLong = text.length > LANE_SEND_TEXT_MAX;
+  const ready = text !== "" && !tooLong && reach !== "unreachable" && reach !== "retrying";
+  const send = () => {
+    if (!ready) return;
+    onSend(text);
+    onDraftChange("");
+  };
+
+  if (question !== undefined) {
+    // Keyed by the prompt, so that what became of an answer to one prompt says nothing of the next.
+    return (
+      <QuestionCard key={question.key} laneKey={laneKey} question={question} onShowTerminal={lane.onShowTerminal} />
+    );
+  }
+  if (questionInForm === true) {
+    // The lane's own question tool asked, and its form card in the conversation takes the answer: no second path here.
+    return (
+      <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-t px-3 py-2">
+        <p role="status" className={cn("min-w-0 flex-1 basis-48 text-xs break-words-keep", toneText.attention)}>
+          {t.formQuestionHint}
+        </p>
+      </div>
+    );
+  }
+  if (asking || refusedAsking) {
+    return (
+      <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-t px-3 py-2">
+        <p role="status" className={cn("min-w-0 flex-1 basis-48 text-xs break-words-keep", toneText.attention)}>
+          {t.askingHint}
+        </p>
+        <Button
+          size="sm"
+          variant="secondary"
+          className="max-md:min-h-11"
+          label={t.openTerminal}
+          icon={<SquareTerminal />}
+          onClick={lane.onShowTerminal}
+        />
+      </div>
+    );
+  }
+  return (
+    <div className="shrink-0 border-t p-2">
+      <div
+        ref={box}
+        className="relative flex items-end gap-1 rounded-2xl border border-input bg-background p-1 focus-within:border-ring"
+      >
+        <ChatComposerInput
+          label={t.message(laneKey)}
+          placeholder={t.placeholder}
+          triggers={triggers}
+          // The composer is as tall on a phone as on a desktop. A phone's font size scales the input's text and line
+          // height but not Astryx's fixed 22px minimum height, which would leave one line at the top of the input,
+          // above the button's middle: there the input is as tall as its lines instead, so `self-center` centers it,
+          // as in the chat. Hangul keeps whole words, as in the chat.
+          className="min-w-0 flex-1 self-center max-md:min-h-0 max-md:[&>[contenteditable]]:min-h-lh break-words-keep [&>[contenteditable]]:[word-break:keep-all] [&>[contenteditable]]:[overflow-wrap:anywhere]"
+          maxRows={6}
+          // The lane gets the text as typed: a long paste stays text rather than becoming a token.
+          pasteAsToken={false}
+          value={draft}
+          onChange={onDraftChange}
+          onSubmit={send}
+          enterKeyHint={hasTouchKeyboard() ? "enter" : "send"}
+          onKeyDown={(event) => {
+            if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
+            if (hasTouchKeyboard()) {
+              event.preventDefault();
+              // The input's own Enter sends, so the line break is inserted here instead, as in the chat.
+              document.execCommand("insertLineBreak");
+            } else if (!event.shiftKey && !ready) {
+              // The input empties itself as Enter sends: a text that cannot go now stays in it.
+              event.preventDefault();
+            }
+          }}
+        />
+        <IconButton
+          variant="primary"
+          size="sm"
+          className="shrink-0"
+          label={t.send}
+          icon={<SendHorizontal />}
+          changesData
+          isDisabled={text === "" || tooLong}
+          onClick={send}
+        />
+      </div>
+      {tooLong ? (
+        <p role="status" className="px-1 pt-1 text-xs break-words-keep text-destructive">
+          {t.tooLong(text.length, LANE_SEND_TEXT_MAX)}
+        </p>
+      ) : (
+        lane.takeover && (
+          <p role="status" className="px-1 pt-1 text-xs break-words-keep text-muted-foreground">
+            {t.takeoverNote}
+          </p>
+        )
+      )}
+    </div>
+  );
+}
+
+/**
+ * What the conversation of an open lane takes besides its key: whether the lane works, or that its status is not known
+ * yet (`opening`), and what its composer takes (`Composer`).
+ */
+export type OpenLane = {
+  closed?: false;
+  working: boolean;
+  /** Whether the lane's status is not known yet, as while its view awaits the first status (`LaneView`). */
+  opening?: boolean;
+  asking: boolean;
+  /** The prompt the lane waits on, which the status lists with `asking`; absent from an older supervisor. */
+  question?: SupervisorLaneQuestion;
+  /** Whether the lane's question tool asked, so that its form card in the conversation takes the answer. */
+  questionInForm?: boolean;
+  takeover: boolean;
+  draft: string;
+  onDraftChange: (draft: string) => void;
+  /** The texts sent from the composer, kept with `draft` (`useLaneSends`); the conversation keeps its own without. */
+  sends?: LaneSends;
+  onShowTerminal: () => void;
+};
