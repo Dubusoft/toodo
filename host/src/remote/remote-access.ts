@@ -10,11 +10,14 @@
 import { readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type {
+  AccountGitHubReply,
   ConnectPollReply,
   ConnectRequest,
   ConnectStart,
   EnableReply,
   EnableRequest,
+  GitHubInstallation,
+  GitHubView,
   RelayApp,
   RemoteAccessState,
   RemoteAccessView,
@@ -73,6 +76,36 @@ const isSaved = (value: unknown): value is SavedFile => {
   return ["service", "machineToken", "handle"].every((key) => typeof saved[key] === "string") && typeof saved.enabled === "boolean"
     && (saved.turnedOff === undefined || typeof saved.turnedOff === "boolean");
 };
+
+const isInstallation = (value: unknown): value is GitHubInstallation => {
+  if (typeof value !== "object" || value === null) return false;
+  const entry = value as Record<string, unknown>;
+  const repositories = entry.repositories;
+  return Number.isSafeInteger(entry.installationId) && typeof entry.account === "string"
+    && (entry.repositorySelection === "all" || entry.repositorySelection === "selected" || entry.repositorySelection === null)
+    && (repositories === null || (Array.isArray(repositories) && repositories.every((name) => typeof name === "string")))
+    && (entry.repositoryCount === null || Number.isSafeInteger(entry.repositoryCount))
+    && typeof entry.manageUrl === "string" && typeof entry.connectedAt === "number";
+};
+
+/**
+ * The service's reply to `GET /api/v1/github/installations`, checked field by field: one malformed installation rejects
+ * the whole reply rather than being dropped, since a missing installation would read as a repository the App does not
+ * reach.
+ */
+function parseGitHubReply(value: unknown, origin: string): AccountGitHubReply {
+  const reply = typeof value === "object" && value !== null ? (value as Record<string, unknown>) : null;
+  if (reply === null || !(reply.installUrl === null || typeof reply.installUrl === "string")
+    || !Array.isArray(reply.installations) || !reply.installations.every(isInstallation)) {
+    throw new Error(`${origin}/api/v1/github/installations answered with something other than the account's installations`);
+  }
+  return {
+    installUrl: reply.installUrl,
+    installations: reply.installations.map(({ installationId, account, repositorySelection, repositories, repositoryCount, manageUrl, connectedAt }) => ({
+      installationId, account, repositorySelection, repositories, repositoryCount, manageUrl, connectedAt,
+    })),
+  };
+}
 
 export class RemoteAccess {
   #state: RemoteAccessState = { state: "off" };
@@ -174,6 +207,18 @@ export class RemoteAccess {
     if (saved === null || relay === undefined) return null;
     const { linkCode } = await this.#call<LinkCodeReply>("/api/v1/relay/link-code", {}, saved.machineToken);
     return { service: saved.service, relay, linkCode };
+  }
+
+  /**
+   * The GitHub App installations of the account this machine is signed in to, read from the service with the machine
+   * token, whether remote access is on or off; `signed-out` while it is not signed in. A refusal of the service, a
+   * failure, or a reply of another shape throws.
+   */
+  async github(): Promise<GitHubView> {
+    const saved = this.#saved;
+    if (saved === null) return { state: "signed-out" };
+    const reply = await this.#call("/api/v1/github/installations", undefined, saved.machineToken);
+    return { state: "connected", ...parseGitHubReply(reply, saved.service) };
   }
 
   /** One change; a `connect` with `linkCode` signs a machine not yet signed in to the code's account at once. */
@@ -335,11 +380,13 @@ export class RemoteAccess {
     else await writeFile(path, `${JSON.stringify(saved, null, 2)}\n`, { mode: 0o600 });
   }
 
+  /** POSTs `body` as JSON to `path` on the service, or GETs `path` when `body` is undefined. */
   async #call<T = unknown>(path: string, body: unknown, token?: string): Promise<T> {
+    const get = body === undefined;
     const response = await this.#fetch(new URL(path, this.options.service), {
-      method: "POST",
-      headers: { "content-type": "application/json", ...(token === undefined ? {} : { authorization: `Bearer ${token}` }) },
-      body: JSON.stringify(body),
+      method: get ? "GET" : "POST",
+      headers: { ...(get ? {} : { "content-type": "application/json" }), ...(token === undefined ? {} : { authorization: `Bearer ${token}` }) },
+      ...(get ? {} : { body: JSON.stringify(body) }),
     });
     const reply: unknown = await response.json().catch(() => null);
     if (!response.ok) {

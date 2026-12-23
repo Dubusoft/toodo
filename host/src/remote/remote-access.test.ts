@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { RELAY_APPS } from "../../../src/lib/remote-access.ts";
+import { type GitHubInstallation, RELAY_APPS } from "../../../src/lib/remote-access.ts";
 import { RemoteAccess, STATE_FILE } from "./remote-access.ts";
 
 type Call = { readonly path: string; readonly body: unknown; readonly token: string | null };
@@ -127,6 +127,39 @@ describe("RemoteAccess", () => {
     expect(service.calls).toEqual([{ path: "/api/v1/relay/link-code", body: {}, token: "machine-token" }]);
     await expect(access.relayLink()).rejects.toThrow("Too many requests.");
     expect(await (await open(service.fetcher)).relayLink()).toBeNull();
+  });
+
+  test("reads the account's GitHub installations with its machine token while signed in, and none before", async () => {
+    const installation: GitHubInstallation = {
+      installationId: 7, account: "alice", repositorySelection: "selected", repositories: ["alice/toodo"], repositoryCount: 1,
+      manageUrl: "https://github.com/settings/installations/7", connectedAt: 1_700_000_000,
+    };
+    const replies: unknown[] = [
+      { installUrl: "https://github.com/apps/toodo/installations/new", installations: [{ ...installation, extra: true }] },
+      { installUrl: null, installations: [{ ...installation, repositorySelection: "some" }] },
+      { installUrl: null },
+      { error: "unauthorized", message: "This machine is not linked." },
+    ];
+    const requests: Request[] = [];
+    const fetcher = (async (input: string | URL | Request, init?: RequestInit) => {
+      requests.push(new Request(String(input), init));
+      const status = requests.length === 4 ? 401 : 200;
+      return Response.json(replies[requests.length - 1], { status });
+    }) as typeof fetch;
+
+    expect(await (await open(fetcher)).github()).toEqual({ state: "signed-out" });
+    expect(requests).toEqual([]);
+    await Bun.write(join(dataDir, STATE_FILE), JSON.stringify({ service: SERVICE, machineToken: "machine-token", handle: "alice", enabled: false }));
+    const access = await open(fetcher);
+    expect(await access.github()).toEqual({
+      state: "connected", installUrl: "https://github.com/apps/toodo/installations/new", installations: [installation],
+    });
+    expect(requests[0]?.method).toBe("GET");
+    expect(requests[0]?.url).toBe(`${SERVICE}/api/v1/github/installations`);
+    expect(requests[0]?.headers.get("authorization")).toBe("Bearer machine-token");
+    await expect(access.github()).rejects.toThrow("something other than the account's installations");
+    await expect(access.github()).rejects.toThrow("something other than the account's installations");
+    await expect(access.github()).rejects.toThrow("This machine is not linked.");
   });
 
   test("comes back on after a restart, and turning it off closes the relay link and keeps the sign-in", async () => {

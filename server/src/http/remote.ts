@@ -2,10 +2,11 @@
 // shows what the host's remote access is doing and `POST /api/remote` makes one change. The core
 // runs nothing for either: the host signs the machine in to the service and runs the relay
 // uplink. A server without the host answers 404. A remote device may not make changes that
-// could disconnect other devices; changes need a local request or the shared token.
+// could disconnect other devices; changes need a local request or the shared token. `GET /api/github` shows the
+// GitHub App installations of the toodo.dev account this machine is signed in to, which the host reads from there.
 
 import type { RunnerRelayLink } from "../../../src/lib/machines.ts";
-import { REMOTE_OPS, type RemoteAccessView, type RemoteOp } from "../../../src/lib/remote-access.ts";
+import { type GitHubView, REMOTE_OPS, type RemoteAccessView, type RemoteOp } from "../../../src/lib/remote-access.ts";
 import { CommandError, invalidInput } from "../commands/errors.ts";
 import { type Caller, failed } from "./auth.ts";
 import { json } from "../surface/auth.ts";
@@ -21,6 +22,9 @@ export type RemoteBridge = {
   /** A toodo.dev link code for a Dori runner a pasted command adds, or null while this machine is not signed in there or
    * keeps no relay uplink; a refusal of the service or a network failure throws. */
   readonly relayLink: () => Promise<RunnerRelayLink | null>;
+  /** The GitHub App installations of the account this machine is signed in to on toodo.dev, read from there each time,
+   * or `signed-out` while it is not signed in; a refusal of the service or a network failure throws. */
+  readonly github: () => Promise<GitHubView>;
 };
 
 const LINK_CODE = /^[0-9a-f]{64}$/;
@@ -31,6 +35,16 @@ const NOT_FOUND = (): Response => new Response(null, { status: 404 });
 
 export function state(bridge: RemoteBridge | null): Response {
   return bridge === null ? NOT_FOUND() : json(200, bridge.view());
+}
+
+/** `GET /api/github`: a read, so a read-only device may make it too; a service failure answers 502 with its reason. */
+export async function github(bridge: RemoteBridge | null): Promise<Response> {
+  if (bridge === null) return NOT_FOUND();
+  try {
+    return json(200, await bridge.github());
+  } catch (error) {
+    return failed(new CommandError("external", error instanceof Error ? error.message : String(error)));
+  }
 }
 
 export async function change(bridge: RemoteBridge | null, caller: Caller, local: boolean, request: Request): Promise<Response> {

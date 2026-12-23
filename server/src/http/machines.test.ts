@@ -184,7 +184,7 @@ describe("machines", () => {
     let relayLink: RemoteBridge["relayLink"] = async () => link;
     const remote: RemoteBridge = {
       view: () => ({ state: "off", service: link.service }), change: async () => ({ state: "off", service: link.service }),
-      redeemGrant: async () => false, relayLink: () => relayLink(),
+      redeemGrant: async () => false, relayLink: () => relayLink(), github: async () => ({ state: "signed-out" }),
     };
     const server = await start({
       remote,

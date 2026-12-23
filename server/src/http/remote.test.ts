@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import type { RemoteAccessView, RemoteOp } from "../../../src/lib/remote-access.ts";
+import type { GitHubView, RemoteAccessView, RemoteOp } from "../../../src/lib/remote-access.ts";
 import { deviceId } from "../domain/device.ts";
-import { change, type RemoteBridge, state } from "./remote.ts";
+import { change, github, type RemoteBridge, state } from "./remote.ts";
 import { MAX_FAILURES } from "../surface/auth.ts";
 import { AGENT, signInDevice, startTestServer, type TestServer, WEB } from "./http-fixtures.ts";
 
@@ -26,7 +26,7 @@ const bridge = () => {
     view: () => VIEW,
     change: async (op) => { ops.push(op); return { state: "starting", handle: "alice", service: VIEW.service }; },
     redeemGrant: async () => false,
-    relayLink: async () => null,
+    relayLink: async () => null, github: async () => ({ state: "signed-out" }),
   };
   return { ops, remote };
 };
@@ -64,10 +64,47 @@ describe("/api/remote", () => {
   });
 
   test("a change the service refuses answers 502 with its reason", async () => {
-    const remote: RemoteBridge = { view: () => VIEW, change: () => Promise.reject(new Error("this handle is suspended")), redeemGrant: async () => false, relayLink: async () => null };
+    const remote: RemoteBridge = { view: () => VIEW, change: () => Promise.reject(new Error("this handle is suspended")), redeemGrant: async () => false, relayLink: async () => null, github: async () => ({ state: "signed-out" }) };
     const reply = await change(remote, { kind: "shared" }, true, post('{"op":"connect"}'));
     expect(reply.status).toBe(502);
     expect(await reply.json()).toMatchObject({ message: "this handle is suspended" });
+  });
+});
+
+describe("/api/github", () => {
+  const VIEW_GITHUB: GitHubView = {
+    state: "connected",
+    installUrl: "https://github.com/apps/toodo/installations/new",
+    installations: [{
+      installationId: 7, account: "alice", repositorySelection: "selected", repositories: ["alice/toodo"], repositoryCount: 1,
+      manageUrl: "https://github.com/settings/installations/7", connectedAt: 1_700_000_000,
+    }],
+  };
+
+  test("a server without the host has no GitHub view", async () => {
+    expect((await github(null)).status).toBe(404);
+  });
+
+  test("answers the host's view of the account's installations", async () => {
+    const reply = await github({ ...bridge().remote, github: async () => VIEW_GITHUB });
+    expect(reply.status).toBe(200);
+    expect(await reply.json()).toEqual(VIEW_GITHUB);
+  });
+
+  test("a service failure answers 502 with its reason", async () => {
+    const reply = await github({ ...bridge().remote, github: () => Promise.reject(new Error("toodo.dev answered HTTP 503")) });
+    expect(reply.status).toBe(502);
+    expect(await reply.json()).toMatchObject({ kind: "external", message: "toodo.dev answered HTTP 503" });
+  });
+
+  test("is served behind the gate, to a read-only device too", async () => {
+    const server = await start({ remote: { ...bridge().remote, github: async () => VIEW_GITHUB } });
+    expect((await server.fetch("GET", "/api/github")).status).toBe(401);
+    const reader = (await signInDevice(server, { label: "Reader", scope: "read" })).body.token as string;
+    const reply = await server.fetch("GET", "/api/github", { token: reader });
+    expect(reply.status).toBe(200);
+    expect(await reply.json()).toEqual(VIEW_GITHUB);
+    expect((await (await start()).fetch("GET", "/api/github", { token: WEB })).status).toBe(404);
   });
 });
 
@@ -102,7 +139,7 @@ describe("remote port", () => {
 
   test("a relay web address does not turn on public MCP or OAuth", async () => {
     const view: RemoteAccessView = { state: "online", handle: "qa", service: "https://toodo.dev" };
-    const remote: RemoteBridge = { view: () => view, change: async () => view, redeemGrant: async () => false, relayLink: async () => null };
+    const remote: RemoteBridge = { view: () => view, change: async () => view, redeemGrant: async () => false, relayLink: async () => null, github: async () => ({ state: "signed-out" }) };
     const server = await start({ remote });
     const metadata = () =>
       remoteFetch(server, "GET", "/.well-known/oauth-protected-resource/mcp", { host: "qa.toodo.dev" });
@@ -211,7 +248,7 @@ describe("remote port", () => {
       view: () => view,
       change: async () => view,
       redeemGrant: async (grant) => { asked.push(grant); return grant === "a".repeat(64); },
-      relayLink: async () => null,
+      relayLink: async () => null, github: async () => ({ state: "signed-out" }),
     };
     const signIn = (server: TestServer, body: unknown) =>
       remoteFetch(server, "POST", "/api/sign-in/account", { "content-type": "application/json", "cf-connecting-ip": "203.0.113.8" }, JSON.stringify(body));
@@ -238,7 +275,7 @@ describe("remote port", () => {
       view: () => view,
       change: async () => view,
       redeemGrant: async () => false,
-      relayLink: async () => null,
+      relayLink: async () => null, github: async () => ({ state: "signed-out" }),
     });
     const service = "https://toodo.dev";
     const host = "a".repeat(26);
