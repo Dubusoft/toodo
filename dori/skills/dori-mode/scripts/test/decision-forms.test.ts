@@ -1,13 +1,13 @@
 import { afterEach, expect, test } from "bun:test";
-import { storePath, withState } from "../test/fakes.ts";
-import { routeFormSubmission, routeOwnerMessage } from "./decision-inbound.ts";
-import { readDecisions } from "./decision-store.ts";
-import { SqliteLaneMessages } from "./lane-messages.ts";
-import type { ToodoChat } from "./messenger/toodo-chat.ts";
-import { closeOwnerDecision, type DecisionContext, openLaneDecision, openOwnerDecision } from "./owner-decisions.ts";
-import { applyInterviewAnswer, interviewForm, parseDecisionDoc, parseInterviewAnswer } from "./runner/decision-doc.ts";
-import { serializeDecisionText, serializeInterviewText } from "./runner/decision-text.ts";
-import type { FormAnswer } from "./runner/interview-form.ts";
+import { storePath, withState } from "./fakes.ts";
+import { routeFormSubmission, routeOwnerMessage } from "../src/decision-inbound.ts";
+import { readDecisions } from "../src/decision-store.ts";
+import { SqliteLaneMessages } from "../src/lane-messages.ts";
+import type { ToodoChat } from "../src/messenger/toodo-chat.ts";
+import { closeOwnerDecision, type DecisionContext, openLaneDecision, openOwnerDecision } from "../src/owner-decisions.ts";
+import { applyInterviewAnswer, interviewForm, parseDecisionDoc, parseInterviewAnswer } from "../src/runner/decision-doc.ts";
+import { serializeDecisionText, serializeInterviewText } from "../src/runner/decision-text.ts";
+import type { FormAnswer } from "../src/runner/interview-form.ts";
 
 const cleanup: (() => void)[] = [];
 afterEach(() => { for (const done of cleanup.splice(0)) done(); });

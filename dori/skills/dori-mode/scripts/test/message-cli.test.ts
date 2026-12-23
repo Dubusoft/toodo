@@ -3,13 +3,13 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { depsFor, fakeClock, newWorld, withState } from "../test/fakes.ts";
-import { LANE_SUMMARY_NAME, laneOutputDir } from "./lane-files.ts";
-import { OutcomeTracking, pendingReported, publishedUnreported, unreported } from "./lane-outcomes.ts";
-import { finalReportRefusal, messageMain, personPost, REPORTED_OPTIONS, REPORTED_USAGE } from "./message-cli.ts";
-import { ToodoChat } from "./messenger/toodo-chat.ts";
-import type { Lane } from "./registry.ts";
-import { JournalCore } from "./supervise-journal.ts";
+import { depsFor, fakeClock, newWorld, withState } from "./fakes.ts";
+import { LANE_SUMMARY_NAME, laneOutputDir } from "../src/lane-files.ts";
+import { OutcomeTracking, pendingReported, publishedUnreported, unreported } from "../src/lane-outcomes.ts";
+import { finalReportRefusal, messageMain, personPost, REPORTED_OPTIONS, REPORTED_USAGE } from "../src/message-cli.ts";
+import { ToodoChat } from "../src/messenger/toodo-chat.ts";
+import type { Lane } from "../src/registry.ts";
+import { JournalCore } from "../src/supervise-journal.ts";
 
 const fixture = async (claim?: Lane["claim"], effectKey = true) => {
   // A private root: the lane's output directory (laneOutputDir) sits beside the state dir, never in a shared tmpdir.

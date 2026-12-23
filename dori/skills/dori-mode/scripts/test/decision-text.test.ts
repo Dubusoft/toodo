@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import {
   LANE_QUESTION_TOOL_DOC, OWNER_DECISION_KINDS, ownerDecisionKindProblem, parseDecisionText, parseQuestionsText, questionFormItem, serializeDecisionText,
   serializeQuestionsText, toolQuestionChoices, toolQuestionItems,
-} from "./decision-text.ts";
+} from "../src/runner/decision-text.ts";
 
 const NEUTRAL = "Which pricing tier should the launch use?";
 
