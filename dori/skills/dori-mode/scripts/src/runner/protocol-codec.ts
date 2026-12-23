@@ -53,14 +53,14 @@ export type RunnerFrame = AnyRunnerEvent | AnyRunnerControl;
 export type SupervisorFrame = AnySupervisorCommand | AnySupervisorControl;
 export type Frame = RunnerFrame | SupervisorFrame;
 /** Who sent a frame: decoding checks the type belongs to that side. */
-export type Sender = "runner" | "supervisor";
+type Sender = "runner" | "supervisor";
 
 // ---------------------------------------------------------------------------------------------------------------
 // Validation
 // ---------------------------------------------------------------------------------------------------------------
 
 /** The rule a rejected frame broke; it is the second word of the error message. */
-export type ProtocolRule =
+type ProtocolRule =
   | "frame-too-large" | "frame-newline" | "frame-json" | "frame-object" | "envelope-version" | "envelope-field"
   | "unknown-field" | "unknown-type" | "wrong-direction" | "sequence" | "missing-field" | "field-type" | "label";
 

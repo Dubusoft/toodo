@@ -9,7 +9,7 @@ import type { Runner } from "../run.ts";
  */
 
 /** How long one `omo thread send` may take; omo answers a live session in well under a second. */
-export const OMO_SEND_TIMEOUT_MS = 10_000;
+const OMO_SEND_TIMEOUT_MS = 10_000;
 /**
  * Current omo reports `new_turn` for a started turn, `steer` for a steered running turn, and `follow_up` for a queued
  * follow-up. Older omo reports `started`, `steered`, and `queued` for those delivery kinds.
@@ -24,7 +24,7 @@ export type OmoSendResult =
   | { readonly kind: "delivered"; readonly delivery: string; readonly deduplicated: boolean }
   | { readonly kind: "unavailable"; readonly reason: string };
 
-export type OmoSendInput = { readonly session: string; readonly cwd: string; readonly text: string; readonly key: string };
+type OmoSendInput = { readonly session: string; readonly cwd: string; readonly text: string; readonly key: string };
 
 /**
  * The lane message a `lane.send` `cmdId` carries: the supervisor's `op:<operation>:<attempt>` (ci-follow.ts

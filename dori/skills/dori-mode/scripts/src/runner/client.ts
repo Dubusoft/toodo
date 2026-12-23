@@ -64,23 +64,23 @@ export const SECRET_RUN_TIMEOUT_MS = SECRET_COMMAND_MAX_TIMEOUT_SEC * 1000 + 60_
  * How long `githubOp` waits: the supervisor may wait up to 15 s for a token and make two GitHub requests of up to 30 s
  * each (a status read follows its PR list with the checks), plus a margin for the hops.
  */
-export const GITHUB_OP_TIMEOUT_MS = 120_000;
+const GITHUB_OP_TIMEOUT_MS = 120_000;
 
 /** The sealed frames a runner sends through `secretRequest`, and the answer type each one waits for. */
-export type SecretRequestType = "secret.get" | "secret.run" | "toodo.read";
+type SecretRequestType = "secret.get" | "secret.run" | "toodo.read";
 type AskType = SecretRequestType | "github.op";
 const SECRET_ANSWER = {
   "secret.get": "secret.value", "secret.run": "secret.run.result", "toodo.read": "toodo.read.result", "github.op": "github.op.result",
 } as const;
 
 /** The outcome of `secretRequest`: the opened box's plaintext (JSON, never logged), or a refusal with its code. */
-export type SecretReply =
+type SecretReply =
   | { readonly ok: true; readonly plaintext: string }
   | { readonly ok: false; readonly code: string; readonly detail: string };
 
 type PendingClosed = { readonly transport: Transport; readonly done: (error: Error | undefined, lanes?: readonly ClosedLaneBody[]) => void };
 /** How long `closedLanes` waits for the supervisor's `lanes.closed.result`. */
-export const CLOSED_LANES_TIMEOUT_MS = 60_000;
+const CLOSED_LANES_TIMEOUT_MS = 60_000;
 
 type PendingSecret = { readonly answer: string; readonly transport: Transport; readonly settle: (reply: SecretReply) => void };
 
@@ -91,7 +91,7 @@ type PendingSecret = { readonly answer: string; readonly transport: Transport; r
  */
 export const yieldTurn = (): Promise<void> => new Promise((resolve) => { setImmediate(resolve); });
 
-export type ClientConfig = {
+type ClientConfig = {
   readonly label: string;
   readonly hostId: string;
   readonly version?: string;
@@ -99,7 +99,7 @@ export type ClientConfig = {
   readonly proto?: number;
 };
 
-export type ClientDeps = {
+type ClientDeps = {
   readonly connect: Connector;
   readonly outbox: Outbox;
   readonly state: RunnerState;
@@ -141,7 +141,7 @@ const defaultTimer = (ms: number, fire: () => void): (() => void) => {
   return () => { clearTimeout(handle); };
 };
 
-export type ConnectOutcome =
+type ConnectOutcome =
   | { readonly ok: true; readonly eventAck: number; readonly replayed: number }
   | { readonly ok: false; readonly code: RejectCode | "RUNNER_UNREACHABLE" | "RUNNER_CLOSED"; readonly detail: string };
 

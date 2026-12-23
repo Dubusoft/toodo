@@ -39,21 +39,21 @@ import { remoteRunnerCli, remoteRunnerService } from "./service.ts";
  * A restart never touches hc or a lane pane: the runner's unit is its own, so the lanes keep running through it.
  */
 
-export const RESTART_CONFIRM_MS = 2 * 60_000;
+const RESTART_CONFIRM_MS = 2 * 60_000;
 export const RESTART_CIRCUIT_MAX = 3;
 export const RESTART_CIRCUIT_WINDOW_MS = 60 * 60_000;
-export const LOST_AFTER_OFFLINE_MS = 30 * 60_000;
+const LOST_AFTER_OFFLINE_MS = 30 * 60_000;
 /** A disconnect this long wakes the lead even with no owned lane and no dead probe. */
-export const OFFLINE_ESCALATE_MS = 10 * 60_000;
+const OFFLINE_ESCALATE_MS = 10 * 60_000;
 /** Connected this long after a disconnect ends the outage; a disconnect before then folds into it. */
-export const FLAP_HOLD_MS = 10 * 60_000;
+const FLAP_HOLD_MS = 10 * 60_000;
 
 export type ProbeOutcome =
   | { readonly kind: "unreachable"; readonly detail: string }
   | { readonly kind: "alive" }
   | { readonly kind: "dead"; readonly detail: string };
 
-export type LivenessDeps = {
+type LivenessDeps = {
   readonly monotonic: () => number;
   /** Wall clock for operations rows. */
   readonly now: () => number;
@@ -72,7 +72,7 @@ export type LivenessDeps = {
 };
 
 /** Machines with an escalated outage that has not yet ended in `HOST_GUARD ONLINE`; label to wall-clock escalation time. */
-export type OutageStore = {
+type OutageStore = {
   readonly escalated: () => ReadonlyMap<string, number>;
   /** Records (`at` given) or clears (`undefined`) the escalated outage of `label`. A failed write never stops a tick. */
   readonly set: (label: string, at: number | undefined) => void;

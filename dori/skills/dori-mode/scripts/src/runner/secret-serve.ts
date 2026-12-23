@@ -70,7 +70,7 @@ export const supervisorSecretHandler = (deps: SupervisorSecretDeps) => async (la
 
 export const supervisorGranter = (deps: SecretGranterDeps) => (_label: string, _repo: string | undefined): LaneGranter => secretGranter(deps);
 
-export type SupervisorCommandRunnerDeps = Omit<SecretRunnerDeps, "laneRepo">;
+type SupervisorCommandRunnerDeps = Omit<SecretRunnerDeps, "laneRepo">;
 export const supervisorCommandRunner = (deps: SupervisorCommandRunnerDeps) => (label: string, repo: string | undefined): LaneCommandRunner => {
   const runOp = secretCommandRunner({ ...deps, log: (line) => { deps.log(line.replace(/^(\S+) /, `$1 runner=${label} `)); } });
   return (key, op) => runOp(key, op, repo);

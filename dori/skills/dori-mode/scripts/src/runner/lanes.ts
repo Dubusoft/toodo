@@ -71,7 +71,7 @@ export { laneSendRpc, type LaneQuestionAnswer } from "./lane-send.ts";
  * an intended end before it recovers anything. Nothing is typed into the pane for it.
  */
 
-export const LANES_FILE = "lanes.json";
+const LANES_FILE = "lanes.json";
 
 type Publish = <T extends RunnerEventType>(type: T, body: RunnerEventBodies[T]) => void;
 
@@ -173,7 +173,7 @@ const hash = (token: string): string => createHash("sha256").update(token).diges
 export const REVIEW_PROFILE = "review";
 
 /** Whether a lane of `profile` (with its recorded `sandbox` flag) runs in the lane sandbox; a review lane always does. */
-export const sandboxedLane = (profile: string, sandbox?: boolean): boolean =>
+const sandboxedLane = (profile: string, sandbox?: boolean): boolean =>
   sandbox === true || profile === "sandboxed" || profile === REVIEW_PROFILE;
 
 /** What a launch needs; a relaunch takes it from the record. */

@@ -6,7 +6,7 @@ import type { LaneToodoReader } from "../toodo-lane-read.ts";
 import { isRecord } from "../guards.ts";
 import { withoutGitHubTokens } from "./lane-secret-exec.ts";
 
-export type RemoteSecretDeps = {
+type RemoteSecretDeps = {
   readonly client: Pick<RunnerClient, "secretRequest">;
   readonly laneRepo: (key: string) => Promise<string | undefined>;
   readonly log: (line: string) => void;
@@ -31,7 +31,7 @@ export const remoteSecretGranter = (deps: RemoteSecretDeps) => async (key: strin
   } catch { return { ok: false, code: "RUNNER_SECRET_FAILED", detail: "the supervisor's grant could not be read" }; }
 };
 
-export type RemoteSecretRunDeps = Omit<RemoteSecretDeps, "onGranted">;
+type RemoteSecretRunDeps = Omit<RemoteSecretDeps, "onGranted">;
 
 /** The exit code and output of a `secret.run.result` plaintext when it is well formed; else undefined. */
 const runOutcome = (plaintext: string): SecretRunResult | undefined => {
@@ -81,7 +81,7 @@ export const remoteToodoReader = (deps: Pick<RemoteSecretDeps, "client">): LaneT
   return { ok: true, text: parsed.text, truncated: parsed.truncated };
 };
 
-export type HostCommandRouterDeps = {
+type HostCommandRouterDeps = {
   /** This runner's live runner-config `hostCommands` (a reload rewrites the policy in place). */
   readonly hostCommands: () => Readonly<Record<string, unknown>>;
   /** Runs a hostCommands op on this host (secretCommandRunner over hostCommands). */

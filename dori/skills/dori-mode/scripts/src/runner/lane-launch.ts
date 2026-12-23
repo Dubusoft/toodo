@@ -53,7 +53,7 @@ export const powershellLaunchLine = (
 };
 
 /** The old lane `.omo/mcp.json` (figma disabled) that launch.ts used to write; the same bytes as `LEGACY_LANE_MCP` there. */
-export const LEGACY_LANE_MCP = `${JSON.stringify({ mcpServers: { figma: { enabled: false, url: "https://mcp.figma.com/mcp" } } }, null, 2)}\n`;
+const LEGACY_LANE_MCP = `${JSON.stringify({ mcpServers: { figma: { enabled: false, url: "https://mcp.figma.com/mcp" } } }, null, 2)}\n`;
 
 /**
  * Removes a `.omo/mcp.json` in `cwd` that is byte-for-byte the old lane file, so an old worktree stops keeping figma
@@ -83,7 +83,7 @@ export const LANE_PERMISSION_FLAGS: readonly string[] = ["--permission-preset", 
  * in omo's transcript scroll view, which a web watcher scrolls through the watch lease's scroll action; dori's
  * `web-terminal.ts` writes mouse wheel reports into the pane. `--tui-mode` overrides the setting at startup.
  */
-export const LANE_TUI_MODE_FLAGS: readonly string[] = ["--tui-mode", "fullscreen"];
+const LANE_TUI_MODE_FLAGS: readonly string[] = ["--tui-mode", "fullscreen"];
 
 /** Whether `template` already names omo's `--tui-mode`, which its owner then keeps. */
 const namesTuiMode = (template: readonly string[]): boolean => template.some((part) => /^--tui-mode(?:=|$)/.test(part));
@@ -92,7 +92,7 @@ const namesTuiMode = (template: readonly string[]): boolean => template.some((pa
 type JoinPath = (...parts: string[]) => string;
 
 /** Where an unsandboxed lane's secrets live: the user's home, every name of the Toodo root, and the runner dir. */
-export type LaneSecretDirs = { readonly home: string; readonly roots: readonly string[]; readonly runnerDir: string };
+type LaneSecretDirs = { readonly home: string; readonly roots: readonly string[]; readonly runnerDir: string };
 
 /**
  * The absolute paths the lane sandbox templates hide, joined with `join`: CREDENTIAL_DENY and the ~/.ssh private keys
@@ -132,7 +132,7 @@ export const unsandboxedRules = (secrets: readonly string[], fallback: readonly 
  * already names `--tui-mode`; a template without a slot is unchanged. omo's question tool stays on, so a lane may open
  * one; a template that names `--no-ask-user` itself keeps it, as its owner's choice.
  */
-export const lanePermissionArgv = (template: readonly string[], outsideRules?: string): readonly string[] => {
+const lanePermissionArgv = (template: readonly string[], outsideRules?: string): readonly string[] => {
   const at = template.findIndex((part) => part.includes("{prompt}"));
   if (at < 1) return template;
   const preset = template.some((part) => /^--permission-preset(?:=|$)/.test(part));

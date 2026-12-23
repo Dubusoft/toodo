@@ -88,12 +88,12 @@ export type QueryDeps = {
 };
 
 /** Default agent session directory on a host (omo's own). */
-export const defaultSessionsDir = (): string => omoSessionsDir();
+const defaultSessionsDir = (): string => omoSessionsDir();
 
 type Body<T extends QueryType> = Omit<QueryBodies[T], "qid">;
 
 /** `q.panes`: hc's pane list of this host. */
-export const queryPanes = async (deps: Pick<QueryDeps, "run">): Promise<QueryResults["q.panes"]> => ({ panes: await listPanes(deps.run) });
+const queryPanes = async (deps: Pick<QueryDeps, "run">): Promise<QueryResults["q.panes"]> => ({ panes: await listPanes(deps.run) });
 
 /**
  * `q.screen`: the visible screen, or the last `lines` (at most SCREEN_MAX_LINES) of scrollback and screen; `styled` adds
@@ -303,7 +303,7 @@ const holds = (entries: readonly LaneConversationEntry[], text: string): boolean
 };
 
 /** The limit of the `git check-ignore` a folder listing runs; it answers in well under a second. */
-export const LANE_DIR_GIT_TIMEOUT_MS = 5_000;
+const LANE_DIR_GIT_TIMEOUT_MS = 5_000;
 
 /**
  * `q.lane.dir`: folder `path` of lane `key`'s working folder (its record's cwd), listed on this host for the composer's
@@ -445,7 +445,7 @@ export const answerQuery = async (deps: QueryDeps, query: AnySupervisorControl):
   return result as unknown as JsonValue;
 };
 
-export type QueryDispatchDeps = QueryDeps & {
+type QueryDispatchDeps = QueryDeps & {
   /** `guard` (runner-config.json's thresholds) and the `agents` names are what `q.machine.observe` reports. */
   readonly policy: Pick<RunnerPolicy, "jobs" | "guard"> & Partial<Pick<RunnerPolicy, "agents">>;
   /** Sends the `q.result` control frame (client.ts `control("q.result", ...)`). */

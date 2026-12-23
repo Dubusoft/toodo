@@ -49,7 +49,7 @@ export const CONVERSATION_MAX_BYTES = MAX_FRAME_BYTES - 64 * 1024;
  * The most bytes read from the end of a session's JSONL file to find the deliveries in the window: several times
  * OMO_READ_MAX_BYTES, since the file also holds lines omo never answers (session bookkeeping, custom entries).
  */
-export const SESSION_TAIL_MAX_BYTES = 8 * 1_048_576;
+const SESSION_TAIL_MAX_BYTES = 8 * 1_048_576;
 
 /**
  * `failed`: the ids of the tool calls a live watch saw end in an error (omo-watch.ts), whose entries say so. `titles`:
@@ -65,7 +65,7 @@ export const SESSION_TAIL_MAX_BYTES = 8 * 1_048_576;
  * (`thinkingTime`); without it the window has none, as before thinking times. `older`: whether the answer says where
  * in the session's file its oldest message starts (`olderPages`); without it the answer has no `older`.
  */
-export type OmoReadInput = {
+type OmoReadInput = {
   readonly session: string; readonly cwd: string; readonly runCwd?: string; readonly failed?: ReadonlySet<string>;
   readonly messages?: () => Promise<unknown[] | undefined>; readonly busy?: boolean;
   readonly titles?: boolean; readonly transcript?: () => Promise<SessionSlice | undefined>;

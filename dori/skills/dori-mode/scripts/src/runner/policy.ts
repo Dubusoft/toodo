@@ -92,7 +92,7 @@ export const effectiveBrowser = (policy: Pick<RunnerPolicy, "browser">, platform
   policy.browser ?? platform === "darwin";
 
 /** owner/repo as GitHub spells it. */
-export const REPO_PATTERN = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+const REPO_PATTERN = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 
 /** `<runnerDir>/lanes`: every lane started without `cwd` gets its own directory here (laneCwd). */
 export const lanesDir = (runnerDir: string): string => join(runnerDir, RUNNER_PATHS.lanes);
@@ -120,12 +120,12 @@ type GuardKey = (typeof GUARD_KEYS)[number];
 export const DEFAULT_POLICY: RunnerPolicy = { agents: {}, allowedRoots: [], sandbox: "optional", jobs: "allow" };
 
 /** Rules beyond the protocol schema rules (which pass through under their own names, e.g. `unknown-field`). */
-export type PolicyRule =
+type PolicyRule =
   | "not-a-command" | "agent-profile" | "cwd-outside-roots" | "cwd-missing" | "sandbox-required" | "sandbox-unavailable" | "command-not-argv" | "jobs-denied"
   | "grant-unknown" | "grant-unsandboxed" | "grant-path" | "cwd-root-subtree" | "cwd-root-ancestor" | "write-target"
   | "web-manual-unsandboxed" | "web-manual-steered";
 
-export type CheckResult = { readonly ok: true; readonly command: AnySupervisorCommand } | { readonly ok: false; readonly rule: string; readonly detail: string };
+type CheckResult = { readonly ok: true; readonly command: AnySupervisorCommand } | { readonly ok: false; readonly rule: string; readonly detail: string };
 
 /** The `detail` a rejected command reports in its `cmd.result`. */
 export const rejectionText = (rule: string): string => `RUNNER_CMD_REJECTED ${rule}`;
@@ -159,7 +159,7 @@ export const compatLinkParents = (home: string, p: typeof posix = runnerPaths())
  * `root`, ~/.toodo too). Below them is left to the other checks. Compared as written: a caller that reads the
  * filesystem passes the resolved form too.
  */
-export const writeTargetRefusal = (
+const writeTargetRefusal = (
   target: string, o: { readonly home: string; readonly root?: LaneRoot }, p: typeof posix = runnerPaths(),
 ): string | undefined => {
   const full = p.resolve(target);
@@ -176,7 +176,7 @@ export const writeTargetRefusal = (
  * or anything above one (writeTargetRefusal; below one is fine). A host directory whose scripts the host runs (a
  * checkout) is refused at lane start (resolveGrants), where the filesystem is read.
  */
-export const grantPathRefusal = (
+const grantPathRefusal = (
   path: string, o: { readonly home: string; readonly runtimeDir?: string; readonly root?: LaneRoot }, p: typeof posix = posix,
 ): string | undefined => {
   if (!p.isAbsolute(path)) return "is not absolute";
@@ -195,7 +195,7 @@ export const grantPathRefusal = (
   return writeTargetRefusal(full, o, p);
 };
 
-export type ParsePolicyOptions = {
+type ParsePolicyOptions = {
   /** The runner directory whose `lanes` directory joins allowedRoots; absent: the runner directory of the Toodo root of `home`. */
   readonly runnerDir?: string;
   /** Receives one `RUNNER_CONFIG_KEY_IGNORED <key>: <why>` line per retired key the file still holds. */
@@ -390,7 +390,7 @@ const underRoot = (root: string, path: string, p: typeof posix = runnerPaths()):
  * A runner's Toodo root and every name that leads into it: the root as resolved, its real path, and ~/.dori when that is
  * a link to it (an install moved to ~/.toodo keeps ~/.dori as one).
  */
-export type LaneRoot = { readonly root: ToodoRoot; readonly names: readonly string[] };
+type LaneRoot = { readonly root: ToodoRoot; readonly names: readonly string[] };
 
 /** The Toodo root of the user whose home directory is `home` (resolveToodoHome, which throws TOODO_HOME_REFUSED). */
 export const laneRoot = (home: string = homedir(), variable?: Variable): LaneRoot => {
@@ -401,7 +401,7 @@ export const laneRoot = (home: string = homedir(), variable?: Variable): LaneRoo
 };
 
 /** `path` (absolute) spelled from the root's real path when it lies under one of the root's names, else normalized; no filesystem access. */
-export const inRootSpelling = (r: LaneRoot, path: string): string => {
+const inRootSpelling = (r: LaneRoot, path: string): string => {
   const full = resolvePath(path);
   const name = r.names.find((n) => underRoot(n, full));
   return name === undefined ? full : join(r.root.real, relative(name, full));
@@ -553,7 +553,7 @@ export function checkCommand(
   return { ok: true, command: frame };
 }
 
-export type QueryCheckResult = { readonly ok: true; readonly query: AnySupervisorControl } | { readonly ok: false; readonly rule: string; readonly detail: string };
+type QueryCheckResult = { readonly ok: true; readonly query: AnySupervisorControl } | { readonly ok: false; readonly rule: string; readonly detail: string };
 
 /**
  * Checks a parsed `q.*` query frame: the protocol schema, and under `jobs: "deny"` a `q.lane.inspect` with a `done`

@@ -8,7 +8,7 @@
  */
 
 export type AwakeChild = { kill(): void; readonly exited: Promise<number> };
-export type AwakeDeps = {
+type AwakeDeps = {
   readonly os: string;
   readonly pid: number;
   readonly spawn: (argv: readonly string[]) => AwakeChild;

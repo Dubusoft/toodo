@@ -9,12 +9,12 @@ import { TASKKILL_NOT_FOUND, taskkillArgv } from "../run.ts";
  * treat ESRCH as "already gone" (`pressure.ts` `send`) work unchanged.
  */
 
-export type KillSignal = "SIGTERM" | "SIGKILL";
+type KillSignal = "SIGTERM" | "SIGKILL";
 export type SyncRan = { readonly code: number; readonly out: string; readonly err: string };
 /** Runs argv to completion; taskkill returns quickly, and the callers (`KillDeps.signal`) are synchronous. */
-export type SyncRun = (argv: readonly string[]) => SyncRan;
+type SyncRun = (argv: readonly string[]) => SyncRan;
 
-export type RunnerPlatform = {
+type RunnerPlatform = {
   readonly os: string;
   /** Kills `pid` and its descendants outright; throws an `ESRCH` error when it is gone. */
   readonly killTree: (pid: number) => void;
@@ -25,13 +25,13 @@ export type RunnerPlatform = {
   readonly holdAwake: (deps: { readonly pid: number; readonly log: (line: string) => void }) => () => void;
 };
 
-export type PlatformDeps = {
+type PlatformDeps = {
   readonly run?: SyncRun;
   readonly log?: (line: string) => void;
   readonly executionState?: (flags: number) => number;
 };
 
-export const runSync: SyncRun = (argv) => {
+const runSync: SyncRun = (argv) => {
   const r = Bun.spawnSync([...argv], { stdin: "ignore", stdout: "pipe", stderr: "pipe", windowsHide: true });
   return { code: r.exitCode ?? 1, out: r.stdout.toString().trim(), err: r.stderr.toString().trim() };
 };

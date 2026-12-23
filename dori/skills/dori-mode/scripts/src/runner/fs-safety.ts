@@ -22,7 +22,7 @@ import { shellQuote } from "../line-text.ts";
  * a UNC path.
  */
 
-export const RUNNER_DIR_MODE = 0o700;
+const RUNNER_DIR_MODE = 0o700;
 export const RUNNER_FILE_MODE = 0o600;
 
 /** Entries of the runner directory, relative to it. */
@@ -64,7 +64,7 @@ export const holdServeLock = (dir: string): (() => void) | undefined => {
  */
 export const defaultRunnerDir = (home: string = homedir()): string => resolveToodoHome(home).runner;
 
-export type UnsafeReason = "symlink" | "mode" | "owner" | "not-directory" | "not-file" | "acl" | "remote";
+type UnsafeReason = "symlink" | "mode" | "owner" | "not-directory" | "not-file" | "acl" | "remote";
 
 /** The first unsafe entry found. Message: `RUNNER_DIR_UNSAFE <path> <reason>`. */
 export class RunnerDirUnsafe extends Error {
@@ -265,10 +265,10 @@ export const lockDownDatabase = (path: string, options: Pick<FsSafetyOptions, "p
   }
 };
 
-export type StartupIo = { readonly stderr: (text: string) => void; readonly exit: (code: number) => void };
+type StartupIo = { readonly stderr: (text: string) => void; readonly exit: (code: number) => void };
 
 /** How to make the entry `e` names safe, as one line for the owner of the machine. */
-export const unsafeFix = (e: RunnerDirUnsafe): string => {
+const unsafeFix = (e: RunnerDirUnsafe): string => {
   const path = shellQuote(e.path);
   switch (e.reason) {
     case "mode": {

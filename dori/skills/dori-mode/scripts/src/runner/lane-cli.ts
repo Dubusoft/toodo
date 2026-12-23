@@ -39,7 +39,7 @@ export const LANE_REPORT_OPTIONS = {
 export const LANE_CLI_COMMANDS = ["report", "claim-done", "lane", "heavy", "secret", "host", "toodo", "pr", "git-credential"] as const;
 
 /** The flags of `dori pr create|status`. */
-export const LANE_PR_OPTIONS = {
+const LANE_PR_OPTIONS = {
   repo: { type: "string" }, head: { type: "string" }, base: { type: "string" }, title: { type: "string" }, "body-file": { type: "string" },
 } as const satisfies ParseArgsOptionsConfig;
 
@@ -53,10 +53,10 @@ export const LANE_PR_OPTIONS = {
 export const SECRET_ENV_LOAD = "DORI_SECRET_ENV_LOAD";
 
 /** How long a request keeps retrying a missing or refusing lane socket (a supervisor/runner restart), and how often. */
-export const LANE_SOCKET_RETRY_MS = 60_000;
-export const LANE_SOCKET_RETRY_STEP_MS = 1_000;
+const LANE_SOCKET_RETRY_MS = 60_000;
+const LANE_SOCKET_RETRY_STEP_MS = 1_000;
 
-export type LaneCliDeps = {
+type LaneCliDeps = {
   readonly env: Readonly<Record<string, string | undefined>>;
   readonly connect: Connector;
   readonly out: (line: string) => void;
@@ -265,7 +265,7 @@ const LANE_HELP: Record<(typeof LANE_CLI_COMMANDS)[number], string> = {
 };
 
 /** git's credential attributes: `key=value` lines up to the first empty line (git-credential(1), its I/O format). */
-export const credentialAttributes = (input: string): Map<string, string> => {
+const credentialAttributes = (input: string): Map<string, string> => {
   const attributes = new Map<string, string>();
   for (const line of input.split("\n")) {
     const text = line.replace(/\r$/, "");
@@ -277,7 +277,7 @@ export const credentialAttributes = (input: string): Map<string, string> => {
 };
 
 /** The `owner/repo` a credential `get` is for, when it is https://github.com with a repository path; else undefined. */
-export const credentialRepo = (attributes: ReadonlyMap<string, string>): string | undefined => {
+const credentialRepo = (attributes: ReadonlyMap<string, string>): string | undefined => {
   if (attributes.get("protocol") !== "https" || attributes.get("host")?.toLowerCase() !== "github.com") return undefined;
   const path = attributes.get("path")?.replace(/^\/+/, "").replace(/\/+$/, "").replace(/\.git$/, "");
   return path && /^[^/]+\/[^/]+$/.test(path) ? path : undefined;

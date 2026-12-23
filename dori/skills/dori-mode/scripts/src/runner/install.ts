@@ -96,9 +96,9 @@ import { sha256 } from "../hash.ts";
  * its transport (machines.ts writeRunnerTransport), which later upgrades and removes follow.
  */
 
-export const RUNNER_REMOTE_UNIT_TEMPLATE = join(import.meta.dir, "..", "..", "templates", "dori-runner-remote.service");
-export const RUNNER_LAUNCHD_PLIST_TEMPLATE = join(import.meta.dir, "..", "..", "templates", "dori-runner-launchd.plist");
-export const RUNNER_CLI_ENTRY = join(import.meta.dir, "bin.ts");
+const RUNNER_REMOTE_UNIT_TEMPLATE = join(import.meta.dir, "..", "..", "templates", "dori-runner-remote.service");
+const RUNNER_LAUNCHD_PLIST_TEMPLATE = join(import.meta.dir, "..", "..", "templates", "dori-runner-launchd.plist");
+const RUNNER_CLI_ENTRY = join(import.meta.dir, "bin.ts");
 export const INSTALL_TIMEOUT_MS = 180_000;
 /** The ssh step of a Windows pass: a first install downloads and expands the pinned Bun zip, perhaps twice. */
 export const WIN_INSTALL_TIMEOUT_MS = 600_000;
@@ -110,7 +110,7 @@ export const INSTALL_EXIT = {
   noBun: 3, notLinux: 4, enroll: 5, systemd: 6, noHc: 7, windowsShell: 8, enrollPending: 9, runnerDir: ENROLL_DIR_UNSAFE_EXIT,
 } as const;
 
-export type InstallFailure =
+type InstallFailure =
   | "RUNNER_INSTALL_UNREACHABLE"
   | "RUNNER_INSTALL_UNSUPPORTED"
   | "RUNNER_INSTALL_NO_BUN"
@@ -122,8 +122,8 @@ export type InstallFailure =
  * What the install did with hc: wrote and enabled its core autostart unit (or launchd agent), `DORI_HC enabled`; or, over
  * the hc transport, started the runner in the kept hc terminal HC_RUNNER_TERMINAL.
  */
-export type HcInstall = "enabled" | "terminal";
-export type InstallResult =
+type HcInstall = "enabled" | "terminal";
+type InstallResult =
   | { readonly ok: true; readonly version: string; readonly hc?: HcInstall }
   | { readonly ok: false; readonly code: InstallFailure; readonly detail: string };
 
@@ -142,7 +142,7 @@ const HC_SCRIPT_START = "DORI_INSTALL_START";
 const HC_UPLOADS = { bundle: ".toodo-runner-bundle.tmp", linux: ".toodo-runner-lane-sandbox.linux.tmp", macos: ".toodo-runner-lane-sandbox.macos.tmp" } as const;
 
 /** hc's core unit and launchd plist texts (default: runtime/hc.ts HC_CORE_UNIT_TEMPLATE, HC_LAUNCHD_PLIST_TEMPLATE); their `@NAME@` markers are filled on the remote host. */
-export type HcTemplates = { readonly unit: string; readonly plist: string };
+type HcTemplates = { readonly unit: string; readonly plist: string };
 const hcTemplates = (): HcTemplates => ({ unit: readFileSync(HC_CORE_UNIT_TEMPLATE, "utf8"), plist: readFileSync(HC_LAUNCHD_PLIST_TEMPLATE, "utf8") });
 
 /**
@@ -152,7 +152,7 @@ const hcTemplates = (): HcTemplates => ({ unit: readFileSync(HC_CORE_UNIT_TEMPLA
  * supervisor key is pinned already: the computer may have been removed in the web app, which revoked its key and dropped
  * its endpoints on the supervisor only, and the supervisor records a pasted runner's endpoints at the exchange.
  */
-export type EnrollIssue = {
+type EnrollIssue = {
   readonly code: string; readonly fingerprint: string; readonly reply?: string; readonly relayLink?: RunnerRelayLink; readonly reenroll?: boolean;
 };
 
@@ -177,7 +177,7 @@ export type InstallDeps = {
   readonly progress?: Progress;
 };
 
-export type InstallRequest = {
+type InstallRequest = {
   readonly machine: GuardMachine;
   readonly label: string;
   /** The private IP host:port the worker listens on. */
@@ -203,7 +203,7 @@ const quote = (value: string): string => `'${value.replace(/'/g, `'\\''`)}'`;
  * An operator's own variables (`DORI_CLEANUP_TARGETS` and the like) thus survive a reinstall or upgrade, while the
  * template's keys (PATH, LANG) always take the new values.
  */
-export const PLIST_ENV_KEEP = String.raw`function key(s) { sub(/^[ \t]*<key>/, "", s); sub(/<\/key>.*$/, "", s); return s }
+const PLIST_ENV_KEEP = String.raw`function key(s) { sub(/^[ \t]*<key>/, "", s); sub(/<\/key>.*$/, "", s); return s }
 FNR == NR {
   if (e == 0 && $0 ~ /<key>EnvironmentVariables<\/key>/) { e = 1; next }
   if (e == 1 && $0 ~ /<dict>/) { e = 2; next }
@@ -525,7 +525,7 @@ const unitModeTail = (
 ];
 
 /** A pinned Bun build for Windows: the release version, its zip asset and that asset's SHA-256 from the release's SHASUMS256.txt. */
-export type BunPin = { readonly version: string; readonly asset: string; readonly sha256: string };
+type BunPin = { readonly version: string; readonly asset: string; readonly sha256: string };
 
 /**
  * The Bun builds a Windows runner gets, checked against these hashes on the remote host (never one fetched from the
@@ -544,7 +544,7 @@ export const bunPinDir = (pin: BunPin): string => (pin.asset.includes("-baseline
 
 const TEMPLATES = join(import.meta.dir, "..", "..", "templates");
 /** The files a Windows install writes besides the bundle: the task XML, the task wrapper, the shims, the sampler and the uninstaller. */
-export type WindowsTemplates = {
+type WindowsTemplates = {
   readonly taskXml: string;
   readonly runnerTask: string;
   readonly ps1: string;
@@ -805,7 +805,7 @@ export const windowsInstallScript = (
 
 const NOT_POSIX = /not recognized|is not recognized as|CommandNotFoundException/i;
 
-export type InstallKind = "posix" | "windows";
+type InstallKind = "posix" | "windows";
 
 const installResult = (kind: InstallKind, r: Ran, bundle: string): InstallResult => {
   // PowerShell over a non-tty ssh appends its progress stream to stderr as CLIXML, which hides the real error line.

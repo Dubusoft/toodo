@@ -39,7 +39,7 @@ export type CommandRecord = {
 
 export type CommandIntent = Pick<CommandRecord, "cmdId" | "cmdSeq" | "type" | "key" | "epoch">;
 
-export type RunnerStateOptions = { readonly now: () => number };
+type RunnerStateOptions = { readonly now: () => number };
 
 type CommandRow = {
   cmdId: string;

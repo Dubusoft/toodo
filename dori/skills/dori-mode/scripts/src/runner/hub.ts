@@ -41,7 +41,7 @@ export const RUNNER_SILENT_CLOSE_MS = 120_000;
  */
 export type CommitFn = (id: string, line: string, meta?: EventMeta) => boolean;
 
-export type HubDeps = {
+type HubDeps = {
   readonly stateDir: string;
   readonly commit: CommitFn;
   /** Wall clock (persisted times). */
@@ -144,10 +144,10 @@ const parseMachine = (text: string | null): RunnerMachine | undefined => {
   };
 };
 
-export type RunnerLiveness = "connected" | "stale" | "offline" | "disconnected";
+type RunnerLiveness = "connected" | "stale" | "offline" | "disconnected";
 
 /** One `dori status` row. */
-export type RunnerStatus = {
+type RunnerStatus = {
   readonly label: string;
   readonly state: RunnerLiveness;
   readonly proto?: number;
@@ -159,12 +159,12 @@ export type RunnerStatus = {
   readonly outbox?: { readonly unacked: number; readonly oldestAgeMs: number };
 };
 
-export type HelloOutcome =
+type HelloOutcome =
   /** `replace`: the runner restarted (higher gen), so the connection held for the label must be closed. */
   | { readonly ok: true; readonly reply: SupervisorControl<"hello.ok">; readonly row: RunnerRow; readonly replace: boolean }
   | { readonly ok: false; readonly reply: SupervisorControl<"hello.reject"> };
 
-export type ReceiveOutcome = {
+type ReceiveOutcome = {
   /** `committed`: this call committed it; `duplicate`: at or below eventAck; `gap`: past eventAck + 1, not committed. */
   readonly result: "committed" | "duplicate" | "gap";
   readonly eventAck: number;

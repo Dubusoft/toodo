@@ -19,7 +19,7 @@ export type SecretUse = {
   readonly exitCode?: number;
 };
 
-export type SecretAuditDeps = {
+type SecretAuditDeps = {
   /** Milliseconds since the epoch. */
   readonly now: () => number;
   readonly log: (line: string) => void;

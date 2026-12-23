@@ -12,16 +12,16 @@ import type { CommandResults, ExecutionOutcome, GoalOutcome, PauseStep, StartupV
  * The lead's recovery path also uses `resumeArgv`.
  */
 
-export type ControlDeps = { readonly run: Runner; readonly clock: Clock };
+type ControlDeps = { readonly run: Runner; readonly clock: Clock };
 
 // What the goal command prints (senpi goal/command-registration.ts): its new status, or that there is no goal,
 // in which case nothing can auto-continue either.
 // Whole lines only, so a lane's own output that merely mentions them does not count. omo prints the no-goal
 // reply with an "Error: " prefix (issue #23); only that reply may carry it.
 export const PAUSED_SHOWN = /^\s*(?:Goal paused|(?:Error:\s*)?cannot update goal: no goal exists)\s*$/gm;
-export const RESUMED_SHOWN = /^\s*(?:Goal active|(?:Error:\s*)?cannot update goal: no goal exists)\s*$/gm;
-export const READ_BACK_TRIES = 8;
-export const READ_BACK_MS = 700;
+const RESUMED_SHOWN = /^\s*(?:Goal active|(?:Error:\s*)?cannot update goal: no goal exists)\s*$/gm;
+const READ_BACK_TRIES = 8;
+const READ_BACK_MS = 700;
 /** How many screen lines a goal command read-back compares. */
 const GOAL_SCREEN_LINES = 200;
 
@@ -74,7 +74,7 @@ export const pause = async (deps: ControlDeps, pane: string, step: PauseStep = "
  * omo's footer on a session whose turn Escape cut ("Paused · N updates held · type to continue, /resume to resume"),
  * the same footer supervise-lead-lifecycle.ts `PAUSED` reads on the lead.
  */
-export const ESC_PAUSED = /\bPaused\b.*\/resume\b/;
+const ESC_PAUSED = /\bPaused\b.*\/resume\b/;
 
 /** Sent to a lane whose turn did not start after `/goal resume`: a message releases a held session. */
 export const RESUME_TEXT = "dori resume: this lane is resumed. Continue your lane work.";
@@ -111,13 +111,13 @@ export const resume = async (deps: ControlDeps, pane: string, releaseRpc?: (text
 // ---------------------------------------------------------------------------------------------------------------
 
 /** Leave 45 s of the 90 s lane.start/recover reply budget for setup and reply delivery. */
-export const STARTUP_BUDGET_MS = 45_000;
+const STARTUP_BUDGET_MS = 45_000;
 export const STARTUP_POLL_MS = 2_000;
 export const STARTUP_POLLS = Math.floor(STARTUP_BUDGET_MS / STARTUP_POLL_MS);
 export const STARTUP_READY_READS = 2;
 const STARTUP_PROCESS_PROBE_MS = 5_000;
 /** How many screen lines a startup check scans. */
-export const STARTUP_SCREEN_LINES = 40;
+const STARTUP_SCREEN_LINES = 40;
 
 const FAILURE_WORDS = /Cannot find module|All fallback models failed|No API key|model_not_available|usage limit|rate limit|quota|Session crashed|unknown provider|token (?:has )?expired|sign-in expired|401 Unauthorized|authentication_error|not logged in|please (?:run \/)?log ?in/i;
 /** Without an "Error:" prefix a failure must be the start of the line, never a word inside prose. */
@@ -226,7 +226,7 @@ export const startupPoll = async (
 // ---------------------------------------------------------------------------------------------------------------
 
 /** omo's flag that continues an existing session file or id (`omo --session <path|id>`). */
-export const RESUME_FLAG = "--session";
+const RESUME_FLAG = "--session";
 
 /**
  * The agent argv that resumes `session` instead of starting fresh: `--session <id>` before the prompt. Undefined when

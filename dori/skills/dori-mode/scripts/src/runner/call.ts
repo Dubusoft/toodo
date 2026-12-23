@@ -133,7 +133,7 @@ export type AttemptLog = {
 };
 
 /** The commands whose loss a restart has to read back: a `lane.start` with no answer leaves a lane with no pane. */
-export const ATTEMPT_TYPES: ReadonlySet<DurableCommandType> = new Set(["lane.start"]);
+const ATTEMPT_TYPES: ReadonlySet<DurableCommandType> = new Set(["lane.start"]);
 
 export type RunnerCallsDeps = {
   readonly accept: Pick<RunnerAccept, "command" | "control" | "connected"> & Partial<Pick<RunnerAccept,

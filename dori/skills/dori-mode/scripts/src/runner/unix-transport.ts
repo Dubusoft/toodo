@@ -15,7 +15,7 @@ import { type Connector, type Listener, LineTransport, type Transport } from "./
  * directory above it) owned by the user both processes run as. Nothing that arrives here may change lane state.
  */
 
-export const CONTROL_SOCKET = "control";
+const CONTROL_SOCKET = "control";
 
 /** `<runnerDir>/sock/control`. */
 export const controlSocketPath = (runnerDir: string): string => join(runnerDir, RUNNER_PATHS.sock, CONTROL_SOCKET);

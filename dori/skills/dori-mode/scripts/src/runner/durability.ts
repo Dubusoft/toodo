@@ -36,7 +36,7 @@ export const pruneCommandRecords = (state: Pick<RunnerState, "pruneCommands">, n
 
 const fromObservation = (seen: Observation): CommandOutcome => (seen === "present" ? "verified" : seen === "absent" ? "failed" : "ambiguous");
 
-export type ResolveDeps = {
+type ResolveDeps = {
   readonly state: Pick<RunnerState, "pendingIntents" | "recordResult">;
   /** Whether lane `key`'s agent runs on this host now (hc panes and `DORI_LANE_KEY`), and where; `unknown` when hc fails. */
   readonly observeLane: (key: string) => Promise<LaneSighting>;
@@ -73,7 +73,7 @@ export const resolveInterrupted = async (deps: ResolveDeps): Promise<string[]> =
 
 export type SupervisorReadback = "verified" | "retry" | "ambiguous" | "pending";
 
-export type ReadbackDeps = {
+type ReadbackDeps = {
   readonly status: (cmdId: string) => Promise<CommandStatusState>;
   readonly observe: (key: string) => Promise<Observation>;
 };
@@ -82,7 +82,7 @@ export type ReadbackDeps = {
  * The supervisor's read-back of one `attempted` command. `pending` means the runner still runs it; `retry` means its
  * absence is proven, so the command may be sent again; `ambiguous` is never retried.
  */
-export const readBackCommand = async (deps: ReadbackDeps, command: { readonly cmdId: string; readonly key?: string }): Promise<SupervisorReadback> => {
+const readBackCommand = async (deps: ReadbackDeps, command: { readonly cmdId: string; readonly key?: string }): Promise<SupervisorReadback> => {
   const status = await deps.status(command.cmdId).catch((): CommandStatusState => "unknown");
   if (status === "verified") return "verified";
   if (status === "failed") return "retry";

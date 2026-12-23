@@ -10,13 +10,13 @@ import { RUNNER_PATHS, writeRunnerFile } from "./fs-safety.ts";
  * process, or older than 120 s). The age is taken from the file's mtime, so it uses the host's own clock both ways.
  */
 
-export const HEALTH_WRITE_MS = 15_000;
+const HEALTH_WRITE_MS = 15_000;
 export const HEALTH_FRESH_MS = 60_000;
 export const HEALTH_DEAD_MS = 120_000;
 
 export type Health = { readonly pid: number; readonly gen: number; readonly monotonicMs: number; readonly wallAt: number };
 export type Verdict = "healthy" | "stalled" | "dead";
-export type ProbeResult = {
+type ProbeResult = {
   readonly process: "alive" | "dead";
   readonly verdict: Verdict;
   readonly pid?: number;
@@ -30,7 +30,7 @@ export const writeHealth = (runnerDir: string, health: Health): void => {
   writeRunnerFile(healthPath(runnerDir), `${JSON.stringify(health)}\n`);
 };
 
-export type HealthDeps = {
+type HealthDeps = {
   readonly runnerDir: string;
   readonly pid: number;
   readonly gen: number;
@@ -73,7 +73,7 @@ export const pidAlive = (pid: number): boolean => {
   catch (error) { return (error as NodeJS.ErrnoException).code === "EPERM"; }
 };
 
-export type ProbeDeps = {
+type ProbeDeps = {
   readonly runnerDir: string;
   readonly now: () => number;
   readonly isAlive?: (pid: number) => boolean;

@@ -17,7 +17,7 @@ import { backoffMs, RECONNECT_MAX_MS } from "./transport.ts";
 
 export const LOCAL_STOP_GRACE_MS = 10_000;
 /** The variable that puts `dori` into lane mode; the runner child never inherits them. */
-export const LANE_MODE_ENV = ["DORI_LANE_KEY"] as const;
+const LANE_MODE_ENV = ["DORI_LANE_KEY"] as const;
 /**
  * The variable that carries the withheld names (comma-separated, never values) to the runner child: its lane launch
  * lines unset them, in case hc gives a lane terminal the environment of its core, which the lead started with them.

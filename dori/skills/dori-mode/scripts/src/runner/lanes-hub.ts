@@ -140,7 +140,7 @@ const ownMachineObservation = (label: string, frame: AnyRunnerEvent, lane: Lane)
   OBSERVATION_EVENTS.has(frame.type) && !lane.runner && !lane.closedAt
   && (label === LOCAL_RUNNER ? !lane.machine : lane.machine === label);
 
-export type JournaledLaneEvent = { readonly rowid: number; readonly label: string; readonly frame: AnyRunnerEvent };
+type JournaledLaneEvent = { readonly rowid: number; readonly label: string; readonly frame: AnyRunnerEvent };
 
 const EVENT_LINE = /^RUNNER_EVENT runner=(\S+) seq=(\d+) type=(lane\.\S+|cmd\.result) (.*)$/s;
 
@@ -453,7 +453,7 @@ export const reconcileInventory = async (
 };
 
 /** A `lane.start` an earlier supervisor run sent to runner `label` and never saw answered (hub.ts `staleAttempts`). */
-export type OrphanedStart = { readonly label: string; readonly key: string; readonly cmdId: string };
+type OrphanedStart = { readonly label: string; readonly key: string; readonly cmdId: string };
 
 /**
  * After a supervisor restart, before any runner event is taken: the launch behind each orphaned start died with the
@@ -497,7 +497,7 @@ export type LaneStartReadbackDeps = {
  * state is `present`; `RUNNER_LANE_UNKNOWN` (the runner holds no lane of that key) is `absent`, so the start never
  * happened there; anything else, a known lane whose pane is gone among them, is `unknown`.
  */
-export const observationOf = (answer: { readonly state: string; readonly detail: string }): Observation =>
+const observationOf = (answer: { readonly state: string; readonly detail: string }): Observation =>
   answer.state === "verified" ? "present" : answer.state === "failed" && /\bRUNNER_LANE_UNKNOWN\b/.test(answer.detail) ? "absent" : "unknown";
 
 /**
