@@ -540,6 +540,78 @@ test("a window says where its oldest message starts, and the page before that of
   }
 });
 
+/** Every entry of `dir`'s session file, oldest first, paged back from `first` until a page has no `older`. */
+const pagedBack = async (dir: string, first: ReturnType<typeof sanitizeConversation>) => {
+  const pages = [first];
+  for (let older = first.older; older !== undefined;) {
+    const page = sessionWindow((await readSessionTail(dir, SESSION, older))!, { cwd: "/repo", older: true });
+    expect(page.older ?? -1).toBeLessThan(older);
+    pages.unshift(page);
+    older = page.older;
+  }
+  return pages.flatMap((page) => page.entries);
+};
+
+test("a live window whose newest tool result alone fills the read budget is answered from the file and pages to the start", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "omo-read-"));
+  try {
+    const earlier = Array.from({ length: LANE_CONVERSATION_MAX_ENTRIES + 50 }, (_, i) => user(`m${i}`));
+    const reading = assistant(text("reading"), call("read"));
+    const big = tool("x".repeat(OMO_READ_MAX_BYTES + 1));
+    const items = [...earlier, reading, big];
+    await writeFile(join(dir, `2026-12-18T00-07-50-438Z_${SESSION}.jsonl`), file(bookkeeping, ...items.map(fileLine)));
+    const messages = items.map((item) => ({
+      role: item.role === "tool" ? "toolResult" : item.role, content: JSON.parse(item.content),
+    }));
+    const omo = fakeOmo();
+    const window = await omoThreadRead(omo.run, {
+      session: SESSION, cwd: "/repo", messages: async () => messages, older: true,
+      transcript: () => readSessionTail(dir, SESSION),
+    });
+    expect(omo.calls).toEqual([]);
+    expect(window.entries.length).toBeGreaterThan(0);
+    expect(window).toMatchObject({ more: true, state: null });
+    expect(window.older).toBeNumber();
+    expect(said(window).slice(-2)).toEqual(["assistant:reading", "tool:read"]);
+    expect(window.entries.at(-1)).toMatchObject({ kind: "tool", truncated: true });
+
+    const all = await pagedBack(dir, window);
+    expect(said({ entries: all, more: false, state: null })).toEqual([
+      ...earlier.map((_, i) => `user:m${i}`), "assistant:reading", "tool:read",
+    ]);
+    expect(new Set(all.map((e) => e.id)).size).toBe(all.length);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("a session file whose newest line is longer than the tail read pages before that line back to the start", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "omo-read-"));
+  try {
+    const lines = [
+      bookkeeping, fileLine(user("first")), fileLine(assistant(text("a1"), call("bash"))), fileLine(tool("out1")),
+      fileLine(assistant(text("reading"), call("read"))),
+    ];
+    const start = lines.reduce((sum, line) => sum + Buffer.byteLength(line) + 1, 0);
+    const huge = fileLine(tool("x".repeat(9 * 1_048_576)));
+    await writeFile(join(dir, `2026-12-18T00-07-50-438Z_${SESSION}.jsonl`), file(...lines, huge));
+
+    const tail = await readSessionTail(dir, SESSION);
+    expect(tail).toEqual({ text: "", from: start });
+    const window = sessionWindow(tail!, { cwd: "/repo", older: true });
+    expect(window).toEqual({ entries: [], more: true, older: start, state: null });
+    expect(sessionWindow(tail!, { cwd: "/repo" })).not.toHaveProperty("older");
+
+    const all = await pagedBack(dir, window);
+    expect(said({ entries: all, more: false, state: null }))
+      .toEqual(["user:first", "assistant:a1", "tool:bash", "assistant:reading", "tool:read"]);
+    expect(all[2]).toMatchObject({ kind: "tool", output: "out1" });
+    expect(all[4]).toMatchObject({ kind: "tool", output: null });
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test("an omo window placed in the session file says where its oldest message starts, only when asked and older ones exist", async () => {
   const items = [user("brief"), assistant(text("on it"))];
   const older = fileLine(user("earlier"));
