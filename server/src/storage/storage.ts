@@ -91,7 +91,6 @@ export class Storage {
   readonly setTaskLabels = tasks.setTaskLabels.bind(null, this);
   readonly setTaskRefs = tasks.setTaskRefs.bind(null, this);
   readonly addTaskNote = tasks.addTaskNote.bind(null, this);
-  readonly setTaskIssue = tasks.setTaskIssue.bind(null, this);
 
   readonly archiveTask = archive.archiveTask.bind(null, this);
   readonly moveTask = archive.moveTask.bind(null, this);
@@ -108,7 +107,6 @@ export class Storage {
   readonly addDependenciesWith = dependencies.addDependenciesWith.bind(null, this);
   readonly removeDependency = dependencies.removeDependency.bind(null, this);
 
-  readonly setLatestEventReason = events.setLatestEventReason.bind(null, this);
   readonly statusCursor = events.statusCursor.bind(null, this);
   readonly statusChangesAfter = events.statusChangesAfter.bind(null, this);
   readonly startTask = status.startTask.bind(null, this);

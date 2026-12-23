@@ -7,7 +7,6 @@ const WHITESPACE = /\p{White_Space}/u;
 const LEADING_WHITESPACE = /^\p{White_Space}+/u;
 const TRAILING_WHITESPACE = /\p{White_Space}+$/u;
 const CONTROL = /\p{Cc}/u;
-const ALPHANUMERIC = /[\p{Alphabetic}\p{N}]/u;
 /** Characters `{:?}` writes as `\u{...}`: grapheme extenders and the non-printable ones. */
 const ESCAPED_IN_DEBUG = /[\p{Grapheme_Extend}\p{Cc}\p{Cf}\p{Co}\p{Cn}\p{Zl}\p{Zp}\p{Zs}]/u;
 
@@ -20,11 +19,6 @@ export function isWhitespace(char: string): boolean {
 /** `char::is_control`: general category `Cc`. */
 export function isControl(char: string): boolean {
   return CONTROL.test(char);
-}
-
-/** `char::is_alphanumeric`: `Alphabetic` or a number. */
-export function isAlphanumeric(char: string): boolean {
-  return ALPHANUMERIC.test(char);
 }
 
 /** `str::trim`. */

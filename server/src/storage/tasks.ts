@@ -1,7 +1,7 @@
 import type { Database } from "bun:sqlite";
 import type { NewCriterion } from "../domain/criteria.ts";
 import { taskId } from "../domain/model.ts";
-import type { LinkedIssue, NoteKind, Task, TaskId } from "../domain/model.ts";
+import type { NoteKind, Task, TaskId } from "../domain/model.ts";
 import { insertCriteria } from "./criteria.ts";
 import { StorageError } from "./errors.ts";
 import { linkRelated } from "./search.ts";
@@ -136,15 +136,5 @@ export function addTaskNote(storage: Storage, id: TaskId, kind: NoteKind, body: 
   return storage.transaction(() => {
     addNote(storage.db, id, { kind, body, at });
     return requireTask(storage.db, id);
-  }, "deferred");
-}
-
-export function setTaskIssue(storage: Storage, id: TaskId, issue: LinkedIssue | null): Task {
-  const { db } = storage;
-  return storage.transaction(() => {
-    const { changes } = db.run("UPDATE tasks SET issue_number = ?2, issue_url = ?3 WHERE id = ?1",
-      [id, issue?.number ?? null, issue?.url ?? null]);
-    if (changes === 0) throw new StorageError({ kind: "task_not_found", task: id });
-    return requireTask(db, id);
   }, "deferred");
 }
