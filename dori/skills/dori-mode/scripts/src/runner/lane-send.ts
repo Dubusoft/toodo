@@ -149,16 +149,35 @@ async function answerQuestion(ctx: LaneSendContext, record: LaneRecord, text: st
 /** Whitespace runs folded to one space and trimmed, as the screen parser cleans what it reads. */
 const normalized = (s: string): string => s.replace(/\s+/g, " ").trim();
 
+/** How many times a question's screen is read while it comes back empty, and how long apart. */
+const SCREEN_READ_TRIES = 3;
+const SCREEN_READ_RETRY_MS = 1_000;
+
+/**
+ * The bottom of the lane's screen for a question prompt. A live pane always shows something (omo's editor and status
+ * bar), so an empty read is a failed one: hc timed out or errored, as it does while its core is busy. That read is
+ * tried again, up to SCREEN_READ_TRIES times, so a slow hc is never taken for a screen with no prompt; a read that stays
+ * empty returns "".
+ */
+async function readQuestionScreen(ctx: LaneSendContext, record: LaneRecord): Promise<string> {
+  for (let tries = 1; ; tries++) {
+    const screen = await readScreen(ctx.deps.run, record.pane, ASK_SCREEN_LINES).catch(() => "");
+    if (screen.trim() || tries >= SCREEN_READ_TRIES) return screen;
+    await ctx.deps.clock.sleep(SCREEN_READ_RETRY_MS);
+  }
+}
+
 /**
  * Keys the owner's answer into the lane's on-screen question when omo's question call did not take it: each question
  * in order, by its option's digit through `answer`, only while the screen shows that same question (its text, the
- * chosen label among its options, and for the first the number of questions pending). The text of the `lane.send`
- * cannot close a waiting question anyway, and omo refuses to answer a waiting question over its endpoint on every
- * platform, so the screen is the one path left. Only a single label per question is keyed: an answer in the owner's
- * own words, several labels or a missing item is never typed on screen. False when nothing was pressed because the
- * screen does not show the question (logged unless it shows no prompt at all, the usual case of an answer whose
- * question already closed), or, logged, when it stopped after pressing (a partial answer); the caller then delivers
- * the text as before.
+ * chosen label among its options, and for the first the number of questions pending). omo refuses to answer a
+ * waiting question over its endpoint on every platform; the text the caller steers next does close it, but as a typed
+ * message rather than the chosen options, so the screen is the one path that gives the question the owner's choice.
+ * Only a single label per question is keyed: an answer in the owner's own words, several labels or a missing item is
+ * never typed on screen. False when nothing was pressed because the screen does not show the question (logged unless
+ * it shows no prompt at all, the usual case of an answer whose question already closed) or could not be read
+ * (readQuestionScreen, logged), or, logged, when it stopped after pressing (a partial answer); the caller then
+ * delivers the text as before.
  */
 async function answerOnScreen(ctx: LaneSendContext, record: LaneRecord, reply: LaneQuestionAnswer): Promise<boolean> {
   const log = ctx.deps.log ?? console.log;
@@ -175,7 +194,9 @@ async function answerOnScreen(ctx: LaneSendContext, record: LaneRecord, reply: L
     const why = (detail: string): false => i === 0
       ? skip(detail)
       : (log(`LANE_QUESTION_SCREEN_PARTIAL ${record.key}: ${detail} after ${i} question(s) keyed`), false);
-    const q = screenQuestion(await readScreen(ctx.deps.run, record.pane, ASK_SCREEN_LINES).catch(() => ""));
+    const screen = await readQuestionScreen(ctx, record);
+    if (!screen.trim()) return why("the lane's screen could not be read");
+    const q = screenQuestion(screen);
     if (!q) return i === 0 ? false : why("the lane's screen shows no prompt");
     // A selection list (permission, select, confirm) is no question call, whatever its title says.
     if (q.selected !== undefined) return why("the lane's screen shows a selection list, no question");
@@ -206,7 +227,9 @@ export async function answer(
   await ctx.requirePane(record);
   const { run, clock } = ctx.deps;
   const read = () => readScreen(run, record.pane, ASK_SCREEN_LINES).catch(() => "");
-  const q = screenQuestion(await read());
+  const screen = await readQuestionScreen(ctx, record);
+  if (!screen.trim()) return refuse("failed", "the lane's screen could not be read");
+  const q = screenQuestion(screen);
   if (!q) return refuse("stale", "the lane's screen shows no prompt");
   const asked = questionKey(q);
   if (body.question !== undefined && body.question !== asked) return refuse("stale", "the lane's screen shows another prompt");
