@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { afterAll, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -11,6 +11,13 @@ import {
 } from "../src/runner/lane-git.ts";
 import { SQLITE_FILE, SqliteStore } from "../src/store.ts";
 import { depsFor, fakeClock, newWorld } from "./fakes.ts";
+
+const originalLocale = process.env.LC_ALL;
+process.env.LC_ALL = "C";
+afterAll(() => {
+  if (originalLocale === undefined) delete process.env.LC_ALL;
+  else process.env.LC_ALL = originalLocale;
+});
 
 test("leftover-remove deletes a directory holding only omo's files (or nothing) and refuses, deleting nothing, one holding anything else", async () => {
   const base = mkdtempSync(join(tmpdir(), "leftover-"));

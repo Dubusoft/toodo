@@ -204,7 +204,10 @@ const interviewRemoved = (key: string): string =>
  * himself (Toodo Settings > Dori > Details > Work secret keys, or `dori secret add`), through `dori secret exec`.
  */
 const secretRemoved = (key: string): string =>
-  `REPORT_REFUSED --secret was removed: a secret is never requested from the owner; use the stored ones (listed by dori secret names) through dori secret exec -- <command>; when the one you need is not stored, report it to the lead with: dori report ${key} blocked --text "secret <NAME> is not stored"`;
+  "REPORT_REFUSED --secret was removed: a secret is never requested from the owner; " +
+  "use the stored ones (listed by dori secret names) through dori secret exec -- <command>; " +
+  "when the one you need is not stored, report it to the lead with: dori report " + key +
+  ' blocked --text "secret <NAME> is not stored"';
 
 /** What `--help` (or `-h`) prints for each lane command. */
 const LANE_HELP: Record<(typeof LANE_CLI_COMMANDS)[number], string> = {

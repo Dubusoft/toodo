@@ -103,7 +103,7 @@ describe("supervisorSecretHandler", () => {
     expect(body).toMatchObject({ rid: RID, ok: true });
     expect(JSON.stringify(ctx.replies)).not.toContain(VALUE);
     const opened = runner.openSecret("s2r", { ...HEAD, type: "secret.value", rid: RID }, body.sealed as { n: string; c: string });
-    expect(JSON.parse(opened as string)).toEqual({ values: { API_TOKEN: VALUE } });
+    expect(JSON.parse(opened as string)).toEqual({ values: { API_TOKEN: VALUE }, githubApp: true });
     // Bound to its frame: another rid does not open it.
     expect(runner.openSecret("s2r", { ...HEAD, type: "secret.value", rid: "f".repeat(32) }, body.sealed as { n: string; c: string })).toBeUndefined();
     expect(logs).toEqual([]);
@@ -117,7 +117,7 @@ describe("supervisorSecretHandler", () => {
     await handler(LABEL, getFrame("lane-c", ["REPO_TOKEN"], "acme/widget"), ctx);
     const body = ctx.replies[0]?.body as SupervisorControlBodies["secret.value"];
     expect(body.ok).toBe(true);
-    expect(JSON.parse(runner.openSecret("s2r", { ...HEAD, type: "secret.value", rid: RID }, body.sealed as { n: string; c: string }) as string)).toEqual({ values: { REPO_TOKEN: VALUE } });
+    expect(JSON.parse(runner.openSecret("s2r", { ...HEAD, type: "secret.value", rid: RID }, body.sealed as { n: string; c: string }) as string)).toEqual({ values: { REPO_TOKEN: VALUE }, githubApp: true });
   });
 
   test("an empty names list returns every store value sealed", async () => {
@@ -126,7 +126,7 @@ describe("supervisorSecretHandler", () => {
     const ctx = context(supervisor);
     await handler(LABEL, getFrame("lane-c", []), ctx);
     const body = ctx.replies[0]!.body;
-    expect(JSON.parse(runner.openSecret("s2r", { ...HEAD, type: "secret.value", rid: RID }, body.sealed!)!)).toEqual({ values: { API_TOKEN: VALUE, REPO_TOKEN: VALUE } });
+    expect(JSON.parse(runner.openSecret("s2r", { ...HEAD, type: "secret.value", rid: RID }, body.sealed!)!)).toEqual({ values: { API_TOKEN: VALUE, REPO_TOKEN: VALUE }, githubApp: true });
   });
 
   test("no session -> UNSUPPORTED, before anything else is read", async () => {

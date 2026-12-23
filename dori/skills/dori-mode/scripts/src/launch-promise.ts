@@ -74,8 +74,9 @@ export const settleLaunchPromises = (stateDir: string, now: number): void => {
 
 const launchPromiseLine = (r: Pick<LaunchPromiseReceipt, "place" | "message" | "phrase">): string =>
   `LAUNCH_PROMISE_UNKEPT ${r.place} msg=${r.message} "${r.phrase.replace(/"/g, "'")}": your message promised to launch work, ` +
-  `but your turn ended with no dori launch or dori wait since; run dori launch <key> --task <id> for the promised work now, ` +
-  `or register dori wait <key> --until SIGNAL --note TEXT if it waits on something, or tell the owner in ${r.place} that it was not started and why`;
+  "but your turn ended with no dori launch or dori wait since; " +
+  "run dori launch <key> --task <id> for the promised work now, " +
+  "or register dori wait <key> --until SIGNAL --note TEXT if it waits on something, or tell the owner in " + r.place + " that it was not started and why";
 
 /** The supervisor side: one pass per lead delivery pass, with that pass's lead status (supervise-delivery.ts). */
 export class LaunchPromiseTracking {

@@ -275,6 +275,6 @@ test("the session id is read from --session, then a child's environment, then th
   expect((await resolveSession("hc:t1", "/repo", flagged, { run: fake({}), sessionsDir: "/s" })).via).toBe("argv");
   expect((await resolveSession("hc:t1", "/repo", table, { run: fake({ "ps eww -o pid=,command= -p 12": "12 bun mcp PI_SESSION_ID=01a11440-ee81-7f90-b2ed-dcc7d51a0adf X=1" }), sessionsDir: "/s" })).id).toBe("01a11440-ee81-7f90-b2ed-dcc7d51a0adf");
   const listDir = () => ["2026-01-01T09-00-00-000Z_01a10000-0000-7000-8000-000000000000.jsonl", "2026-01-01T12-00-02-113Z_01a11440-ee81-7f90-b2ed-dcc7d51a0adf.jsonl"];
-  const byStart = await resolveSession("hc:t1", "/repo", table, { run: fake({ "ps eww": "bun mcp X=1", "ps -o lstart=": "Thu Jan  1 12:00:01 2026 GMT" }), sessionsDir: "/s", listDir });
+  const byStart = await resolveSession("hc:t1", "/repo", table, { run: fake({ "ps eww": "bun mcp X=1", "env LC_ALL=C ps -o lstart=": "Thu Jan  1 12:00:01 2026 GMT" }), sessionsDir: "/s", listDir });
   expect(byStart).toEqual({ id: "01a11440-ee81-7f90-b2ed-dcc7d51a0adf", via: "start-time", pid: 11 });
 });

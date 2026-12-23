@@ -335,8 +335,7 @@ export function parsePolicy(value: unknown, home: string = homedir(), tmp: strin
 }
 
 /** Loads a worker policy. Only a marked unified home supplies placement defaults for absent path keys. */
-export function loadPolicy(runnerDir: string, warn?: (line: string) => void): RunnerPolicy {
-  const home = homedir();
+export function loadPolicy(runnerDir: string, warn?: (line: string) => void, home: string = homedir()): RunnerPolicy {
   const root = laneRoot(home);
   const options = { runnerDir, root, useUnifiedDefaults: true, ...(warn ? { warn } : {}), ...runtimeDirOption() };
   let text: string;

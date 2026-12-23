@@ -18,7 +18,8 @@ const home = () => {
 
 const cli = async (h: ReturnType<typeof home>, args: string[], env: Record<string, string>) => {
   const p = Bun.spawn(["bun", join(import.meta.dir, "..", "src", "cli.ts"), ...args], {
-    env: { PATH: process.env.PATH ?? "", HOME: h.dir, TMPDIR: process.env.TMPDIR ?? h.dir, DORI_CONFIG: h.config, DORI_STATE_DIR: h.state, ...env },
+    // Bun's runtime transpiler cache would otherwise land under HOME (~/Library/Caches/bun on macOS).
+    env: { PATH: process.env.PATH ?? "", HOME: h.dir, TMPDIR: process.env.TMPDIR ?? h.dir, BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0", DORI_CONFIG: h.config, DORI_STATE_DIR: h.state, ...env },
     stdout: "pipe", stderr: "pipe",
   });
   const [out, err, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);

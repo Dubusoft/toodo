@@ -260,7 +260,7 @@ export class PushDelivery {
     const cwd = pane.cwd ?? config.leadCwd;
     let session;
     try {
-      session = await this.lead.sessionId();
+      session = await this.lead.sessionId(pane);
     } catch (e) {
       return { kind: "unavailable", reason: `lead session not resolved: ${e instanceof Error ? e.message : String(e)}` };
     }

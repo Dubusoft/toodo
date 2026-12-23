@@ -92,8 +92,9 @@ test("done-flow: an objection written while the claim is being settled stands an
   await deps(T0).registry.write(lane);
   await claimDone(deps(T0), lane, "merged acme/app#1");
   await watchTick(deps(T0 + MIN));
-  // The objection lands while the runner reads the Done signals back.
-  const d = racingOps(T0 + 6 * MIN, "inspect", (_lane, want) => want.done !== undefined, async () => objectDone(deps(T0 + 6 * MIN), await stored(), ["lead objected"]));
+  // The objection lands while the settle reads the lane back (GitHub Done signals are checked on the host, so the
+  // runner's inspect carries no Done payload).
+  const d = racingOps(T0 + 6 * MIN, "inspect", (_lane, want) => want.git === true, async () => objectDone(deps(T0 + 6 * MIN), await stored(), ["lead objected"]));
   const lines = await watchTick(d);
   expect(lines).toEqual(["LANE_SETTLE_SKIPPED race-lane is now not-done; the done claim being settled was superseded, not closed"]);
   expect(await stored()).toMatchObject({ status: "not-done", objection: { reasons: ["lead objected"] } });

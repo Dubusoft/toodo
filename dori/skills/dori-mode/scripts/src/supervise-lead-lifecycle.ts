@@ -200,9 +200,9 @@ export class LeadLifecycle {
   }
 
   /** The session the current lead pane holds, including a session opened after launch. */
-  async sessionId(): Promise<string | undefined> {
+  async sessionId(pane?: Pane): Promise<string | undefined> {
     const { config, run } = this.deps;
-    const cwd = (await paneRow(run, config.leadPane))?.cwd ?? config.leadCwd;
+    const cwd = (pane ?? await paneRow(run, config.leadPane))?.cwd ?? config.leadCwd;
     const { id, file } = await this.sessionFile(cwd);
     return id === file ? /(?:^|[/\\_])([0-9a-f-]{36})\.jsonl$/i.exec(id)?.[1] : id || undefined;
   }

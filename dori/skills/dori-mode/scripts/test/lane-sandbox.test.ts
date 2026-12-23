@@ -682,7 +682,7 @@ test("macOS: a lane may write anywhere but what the host runs, delete only in it
   // Deletes and renames away only in the lane's own work area (the DELETABLE set), never elsewhere.
   const unlink = (p: string) => allows(sb, "file-write-unlink", p);
   const deletableHome = [".claude", ".codex", ".local/state/claude", ".gradle", ".android", ".swiftpm"].flatMap((d) => [join(home, d), join(home, d, "x")]);
-  for (const ok of [join(wt, "src", "a.ts"), join(wt, ".git", "index"), join(lt, "x"), join(realpathSync("/tmp"), "x"), join(home, ".omo", "x"), join(home, ".cache", "x"), join(home, ".npm", "x"), join(home, ".dori", "heavy", "x"), join(runner, "briefs", "lane-a.out", "x"), ...deletableHome]) {
+  for (const ok of [join(wt, "src", "a.ts"), join(wt, ".git", "index"), join(lt, "x"), join(realpathSync("/tmp"), "x"), join(realpathSync("/var/tmp"), "sh-thd-1"), join(home, ".omo", "x"), join(home, ".cache", "x"), join(home, ".npm", "x"), join(home, ".dori", "heavy", "x"), join(runner, "briefs", "lane-a.out", "x"), ...deletableHome]) {
     expect({ ok, unlink: unlink(ok) }).toEqual({ ok, unlink: true });
   }
   for (const no of [join(home, "Documents", "x"), home, join(home, "probe"), join(home, "work", "x"), "/opt/homebrew/x", "/usr/local/x", join(wt, ".git", "hooks", "pre-commit"), join(home, ".gradle", "gradle.properties"), join(home, ".zshrc"), join(runner, "briefs", "lane-b.out", "x")]) {

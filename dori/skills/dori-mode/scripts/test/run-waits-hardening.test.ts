@@ -22,7 +22,7 @@ test("timeout returns within the grace even when a descendant left the process g
   const marker = "7.31";
   try {
     const started = performance.now();
-    const result = await run(["bash", "-c", `setsid sleep ${marker} & sleep 30`], { timeoutMs: 300 });
+    const result = await run(["bash", "-c", `perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV' sleep ${marker} & sleep 30`], { timeoutMs: 300 });
     expect(result).toMatchObject({ code: 124, timedOut: true });
     expect(performance.now() - started).toBeLessThan(300 + RUN_KILL_GRACE_MS + 1_000);
   } finally {
@@ -34,7 +34,7 @@ test("a command that exits while a detached descendant holds its pipes returns i
   const marker = "7.32";
   try {
     const started = performance.now();
-    const result = await run(["bash", "-c", `echo hi; setsid sleep ${marker} & exit 3`], { timeoutMs: 20_000 });
+    const result = await run(["bash", "-c", `echo hi; perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV' sleep ${marker} & exit 3`], { timeoutMs: 20_000 });
     expect(result).toEqual({ code: 3, out: "hi", err: "" });
     expect(performance.now() - started).toBeLessThan(RUN_KILL_GRACE_MS + 1_000);
   } finally {

@@ -162,6 +162,7 @@ test("sampleHost reads Linux memory and swap from injected meminfo", async () =>
       expect(path).toBe("/proc/meminfo");
       return "MemTotal:       8000000 kB\nMemAvailable:   2000000 kB\nSwapTotal:      4000000 kB\nSwapFree:       1048576 kB\n";
     },
+    "linux",
   );
 
   expect(sample).toMatchObject({ memFreePct: 25, diskFreeGb: 2, swapFreeGb: 1, swapTotalGb: 4000000 / 1_048_576, panes: 3 });
@@ -171,9 +172,9 @@ test("sampleHost reads Linux memory and swap from injected meminfo", async () =>
 test("sampleHost reads macOS swap total from vm.swapusage, and -1 when it is unreadable", async () => {
   if (process.platform === "linux") return;
   const mk = (swap: string): Runner => async (argv) => ({ code: 0, out: argv[0] === "sysctl" ? swap : "Filesystem 1K-blocks Used Available\n/dev/x 1 1 2097152", err: "" });
-  const ok = await sampleHost(mk("total = 2048.00M  used = 1024.00M  free = 1024.00M  (encrypted)"), "/", async () => 1);
+  const ok = await sampleHost(mk("total = 2048.00M  used = 1024.00M  free = 1024.00M  (encrypted)"), "/", async () => 1, undefined, "darwin");
   expect(ok).toMatchObject({ swapTotalGb: 2, swapFreeGb: 1 });
-  expect((await sampleHost(mk(""), "/", async () => 1)).swapTotalGb).toBe(-1);
+  expect((await sampleHost(mk(""), "/", async () => 1, undefined, "darwin")).swapTotalGb).toBe(-1);
 });
 
 const crit = { loadAlert: 150, loadOk: 80, memFreeMinPct: 20, memFreeCritPct: 5, swapFreeCritPct: 5, diskFreeMinGb: 50, panesMax: 20 };
