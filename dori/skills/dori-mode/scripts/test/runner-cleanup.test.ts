@@ -6,6 +6,8 @@ import {
   CLEANUP_CHECK_MS, CLEANUP_FIRST_DELAY_MS, cleanupLine, closedLanesOf, cleanupPaths, cleanupSettings, type CleanupDeps, type CleanupPaths, type CleanupReport,
   memoryAgentSuffix, parseLsof, runCleanup, sessionDirName, startCleanup,
 } from "../src/runner/cleanup.ts";
+import { processCommands } from "../src/runner/cleanup-artifacts.ts";
+import { WIN32_PROC_TABLE } from "../src/session-id.ts";
 import { run as realRun } from "../src/run.ts";
 
 // Real git subprocesses (init, worktree add/prune) run in the fixture; the budget only bounds a hang.
@@ -39,6 +41,21 @@ const fixture = (): Fixture => {
 const deps = (f: Fixture, over: Partial<CleanupDeps> = {}): CleanupDeps => ({
   paths: f.paths, now: NOW, run: realRun, log: () => {}, repos: [], openLanes: [], keepAgents: [],
   inUse: async () => ({ files: [], dirs: [] }), procs: async () => [], uid: process.getuid?.(), ...over,
+});
+
+test("Windows process listing returns command lines and throws on failure", async () => {
+  const calls: { argv: readonly string[]; timeoutMs?: number }[] = [];
+  const run = async (argv: readonly string[], options?: { timeoutMs?: number }) => {
+    calls.push({ argv, timeoutMs: options?.timeoutMs });
+    return { code: 0, out: "123 1 C:\\tools\\gradle.exe --daemon\r\n456 123 node.exe metro\r\n789 1 \r\n", err: "" };
+  };
+  expect(await processCommands("win32", run)).toEqual([
+    "C:\\tools\\gradle.exe --daemon",
+    "node.exe metro",
+  ]);
+  expect(calls).toEqual([{ argv: WIN32_PROC_TABLE, timeoutMs: 30_000 }]);
+  await expect(processCommands("win32", async () => ({ code: 1, out: "", err: "denied" })))
+    .rejects.toThrow("process listing exited 1: denied");
 });
 
 test("removes aged lane temp, temp files, browser profiles, memory agents and empty dirs; archives old sessions", async () => {

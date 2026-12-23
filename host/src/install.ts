@@ -421,7 +421,7 @@ export const uninstall = async (d: Deps, argv: readonly string[]): Promise<numbe
   const remote = await removeRemoteRunners(d, elsewhere, install.dori ? { ...install.dori, cli: doriCli(install.lib) } : undefined);
   problems.push(...remote.problems);
   await unloadUpdateJob(d);
-  for (const { pid, args } of await stopLeftovers(d, home, p.lib)) problems.push(`toodo: ${args} (pid ${pid}) is still running; stop it with kill ${pid}`);
+  for (const { pid, args } of await stopLeftovers(d, home, p.lib)) problems.push(`toodo: ${args} (pid ${pid}) is still running; stop it with ${d.platform === "win32" ? `taskkill /PID ${pid} /F` : `kill ${pid}`}`);
 
   const removed: string[] = [...worker.removed];
   const remove = (path: string): void => {

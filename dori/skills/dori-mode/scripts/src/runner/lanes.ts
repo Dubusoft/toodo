@@ -285,7 +285,7 @@ export class RunnerLanes {
   async activitySessions(records: readonly LaneRecord[]): Promise<Map<string, string>> {
     const run: Runner = (argv, opts) => this.deps.run(argv, { ...opts, timeoutMs: SESSION_RESOLUTION_TIMEOUT_MS });
     const runtime = sessionRuntime(run);
-    const [panes, instance, table] = await Promise.all([runtime.listPanes(), runtime.instance(), procTable(run)]);
+    const [panes, instance, table] = await Promise.all([runtime.listPanes(), runtime.instance(), procTable(run, this.deps.platform ?? process.platform)]);
     const found = new Map<string, string>();
     await Promise.all(records.map(async (record) => {
       if (!instance || !await this.currentPane(record, panes, instance)) return;
@@ -502,7 +502,7 @@ export class RunnerLanes {
       ? startupPoll({ run: this.deps.run, clock: this.deps.clock }, pane, (run) => this.manualProcess(run, pane, key, argv, shellPid, (seen) => { probed = seen; }), true)
       : startupPoll(
         { run: this.deps.run, clock: this.deps.clock }, pane,
-        !resumed && argv.includes(prompt) ? (run) => laneProcessAlive(run, pane, key) : undefined,
+        !resumed && argv.includes(prompt) ? (run) => laneProcessAlive(run, pane, key, this.deps.procs) : undefined,
       )));
     const startup = polled.verdict === "unconfirmed" && probed ? { ...polled, detail: `${polled.detail}; process probe saw: ${probed}` } : polled;
     const model = argvModel(argv);

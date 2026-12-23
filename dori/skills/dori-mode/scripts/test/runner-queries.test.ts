@@ -9,7 +9,7 @@ import { run as realRun, type Ran, type Runner } from "../src/run.ts";
 import type { RunnerControlBodies } from "../src/runner/protocol.ts";
 import { LaneFileError, treeDigest } from "../src/lane-file-contract.ts";
 import {
-  laneInspect, observeMachine, queryDispatcher, type QueryDeps, queryLaneDag, queryLaneDir, queryProcess, queryScreen, queryStat, SCREEN_MAX_LINES,
+  laneInspect, observeMachine, queryDispatcher, type QueryDeps, queryLaneConversation, queryLaneDag, queryLaneDir, queryProcess, queryScreen, queryStat, SCREEN_MAX_LINES,
   answerQuery,
 } from "../src/runner/queries.ts";
 import { sessionDirFor } from "../src/session-id.ts";
@@ -194,6 +194,31 @@ test("laneInspect session on Windows, where no ps lists the pane's tree, is the 
     const deps = depsOf(run, { os, lane: (key) => (key === "demo-lane" ? { pane: "hc:t1", cwd: "/repo", startedAt: T0 } : undefined) });
     expect((await laneInspect(deps, { key: "demo-lane", session: true, sessionsDir })).session).toEqual(want);
   }
+});
+
+test("q.lane.conversation on Windows resolves a live lane's session from Win32_Process and runs no ps", async () => {
+  const session = "11111111-2222-3333-4444-555555555555";
+  const world = newHcWorld();
+  world.panes = [{ pane_id: "hc:t1", agent: "omo", agent_status: "idle", shellPid: 10 }];
+  const calls: string[][] = [];
+  const run: Runner = async (argv): Promise<Ran> => {
+    calls.push([...argv]);
+    if (argv[0] === "ps") return { code: 127, out: "", err: 'Executable not found in $PATH: "ps"' };
+    if (argv[0] === "powershell.exe" && argv.at(-1)?.startsWith("Get-CimInstance Win32_Process")) {
+      return { code: 0, out: `10 1 pwsh.exe\r\n11 10 omo.exe --session-id ${session} --model m1\r\n`, err: "" };
+    }
+    if (argv[0] === "omo") return { code: 0, out: JSON.stringify({ kind: "ok", thread: session, items: [], truncated: false, state: "idle" }), err: "" };
+    return hcAnswer(world, argv) ?? { code: 1, out: "", err: `unexpected ${argv.join(" ")}` };
+  };
+  const sessionsDir = mkdtempSync(join(tmpdir(), "lane-conversation-sessions-"));
+  const lane = (key: string) => (key === "demo-lane" ? { pane: "hc:t1", cwd: "/repo", startedAt: T0 } : undefined);
+  const got = await queryLaneConversation({ run, lane, sessionsDir, os: "win32" }, { key: "demo-lane" });
+  expect(got.entries).toEqual([]);
+  // A closed lane reads its session file alone and never runs omo; this one was found live and read through omo.
+  const omo = calls.find((c) => c[0] === "omo");
+  expect(omo?.join(" ")).toContain(session);
+  expect(calls.some((c) => c[0] === "powershell.exe")).toBe(true);
+  expect(calls.some((c) => c[0] === "ps")).toBe(false);
 });
 
 test("q.screen caps lines and picks the source; q.process and q.stat", async () => {

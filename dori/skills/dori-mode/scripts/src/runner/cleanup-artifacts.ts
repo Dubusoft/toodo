@@ -1,6 +1,7 @@
 import { readdir, readFile, lstat, realpath, rm } from "node:fs/promises";
 import { join, posix, win32 } from "node:path";
 import type { Runner } from "../run.ts";
+import { WIN32_PROC_TABLE } from "../session-id.ts";
 import { errText } from "../line-text.ts";
 import {
   CLEANUP_AGES, changedAt, gitDirOf, isCheckout, keyNames, noteError, safeRoot, skipped, stripSlash, treeBytes,
@@ -22,7 +23,7 @@ import {
  * tracks. A matching process anywhere on the host keeps the whole target for the day (`toolRunning`).
  */
 
-/** The process listing's command lines; Windows has none (and refuses to delete a file a process holds open). */
+/** The process listing's command lines; Windows reads Win32_Process (and refuses to delete a file held open). */
 export const processCommands = async (os: string, run: Runner): Promise<readonly string[]> => {
   if (os === "linux") {
     const out: string[] = [];
@@ -38,6 +39,14 @@ export const processCommands = async (os: string, run: Runner): Promise<readonly
     const r = await run(["ps", "-A", "-o", "command="], { timeoutMs: 30_000 });
     if (r.code !== 0) throw new Error(`ps exited ${r.code}: ${r.err.slice(0, 200)}`);
     return r.out.split("\n").map((l) => l.trim()).filter(Boolean);
+  }
+  if (os === "win32") {
+    const r = await run(WIN32_PROC_TABLE, { timeoutMs: 30_000 });
+    if (r.code !== 0) throw new Error(`process listing exited ${r.code}: ${r.err.slice(0, 200)}`);
+    return r.out.split("\n").flatMap((line) => {
+      const command = /^\s*\d+\s+\d+\s+(.*?)\r?$/.exec(line)?.[1] ?? "";
+      return command.trim() ? [command] : [];
+    });
   }
   return [];
 };
