@@ -1,8 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import {
-  DECISION_OPTION_DESCRIPTION_MAX, LANE_QUESTION_TOOL_DOC, OWNER_DECISION_KINDS, ownerDecisionKindProblem, parseDecisionText, parseQuestionsText, questionFormItem, serializeDecisionText,
-  serializeQuestionsText, toolQuestionChoices, toolQuestionItems,
+  DECISION_OPTION_DESCRIPTION_MAX, LANE_QUESTION_TOOL_DOC, OWNER_DECISION_KINDS, ownerDecisionKindProblem, parseDecisionText,
+  parseInterviewText, parseQuestionsText, questionFormItem, serializeDecisionText, serializeQuestionsText, toolQuestionChoices,
+  toolQuestionItems,
 } from "../src/runner/decision-text.ts";
+import { encodeFormValue } from "../src/runner/interview-form.ts";
 
 const NEUTRAL = "Which pricing tier should the launch use?";
 
@@ -83,18 +85,38 @@ describe("question tool calls", () => {
 
   test("a call that cannot be one form has no items", () => {
     expect(toolQuestionItems([where])).toBeUndefined();
-    expect(toolQuestionItems([where, { ...which, options: ["Only"] }])).toBeUndefined();
+    expect(toolQuestionItems([])).toBeUndefined();
     expect(toolQuestionItems([where, { ...which, truncated: true }])).toBeUndefined();
     expect(toolQuestionItems(Array.from({ length: 31 }, () => where))).toBeUndefined();
   });
 
-  test("QUESTIONS v1 text that is malformed, lacks a doc or holds fewer than 2 items is refused", () => {
+  test("a question with fewer than 2 options is a text-only item, alone or among other questions", () => {
+    const free = { question: "What should the release be called?", options: [], truncated: false };
+    const alone = toolQuestionItems([free]);
+    expect(alone?.map((i) => [i.id, i.question, i.options, i.recommend, i.allowText])).toEqual([["Q1", free.question, [], null, true]]);
+    expect("optionDescriptions" in alone![0]!).toBe(false);
+    expect(toolQuestionItems([{ ...which, options: ["Only"] }])?.map((i) => i.options)).toEqual([["Only"]]);
+    const mixed = toolQuestionItems([where, free, { ...which, options: ["Only"] }]);
+    expect(mixed?.map((i) => [i.id, i.options, i.recommend, i.allowText])).toEqual([
+      ["Q1", where.options, null, true], ["Q2", [], null, true], ["Q3", ["Only"], null, true],
+    ]);
+    for (const items of [alone!, mixed!]) {
+      expect(parseQuestionsText(serializeQuestionsText({ doc: LANE_QUESTION_TOOL_DOC, items }))).toEqual({ doc: LANE_QUESTION_TOOL_DOC, items });
+    }
+  });
+
+  test("QUESTIONS v1 text that is malformed, lacks a doc or holds an unanswerable item is refused", () => {
     const items = toolQuestionItems([where, which])!;
     const text = serializeQuestionsText({ doc: LANE_QUESTION_TOOL_DOC, items });
     expect(parseQuestionsText(text.replace("MODE: blocking", "MODE: nonblocking"))).toBeUndefined();
     expect(parseQuestionsText(text.replace(`DOC: ${LANE_QUESTION_TOOL_DOC}`, "DOC: "))).toBeUndefined();
-    expect(parseQuestionsText(serializeQuestionsText({ doc: LANE_QUESTION_TOOL_DOC, items: items.slice(0, 1) }))).toBeUndefined();
-    expect(parseQuestionsText(serializeQuestionsText({ doc: LANE_QUESTION_TOOL_DOC, items: [items[0]!, { ...items[1]!, options: ["Only"] }] })))
+    expect(parseQuestionsText(serializeQuestionsText({ doc: LANE_QUESTION_TOOL_DOC, items: [] }))).toBeUndefined();
+    // Fewer than 2 options are answerable only in the owner's own words, with nothing recommended.
+    for (const bad of [{ options: [], allowText: false }, { options: ["Only"], allowText: false }, { options: ["Only"], recommend: 1 }]) {
+      expect(parseQuestionsText(serializeQuestionsText({ doc: LANE_QUESTION_TOOL_DOC, items: [items[0]!, { ...items[1]!, ...bad }] })))
+        .toBeUndefined();
+    }
+    expect(parseQuestionsText(serializeQuestionsText({ doc: LANE_QUESTION_TOOL_DOC, items: [{ ...items[1]!, options: [], recommend: 1 }] })))
       .toBeUndefined();
   });
 
@@ -103,6 +125,13 @@ describe("question tool calls", () => {
     const parsed = parseDecisionText(serializeDecisionText(toolQuestionChoices(long)));
     expect(parsed?.question).toBe(long.question);
     expect(parsed?.optionDescriptions).toEqual(long.optionDescriptions);
+  });
+
+  test("a document interview still refuses an item without options", () => {
+    const items = [{ ...toolQuestionItems([where, which])![0]!, options: [] }];
+    const text = ["INTERVIEW v1", "Q: Decide", 'DOC: "plan.md"', `ITEMS: ${encodeFormValue(items)}`, "WAIT: The plan", "MODE: blocking"].join("\n");
+    expect(parseInterviewText(text)).toBeUndefined();
+    expect(parseInterviewText(text.replace(encodeFormValue(items), encodeFormValue([{ ...items[0]!, options: ["Keep"] }])))).toBeDefined();
   });
 
   test("option descriptions round-trip through DECISION text as NOTE lines into the form item", () => {

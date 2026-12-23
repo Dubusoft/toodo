@@ -81,8 +81,9 @@ function paragraph(text: string, what: string, limit: number): string {
 }
 
 /** A form to ask on a message: a one-line title and 1 to `FORM_ITEM_LIMIT` items, each with a unique ID of
- * letters, digits, `_`, or `-`, a question, at most 6 labelled details, 1 to 9 one-line options, and the
- * suggested option among them. */
+ * letters, digits, `_`, or `-`, a question, at most 6 labelled details, up to 9 one-line options, and the
+ * suggested option among them. An item with no options takes only a text answer: it must allow text and suggest
+ * nothing. */
 export function chatForm(form: B.ChatForm): ChatForm {
   const title = line(form.title, "form title", FORM_TITLE_LIMIT, false);
   if (form.items.length === 0 || form.items.length > FORM_ITEM_LIMIT) {
@@ -100,8 +101,13 @@ export function chatForm(form: B.ChatForm): ChatForm {
     if (item.details.length > FORM_DETAIL_LIMIT) {
       throw invalidInput(`${what} has ${item.details.length} details, more than ${FORM_DETAIL_LIMIT}`);
     }
-    if (item.options.length === 0 || item.options.length > FORM_OPTION_LIMIT) {
+    if (item.options.length > FORM_OPTION_LIMIT) {
       throw invalidInput(`${what} needs 1 to ${FORM_OPTION_LIMIT} options, not ${item.options.length}`);
+    }
+    if (item.options.length === 0 && (!item.allowText || item.recommend !== null)) {
+      throw invalidInput(
+        `${what} has no options, so it must take a text answer: set allow_text to true and recommend to null`,
+      );
     }
     if (item.recommend !== null && (item.recommend < 1 || item.recommend > item.options.length)) {
       throw invalidInput(`${what} recommends option ${item.recommend}, but its options are 1 to ${item.options.length}`);

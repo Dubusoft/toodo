@@ -6,7 +6,10 @@ import { SqliteLaneMessages } from "../src/lane-messages.ts";
 import type { ToodoChat } from "../src/messenger/toodo-chat.ts";
 import { closeOwnerDecision, type DecisionContext, openLaneDecision, openOwnerDecision } from "../src/owner-decisions.ts";
 import { applyInterviewAnswer, interviewForm, parseDecisionDoc, parseInterviewAnswer } from "../src/runner/decision-doc.ts";
-import { LANE_QUESTION_TOOL_DOC, serializeDecisionText, serializeInterviewText } from "../src/runner/decision-text.ts";
+import { decisionQuestionAnswer } from "../src/decision-delivery.ts";
+import {
+  LANE_QUESTION_TOOL_DOC, serializeDecisionText, serializeInterviewText, serializeQuestionsText, toolQuestionItems,
+} from "../src/runner/decision-text.ts";
 import type { FormAnswer } from "../src/runner/interview-form.ts";
 
 const cleanup: (() => void)[] = [];
@@ -76,6 +79,23 @@ test("one lane question posts a form and delivers the same revisions as numbered
     expect(await routeOwnerMessage(w.routing, lane.thread, { id: content, content, attachments: [] })).toBe("direct");
   }
   expect(w.decision()?.revisions?.map((r) => r.choice ?? r.text)).toEqual([2, "Try both", 1, "Something else"]);
+});
+
+test("a lane question tool call without options posts a text-only form whose typed answer goes back to the call", async () => {
+  const w = setup();
+  const question = "What should the release be called?";
+  const items = toolQuestionItems([{ question, options: [], truncated: false }]);
+  if (!items) throw new Error("expected form items");
+  await openLaneDecision(w.ctx, lane, { id: "row", text: serializeQuestionsText({ doc: LANE_QUESTION_TOOL_DOC, items }) });
+  // The decision reads as the question itself, and its one item offers no options, only the owner's own words.
+  expect(w.decision()).toMatchObject({ question, options: [], doc: LANE_QUESTION_TOOL_DOC, blocking: true });
+  expect(w.item()).toMatchObject({ id: "Q1", question, options: [], recommend: null, allowText: true });
+  expect((await w.submit({ item: "Q1", text: "Call it Aurora" })).side).toBe("direct");
+  expect(w.decision()?.revisions?.at(-1)?.form).toEqual([{ item: "Q1", text: "Call it Aurora" }]);
+  const delivery = w.store.get("decision-d1-r1");
+  expect(delivery?.text).toContain("Call it Aurora");
+  // The waiting omo question closes with the call's question and no selected label: the delivery text is the answer.
+  expect(decisionQuestionAnswer(w.routing.stateDir, w.store, { id: "decision-d1-r1" })).toEqual({ questions: [question], answers: {} });
 });
 
 test("closing a lane question's form without answering marks it dismissed once; closing a lead's form goes to the lead", async () => {

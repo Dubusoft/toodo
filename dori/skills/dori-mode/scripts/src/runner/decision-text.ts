@@ -208,7 +208,8 @@ export const parseInterviewText = (text: string): InterviewChoices | undefined =
   catch (e) { if (e instanceof SyntaxError) return undefined; throw e; }
   if (typeof path !== "string" || !path.trim() || /[\r\n\0]/.test(path)) return undefined;
   const items = parseFormItems(decodeFormValue(token));
-  if (!items || items.some((i) => !i.allowText)) return undefined;
+  // A document interview item decides between its options: a text-only item belongs to a lane question tool form only.
+  if (!items || items.some((i) => !i.allowText || !i.options.length)) return undefined;
   return interviewChoices({ path, items }, { question, waiting });
 };
 
@@ -254,14 +255,16 @@ export const toolQuestionChoices = ({ question, options, truncated, optionDescri
 });
 
 /**
- * The form items of one question tool call with several questions, in the order asked: `Q1`..`Qn`, each with the
- * question's options, no recommended option and free text allowed. Undefined when the call cannot be one form: fewer
- * than 2 or more than INTERVIEW_FORM_MAX_ITEMS questions, or a question with fewer than DECISION_OPTIONS_MIN options or
- * with options cut at DECISION_OPTIONS_MAX.
+ * The form items of one question tool call, in the order asked: `Q1`..`Qn`, each with the question's options as asked
+ * (fewer than DECISION_OPTIONS_MIN, or none, for a question the lane leaves to the owner's own words), no recommended
+ * option and free text allowed. Undefined when the call is no such form: a single question with DECISION_OPTIONS_MIN
+ * or more options (sent as DECISION v2), more than INTERVIEW_FORM_MAX_ITEMS questions, or a question with options cut
+ * at DECISION_OPTIONS_MAX.
  */
 export const toolQuestionItems = (questions: readonly ToolQuestion[]): ChatFormItem[] | undefined =>
-  questions.length >= 2 && questions.length <= INTERVIEW_FORM_MAX_ITEMS
-  && questions.every((q) => !q.truncated && q.options.length >= DECISION_OPTIONS_MIN && q.options.length <= DECISION_OPTIONS_MAX)
+  questions.length >= 1 && questions.length <= INTERVIEW_FORM_MAX_ITEMS
+  && !(questions.length === 1 && (questions[0]?.options.length ?? 0) >= DECISION_OPTIONS_MIN)
+  && questions.every((q) => !q.truncated && q.options.length <= DECISION_OPTIONS_MAX)
     ? questions.map((q, i) => questionFormItem(toolQuestionChoices(q), `Q${i + 1}`, null))
     : undefined;
 
@@ -269,7 +272,9 @@ export const toolQuestionItems = (questions: readonly ToolQuestion[]): ChatFormI
  * The fixed text form of one lane question tool call with several questions, carried over a single `question` report
  * so the call stays one owner decision with one form item per question, as asked. `DOC` is the lane's tool doc
  * (LANE_QUESTION_TOOL_DOC) and `ITEMS` the form items (toolQuestionItems) in the encoding INTERVIEW v1 uses. A call
- * with one question is sent as DECISION v2 instead, so an older supervisor still reads it.
+ * with one question that has options to choose from is sent as DECISION v2 instead, so an older supervisor still reads
+ * it; a call with one text-only question is one QUESTIONS v1 item, which only a supervisor that accepts text-only items
+ * reads.
  *
  * ```
  * QUESTIONS v1
@@ -286,8 +291,9 @@ export const serializeQuestionsText = ({ doc, items }: ToolQuestions): string =>
   [QUESTIONS_TEXT_HEAD, `DOC: ${oneLine(doc)}`, `ITEMS: ${encodeFormValue(items)}`, "MODE: blocking"].join("\n");
 
 /**
- * The questions in `text` when it is in the QUESTIONS v1 form with a doc within DECISION_DOC_MAX and 2 or more valid
- * items of DECISION_OPTIONS_MIN to DECISION_OPTIONS_MAX options each, else undefined.
+ * The questions in `text` when it is in the QUESTIONS v1 form with a doc within DECISION_DOC_MAX and 1 or more valid
+ * items, each with DECISION_OPTIONS_MIN to DECISION_OPTIONS_MAX options or a text-only item (fewer options, free text
+ * allowed and no recommended option), else undefined.
  */
 export const parseQuestionsText = (text: string): ToolQuestions | undefined => {
   const match = /^QUESTIONS v1\r?\nDOC: ([^\r\n]+)\r?\nITEMS: ([\w-]+)\r?\nMODE: blocking$/.exec(text.trim());
@@ -295,7 +301,9 @@ export const parseQuestionsText = (text: string): ToolQuestions | undefined => {
   const [, doc = "", token = ""] = match;
   if (!doc.trim() || doc.length > DECISION_DOC_MAX) return undefined;
   const items = parseFormItems(decodeFormValue(token));
-  if (!items || items.length < 2 || items.some((i) => i.options.length < DECISION_OPTIONS_MIN)) return undefined;
+  if (!items || items.some((i) => i.options.length < DECISION_OPTIONS_MIN && (!i.allowText || i.recommend !== null))) {
+    return undefined;
+  }
   return { doc, items };
 };
 

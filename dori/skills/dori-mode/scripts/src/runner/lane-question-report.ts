@@ -1,4 +1,5 @@
 import { ASK_SCREEN_LINES, askingLine, questionKey, REPORTED_QUESTION, sandboxOutsidePrompt, screenQuestion } from "../ask-user.ts";
+import type { ChatFormItem } from "../../../../../../src/lib/api.ts";
 import { readScreen, type Pane } from "../panes.ts";
 import { sessionRuntime } from "../runtime/index.ts";
 import type { RunnerClient } from "./client.ts";
@@ -15,17 +16,28 @@ import type { OmoQuestion, OmoWatch } from "./omo-watch.ts";
  * through the context `RunnerLanes` passes in.
  */
 
-/** One question's report: DECISION v2 from the lane question tool, or the bare question when it has too few options. */
-const questionReport = (question: OmoQuestion): string =>
-  question.options.length < DECISION_OPTIONS_MIN ? question.question : serializeDecisionText(toolQuestionChoices(question));
+/** The QUESTIONS v1 report of a question tool call's form items. */
+const formReport = (items: readonly ChatFormItem[]): string => serializeQuestionsText({ doc: LANE_QUESTION_TOOL_DOC, items });
 
 /**
- * The one report of a question tool call with several questions (QUESTIONS v1), or undefined when the call has one
- * question or cannot be one form (toolQuestionItems): then each question is reported on its own.
+ * One question's report: DECISION v2 from the lane question tool, or, when it has too few options to choose from, a
+ * QUESTIONS v1 form of that one question for the owner to answer in his own words. Only a question no form can hold
+ * (toolQuestionItems) is reported as its bare text, which supervision journals for the lead.
+ */
+const questionReport = (question: OmoQuestion): string => {
+  if (question.options.length >= DECISION_OPTIONS_MIN) return serializeDecisionText(toolQuestionChoices(question));
+  const items = toolQuestionItems([question]);
+  return items ? formReport(items) : question.question;
+};
+
+/**
+ * The one report of a question tool call (QUESTIONS v1): several questions, or one with too few options to choose from,
+ * as one form. Undefined when the call is one question with options (DECISION v2) or cannot be one form
+ * (toolQuestionItems): then each question is reported on its own.
  */
 const callReport = (questions: readonly OmoQuestion[]): string | undefined => {
   const items = toolQuestionItems(questions);
-  return items && serializeQuestionsText({ doc: LANE_QUESTION_TOOL_DOC, items });
+  return items && formReport(items);
 };
 
 /** Pin working sessions for questions even without an activity subscriber. Only sending lines needs hub opt-in. */

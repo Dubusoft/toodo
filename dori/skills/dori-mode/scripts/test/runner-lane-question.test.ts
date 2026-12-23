@@ -81,8 +81,12 @@ test("without an activity subscriber each item is queued once, including across 
   expect(t.events).toEqual([
     ["lane.report", { key, kind: "question", text: expect.any(String) }],
     ["lane.report", { key, kind: "question", text: expect.any(String) }],
-    ["lane.report", { key, kind: "question", text: "Details?" }],
+    ["lane.report", { key, kind: "question", text: expect.stringMatching(/^QUESTIONS v1\n/) }],
     ["lane.asking", { key, text: REPORTED_QUESTION }],
+  ]);
+  // A question with too few options to choose from is still a form, answered in the owner's own words.
+  expect(parseQuestionsText((t.events[2]?.[1] as { text: string }).text)?.items).toEqual([
+    expect.objectContaining({ id: "Q1", question: "Details?", options: ["One"], recommend: null, allowText: true }),
   ]);
   const decisions = t.events.flatMap(([, body]) =>
     body && typeof body === "object" && "text" in body && typeof body.text === "string"
@@ -106,6 +110,30 @@ test("a call with several questions is one report holding every question as aske
     expect.objectContaining({ id: "Q1", question: question.question, options: question.options, recommend: null, allowText: true }),
     expect.objectContaining({ id: "Q2", question: second.question, options: second.options, recommend: null, allowText: true }),
   ] });
+});
+
+test("a call with one question without options is one QUESTIONS v1 report of a text-only item, queued once across a restart", async () => {
+  const t = await setup();
+  const free = { question: "What should the release be called?", options: [], truncated: false };
+  t.calls.set("call", [free]);
+  await t.pass();
+  await t.make().pass();
+  const reports = t.events.filter(([type]) => type === "lane.report");
+  expect(reports).toEqual([["lane.report", { key, kind: "question", text: expect.stringMatching(/^QUESTIONS v1\n/) }]]);
+  expect(parseQuestionsText((reports[0]?.[1] as { text: string }).text)).toEqual({ doc: LANE_QUESTION_TOOL_DOC, items: [
+    expect.objectContaining({ id: "Q1", question: free.question, options: [], recommend: null, allowText: true }),
+  ] });
+});
+
+test("a call mixing a question with options and one without is one form", async () => {
+  const t = await setup();
+  t.calls.set("call", [question, { question: "Anything else?", options: [], truncated: false }]);
+  await t.pass();
+  const reports = t.events.filter(([type]) => type === "lane.report");
+  expect(reports).toHaveLength(1);
+  expect(parseQuestionsText((reports[0]?.[1] as { text: string }).text)?.items.map((i) => [i.id, i.options])).toEqual([
+    ["Q1", question.options], ["Q2", []],
+  ]);
 });
 
 test("a call with a question already reported on its own is not reported again as a whole", async () => {
