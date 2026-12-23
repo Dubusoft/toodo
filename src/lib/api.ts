@@ -575,7 +575,7 @@ export type ChatFormItem = {
 	id: string,
 	question: string,
 	details: ChatFormDetail[],
-	/**  1 to 9 options. */
+	/**  Up to 9 options; none only when the item takes a text answer (`allowText`) and suggests nothing. */
 	options: string[],
 	/**  The description shown under each option, entry i for option i, or `null` for an option without one:
 	 * as long as `options` when given, and omitted when no option has a description. */

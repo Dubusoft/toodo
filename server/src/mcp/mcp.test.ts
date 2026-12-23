@@ -452,6 +452,7 @@ test("The agent asks a form, receives its answers, and closes it", async () => {
     { title: "Plan", items: [{ ...item, recommend: 3 }] },
     { title: "Plan", items: [{ ...item, id: "D 1" }] },
     { title: "Plan", items: [{ ...item, options: [] }] },
+    { title: "Plan", items: [{ ...item, options: [], recommend: null, allow_text: false }] },
   ]) {
     expect((await call(served, "reply_in_chat", { body: "Bad", form })).isError).toBe(true);
   }
@@ -462,6 +463,35 @@ test("The agent asks a form, receives its answers, and closes it", async () => {
   const closed = await value(served, "close_chat_actions", { id: asked.id });
   expect(closed.actionsClosed).toEqual({ at: storage.now() });
   expect(closed.form.submitted.answerId).toBe(taken[0].id);
+});
+
+test("A form item with no options takes a text answer and refuses a choice", async () => {
+  const storage = memoryStorage();
+  const { served } = endpoint(storage);
+  const asked = await value(served, "reply_in_chat", {
+    body: "Question",
+    form: { title: "Ask", items: [{ id: "Q1", question: "What should the lane call it?", options: [], allow_text: true }] },
+  });
+  expect(asked.form.form.items).toEqual([
+    { id: "Q1", question: "What should the lane call it?", details: [], options: [], recommend: null, allowText: true },
+  ]);
+  const refused = await call(served, "reply_in_chat", {
+    body: "Bad",
+    form: { title: "Ask", items: [{ id: "Q1", question: "Name?", options: [] }] },
+  });
+  expect(JSON.stringify(refused)).toContain("has no options, so it must take a text answer");
+
+  expect(() =>
+    submitChatForm(
+      storage.db,
+      { message: chatMessageId(asked.id), answers: [{ item: "Q1", choice: 1, text: null }], clientId: "c1" },
+      storage.now(),
+    ),
+  ).toThrow();
+  const answers = [{ item: "Q1", choice: null, text: "Ledger" }];
+  submitChatForm(storage.db, { message: chatMessageId(asked.id), answers, clientId: "t1" }, storage.now());
+  const taken = await value(served, "take_pending");
+  expect([taken[0].body, taken[0].formOf]).toEqual(['Q1 → "Ledger"', { messageId: asked.id, answers }]);
 });
 
 test("A form keeps the description under each option, given one per option", async () => {

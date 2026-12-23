@@ -1974,7 +1974,7 @@
               "type": "string"
             },
             "options": {
-              "description": "1 to 9 options, each one line of up to 8000 characters; answers choose them by number from 1.",
+              "description": "Up to 9 options, each one line of up to 8000 characters; answers choose them by number from 1. An item may have no options when it takes a text answer: give `[]` with `allow_text` true and no `recommend`.",
               "items": {
                 "type": "string"
               },

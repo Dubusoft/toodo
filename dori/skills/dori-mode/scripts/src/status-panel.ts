@@ -216,10 +216,12 @@ export const collectPanel = async (
     ]);
     const read = screen !== null && "text" in screen ? screenQuestion(screen.text) : null;
     const prompt = read ? panelQuestion(read) : undefined;
-    // A selection list (permission or approval) has no form card, so it is still sent.
-    const questionInForm = !!read && read.selected === undefined && inForm.has(lane.key);
+    // A selection list (permission or approval) has no form card, so it is still sent. The form answers the tool's
+    // question whether or not the screen read matches its dialog, so while the runner still reports the lane asking,
+    // the lane stays in the form rather than flickering out whenever a read misses the prompt.
+    const questionInForm = inForm.has(lane.key) && (read ? read.selected === undefined : lane.asking === true);
     const question = questionInForm ? undefined : prompt;
-    const asking = screen !== null && "text" in screen ? prompt !== undefined : lane.asking;
+    const asking = questionInForm || (screen !== null && "text" in screen ? prompt !== undefined : lane.asking);
     const activity = lane.status === "working" ? activities?.get(lane.key) : undefined;
     return {
       key: lane.key,

@@ -290,6 +290,33 @@ describe("a form on the agent's message", () => {
     expect(within(card).getByRole("tab", { name: "Review" })).toHaveAttribute("aria-selected", "true");
   });
 
+  it("asks an item with no options for a text only, without an option list, and submits the text", async () => {
+    const ask: ChatForm = {
+      title: "Lane question",
+      items: [{ id: "Q1", question: "What should the lane call it?", details: [], options: [], recommend: null, allowText: true }],
+    };
+    serve([
+      message(1, "agent", "[Questions] Lane question", {
+        form: { form: ask, draft: [], draftAt: null, submitted: null },
+      }),
+    ]);
+    renderChat();
+    fireEvent.click(await screen.findByRole("button", { name: "Open chat" }));
+    await screen.findByText("Lane question");
+    const card = row(1);
+
+    expect(within(card).getByRole("heading", { name: "What should the lane call it?" })).toBeInTheDocument();
+    expect(within(card).queryByRole("radiogroup")).not.toBeInTheDocument();
+    expect(within(card).queryByRole("radio")).not.toBeInTheDocument();
+    fireEvent.change(within(card).getByRole("textbox", { name: "Write your own" }), { target: { value: "Ledger" } });
+    fireEvent.click(within(card).getByRole("button", { name: "Next" }));
+    expect(reviewRows(card)).toEqual([expect.stringContaining("“Ledger”")]);
+    fireEvent.click(within(card).getByRole("button", { name: "Submit" }));
+
+    await waitFor(() => expect(mocked.submitChatForm).toHaveBeenCalledOnce());
+    expect(mocked.submitChatForm.mock.calls[0].slice(0, 2)).toEqual([1, [text("Q1", "Ledger")]]);
+  });
+
   it("takes a changed submission as a correction until the agent closes it", async () => {
     const submitted = [choice("D1", 1), choice("D2", 2), choice("D3", 1)];
     serve([formMessage({ draft: submitted, submitted: { at: 1700000050, answerId: 2, answers: submitted } })]);

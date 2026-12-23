@@ -277,6 +277,21 @@ test("a question dialog of a lane whose tool question has an open form is not se
   expect(selection.asking).toBe(true);
   expect(selection.question?.options).toContain("Allow once");
   expect("questionInForm" in selection).toBe(false);
+  // While the runner reports the lane asking, a read that misses the dialog keeps the lane in its form; once the runner
+  // stops reporting it, the lane is no longer asking.
+  const asking = (text: string, laneAsking: boolean) => deps({
+    status: async () => ({ ...status, lanes: status.lanes.map((lane) =>
+      lane.key === "ap-1-1" && laneAsking ? { ...lane, asking: true as const } : lane) }),
+    screen: async (key) => ({ text: key === "ap-1-1" ? text : "❯ " }), formQuestions: () => ["ap-1-1"],
+  });
+  const missed = (await collectPanel(asking("❯ redrawing", true), true)).lanes[0]!;
+  expect([missed.asking, missed.questionInForm, "question" in missed]).toEqual([true, true, false]);
+  const unreadable = (await collectPanel({ ...asking("", true), screen: async () => { throw new Error("offline"); } }, true)).lanes[0]!;
+  expect([unreadable.asking, unreadable.questionInForm]).toEqual([true, true]);
+  const settled = (await collectPanel(asking("❯ ", false), true)).lanes[0]!;
+  expect(["asking" in settled, "questionInForm" in settled]).toEqual([false, false]);
+  const listed = (await collectPanel(asking(permission, true), true)).lanes[0]!;
+  expect(["questionInForm" in listed, listed.question?.options]).toEqual([false, expect.arrayContaining(["Allow once"])]);
   // A lane without such a decision, or a panel without the dep, is unchanged.
   for (const lanes of [["ap-2-1"], undefined]) {
     const plain = (await collectPanel(source(dialog, lanes), true)).lanes[0]!;

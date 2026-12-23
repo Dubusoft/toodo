@@ -481,14 +481,18 @@ const questionItem = (choices: DecisionChoices, id: string) => questionFormItem(
   choices.doc === LANE_QUESTION_TOOL_DOC ? null : choices.recommend);
 
 /**
- * The decision of one question tool call with several questions: one form holding an item per question as asked, its
- * heading naming the count, and the tool's doc kept so the answer is sent while that question is shown
- * (decision-delivery.ts queueDecisionAnswer).
+ * The decision of one question tool call carried as a form: one item per question as asked, its heading naming the
+ * count, or the question itself for a call with one question (one the owner answers in his own words), and the tool's
+ * doc kept so the answer is sent while that question is shown (decision-delivery.ts queueDecisionAnswer).
  */
-const toolQuestionsSpec = ({ doc, items }: ToolQuestions): DecisionChoices & Pick<DecisionSpec, "form"> => ({
-  question: `질문 ${items.length}개에 답해 주세요`, waiting: "The question tool waits for these answers.", blocking: true,
-  options: [], recommend: 0, reason: "", doc, form: { items },
-});
+const toolQuestionsSpec = ({ doc, items }: ToolQuestions): DecisionChoices & Pick<DecisionSpec, "form"> => {
+  const single = items.length === 1 ? items[0] : undefined;
+  return {
+    question: single ? single.question : `질문 ${items.length}개에 답해 주세요`,
+    waiting: single ? "The question tool waits for this answer." : "The question tool waits for these answers.", blocking: true,
+    options: [], recommend: 0, reason: "", doc, form: { items },
+  };
+};
 
 /**
  * Opens the decision or request a lane question carries (its text in a runner/decision-text.ts form: DECISION v1/v2,
