@@ -423,7 +423,10 @@ function RequestAnswer({ request, place }: { request: string; place: ChatPlace }
  * while they do not fill the view, which cannot be scrolled then: a window or page says where in the session's file
  * the entries before it end (`older`), the page read with that offset shows before them, and what shows stays in
  * place. A window that holds more than it shows but gives no such offset says over its entries why the earlier ones
- * cannot be loaded here, and on an open lane offers its terminal instead.
+ * cannot be loaded here, and on an open lane offers its terminal instead, until a later window gives one while no page
+ * was read: the offset it gives is taken then, and a newer window with none never erases a known one. A newer window
+ * that shares no entry with those shown and gives an offset restarts them: it shows alone, and paging from its offset
+ * reads the entries between it and what showed before, then the older ones, back in order.
  * A runner that cannot read conversations, or a read that failed, says so in place of the entries, or under the
  * entries already shown. The lane's to-do list, as its agent showed it in the newest read, stays pinned under them
  * (`LaneTodos`).
@@ -504,7 +507,8 @@ export function LaneConversation(props: { laneKey: string; thread?: ChatThread }
   // The session's status line as the newest read gave it, on the same terms.
   const status = closed || read.isError ? undefined : latest?.status;
   // The entries shown: every window read merged in, and every page of the entries before them. `more` and `older` say
-  // what the session holds before them (`LaneConversation`), as the first window read said, then as each page did;
+  // what the session holds before them (`LaneConversation`), as the first window read said, or a later one that gave
+  // an offset when none was known and no page was read, or one that restarted the entries; then as each page did;
   // `pages` counts the pages put in.
   // Kept in the query client (`LaneConversation`) under a key of its own, which the reads' refetches never match.
   const shownKey = closed ? ["lane-conversation-shown", laneKey, "closed"] : ["lane-conversation-shown", laneKey];
@@ -534,14 +538,24 @@ export function LaneConversation(props: { laneKey: string; thread?: ChatThread }
     queryClient.setQueryData(shownKey, shown);
   }, [queryClient, shown]);
   if (latest !== null && latest !== shown.from) {
+    const overlaps = latest.entries.some((entry) => shown.entries.some((kept) => kept.id === entry.id));
+    // A window that shares no entry with those shown, and gives an offset, may lie past entries never shown: it
+    // restarts them, and paging from its offset reads what lies between.
+    const restart = shown.entries.length > 0 && !overlaps && latest.older !== undefined;
+    // A newer window with no offset never erases a known one, and an offset that ended paging after pages were read
+    // stays ended.
+    const takesOffset =
+      shown.from === null ||
+      restart ||
+      (shown.older === undefined && shown.pages === 0 && latest.older !== undefined);
     setShown({
       ...shown,
       from: latest,
-      entries: mergeEntries(shown.entries, latest.entries),
+      entries: restart ? latest.entries : mergeEntries(shown.entries, latest.entries),
       // The merged entries can hold an older list after a newer one (`LaneTodos`), so the list is the window's own.
       todos: laneTodos(latest.entries) ?? shown.todos,
-      // A newer window holds entries after those shown, never before them.
-      ...(shown.from === null ? { more: latest.more, older: latest.older } : {}),
+      // A newer window holds entries after those shown, never before them, unless it restarts them.
+      ...(takesOffset ? { more: latest.more, older: latest.older } : {}),
     });
   }
   const { entries } = shown;
@@ -694,6 +708,8 @@ export function LaneConversation(props: { laneKey: string; thread?: ChatThread }
       const element = scroller.current;
       if (element !== null) earlierFromEnd.current = element.scrollHeight - element.scrollTop;
       setShown((current) => {
+        // A window restarted the entries while the page was read: it no longer adjoins what shows.
+        if (current.older !== before) return current;
         const entries = mergeEntries(page.entries, current.entries);
         return {
           ...current,
