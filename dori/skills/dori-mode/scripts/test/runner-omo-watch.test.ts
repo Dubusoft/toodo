@@ -1,9 +1,10 @@
 import { afterEach, expect, test } from "bun:test";
+import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createServer, Socket } from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, win32 } from "node:path";
 
 import { LANE_CONVERSATION_OUTPUT_MAX, LANE_CONVERSATION_TEXT_MAX } from "../../../../../src/lib/lane-conversation.ts";
 import type { Timers } from "../src/runner/call.ts";
@@ -181,6 +182,36 @@ test("the mirror exposes only sanitized questions omo waits on, until timeout, a
   peer.destroy();
   await closed;
   expect(calls.size).toBe(0);
+});
+
+test("on Windows the watch finds an endpoint by its secret file and connects to omo's named pipe", async () => {
+  const agentDir = "C:\\Users\\runner\\.omo\\agent";
+  const secret = Buffer.alloc(32, 7);
+  const logical = join(agentDir, "rpc", "tui", "t-0123456789abcdef.sock");
+  const digest = createHash("sha256")
+    .update(Buffer.concat([Buffer.from(win32.normalize(logical).toLowerCase(), "utf8"), secret])).digest("hex");
+  const pipe = `\\\\.\\pipe\\senpi-rpc-${digest.slice(0, 32)}`;
+  const reads: string[] = [];
+  const addresses: string[] = [];
+  const peer = new FakePeer();
+  const connected = Promise.withResolvers<void>();
+  const watch = new OmoWatch({
+    agentDir, platform: "win32", timers: { set: (fn) => fn, clear: () => {} },
+    list: async (dir) => dir.endsWith("tui") ? ["t-0123456789abcdef.sock.secret"] : [],
+    read: async (file) => { reads.push(file); return secret; },
+    connect: (address) => {
+      addresses.push(address);
+      queueMicrotask(() => { peer.emit("connect"); connected.resolve(); });
+      return peer;
+    },
+  });
+  cleanups.push(async () => watch.close());
+  watch.activity(id);
+  await connected.promise;
+  expect(reads).toEqual([`${logical}.secret`]);
+  expect(addresses).toEqual([pipe]);
+  expect(peer.writes[0]).toEqual(secret);
+  expect(JSON.parse(String(peer.writes[1]))).toMatchObject({ id: "p", type: "get_protocol_info" });
 });
 
 test("a question asked without waiting stays exposed past its end and the turn until omo stops waiting on it", async () => {

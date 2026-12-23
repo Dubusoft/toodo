@@ -1,7 +1,8 @@
+import { createHash } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
 import { createConnection, type Socket } from "node:net";
 import { homedir } from "node:os";
-import { isAbsolute, join, sep } from "node:path";
+import { isAbsolute, join, sep, win32 } from "node:path";
 
 import type { ChatActivity, ChatActivityDoing } from "../../../../../../src/lib/api.ts";
 import type { SupervisorLaneActivity } from "../../../../../../src/lib/supervisor-status.ts";
@@ -22,7 +23,8 @@ import { LineSplitter } from "./protocol.ts";
  * Watching a lane's omo session live for the web app's Conversation tab (`q.lane.conversation` with `after`): the
  * lane's omo TUI serves a control endpoint on this host, authenticated by the secret file beside its socket, and an
  * observer subscribed to its one session gets the session's records as they happen, without attaching to it or
- * changing it.
+ * changing it. On Windows omo listens on a named pipe derived from the socket's path and secret instead of the
+ * socket file (`endpointAddress`), so only the secret file marks an endpoint there.
  * Only a change counter, the text deltas of the message being written, the ids of the tool calls whose result was an
  * error, the output each running call has written so far (its newest LANE_CONVERSATION_OUTPUT_MAX characters), when
  * the assistant started thinking while it thinks now and how long the message it works on thought so far, and the
@@ -72,6 +74,8 @@ export type OmoWatchDeps = {
   readonly list?: (dir: string) => Promise<string[]>;
   readonly read?: (file: string) => Promise<Buffer>;
   readonly connect?: (path: string) => Socket;
+  /** The platform whose endpoint naming is used; `process.platform` by default. */
+  readonly platform?: NodeJS.Platform;
 };
 
 /**
@@ -737,14 +741,30 @@ export class OmoWatch {
   }
 }
 
-/** Long socket paths move to a private temporary directory, so consult the registry as well as rpc/tui. */
+/**
+ * The address to connect to for the endpoint named by the logical path `path`: the path itself, except on Windows,
+ * where omo listens on the named pipe it hashes from the lowercased normalized path and the endpoint's `secret`.
+ */
+const endpointAddress = (platform: NodeJS.Platform, path: string, secret: Buffer): string => {
+  if (platform !== "win32" || path.toLowerCase().startsWith("\\\\.\\pipe\\")) return path;
+  const canonical = win32.normalize(path).toLowerCase();
+  const name = createHash("sha256").update(Buffer.concat([Buffer.from(canonical, "utf8"), secret])).digest("hex");
+  return `\\\\.\\pipe\\senpi-rpc-${name.slice(0, 32)}`;
+};
+
+/**
+ * Long socket paths move to a private temporary directory, so consult the registry as well as rpc/tui. On Windows omo
+ * creates no file at the socket's path, only its `.secret`, so an rpc/tui `.sock.secret` names the endpoint there.
+ */
 const endpoints = async (deps: OmoWatchDeps): Promise<Set<string>> => {
   const root = deps.agentDir ?? (process.env.OMO_CODING_AGENT_DIR || join(homedir(), ".omo", "agent"));
   const tui = join(root, "rpc", "tui");
   const registry = join(root, "rpc-host-daemon");
   const list = deps.list ?? readdir;
   const [files, dirs] = await Promise.all([list(tui).catch(() => []), list(registry).catch(() => [])]);
-  const paths = new Set(files.filter((name) => name.endsWith(".sock")).map((name) => join(tui, name)));
+  const windows = (deps.platform ?? process.platform) === "win32";
+  const names = windows ? files.map((name) => name.replace(/\.secret$/, "")) : files;
+  const paths = new Set(names.filter((name) => name.endsWith(".sock")).map((name) => join(tui, name)));
   await Promise.all(dirs.filter((dir) => /^[a-f0-9]{16}$/i.test(dir)).map(async (dir) => {
     const bytes = await (deps.read ?? readFile)(join(registry, dir, "endpoint.json")).catch(() => undefined);
     if (!bytes) return;
@@ -805,7 +825,7 @@ const request = (
     const start = async () => {
       const secret = await (deps.read ?? readFile)(`${path}.secret`);
       if (!pending.has(cancel) || secret.length !== 32) return finish();
-      const peer = (deps.connect ?? createConnection)(path);
+      const peer = (deps.connect ?? createConnection)(endpointAddress(deps.platform ?? process.platform, path, secret));
       socket = peer;
       peer.on("error", cancel);
       peer.once("close", cancel);
@@ -841,7 +861,7 @@ type Observer = {
 const probe = async (deps: OmoWatchDeps, path: string, observer: Observer): Promise<void> => {
   const secret = await (deps.read ?? readFile)(`${path}.secret`);
   if (secret.length !== 32) return;
-  const socket = (deps.connect ?? createConnection)(path);
+  const socket = (deps.connect ?? createConnection)(endpointAddress(deps.platform ?? process.platform, path, secret));
   const lines = new LineSplitter();
   const send = (id: string, type: string, options = {}) => socket.write(`${JSON.stringify({ id, type, ...options })}\n`);
   const subscribe = (all: boolean) => send(all ? "all" : "s", "subscribe_sessions", {
