@@ -144,7 +144,8 @@ export const resolveSession = async (pane: string, cwd: string, table: readonly 
       if (id) return { id, via: "child-env", pid: agent.pid, ...flagDir };
     }
   }
-  const started = Date.parse((await deps.run(["ps", "-o", "lstart=", "-p", String(agent.pid)])).out);
+  // ps prints lstart with locale-specific day and month names that Date.parse cannot read, so run it under the C locale.
+  const started = Date.parse((await deps.run(["env", "LC_ALL=C", "ps", "-o", "lstart=", "-p", String(agent.pid)])).out);
   if (Number.isNaN(started)) return { id: "", via: "none", pid: agent.pid, ...flagDir };
   const list = deps.listDir ?? ((d: string) => { try { return readdirSync(d); } catch { return []; } });
   const near = list(sessionDirOf(flagDir, deps.sessionsDir, cwd)).flatMap((name) => {
