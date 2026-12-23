@@ -1041,15 +1041,11 @@
   },
   {
     "name": "create_thread",
-    "description": "Open a thread in the first channel, titled title: send exactly one of task_id and lead_questions. With task_id it is the thread of that task; the task's detail in the app shows it. A task has one thread, so look for it with list_threads task_id first. With lead_questions true it is the task-less thread Dori holds the lead's questions to the owner in, shown only in the Dori chat. Post in it with reply_in_chat thread_id. To ask the owner about a sticky note, use ask_sticky_note instead. Returns the thread.",
+    "description": "Open the thread of a task in the first channel, titled title; the task's detail in the app shows it. A task has one thread, so look for it with list_threads task_id first. Post in it with reply_in_chat thread_id. To ask the owner about a sticky note, use ask_sticky_note instead. Returns the thread.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
       "properties": {
-        "lead_questions": {
-          "description": "True for the task-less thread of the lead's questions to the owner; send it instead of task_id.",
-          "type": "boolean"
-        },
         "task_id": {
           "description": "The task it follows; the task's detail in the app shows the thread.",
           "pattern": "^[0-9]+$",
@@ -1064,6 +1060,7 @@
         }
       },
       "required": [
+        "task_id",
         "title"
       ],
       "type": "object"
