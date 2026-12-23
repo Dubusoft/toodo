@@ -185,7 +185,8 @@ export class LeadLifecycle {
 
   /** The lead's resolved session and the directory its session files are in. */
   private async leadSession(cwd: string): Promise<{ readonly hit: SessionHit; readonly dir: string }> {
-    const hit = await resolveSession(this.deps.config.leadPane, cwd, await procTable(this.deps.run), { run: this.deps.run, sessionsDir: this.deps.tunables.sessionsDir });
+    const platform = this.deps.platform ?? process.platform;
+    const hit = await resolveSession(this.deps.config.leadPane, cwd, await procTable(this.deps.run, platform), { run: this.deps.run, sessionsDir: this.deps.tunables.sessionsDir, platform });
     return { hit, dir: sessionDirOf(hit, this.deps.tunables.sessionsDir, cwd) };
   }
 
@@ -535,8 +536,9 @@ export class LeadLifecycle {
     const idle = (pane: Pane | undefined): boolean => !!pane?.agent && (pane.agent_status === "idle" || pane.agent_status === "done");
     const pane = await paneRow(deps.run, deps.config.leadPane);
     if (!pane || !idle(pane)) return { restart };
-    const table = await procTable(deps.run);
-    const hit = await resolveSession(deps.config.leadPane, pane.cwd ?? deps.config.leadCwd, table, { run: deps.run, sessionsDir: deps.tunables.sessionsDir });
+    const platform = deps.platform ?? process.platform;
+    const table = await procTable(deps.run, platform);
+    const hit = await resolveSession(deps.config.leadPane, pane.cwd ?? deps.config.leadCwd, table, { run: deps.run, sessionsDir: deps.tunables.sessionsDir, platform });
     if (!hit.pid) return { restart };
     const pwd = await processPwd(deps.run, hit.pid);
     const latest = await paneRow(deps.run, deps.config.leadPane);
@@ -602,9 +604,10 @@ export class LeadLifecycle {
       // A soft start journaled before the prompt was typed inline is recognised by its file path.
       const session = await softEvidence(deps, dir, old, [JSON.stringify(softPrompt).slice(1, -1), promptPath], startedAt);
       if (!session) throw new TransientSuperviseError("no new session containing the startup prompt path");
-      const table = await procTable(deps.run);
+      const platform = deps.platform ?? process.platform;
+      const table = await procTable(deps.run, platform);
       const pane = await paneRow(deps.run, deps.config.leadPane);
-      const hit = await resolveSession(deps.config.leadPane, pane?.cwd ?? deps.config.leadCwd, table, { run: deps.run, sessionsDir: deps.tunables.sessionsDir });
+      const hit = await resolveSession(deps.config.leadPane, pane?.cwd ?? deps.config.leadCwd, table, { run: deps.run, sessionsDir: deps.tunables.sessionsDir, platform });
       if (!hit.pid) throw new TransientSuperviseError("cannot identify reused lead process");
       const targets = await ownedTargets(deps, table, undefined, old);
       const protectedPids = new Set<number>();
@@ -701,7 +704,7 @@ export class LeadLifecycle {
     const argv = leadLaunchArgv(deps, this.leadConfig(), submitted.session, promptPath);
     // omo's first-run telemetry question would stop a lead nobody watches, as it would a lane (runner/lanes.ts).
     const env = ["DORI_SUPERVISED=1", "DO_NOT_TRACK=1", ...(deps.tunables.leadDiet ? LEAD_DIET_ENV : [])];
-    const launched = await sessionRuntime(deps.run).run(deps.config.leadPane, leadLaunchLine(process.platform, deps.config.leadCwd, env, argv));
+    const launched = await sessionRuntime(deps.run).run(deps.config.leadPane, leadLaunchLine(deps.platform ?? process.platform, deps.config.leadCwd, env, argv));
     if (launched.code !== 0) throw new TransientSuperviseError(`lead launch admission unconfirmed: ${launched.err || launched.out}; pending session ${submitted.session}`);
     return submitted;
   }

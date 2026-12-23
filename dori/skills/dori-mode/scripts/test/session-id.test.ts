@@ -25,6 +25,18 @@ const resolve = async (cmd: string) => {
   return { hit, listed };
 };
 
+test("on Windows a backslash-path omo.exe agent is found by its --session-id, and a miss runs no ps", async () => {
+  const calls: string[][] = [];
+  const win: Runner = async (argv, options) => { calls.push([...argv]); return run(argv, options); };
+  const resolveWin = (cmd: string) => resolveSession("hc:t1", "C:\\repo", [
+    { pid: 50, ppid: 10, cmd: "C:\\Users\\o\\omo\\omo.exe mcp serve" }, { pid: 101, ppid: 10, cmd },
+  ], { run: win, sessionsDir: "/s", platform: "win32" });
+  expect(await resolveWin(`"C:\\Users\\o\\AppData\\Local\\omo\\omo.exe" --session-id ${SESSION} --mode tui`))
+    .toEqual({ id: SESSION, via: "argv", pid: 101 });
+  expect(await resolveWin("C:\\Users\\o\\AppData\\Local\\omo\\omo.exe --mode tui")).toEqual({ id: "", via: "none", pid: 101 });
+  expect(calls.some((call) => call.includes("ps"))).toBe(false);
+});
+
 test("a lead launched with --session-dir reports that directory, and its start-time lookup lists it", async () => {
   const { hit } = await resolve(`omo --session-id ${SESSION} --session-dir /s/--new-lead--`);
   expect(hit).toEqual({ id: SESSION, via: "argv", pid: 101, dir: "/s/--new-lead--" });

@@ -6,6 +6,7 @@ import { paneRow, readScreen } from "./panes.ts";
 import { infoOf, sessionRuntime } from "./runtime/index.ts";
 import { procTable, resolveSession, sessionDirFor, sessionDirOf } from "./session-id.ts";
 import { LANE_PERMISSION_FLAGS } from "./runner/lane-launch.ts";
+import { TASKKILL_NOT_FOUND, taskkillArgv } from "./run.ts";
 import { TransientSuperviseError } from "./supervise-journal.ts";
 
 /** /new keeps argv unchanged; a holder for the same process identifies its newest persisted session. */
@@ -151,7 +152,10 @@ export const awaitStartupEvidence = async (deps: FlowDeps, session: string): Pro
   return false;
 };
 
-/** Descendants of `root` plus detached processes whose environment carries PI_SESSION_ID=<id>. */
+/**
+ * Descendants of `root` plus detached processes whose environment carries PI_SESSION_ID=<id>. On win32 only the
+ * descendants: Windows offers no other process's environment to a command, so the root's tree is the target set.
+ */
 export const ownedTargets = async (deps: FlowDeps, table: Awaited<ReturnType<typeof procTable>>, root: number | undefined, id: string): Promise<Set<number>> => {
   const targets = new Set<number>();
   if (root) {
@@ -162,7 +166,7 @@ export const ownedTargets = async (deps: FlowDeps, table: Awaited<ReturnType<typ
       if (targets.size === before) break;
     }
   }
-  if (id) {
+  if (id && (deps.platform ?? process.platform) !== "win32") {
     // Detached monitor processes inherit PI_SESSION_ID. Do not match command text
     // (which may quote another session), and never kill the supervisor itself.
     for (const p of table) {
@@ -175,8 +179,18 @@ export const ownedTargets = async (deps: FlowDeps, table: Awaited<ReturnType<typ
   return targets;
 };
 
+/**
+ * Kill every target, children first, then wait for the pane's foreground to release them. On win32, which has no
+ * `kill`, each target's tree is ended with `taskkill /T /F`; a pid already gone (an earlier tree took it) is success.
+ */
 export const killTargets = async (deps: FlowDeps, targets: ReadonlySet<number>): Promise<void> => {
+  const windows = (deps.platform ?? process.platform) === "win32";
   for (const pid of [...targets].reverse()) {
+    if (windows) {
+      const { code } = await deps.run(taskkillArgv(pid, true));
+      if (code !== 0 && code !== TASKKILL_NOT_FOUND) throw new TransientSuperviseError(`cannot stop owned lead process ${pid}`);
+      continue;
+    }
     const stopped = await deps.run(["kill", "-KILL", String(pid)]);
     if (stopped.code !== 0 && (await deps.run(["kill", "-0", String(pid)])).code === 0) throw new TransientSuperviseError(`cannot stop owned lead process ${pid}`);
   }
@@ -194,7 +208,7 @@ export const stopHung = async (deps: FlowDeps, session: string): Promise<void> =
   const info = await processInfo(deps);
   if (!info) throw new TransientSuperviseError("cannot identify hung lead process; refusing broad process cleanup");
   const hung = (info.foreground_processes ?? []).find((p) => p.pid && launchedAs(p, session));
-  await killTargets(deps, await ownedTargets(deps, await procTable(deps.run), hung?.pid, session));
+  await killTargets(deps, await ownedTargets(deps, await procTable(deps.run, deps.platform ?? process.platform), hung?.pid, session));
 };
 
 /** Stop the pane's exact foreground agent tree, then its detached session-owned monitors. */
@@ -205,8 +219,9 @@ export const stopLead = async (deps: FlowDeps, force = false): Promise<boolean> 
   if (!pane) throw new TransientSuperviseError(`lead pane ${leadPane} is missing`);
   // `force` (a stuck lead) stops a working/blocked lead too.
   if (!force && pane.agent && pane.agent_status !== "idle" && pane.agent_status !== "done") return false;
-  const table = await procTable(deps.run);
-  const hit = await resolveSession(leadPane, pane.cwd ?? leadCwd, table, { run: deps.run, sessionsDir });
+  const platform = deps.platform ?? process.platform;
+  const table = await procTable(deps.run, platform);
+  const hit = await resolveSession(leadPane, pane.cwd ?? leadCwd, table, { run: deps.run, sessionsDir, platform });
   if (pane.agent && !hit.pid) throw new TransientSuperviseError("cannot identify lead process; refusing broad process cleanup");
   if (!pane.agent && !hit.pid) {
     const proc = await processInfo(deps);
