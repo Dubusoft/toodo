@@ -1,7 +1,7 @@
 import { HOST_ID_PATTERN } from "../../src/lib/relay/wire.ts";
 import { isRelayApp, MACHINE_ROLES, SIGN_IN_PROVIDERS } from "../../src/lib/remote-access.ts";
 import type { AccountSessionReply, ConnectApproveReply, MachineRole, RelayMachinesReply, SignInProvider } from "../../src/lib/remote-access.ts";
-import { grantLink, issueLinkCode, nativeNoMachine, nativeOpenPath, nativeServerOffline, redeemGrant, takeLinkCode } from "./account-links.ts";
+import { githubSetupPath, grantLink, issueLinkCode, nativeNoMachine, nativeOpenPath, nativeServerOffline, redeemGrant, takeLinkCode } from "./account-links.ts";
 import { account, deleteAccount, disconnect, linkedMachine, logout, renew, session, signedIn } from "./accounts.ts";
 import type { MachineRow } from "./accounts.ts";
 import type { RevokeApple, User } from "./accounts.ts";
@@ -78,9 +78,10 @@ async function openHost(store: Store, handles: Handles, request: Request, env: E
 /**
  * `GET /api/v1/github/setup`, the GitHub App's Setup URL: GitHub sends the browser here after an installation with an
  * OAuth `code`. The installation is bound to the signed-in account only when that user can see it on GitHub, so one
- * account cannot claim another's installation. A browser without a session signs in first; `setup_action=request`
- * (an organization still has to approve) binds nothing, and neither does an installation another account bound. Every
- * outcome is a redirect to the account page.
+ * account cannot claim another's installation. A browser without a session signs in first and, when the request has
+ * a `code` to bind with, comes back here through the sign-in's `next`; `setup_action=request` (an organization still
+ * has to approve) binds nothing, and neither does an installation another account bound. Every outcome is a redirect
+ * to the account page or the sign-in.
  */
 async function githubSetup(store: Store, request: Request, env: Env, send: Send): Promise<Response> {
   const query = new URL(request.url).searchParams;
@@ -89,7 +90,8 @@ async function githubSetup(store: Store, request: Request, env: Env, send: Send)
     user = await session(store, request);
   } catch (error) { // no-excuse-ok: catch (a browser without a session signs in first)
     if (!(error instanceof ApiError && error.code === "unauthorized")) throw error;
-    return seeOther(`${env.SERVICE_ORIGIN}/account/?mode=signin`);
+    const next = githubSetupPath(query);
+    return seeOther(`${env.SERVICE_ORIGIN}/account/?mode=signin${next === null ? "" : `&next=${encodeURIComponent(next)}`}`);
   }
   const back = async (result: string) => seeOther(`${env.SERVICE_ORIGIN}/account/?github=${result}`, await renew(store, request));
   if (query.get("setup_action") === "request") return await back("requested");
