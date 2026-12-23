@@ -6,7 +6,7 @@ import type { ServerUpdateStatus } from "../../../../../src/lib/api.ts";
 import { eventClass } from "../src/event-policy.ts";
 import type { Ran, Runner } from "../src/run.ts";
 import {
-  AUTO_UPDATE_LAST, AUTO_UPDATE_LOG, AUTO_UPDATE_RESULT, AUTO_UPDATE_SCRIPT, AUTO_UPDATE_TASK, AUTO_UPDATE_UNIT, AutoUpdate, type AutoUpdateDeps, noteDevMerge,
+  AUTO_UPDATE_HOLD_MS, AUTO_UPDATE_LAST, AUTO_UPDATE_LOG, AUTO_UPDATE_RESULT, AUTO_UPDATE_SCRIPT, AUTO_UPDATE_TASK, AUTO_UPDATE_UNIT, AutoUpdate, type AutoUpdateDeps, noteDevMerge,
   readAutoUpdateState, readServerUpdateStatus, RELEASE_CHECK_MS, RELEASE_UPDATE_INTERVAL_MS, releaseUpdates, writeUpdateResult,
 } from "../src/auto-update.ts";
 
@@ -16,6 +16,11 @@ let unit = "inactive";
 let startCode = 0;
 let events: [string, string][] = [];
 let now = 1_000;
+/** The lanes the supervisor reports running, the holds placed on autopilot, the times it was released, and the log lines. */
+let runningLanes: string[] = [];
+let holds: number[] = [];
+let releases = 0;
+let logs: string[] = [];
 
 const runner: Runner = async (argv): Promise<Ran> => {
   calls.push([...argv]);
@@ -49,8 +54,9 @@ let gui = true;
 const starts = (): string[][] => calls.filter((c) => c[0] === "systemd-run" || c[0] === "powershell.exe" || (c[0] === "launchctl" && c[1] === "bootstrap"));
 const emit = async (line: string, id: string): Promise<void> => { events.push([id, line]); };
 const auto = (env: Record<string, string> = { PATH: "/usr/bin", HOME: "/home/u" }, more: Partial<AutoUpdateDeps> = {}): AutoUpdate => new AutoUpdate({
-  stateDir: dir, run: runner, now: () => now, env, log: () => {}, platform: "linux",
+  stateDir: dir, run: runner, now: () => now, env, log: (line) => { logs.push(line); }, platform: "linux",
   command: ["/bin/bun", "/dori/src/cli.ts", "update", "--dev"],
+  running: async () => [...runningLanes], hold: (until) => { holds.push(until); }, releaseHold: () => { releases++; },
   ...more,
 });
 /** A release install running `installed`, whose channel's newest GitHub release is `latest`; the checks it made. */
@@ -81,6 +87,7 @@ const finish = (code: number, lines: string[]): void => {
 beforeEach(() => {
   dir = mkdtempSync(join(process.env.TMPDIR ?? "/tmp", "dori-auto-update-"));
   calls = []; unit = "inactive"; startCode = 0; events = []; now = 1_000; loaded = false; gui = true;
+  runningLanes = []; holds = []; releases = 0; logs = [];
   installed = "2.0.1-dev.290"; latest = "2.0.1-dev.290"; checks = 0;
 });
 afterEach(() => { rmSync(dir, { recursive: true, force: true }); });
@@ -144,6 +151,58 @@ test("a dev merge starts one detached update unit on the next tick; exit 0 is a 
   await auto().tick(emit);
   expect(events).toHaveLength(1);
   expect(starts()).toHaveLength(1);
+});
+
+test("a pending merge waits while a lane runs, holding autopilot and logging the wait once", async () => {
+  const a = auto();
+  noteDevMerge(dir, "Dubusoft/dori-mode#5");
+  runningLanes = ["lane-a", "lane-b"];
+  await a.tick(emit);
+  await a.tick(emit);
+  expect(starts()).toEqual([]);
+  expect(holds).toEqual([now + AUTO_UPDATE_HOLD_MS, now + AUTO_UPDATE_HOLD_MS]);
+  expect(logs.filter((l) => l.startsWith("AUTO_UPDATE_WAITING"))).toEqual(["AUTO_UPDATE_WAITING lanes running: lane-a,lane-b"]);
+  expect(readAutoUpdateState(dir)).toEqual({ pending: ["Dubusoft/dori-mode#5"] });
+  runningLanes = ["lane-a"];
+  await a.tick(emit);
+  expect(logs.filter((l) => l.startsWith("AUTO_UPDATE_WAITING")).at(-1)).toBe("AUTO_UPDATE_WAITING lanes running: lane-a");
+});
+
+test("once the lanes finish one unit starts, the hold stays through the run, and reporting its result releases it", async () => {
+  const a = auto();
+  noteDevMerge(dir, "Dubusoft/dori-mode#5");
+  runningLanes = ["lane-a"];
+  await a.tick(emit);
+  expect(starts()).toEqual([]);
+  runningLanes = [];
+  await a.tick(emit);
+  await a.tick(emit);
+  expect(starts()).toHaveLength(1);
+  expect(holds).toHaveLength(1);
+  expect(releases).toBe(0);
+  finish(0, ["UP_TO_DATE dev 2222222"]);
+  await a.tick(emit);
+  expect(events).toHaveLength(1);
+  expect(releases).toBe(1);
+});
+
+test("a manual start runs even while lanes run, with no hold", async () => {
+  runningLanes = ["lane-a"];
+  expect(await auto().startManual()).toBe("started");
+  expect(starts()).toHaveLength(1);
+  expect(holds).toEqual([]);
+  expect(releases).toBe(0);
+});
+
+test("a failed start releases the hold", async () => {
+  const a = auto();
+  noteDevMerge(dir, "Dubusoft/dori-mode#5");
+  runningLanes = ["lane-a"];
+  await a.tick(emit);
+  runningLanes = [];
+  startCode = 1;
+  await a.tick(emit);
+  expect(releases).toBe(1);
 });
 
 test("a failed update wakes the lead with its stop line", async () => {

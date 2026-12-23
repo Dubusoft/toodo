@@ -14,6 +14,8 @@ import { memorySizeTrigger, memorySweep } from "./memory-check.ts";
 import { receiptSweep } from "./memory-receipts.ts";
 import { alertReasons, type GuardState, guardTick, type HostSample, memIsLow } from "./host-guard.ts";
 import { AutoUpdate, releaseUpdates } from "./auto-update.ts";
+import { holdAutopilot, releaseAutopilotHold } from "./autopilot-cli.ts";
+import { statusOf } from "./registry.ts";
 import { releaseInstallOf } from "./update.ts";
 import { type GuardMachine, listGuardMachines, loadMachineGuardState, machineGuardTick, saveMachineGuardState } from "./remote-guard.ts";
 import { doriBun } from "./run.ts";
@@ -84,6 +86,14 @@ export const supervisorSweeps = (
     platform: process.platform,
     command: [doriBun(), join(PACKAGE_DIR, "src", "cli.ts"), "update", ...(release ? [] : ["--dev"])],
     ...(release ? { release: releaseUpdates(deps.run, release.bundle) } : {}),
+    running: async () => (await deps.registry.open())
+      .filter((l) => {
+        const s = statusOf(l);
+        return s === "working" || s === "not-done";
+      })
+      .map((l) => l.key),
+    hold: (until) => holdAutopilot(deps.config.stateDir, "Toodo update waiting for running lanes", until, deps.clock.now()),
+    releaseHold: () => releaseAutopilotHold(deps.config.stateDir),
     alert: (line) => { ownerAlert(`Toodo 자동 업데이트가 끝까지 되지 않았습니다. ${line}`); },
   });
   // The app's server update starts this same run (AutoUpdate.startManual), one at a time with the sweep's.
