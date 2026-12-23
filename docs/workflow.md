@@ -122,8 +122,8 @@ Context that doesn't block goes in a **related** link (`add_related`,
 
 Each task has a type (`feat`, `fix`, `modify`, `refactor`, `docs`, `test`, `chore`,
 `rnd`), a title, and a description in GitHub-flavored Markdown with `## Purpose` and
-`## Background`. Optional fields are labels, an estimate, a due date, criteria, an issue
-reference (`link_issue` stores it; Toodo creates no issues), and refs.
+`## Background`. Optional fields are labels, an estimate, a due date, criteria, and refs,
+which can carry an issue reference (Toodo creates no issues).
 
 Refs are an ordered list of strings without duplicates, by convention
 `<kind>:<value>`: `lane:<key>`, `slack:<thread>`, `pr:<url or number>`,

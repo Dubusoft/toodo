@@ -7,7 +7,6 @@ import type { ChatThread } from "@/lib/bindings";
 vi.mock("@/lib/queries", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/queries")>()),
   useUpdateChatChannel: () => ({ mutate: vi.fn(), reset: vi.fn(), isPending: false, error: null }),
-  useUpdateChatThread: () => ({ mutate: vi.fn(), isPending: false, error: null }),
 }));
 
 const noop = () => {};

@@ -3,7 +3,7 @@
 // messages.
 
 import type * as B from "../../../src/lib/api.ts";
-import { type ChatAttachmentId, FIRST_CHANNEL, chatChannelId, chatMessageId, chatThreadId } from "../domain/chat.ts";
+import { type ChatAttachmentId, FIRST_CHANNEL, chatChannelId, chatMessageId } from "../domain/chat.ts";
 import { taskId } from "../domain/model.ts";
 import { trim } from "../domain/rust.ts";
 import { chatAttachment } from "../storage/chat-attachments.ts";
@@ -29,7 +29,6 @@ import {
   searchHit,
   searchQuery,
   thread,
-  threadEdit,
   threadFilter,
   threadTitle,
 } from "./chat-types.ts";
@@ -258,7 +257,3 @@ export const createChatThread: Command<"createChatThread"> = command((storage, c
     { channel: FIRST_CHANNEL, title: threadTitle(created.title), task: taskId(created.taskId) },
     storage.now(),
   )));
-
-/** Retitles a thread, links or unlinks its task, or opens or closes it. */
-export const updateChatThread: Command<"updateChatThread"> = command((storage, id, edit) =>
-  thread(threads.updateChatThread(storage.db, chatThreadId(id), threadEdit(edit), storage.now())));

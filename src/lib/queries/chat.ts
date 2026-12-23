@@ -19,7 +19,6 @@ import {
   type ChatMessageId,
   type ChatPlace,
   type ChatThread,
-  type ChatThreadEdit,
   type ChatThreadFilter,
   type ChatThreadId,
   type ChatView,
@@ -264,15 +263,6 @@ export function useDeleteChatMessage() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (id: ChatMessageId) => unwrap(commands.deleteChatMessage(id)),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.chat }),
-  });
-}
-
-/** Retitles a thread, links or unlinks its task, or opens or closes it. */
-export function useUpdateChatThread() {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: ({ id, edit }: { id: ChatThreadId; edit: ChatThreadEdit }) => unwrap(commands.updateChatThread(id, edit)),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.chat }),
   });
 }

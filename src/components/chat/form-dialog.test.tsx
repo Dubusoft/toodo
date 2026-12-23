@@ -20,7 +20,6 @@ vi.mock("@/lib/bindings", () => ({
     deleteChatChannel: vi.fn(),
     deleteChatMessage: vi.fn(),
     createChatThread: vi.fn(),
-    updateChatThread: vi.fn(),
     listTasks: vi.fn(),
   },
   events: { chatTyping: { listen: vi.fn() }, chatActivity: { listen: vi.fn() } },

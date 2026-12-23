@@ -13,7 +13,6 @@ export {
   useReorderChatChannels,
   useDeleteChatChannel,
   useDeleteChatMessage,
-  useUpdateChatThread,
   chatMessages,
   useChooseChatAction,
   useSaveChatFormDraft,

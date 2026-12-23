@@ -100,7 +100,7 @@ A unit of work inside a workspace.
 | `resolution` | How a `done` task ended: `completed`, `not_adopted` (concluded without adopting it), or `merged` (historic, for tasks completed before the tracker-only model); `null` for every other status. |
 | `dependsOn` | IDs of tasks that must be done first; see [Task Dependencies](#task-dependencies-dag). |
 | `related` | IDs of [related tasks](#related-tasks). |
-| `issue` | A reference to a linked GitHub issue, stored with `link_issue`. Toodo doesn't create issues. |
+| `issue` | A linked GitHub issue that a task may carry. Toodo doesn't create issues; record an issue as a ref. |
 | `refs` | Where the work is tracked or discussed; see [Refs](#refs). |
 | `notes` | Progress, blocker, and decision notes; see [Notes](#notes). |
 | `completionNote` | What was written about the outcome of a `done` task. For a `not_adopted` task it's the required conclusion: why the work isn't adopted. |
