@@ -38,12 +38,11 @@ Put related questions in one `ask_user_question` call. Each call becomes one for
 question as you asked it, with no recommendation added; calls are never merged. The answers come back as one
 `[dori] Owner answered ...` line to that call. Ack it once per form; there is no document to update.
 
-When a plan or design leaves decisions for the owner, even a single one, write its decision section as shown by
-`dori report --help` and run `dori report <key> interview --doc PATH`. The undecided items open one blocking
-form. Park on it as on any question. On the submission, run the
-relayed `--answer dN=@TOKEN` command, which records every item (including free text), and ack that revision. When all items are decided, Dori posts the summary as a milestone.
-Apply the decisions before going
-on.
+When a plan or design leaves decisions for the owner, even a single one, ask them with `ask_user_question`: one
+question per decision, related ones in one call, each with its options and the context it needs.
+Park on it as on any question, then apply the answers to the plan before going on. An answer that relays a
+`dori report <key> interview --doc PATH --answer dN=@TOKEN` command belongs to an interview opened earlier: run that
+command first, then ack.
 
 To ask the owner for input only they can give (a one-time 2FA, login or device code, or a non-secret file), use `dori report <key> request --text "<what you need>" --reason "..." [--file <path>] [--waiting "..."]`. It opens a `[요청]` request for the owner. Never request a long-lived secret (password, API key, token): such a request is refused. Use only secrets the owner stored (`dori secret names`) through `dori secret exec -- <command>`, which never prints them; if the one you need isn't stored, report `blocked` naming it. For a choice, ask with your own `ask_user_question`. A login that reaches a step only the owner can do (a code on their phone, a new-device approval) is a request saying the login screen is ready and what they must do there, never a password ask. A `--nonblocking` request posts nothing: it reaches the Dori as a digest line, and the Dori asks the owner only when it is really needed. So a check the work does not wait on (a real device or real account after the merge) is not a request at all: note it in your report.
 
