@@ -192,7 +192,9 @@ export class ToodoChat {
     const posted = await this.mcp.call("reply_in_chat", {
       body: text, ...placeArgs(place), handles: [...handles], ...(attachments.length ? { attachments: [...attachments] } : {}),
       ...(actions.length ? { actions: actions.map((a) => ({ ...a })) } : {}), ...(changeable ? { changeable: true } : {}),
-      ...(form ? { form: { title: form.title, items: form.items.map(({ allowText, ...item }) => ({ ...item, allow_text: allowText })) } } : {}),
+      ...(form ? { form: { title: form.title, items: form.items.map(({ allowText, optionDescriptions, ...item }) => ({
+        ...item, ...(optionDescriptions ? { option_descriptions: optionDescriptions } : {}), allow_text: allowText,
+      })) } } : {}),
       ...(effectKey !== undefined ? { effect_key: effectKey } : {}),
     });
     const message = toMessage(posted, "reply_in_chat");

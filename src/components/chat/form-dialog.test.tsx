@@ -62,6 +62,15 @@ const form: ChatForm = {
   ],
 };
 
+/** The description of D1's first option, SQLite. */
+const sqliteNote = "One file beside the server, with no service to run.";
+
+/** `form` with a description under D1's first option only: its second has none, and D2 and D3 give none. */
+const described: ChatForm = {
+  ...form,
+  items: [{ ...form.items[0], optionDescriptions: [sqliteNote, null] }, ...form.items.slice(1)],
+};
+
 const choice = (item: string, picked: number): ChatFormAnswer => ({ item, choice: picked, text: null });
 const text = (item: string, written: string): ChatFormAnswer => ({ item, choice: null, text: written });
 
@@ -335,5 +344,48 @@ describe("a form on the agent's message", () => {
     fireEvent.click(screen.getByRole("button", { name: "Close chat", expanded: true }));
     expect(screen.queryByText("Toodo #42")).not.toBeInTheDocument();
     expect(mocked.saveChatFormDraft).not.toHaveBeenCalled();
+  });
+
+  it("shows an option's description under it, while the form takes answers and once it is closed", async () => {
+    const submitted = [choice("D1", 1), choice("D2", 2), choice("D3", 1)];
+    serve([
+      formMessage({ form: described }),
+      message(2, "agent", "[Interview] Release", {
+        form: {
+          form: { ...described, title: "Release" },
+          draft: submitted,
+          draftAt: 5,
+          submitted: { at: 6, answerId: 3, answers: submitted },
+        },
+        actionsClosed: { at: 7 },
+      }),
+    ]);
+    renderChat();
+    const open = await showForm();
+    const closed = row(2);
+    fireEvent.click(within(closed).getByRole("tab", { name: /^Q1/ }));
+
+    for (const card of [open, closed]) {
+      expect(within(card).getByText(sqliteNote)).toBeInTheDocument();
+      // The description is its option's, not the next one's.
+      expect(within(card).getByRole("radio", { name: /SQLite/ })).toHaveAccessibleDescription(sqliteNote);
+      expect(within(card).getByRole("radio", { name: /Postgres/ })).not.toHaveAccessibleDescription();
+    }
+  });
+
+  it("shows an option without a description with its label alone", async () => {
+    serve([formMessage({ form: described })]);
+    renderChat();
+    const card = await showForm();
+
+    // An option whose description is null shows its label and nothing under it.
+    expect(within(card).getByRole("radio", { name: "2. Postgres" })).not.toHaveAccessibleDescription();
+    // Nor does an item that gives no descriptions show any.
+    fireEvent.click(within(card).getByRole("button", { name: "Next" }));
+    const radios = within(card).getAllByRole("radio");
+    expect(radios).toHaveLength(3);
+    for (const radio of radios) expect(radio).not.toHaveAccessibleDescription();
+    expect(within(card).getByRole("radio", { name: "1. 47616" })).toBeInTheDocument();
+    expect(within(card).queryByText(sqliteNote)).not.toBeInTheDocument();
   });
 });

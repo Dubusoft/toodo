@@ -8,7 +8,7 @@ import { join, win32 } from "node:path";
 
 import { LANE_CONVERSATION_OUTPUT_MAX, LANE_CONVERSATION_TEXT_MAX } from "../../../../../src/lib/lane-conversation.ts";
 import type { Timers } from "../src/runner/call.ts";
-import { DECISION_OPTION_MAX, DECISION_QUESTION_MAX } from "../src/runner/decision-text.ts";
+import { DECISION_OPTION_DESCRIPTION_MAX, DECISION_OPTION_MAX, DECISION_QUESTION_MAX } from "../src/runner/decision-text.ts";
 import { OMO_MESSAGES_TIMEOUT_MS, OmoWatch, sessionStatusOf } from "../src/runner/omo-watch.ts";
 
 const id = "lane-session";
@@ -146,8 +146,8 @@ test("the mirror exposes only sanitized questions omo waits on, until timeout, a
     type: "tool_execution_start", toolName: "ask_user_question", toolCallId: "one",
     args: { waitForAnswer: true, questions: [
       { header: "Region", question: "Use\npassword=1234", multiSelect: true,
-        options: [{ label: "East", description: "private" }, { label: "password=5678" }] },
-      { question: "a".repeat(400), options: Array.from({ length: 10 }, () => ({ label: "b".repeat(300) })) },
+        options: [{ label: "East", description: "Near\npassword=4321" }, { label: "password=5678", description: " " }] },
+      { question: "a".repeat(400), options: Array.from({ length: 10 }, () => ({ label: "b".repeat(300), description: "d".repeat(600) })) },
       { question: "Notes?" }, null, { question: " " },
     ] },
   };
@@ -167,8 +167,10 @@ test("the mirror exposes only sanitized questions omo waits on, until timeout, a
   await waitingOn(2, "one", "two", "three");
   expect([...calls.keys()]).toEqual(["one", "two"]);
   expect(calls.get("one")).toEqual([
-    { question: "[Region] Use password=[REDACTED]", options: ["East", "password=[REDACTED]"], truncated: false },
-    { question: "a".repeat(DECISION_QUESTION_MAX), options: Array(9).fill("b".repeat(DECISION_OPTION_MAX)), truncated: true },
+    { question: "[Region] Use password=[REDACTED]", options: ["East", "password=[REDACTED]"],
+      optionDescriptions: ["Near password=[REDACTED]", null], truncated: false },
+    { question: "a".repeat(DECISION_QUESTION_MAX), options: Array(9).fill("b".repeat(DECISION_OPTION_MAX)),
+      optionDescriptions: Array(9).fill("d".repeat(DECISION_OPTION_DESCRIPTION_MAX)), truncated: true },
     { question: "Notes?", options: [], truncated: false },
   ]);
   emit({ type: "tool_execution_end", toolCallId: "one", result: { timedOut: true } });

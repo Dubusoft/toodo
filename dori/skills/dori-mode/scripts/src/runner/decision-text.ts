@@ -15,6 +15,7 @@ import { decodeFormValue, encodeFormValue, INTERVIEW_FORM_MAX_ITEMS, parseFormIt
  * Q: <question>
  * 1) <option>
  * 2) <option>
+ * NOTE 2: <description of option 2>
  * REC 1: <reason>
  * WAIT: <what is paused, or what goes ahead on the recommendation>
  * MODE: blocking|nonblocking
@@ -25,6 +26,10 @@ import { decodeFormValue, encodeFormValue, INTERVIEW_FORM_MAX_ITEMS, parseFormIt
  * Older runners may send one item of a decision interview, adding after `DOC:` `STEP: <k>/<N>` (with ` REST <R>` when
  * its last option R closes every remaining item on its recommendation) and, when the document gives background, an
  * impact or a dependency on an earlier answer, `CONTEXT: <text>`.
+ *
+ * An option the asker described (omo's `ask_user_question` option `description`) gets one `NOTE <n>: <description>`
+ * line after the option lines, in increasing `n`; an option without one gets none, and a question whose options have
+ * no description has no NOTE line, so its text is the same as an older runner's.
  */
 
 export const DECISION_TEXT_HEAD = "DECISION v1";
@@ -33,6 +38,7 @@ export const DECISION_OPTIONS_MIN = 2;
 export const DECISION_OPTIONS_MAX = 9;
 export const DECISION_QUESTION_MAX = 300;
 export const DECISION_OPTION_MAX = 200;
+export const DECISION_OPTION_DESCRIPTION_MAX = 500;
 export const DECISION_REASON_MAX = 300;
 export const DECISION_WAITING_MAX = 300;
 export const DECISION_DOC_MAX = 200;
@@ -61,6 +67,11 @@ type InterviewStep = {
 export type DecisionChoices = {
   readonly question: string;
   readonly options: readonly string[];
+  /**
+   * The description shown under each option, entry i for option i or null for an option without one; absent when no
+   * option has one.
+   */
+  readonly optionDescriptions?: readonly (string | null)[];
   /** 1-based index into `options`. */
   readonly recommend: number;
   readonly reason: string;
@@ -90,8 +101,8 @@ const interviewProblem = (interview: InterviewStep, options: number, recommend: 
  * are read as one line (whitespace collapsed).
  */
 export const decisionChoicesProblem = (choices: {
-  readonly question?: string; readonly options?: readonly string[]; readonly recommend?: number | string;
-  readonly reason?: string; readonly waiting?: string; readonly doc?: string; readonly interview?: InterviewStep;
+  readonly question?: string; readonly options?: readonly string[]; readonly optionDescriptions?: readonly (string | null)[];
+  readonly recommend?: number | string; readonly reason?: string; readonly waiting?: string; readonly doc?: string; readonly interview?: InterviewStep;
 }): string | undefined => {
   const options = (choices.options ?? []).map((text) => oneLine(text));
   if (options.length < DECISION_OPTIONS_MIN || options.length > DECISION_OPTIONS_MAX) return `needs ${DECISION_OPTIONS_MIN}-${DECISION_OPTIONS_MAX} --option values, got ${options.length}`;
@@ -99,6 +110,12 @@ export const decisionChoicesProblem = (choices: {
   if (empty >= 0) return `option ${empty + 1} is empty`;
   const long = options.findIndex((o) => o.length > DECISION_OPTION_MAX);
   if (long >= 0) return `option ${long + 1} is longer than ${DECISION_OPTION_MAX} characters`;
+  const described = choices.optionDescriptions;
+  if (described !== undefined) {
+    if (described.length !== options.length) return `needs one option description per option (null for an option without one), got ${described.length} for ${options.length} options`;
+    const bad = described.findIndex((d) => d !== null && (!oneLine(d) || oneLine(d).length > DECISION_OPTION_DESCRIPTION_MAX));
+    if (bad >= 0) return `option ${bad + 1}'s description must be 1-${DECISION_OPTION_DESCRIPTION_MAX} characters, or null for none`;
+  }
   const recommend = typeof choices.recommend === "string" ? (/^\d+$/.test(choices.recommend.trim()) ? Number(choices.recommend.trim()) : NaN) : choices.recommend;
   if (recommend === undefined) return "needs --recommend N";
   if (!Number.isInteger(recommend) || recommend < 1 || recommend > options.length) return `--recommend must be 1-${options.length}`;
@@ -119,6 +136,7 @@ export const serializeDecisionText = (choices: DecisionChoices): string => [
   `Q: ${oneLine(choices.question)}`,
   ...(choices.doc === undefined ? [] : [`DOC: ${oneLine(choices.doc)}`]),
   ...choices.options.map((option, i) => `${i + 1}) ${oneLine(option)}`),
+  ...(choices.optionDescriptions ?? []).flatMap((d, i) => (d === null ? [] : [`NOTE ${i + 1}: ${oneLine(d)}`])),
   `REC ${choices.recommend}: ${oneLine(choices.reason)}`,
   `WAIT: ${oneLine(choices.waiting)}`,
   `MODE: ${choices.blocking ? "blocking" : "nonblocking"}`,
@@ -149,11 +167,22 @@ export const parseDecisionText = (text: string): DecisionChoices | undefined => 
     if (!m || Number(m[1]) !== options.length + 1) break;
     options.push(m[2] as string);
   }
+  const descriptions: (string | null)[] = options.map(() => null);
+  let described = false;
+  for (let last = 0; i < lines.length; i++) {
+    const m = /^NOTE (\d+): (.+)$/.exec(lines[i] ?? "");
+    if (!m) break;
+    const n = Number(m[1]);
+    if (n <= last || n > options.length) return undefined;
+    descriptions[n - 1] = m[2] as string;
+    described = true;
+    last = n;
+  }
   const rec = /^REC (\d+): (.+)$/.exec(lines[i] ?? "");
   const wait = /^WAIT: (.+)$/.exec(lines[i + 1] ?? "")?.[1];
   const mode = /^MODE: (blocking|nonblocking)$/.exec(lines[i + 2] ?? "")?.[1];
   if (!question || !rec || !wait || !mode || lines.length !== i + 3) return undefined;
-  const choices: DecisionChoices = { question, options, recommend: Number(rec[1]), reason: rec[2] as string, waiting: wait, blocking: mode === "blocking",
+  const choices: DecisionChoices = { question, options, ...(described ? { optionDescriptions: descriptions } : {}), recommend: Number(rec[1]), reason: rec[2] as string, waiting: wait, blocking: mode === "blocking",
     ...(doc !== undefined ? { doc } : {}), ...(interview ? { interview } : {}) };
   return decisionChoicesProblem(choices) === undefined ? choices : undefined;
 };
@@ -188,10 +217,12 @@ export const interviewChoices = (
  * owner's card. `recommend` is the option the form marks as recommended, or null to mark none.
  */
 export const questionFormItem = (
-  { question, options, reason, waiting, doc, interview }: Omit<DecisionChoices, "recommend" | "blocking">, id: string,
+  { question, options, optionDescriptions, reason, waiting, doc, interview }: Omit<DecisionChoices, "recommend" | "blocking">, id: string,
   recommend: number | null,
 ): ChatFormItem => ({
-  id, question, options: [...options], recommend, allowText: true,
+  id, question, options: [...options],
+  ...(optionDescriptions?.some((d) => d !== null) ? { optionDescriptions: [...optionDescriptions] } : {}),
+  recommend, allowText: true,
   details: [
     { label: "근거", text: reason }, { label: "대기", text: waiting },
     ...(doc ? [{ label: "출처", text: doc }] : []),
@@ -200,7 +231,11 @@ export const questionFormItem = (
 });
 
 /** One question of an omo `ask_user_question` call, as the runner's omo watch reads it (omo-watch.ts OmoQuestion). */
-export type ToolQuestion = { readonly question: string; readonly options: readonly string[]; readonly truncated: boolean };
+export type ToolQuestion = {
+  readonly question: string; readonly options: readonly string[]; readonly truncated: boolean;
+  /** Entry i describes option i, or null; absent when no option has a description. */
+  readonly optionDescriptions?: readonly (string | null)[];
+};
 
 /** Who asked a tool question: a lane's omo session or the lead's. */
 export type ToolAsker = "lane" | "lead";
@@ -210,8 +245,8 @@ export type ToolAsker = "lane" | "lead";
  * reason that says the asker gave no recommendation. `recommend` is 1 only because the DECISION text form needs one in
  * range; the owner's form marks no option for a tool question (owner-decisions.ts questionItem).
  */
-export const toolQuestionChoices = ({ question, options, truncated }: ToolQuestion, asker: ToolAsker): DecisionChoices => ({
-  question, options, recommend: 1, blocking: true, doc: asker === "lane" ? LANE_QUESTION_TOOL_DOC : LEAD_QUESTION_TOOL_DOC,
+export const toolQuestionChoices = ({ question, options, truncated, optionDescriptions }: ToolQuestion, asker: ToolAsker): DecisionChoices => ({
+  question, options, ...(optionDescriptions ? { optionDescriptions } : {}), recommend: 1, blocking: true, doc: asker === "lane" ? LANE_QUESTION_TOOL_DOC : LEAD_QUESTION_TOOL_DOC,
   reason: `Asked in the ${asker}'s question tool; the ${asker} gave no recommendation.`
     + (truncated ? ` Only the first ${options.length} options are shown.` : ""),
   waiting: `The ${asker}'s question tool waits for this answer.`,

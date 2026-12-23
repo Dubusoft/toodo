@@ -49,6 +49,7 @@ const FORM_DETAIL_LABEL_LIMIT = 40;
 const FORM_DETAIL_TEXT_LIMIT = 1000;
 const FORM_OPTION_LIMIT = 9;
 const FORM_OPTION_TEXT_LIMIT = 200;
+const FORM_OPTION_DESCRIPTION_LIMIT = 500;
 const FORM_ANSWER_TEXT_LIMIT = 1000;
 
 function hasControl(text: string): boolean {
@@ -104,6 +105,7 @@ export function chatForm(form: B.ChatForm): ChatForm {
     if (item.recommend !== null && (item.recommend < 1 || item.recommend > item.options.length)) {
       throw invalidInput(`${what} recommends option ${item.recommend}, but its options are 1 to ${item.options.length}`);
     }
+    const descriptions = optionDescriptions(item, what);
     items.push({
       id: item.id,
       question: paragraph(item.question, `the question of ${what}`, FORM_QUESTION_LIMIT),
@@ -112,11 +114,30 @@ export function chatForm(form: B.ChatForm): ChatForm {
         text: paragraph(detail.text, `a detail of ${what}`, FORM_DETAIL_TEXT_LIMIT),
       })),
       options: item.options.map((option) => line(option, `an option of ${what}`, FORM_OPTION_TEXT_LIMIT, false)),
+      ...(descriptions === null ? {} : { optionDescriptions: descriptions }),
       recommend: item.recommend,
       allowText: item.allowText,
     });
   }
   return { title, items };
+}
+
+/** The descriptions of `item`'s options, each trimmed text of at most `FORM_OPTION_DESCRIPTION_LIMIT`
+ * characters or `null`; `null` when none is given or every one is `null`. */
+function optionDescriptions(item: B.ChatFormItem, what: string): (string | null)[] | null {
+  const given = item.optionDescriptions;
+  if (given === undefined) return null;
+  if (given.length !== item.options.length) {
+    throw invalidInput(
+      `${what} has ${item.options.length} options but ${given.length} option descriptions; give one description per option, or null for an option without one`,
+    );
+  }
+  const descriptions = given.map((description, index) =>
+    description === null
+      ? null
+      : paragraph(description, `the description of option ${index + 1} of ${what}`, FORM_OPTION_DESCRIPTION_LIMIT),
+  );
+  return descriptions.every((description) => description === null) ? null : descriptions;
 }
 
 /** Answers to a form: each the 1-based choice of an option or text of at most 1000 characters, trimmed,
@@ -314,6 +335,7 @@ export function message(m: ChatMessage, now: number): B.ChatMessage {
           question: item.question,
           details: item.details.map((detail) => ({ label: detail.label, text: detail.text })),
           options: [...item.options],
+          ...(item.optionDescriptions === undefined ? {} : { optionDescriptions: [...item.optionDescriptions] }),
           recommend: item.recommend,
           allowText: item.allowText,
         })),

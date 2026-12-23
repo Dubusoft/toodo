@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
-  LANE_QUESTION_TOOL_DOC, OWNER_DECISION_KINDS, ownerDecisionKindProblem, parseDecisionText, parseQuestionsText, serializeDecisionText,
+  LANE_QUESTION_TOOL_DOC, OWNER_DECISION_KINDS, ownerDecisionKindProblem, parseDecisionText, parseQuestionsText, questionFormItem, serializeDecisionText,
   serializeQuestionsText, toolQuestionChoices, toolQuestionItems,
 } from "./decision-text.ts";
 
@@ -95,6 +95,32 @@ describe("question tool calls", () => {
     expect(parseQuestionsText(text.replace(`DOC: ${LANE_QUESTION_TOOL_DOC}`, "DOC: "))).toBeUndefined();
     expect(parseQuestionsText(serializeQuestionsText({ doc: LANE_QUESTION_TOOL_DOC, items: items.slice(0, 1) }))).toBeUndefined();
     expect(parseQuestionsText(serializeQuestionsText({ doc: LANE_QUESTION_TOOL_DOC, items: [items[0]!, { ...items[1]!, options: ["Only"] }] })))
+      .toBeUndefined();
+  });
+
+  test("option descriptions round-trip through DECISION text as NOTE lines into the form item", () => {
+    const described = { ...which, optionDescriptions: ["First\nchoice.", null, "Third."] };
+    const text = serializeDecisionText(toolQuestionChoices(described, "lane"));
+    expect(text.split("\n").slice(3, 8)).toEqual(["1) A", "2) B", "3) C", "NOTE 1: First choice.", "NOTE 3: Third."]);
+    const parsed = parseDecisionText(text);
+    expect(parsed?.optionDescriptions).toEqual(["First choice.", null, "Third."]);
+    expect(questionFormItem(parsed!, "D1", null).optionDescriptions).toEqual(["First choice.", null, "Third."]);
+    expect("optionDescriptions" in questionFormItem(toolQuestionChoices({ ...which, optionDescriptions: [null, null, null] }, "lane"), "D1", null))
+      .toBe(false);
+  });
+
+  test("NOTE lines out of order or past the options make the text free text", () => {
+    const text = serializeDecisionText(toolQuestionChoices({ ...which, optionDescriptions: ["One.", null, "Three."] }, "lane"));
+    expect(parseDecisionText(text.replace("NOTE 1: One.\nNOTE 3: Three.", "NOTE 3: Three.\nNOTE 1: One."))).toBeUndefined();
+    expect(parseDecisionText(text.replace("NOTE 3:", "NOTE 4:"))).toBeUndefined();
+    expect(parseDecisionText(text.replace("NOTE 1: One.", `NOTE 1: ${"x".repeat(501)}`))).toBeUndefined();
+  });
+
+  test("option descriptions survive QUESTIONS v1 as form items", () => {
+    const items = toolQuestionItems([where, { ...which, optionDescriptions: [null, "Bee.", null] }], "lane")!;
+    expect(items.map((i) => i.optionDescriptions)).toEqual([undefined, [null, "Bee.", null]]);
+    expect(parseQuestionsText(serializeQuestionsText({ doc: LANE_QUESTION_TOOL_DOC, items }))).toEqual({ doc: LANE_QUESTION_TOOL_DOC, items });
+    expect(parseQuestionsText(serializeQuestionsText({ doc: LANE_QUESTION_TOOL_DOC, items: [items[0]!, { ...items[1]!, optionDescriptions: ["Bee."] }] })))
       .toBeUndefined();
   });
 

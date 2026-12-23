@@ -224,6 +224,16 @@ test("a question posts a single form in its task thread and a request takes a re
   expect([...w.toodo.awaiting]).toEqual([[1, true], [2, true]]);
 });
 
+test("a question's option descriptions reach the posted form as option_descriptions", async () => {
+  const w = world();
+  await w.ask("ap-1731-1", 1731, serializeDecisionText({ ...choices, optionDescriptions: [null, "Rewrite the module.", "Remove it."] }));
+  await w.tick();
+  expect(w.toodo.posts[0]?.form).toEqual({ title: "[결정] Toodo #1731", items: [
+    { id: "D1", question: choices.question, options: choices.options, option_descriptions: [null, "Rewrite the module.", "Remove it."],
+      recommend: 2, allow_text: true, details: [{ label: "근거", text: choices.reason }, { label: "대기", text: choices.waiting }] },
+  ] });
+});
+
 test("an older runner's STEP report retains its source, context and options in a single form", async () => {
   const w = world();
   const d = await w.ask("ap-1731-1", 1731, [

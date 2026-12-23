@@ -22,6 +22,9 @@ const isItem = (value: unknown): value is ChatFormItem =>
   isRecord(value) && itemId(value.id) && bounded(value.question, 300) && typeof value.allowText === "boolean"
   && Array.isArray(value.options) && value.options.length >= 1 && value.options.length <= 9
   && value.options.every((o) => bounded(o, 200))
+  && (value.optionDescriptions === undefined || (Array.isArray(value.optionDescriptions)
+    && value.optionDescriptions.length === value.options.length
+    && value.optionDescriptions.every((d) => d === null || bounded(d, 500))))
   && (value.recommend === null || (typeof value.recommend === "number" && Number.isInteger(value.recommend)
     && value.recommend >= 1 && value.recommend <= value.options.length))
   && Array.isArray(value.details) && value.details.length <= 6

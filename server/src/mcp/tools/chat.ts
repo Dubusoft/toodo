@@ -67,6 +67,7 @@ function effectDigest(place: ChatPlace, post: posts.AgentPost): string {
       ? null
       : [
           post.form.title,
+          // Option descriptions join the digest only when given, so the digests of earlier posts still match.
           post.form.items.map((item) => [
             item.id,
             item.question,
@@ -74,6 +75,7 @@ function effectDigest(place: ChatPlace, post: posts.AgentPost): string {
             item.options,
             item.recommend,
             item.allowText,
+            ...(item.optionDescriptions === undefined ? [] : [item.optionDescriptions]),
           ]),
         ];
   const canonical = [
