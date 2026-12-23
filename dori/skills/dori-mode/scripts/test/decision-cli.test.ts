@@ -65,13 +65,15 @@ test("decision list shows a direct answer's newest revision and where its delive
 });
 
 test("decision open refuses bad input with DECISION_REFUSED and a usage line (exit 2)", async () => {
-  const base = ["decision", "open", "--question", "q", "--recommend", "1", "--reason", "r", "--waiting", "w", "--kind", "cost"];
+  const base = ["decision", "open", "--question", "q", "--recommend", "1", "--reason", "r", "--waiting", "w", "--kind", "cost", "--nonblocking"];
+  const laneRemoved = "DECISION_REFUSED --lane and --relay-to were removed: a running lane asks the owner itself with omo's question tool ask_user_question";
   for (const [extra, reason] of [
     [["--option", "a"], "DECISION_REFUSED needs 2-9 --option values, got 1"],
     [["--option", "a", "--option", "b", "--task", "x"], "DECISION_REFUSED --task must be a positive integer"],
-    [["--option", "a", "--option", "b", "--lane", "nope"], "DECISION_REFUSED unknown --lane nope"],
-    [["--option", "a", "--option", "b", "--relay-to", "nope"], "DECISION_REFUSED unknown --relay-to nope"],
-    [["--option", "a", "--option", "b", "--lane", "ap-7-1", "--relay-to", "ap-8-1"], "DECISION_REFUSED --lane ap-7-1 and --relay-to ap-8-1 name different lanes"],
+    [["--option", "a", "--option", "b", "--lane", "nope"], laneRemoved],
+    [["--option", "a", "--option", "b", "--relay-to", "nope"], laneRemoved],
+    [["--option", "a", "--option", "b", "--lane", "ap-7-1", "--relay-to", "ap-8-1"], laneRemoved],
+    [["--option", "a", "--option", "b", "--secret", "NPM_TOKEN"], "DECISION_REFUSED --secret was removed: no form or request asks the owner for a secret"],
     [["--option", "a", "--option", "b", "--doc", " "], "DECISION_REFUSED needs --doc (the document and item, such as plan.md §9 D3)"],
     [["--option", "a", "--option", "b", "--doc", "x".repeat(201)], "DECISION_REFUSED --doc (the document and item, such as plan.md §9 D3) is longer than 200 characters"],
   ] as const) {
@@ -88,11 +90,19 @@ test("decision open refuses bad input with DECISION_REFUSED and a usage line (ex
   }
 });
 
+test("decision open refuses a blocking choice question: it goes through omo's question tool (exit 2)", async () => {
+  const r = await cli(["decision", "open", "--question", "Which plan should we buy?", "--option", "a", "--option", "b", "--recommend", "1", "--reason", "r", "--waiting", "w", "--kind", "cost", "--no-origin"]);
+  expect(r.code).toBe(2);
+  expect(r.err).toStartWith("DECISION_REFUSED a blocking question was removed from dori decision open: ask the owner with omo's question tool ask_user_question (waitForAnswer true, 2-9 options, one decision per question)");
+  expect(r.err).toContain("usage: dori decision open");
+});
+
 test("decision open takes only an owner-only --kind and refuses a question asking the owner to log in, retry or run QA (exit 2)", async () => {
-  const base = ["decision", "open", "--option", "a", "--option", "b", "--recommend", "1", "--reason", "r", "--waiting", "w", "--no-origin"];
+  const base = ["decision", "open", "--option", "a", "--option", "b", "--recommend", "1", "--reason", "r", "--waiting", "w", "--no-origin", "--nonblocking"];
   for (const [extra, reason] of [
-    [["--question", "Which plan should we buy?"], "DECISION_REFUSED needs --kind 2fa|cost|product|secret|irreversible"],
+    [["--question", "Which plan should we buy?"], "DECISION_REFUSED needs --kind 2fa|cost|product|irreversible"],
     [["--question", "Which plan should we buy?", "--kind", "tech"], "DECISION_REFUSED unknown kind \"tech\": needs --kind"],
+    [["--question", "Which plan should we buy?", "--kind", "secret"], "DECISION_REFUSED unknown kind \"secret\": needs --kind"],
     [["--question", "Should I retry the deploy?", "--kind", "irreversible"], "DECISION_REFUSED the question asks the owner to retry"],
     [["--question", "Will you log in to the console?", "--kind", "cost"], "DECISION_REFUSED the question asks the owner to log in"],
   ] as const) {
@@ -101,7 +111,7 @@ test("decision open takes only an owner-only --kind and refuses a question askin
     expect(r.err).toStartWith(reason);
   }
   // Every allowed kind gets past every check and stops only at the missing Toodo token, as before.
-  for (const kind of ["2fa", "cost", "product", "secret", "irreversible"]) {
+  for (const kind of ["2fa", "cost", "product", "irreversible"]) {
     const noToken = await cli([...base, "--question", "Which plan should we buy?", "--kind", kind]);
     expect(noToken.code).toBe(1);
     expect(noToken.err).toContain("cannot read the token file");
@@ -112,20 +122,21 @@ test("decision open takes only an owner-only --kind and refuses a question askin
 });
 
 test("decision open rejects conflicting or invalid Toodo origins", async () => {
-  const base = ["decision", "open", "--question", "q", "--option", "a", "--option", "b", "--recommend", "1", "--reason", "r", "--waiting", "w", "--kind", "cost"];
+  const base = ["decision", "open", "--question", "q", "--option", "a", "--option", "b", "--recommend", "1", "--reason", "r", "--waiting", "w", "--kind", "cost", "--nonblocking"];
   expect((await cli([...base, "--no-origin", "--thread", "toodo:thread/2"])).err).toStartWith("DECISION_REFUSED --no-origin cannot go with --thread");
   expect((await cli([...base, "--thread", "toodo:channel/1"])).err).toStartWith("DECISION_REFUSED --thread toodo:channel/1 is not a thread ref");
 });
 
-test("decision open --request refuses options, a bad --secret name, --secret with --file, and a long-lived secret without --secret (exit 2)", async () => {
+test("decision open --request refuses options, --secret, and any request naming a long-lived secret (exit 2)", async () => {
   const base = ["decision", "open", "--request", "--reason", "r", "--waiting", "w"];
-  const secretNeeded = "DECISION_REFUSED a long-lived secret (password, API key, token) is never asked for in chat: name it with --secret NAME so the owner enters it in Toodo Settings > Dori > Details > Work secret keys";
+  const secretRefused = "DECISION_REFUSED a long-lived secret";
+  const secretRemoved = "DECISION_REFUSED --secret was removed: no form or request asks the owner for a secret";
   for (const [extra, reason] of [
     [["--question", "login code", "--option", "a"], "DECISION_REFUSED a --request takes no --option or --recommend"],
-    [["--question", "the npm API token"], secretNeeded],
-    [["--question", "the npm API token", "--file", "~/.config/npm-token"], secretNeeded],
-    [["--question", "the npm API token", "--secret", "npm_token"], "DECISION_REFUSED --secret must be a secret name"],
-    [["--question", "the npm API token", "--secret", "NPM_TOKEN", "--file", "~/.config/npm-token"], "DECISION_REFUSED --secret and --file cannot go together"],
+    [["--question", "the npm API token"], secretRefused],
+    [["--question", "the npm API token", "--file", "~/.config/npm-token"], secretRefused],
+    [["--question", "the npm API token", "--secret", "npm_token"], secretRemoved],
+    [["--question", "the npm API token", "--secret", "NPM_TOKEN", "--file", "~/.config/npm-token"], secretRemoved],
     [["--question", "the signed APK", "--file", "apks/app.apk"], "DECISION_REFUSED --file must be an absolute"],
   ] as const) {
     const r = await cli([...base, ...extra]);
@@ -135,12 +146,12 @@ test("decision open --request refuses options, a bad --secret name, --secret wit
   }
   const notRequest = await cli(["decision", "open", "--question", "q", "--option", "a", "--option", "b", "--recommend", "1", "--reason", "r", "--waiting", "w", "--secret", "NPM_TOKEN"]);
   expect(notRequest.code).toBe(2);
-  expect(notRequest.err).toStartWith("DECISION_REFUSED --secret goes only with --request");
+  expect(notRequest.err).toStartWith(secretRemoved);
   const docRequest = await cli([...base, "--question", "login code", "--doc", "plan.md"]);
   expect(docRequest.code).toBe(2);
   expect(docRequest.err).toStartWith("DECISION_REFUSED --doc goes only with a decision (--option), not with --request");
   // An accepted request gets past every check and stops only at the missing Toodo token.
-  const noToken = await cli([...base, "--question", "the npm API token", "--secret", "NPM_TOKEN", "--thread", "toodo:thread/2", "--kind", "secret"]);
+  const noToken = await cli([...base, "--question", "the signed APK", "--file", "/tmp/app.apk", "--thread", "toodo:thread/2", "--kind", "product"]);
   expect(noToken.code).toBe(1);
   expect(noToken.err).toContain("cannot read the token file");
 });

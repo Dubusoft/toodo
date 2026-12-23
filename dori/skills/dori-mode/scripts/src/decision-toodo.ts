@@ -63,6 +63,7 @@ const toodoCardText = (d: OwnerDecision, home: string, title?: string): string =
     head,
     `필요한 것: ${d.question}`,
     `이유: ${d.reason}`,
+    // The d.secret text serves secret requests opened before secret requests were removed.
     d.secret
       ? `보내는 곳: Toodo 설정 > Dori > 자세히 > 작업용 비밀 키에서 이름 \`${d.secret}\`으로 값을 추가해 주세요(같은 이름이 있으면 교체). 값은 여기에 붙여넣지 마시고, 넣은 뒤 ${where}에 "완료"라고만 답해 주세요.`
       : d.file

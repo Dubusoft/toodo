@@ -435,7 +435,7 @@ test("every lane carries the login order, and its Browser line names the machine
     expect(rule).toHaveLength(1);
     expect(rule[0]).toContain(`${laneCli(lane)} report <key> blocked --text`);
     expect(rule[0]).toContain(`${laneCli(lane)} report <key> request`);
-    expect(rule[0]).toContain("request --secret NAME");
+    expect(rule[0]).not.toContain("--secret");
     const text = footer(lane, undefined, [], undefined, [], { here: true, machines: ["mini"] });
     expect(text.indexOf("- Browser: ")).toBeGreaterThan(text.indexOf("### This lane"));
   }

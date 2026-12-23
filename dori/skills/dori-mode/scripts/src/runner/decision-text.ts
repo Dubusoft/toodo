@@ -1,7 +1,6 @@
 import { basename } from "node:path";
 import type { ChatFormItem } from "../../../../../../src/lib/api.ts";
 import { oneLine } from "../line-text.ts";
-import { SECRET_NAME } from "../secret-name.ts";
 import { decodeFormValue, encodeFormValue, INTERVIEW_FORM_MAX_ITEMS, parseFormItems, type InterviewForm } from "./interview-form.ts";
 
 /**
@@ -301,15 +300,14 @@ export const parseQuestionsText = (text: string): ToolQuestions | undefined => {
 /**
  * The fixed text form of a lane request for owner input (a one-time code, a file or value only the owner can give), carried
  * over a `question` report like DECISION v1. `SEND: thread` asks for a reply in the request thread; `SEND: file <path>`
- * asks the owner to put a non-secret file there and only say so in the thread; `SEND: secret <NAME>` asks the owner to
- * enter a long-lived secret in Toodo Settings > Dori > Details > Work secret keys under that name, which lanes then use
- * through `dori secret exec`.
+ * asks the owner to put a non-secret file there and only say so in the thread. No request asks for a secret: an older
+ * runner's `SEND: secret <NAME>` row does not parse (see retiredSecretRequestName).
  *
  * ```
  * REQUEST v1
  * NEED: <what is needed>
  * WHY: <why>
- * SEND: thread|file <path>|secret <NAME>
+ * SEND: thread|file <path>
  * WAIT: <what is paused, or what goes ahead meanwhile>
  * MODE: blocking|nonblocking
  * ```
@@ -322,31 +320,31 @@ export type InputRequest = {
   readonly reason: string;
   /** Where the owner puts the value instead of replying in the thread; undefined: reply in the thread. */
   readonly file?: string;
-  /** The Dori secret name the owner stores the value under in Toodo Settings; undefined: no secret. */
-  readonly secret?: string;
   readonly waiting: string;
   readonly blocking: boolean;
 };
 
 /**
- * Long-lived secrets: never asked for in chat or in a file, only as a named Dori secret the owner enters in Toodo
- * Settings. A request that names one without a secret name is refused; short one-time codes (2FA, login or device codes)
- * may come back in the thread.
+ * Long-lived secrets: never requested from the owner, in chat, in a file or by name. A request naming one is refused;
+ * short one-time codes (2FA, login or device codes) may come back in the thread.
  */
 export const LONG_LIVED_SECRET = /pass(?:word|phrase|wd)|api[\s_-]?key|secret|token|private[\s_-]?key|credential|비밀번호|패스워드|암호|토큰|시크릿|API\s?키|개인\s?키/i;
 
 /** A file path the owner can write to: absolute (`/...`, `C:\...`) or under the home directory (`~/...`). */
 const isOwnerPath = (path: string): boolean => /^(?:\/|~\/|[A-Za-z]:[\\/])\S/.test(path);
 
-const SECRET_NEEDED = "a long-lived secret (password, API key, token) is never asked for in chat: name it with --secret NAME so the owner enters it in Toodo Settings > Dori > Details > Work secret keys";
+/**
+ * Why a request naming a long-lived secret is refused: secrets are only the ones the owner stored himself (Toodo
+ * Settings > Dori > Details > Work secret keys, or `dori secret add`), used through `dori secret exec`.
+ */
+export const SECRET_NOT_REQUESTED = "a long-lived secret (password, API key, token) is never requested from the owner: use the stored ones (listed by dori secret names) through dori secret exec -- <command>; when the one you need is not stored, report blocked to the lead naming it";
 
 /**
  * Why `request` cannot be sent (one line), or undefined when it can: a need, reason and waiting text within their lengths,
- * at most one of a file and a secret, an absolute or `~/` file path or a valid secret name when given, and a secret name
- * whenever the need or reason names a long-lived secret.
+ * an absolute or `~/` file path when given, and no long-lived secret named in the need or reason.
  */
 export const inputRequestProblem = (request: {
-  readonly need?: string; readonly reason?: string; readonly file?: string; readonly secret?: string; readonly waiting?: string;
+  readonly need?: string; readonly reason?: string; readonly file?: string; readonly waiting?: string;
 }): string | undefined => {
   const text = (name: string, value: string | undefined, max: number): string | undefined => {
     const v = oneLine(value ?? "");
@@ -356,26 +354,19 @@ export const inputRequestProblem = (request: {
   const problem = text("what is needed (--text)", request.need, DECISION_QUESTION_MAX) ?? text("--reason", request.reason, DECISION_REASON_MAX)
     ?? text("--waiting", request.waiting, DECISION_WAITING_MAX);
   if (problem) return problem;
-  if (request.file !== undefined && request.secret !== undefined) return "--secret and --file cannot go together: --secret names a long-lived secret, --file a non-secret file the owner gives";
-  if (request.secret !== undefined) {
-    const secret = request.secret.trim();
-    return SECRET_NAME.test(secret)
-      ? undefined
-      : `--secret must be a secret name (upper case letters, digits and _, starting with a letter, at most 64 characters, such as NPM_TOKEN), got "${oneLine(request.secret)}"`;
-  }
   const file = request.file === undefined ? undefined : oneLine(request.file);
   if (file !== undefined) {
     if (!isOwnerPath(file)) return `--file must be an absolute or ~/ path, got "${file}"`;
     if (file.length > REQUEST_FILE_MAX) return `--file is longer than ${REQUEST_FILE_MAX} characters`;
   }
-  return LONG_LIVED_SECRET.test(`${request.need} ${request.reason}`) ? SECRET_NEEDED : undefined;
+  return LONG_LIVED_SECRET.test(`${request.need} ${request.reason}`) ? SECRET_NOT_REQUESTED : undefined;
 };
 
-/** What an owner card may be about: a one-time code, money, product direction, a long-lived secret, or an operation that is hard to undo. */
-export const OWNER_DECISION_KINDS = ["2fa", "cost", "product", "secret", "irreversible"] as const;
+/** What an owner card may be about: a one-time code, money, product direction, or an operation that is hard to undo. */
+export const OWNER_DECISION_KINDS = ["2fa", "cost", "product", "irreversible"] as const;
 
 const KIND_LIST = OWNER_DECISION_KINDS.join("|");
-const KIND_NEEDED = `--kind ${KIND_LIST}: an owner card is only for a one-time code, money, product direction, a long-lived secret or a hard-to-undo operation; settle any other choice yourself and open no card`;
+const KIND_NEEDED = `--kind ${KIND_LIST}: an owner card is only for a one-time code, money, product direction or a hard-to-undo operation; settle any other choice yourself and open no card`;
 
 /** Agent work an owner card must not ask for, each with the wording that gives it away. A 2FA request may name the login it is for. */
 const AGENT_WORK_ASKS: readonly { readonly work: string; readonly pattern: RegExp; readonly exceptKind?: string }[] = [
@@ -412,7 +403,7 @@ export const serializeRequestText = (request: InputRequest): string => [
   REQUEST_TEXT_HEAD,
   `NEED: ${oneLine(request.need)}`,
   `WHY: ${oneLine(request.reason)}`,
-  `SEND: ${request.secret !== undefined ? `secret ${request.secret.trim()}` : request.file === undefined ? "thread" : `file ${oneLine(request.file)}`}`,
+  `SEND: ${request.file === undefined ? "thread" : `file ${oneLine(request.file)}`}`,
   `WAIT: ${oneLine(request.waiting)}`,
   `MODE: ${request.blocking ? "blocking" : "nonblocking"}`,
 ].join("\n");
@@ -423,12 +414,20 @@ export const parseRequestText = (text: string): InputRequest | undefined => {
   if (lines.length !== 6 || lines[0]?.trim() !== REQUEST_TEXT_HEAD) return undefined;
   const need = /^NEED: (.+)$/.exec(lines[1] ?? "")?.[1];
   const reason = /^WHY: (.+)$/.exec(lines[2] ?? "")?.[1];
-  const send = /^SEND: (thread|file (.+)|secret (\S+))$/.exec(lines[3] ?? "");
+  const send = /^SEND: (thread|file (.+))$/.exec(lines[3] ?? "");
   const waiting = /^WAIT: (.+)$/.exec(lines[4] ?? "")?.[1];
   const mode = /^MODE: (blocking|nonblocking)$/.exec(lines[5] ?? "")?.[1];
   if (!need || !reason || !send || !waiting || !mode) return undefined;
-  const request: InputRequest = {
-    need, reason, ...(send[2] ? { file: send[2] } : {}), ...(send[3] ? { secret: send[3] } : {}), waiting, blocking: mode === "blocking",
-  };
+  const request: InputRequest = { need, reason, ...(send[2] ? { file: send[2] } : {}), waiting, blocking: mode === "blocking" };
   return inputRequestProblem(request) === undefined ? request : undefined;
+};
+
+/**
+ * The secret name of a REQUEST v1 text whose SEND line is `secret <NAME>`, else undefined. Only a runner from before
+ * secret requests were removed writes one; parseRequestText rejects it, and supervision journals it for the lead
+ * instead of opening an owner request (lane-reports.ts routeReports).
+ */
+export const retiredSecretRequestName = (text: string): string | undefined => {
+  const lines = text.trim().split("\n").map((line) => line.trimEnd());
+  return lines[0]?.trim() === REQUEST_TEXT_HEAD ? /^SEND: secret (\S+)$/.exec(lines[3] ?? "")?.[1] : undefined;
 };

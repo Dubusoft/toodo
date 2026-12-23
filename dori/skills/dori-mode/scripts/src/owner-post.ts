@@ -274,11 +274,11 @@ const LABELS = [...Object.values(RETIRED_SUMMARY_LABELS).flatMap((l) => SUMMARY_
   "负责人待办", "所有者待办", "自动处理", "查看结果", "Owner to do", "Lead to do", "Lane to do", "Automatic", "See the result",
   "후속 작업 제안", "後続作業の提案", "后续工作建议", "Suggested follow-up work"];
 
-/** The refusal for a secret of `kind` in `slot`: names the kind, never the value, and the way to ask the owner for one. */
+/** The refusal for a secret of `kind` in `slot`: names the kind, never the value, and where the owner keeps secrets. */
 export const secretProblem = (kind: SecretKind, slot: string): Problem => ({
   slot, code: "SECRET",
   detail: `it holds ${kind === "stored" ? "a value from the secret store" : "a credential (a token, key or password)"}; `
-    + "never send a secret to the owner: remove it and send again. When the owner must give one, a lane asks with dori report <key> request --secret NAME; the lead asks with dori decision open --request --secret NAME. Either has the owner enter it in Toodo Settings > Dori > Details > Work secret keys",
+    + "never send a secret to the owner: remove it and send again. A secret value is never sent or requested; the owner stores secrets himself in Toodo Settings > Dori > Details > Work secret keys, and work uses the stored ones through dori secret exec",
 });
 
 /** One SECRET problem per file that holds a secret (see fileSecretKind). */
