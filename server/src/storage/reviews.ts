@@ -2,6 +2,7 @@
 // `review_snapshots` exactly as they were rendered when saved.
 
 import type { Database } from "bun:sqlite";
+import { setSetting, setting } from "./settings.ts";
 
 const REVIEW_TIME_ZONE = "review_time_zone";
 
@@ -79,24 +80,12 @@ function info(row: InfoRow): ReviewSnapshotInfo {
 
 /** The IANA time zone set for reviews, or `null` to use the server's. */
 export function reviewTimeZone(db: Database): string | null {
-  return (
-    db
-      .query<{ value: string }, [string]>("SELECT value FROM settings WHERE key = ?1")
-      .get(REVIEW_TIME_ZONE)?.value ?? null
-  );
+  return setting(db, REVIEW_TIME_ZONE);
 }
 
 /** Sets the time zone reviews are judged in; `null` goes back to the server's. */
 export function setReviewTimeZone(db: Database, timeZone: string | null): void {
-  if (timeZone === null) {
-    db.run("DELETE FROM settings WHERE key = ?1", [REVIEW_TIME_ZONE]);
-  } else {
-    db.run(
-      `INSERT INTO settings (key, value) VALUES (?1, ?2)
-       ON CONFLICT (key) DO UPDATE SET value = excluded.value`,
-      [REVIEW_TIME_ZONE, timeZone],
-    );
-  }
+  setSetting(db, REVIEW_TIME_ZONE, timeZone);
 }
 
 /** Saves `snapshot` as saved at `at` and returns what describes it. */
