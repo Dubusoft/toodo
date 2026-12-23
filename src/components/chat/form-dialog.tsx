@@ -180,23 +180,29 @@ function ReviewAnswer({ item, answer }: { item: ChatFormItem; answer: ChatFormAn
 }
 
 /**
- * Every item's answer, each opening its item's tab, an unanswered one flagged. While the form takes answers, a line
- * says how many are left, beside a button that answers the rest with what the agent suggests; an item it suggests
- * nothing for stays unanswered. A submitted form says when, a closed one that its answers no longer change, or that it
- * was closed without answering when its newest submission answers nothing.
+ * Every item's answer, each opening its item's tab, an unanswered one flagged, then a field for a note the person adds
+ * to the whole submission. While the form takes answers, a line says how many are left, beside a button that answers
+ * the rest with what the agent suggests; an item it suggests nothing for stays unanswered. A submitted form says when,
+ * a closed one that its answers no longer change, or that it was closed without answering when its newest submission
+ * answers nothing. Closed, the note is read-only, and shows only when the submission has one.
  */
 function ReviewPanel({
   state,
   answers,
+  note,
   closed,
   onShow,
   onAnswerRest,
+  onNote,
 }: {
   state: ChatFormState;
   answers: Answers;
+  /** The note as typed, spaces and all, until it is sent; closed, the one submitted. */
+  note: string;
   closed: boolean;
   onShow: (item: string) => void;
   onAnswerRest: () => void;
+  onNote: (note: string) => void;
 }) {
   const t = useMessages().chat.form;
   const { form, submitted } = state;
@@ -243,6 +249,18 @@ function ReviewPanel({
           </li>
         ))}
       </ol>
+      {(!closed || note !== "") && (
+        <TextArea
+          label={t.addNote}
+          // The hint says the note goes with the answers, which a closed form no longer sends.
+          description={closed ? undefined : t.addNoteHint}
+          value={note}
+          rows={3}
+          htmlMaxLength={TEXT_LIMIT}
+          isReadOnly={closed}
+          onChange={onNote}
+        />
+      )}
     </div>
   );
 }
@@ -250,13 +268,16 @@ function ReviewPanel({
 /**
  * The form of an agent's message, which the chat and a lane's conversation show inline in place of the message's text,
  * under a plain line with the form's title: a tab for each item, named by its place in the form (`Q1`) and marked once
- * it is answered, then a review of every answer that submits them all at once. Answers are saved as the form's draft
- * once they rest for DRAFT_DELAY_MS, and when the content goes, so the form opens again with them on any device. It
- * opens at the first item not yet answered, or at the review once every item is or the form was submitted. A submitted
- * form takes a new submission, which corrects it, until the agent closes it; closed, it shows the answers submitted
- * and takes no change. Once the answers are submitted, the content stays at the review, which then says when they were.
- * While the form takes answers, a button under every tab closes it without answering, as a submission of no answers
- * that closes it too, and the content goes to the review, which then says so.
+ * it is answered, then a review of every answer, with a note the person may add to them all, that submits them all at
+ * once. Answers are saved as the form's draft once they rest for DRAFT_DELAY_MS, and when the content goes, so the form
+ * opens again with them on any device. It opens at the first item not yet answered, or at the review once every item
+ * is or the form was submitted. The note is no part of the draft: the content opens with the newest submission's note,
+ * and a note written since goes only with a submission, trimmed, or as null while it is blank. A submitted form takes
+ * a new submission, which corrects it, until the agent closes it, and a changed note makes one as a changed answer
+ * does; closed, it shows the answers and the note submitted and takes no change. Once the answers are submitted, the
+ * content stays at the review, which then says when they were. While the form takes answers, a button under every tab
+ * closes it without answering, as a submission of no answers and no note that closes it too, and the content goes to
+ * the review, which then says so.
  */
 export function FormContent({ message, state }: { message: ChatMessage; state: ChatFormState }) {
   const m = useMessages();
@@ -270,6 +291,9 @@ export function FormContent({ message, state }: { message: ChatMessage; state: C
   const [given, setGiven] = useState<Answers>(() => byItem(state.draft));
   // Closed, the form shows the answers submitted, even when it closed while the content showed others.
   const answers = closed ? byItem(submitted?.answers ?? state.draft) : given;
+  // The note starts as the newest submission's; closed, the form shows the one submitted, as it does the answers.
+  const [written, setWritten] = useState(() => submitted?.note ?? "");
+  const note = closed ? (submitted?.note ?? "") : written;
   const [tab, setTab] = useState(() =>
     closed || submitted !== null
       ? REVIEW
@@ -298,14 +322,22 @@ export function FormContent({ message, state }: { message: ChatMessage; state: C
   // Going, the content saves the answers the delay still holds.
   useEffect(() => saveDraft, []);
 
-  // Sending the same answers again keeps the submission's id, so a retry after a lost answer is stored once.
+  // The note sends its text trimmed, or null while it is blank, as a text answer does.
+  const sentNote = note.trim() === "" ? null : note.trim();
+  // Sending the same answers with the same note again keeps the submission's id, so a retry after a lost answer is
+  // stored once; with another note, it is a new submission.
+  const sending = JSON.stringify([sent, sentNote]);
   const submission = useRef<{ key: string; clientId: string } | null>(null);
-  const unchanged = submitted !== null && key === JSON.stringify(sentAnswers(form, byItem(submitted.answers)));
+  // A server older than the note sends none with its submission, which is no note.
+  const unchanged =
+    submitted !== null &&
+    key === JSON.stringify(sentAnswers(form, byItem(submitted.answers))) &&
+    sentNote === (submitted.note ?? null);
   const send = () => {
-    const clientId = submission.current?.key === key ? submission.current.clientId : randomId();
-    submission.current = { key, clientId };
+    const clientId = submission.current?.key === sending ? submission.current.clientId : randomId();
+    submission.current = { key: sending, clientId };
     submit.mutate(
-      { messageId: message.id, answers: sent, clientId },
+      { messageId: message.id, answers: sent, clientId, note: sentNote },
       {
         onSuccess: () => {
           // The server makes the submitted answers the draft.
@@ -386,9 +418,11 @@ export function FormContent({ message, state }: { message: ChatMessage; state: C
           <ReviewPanel
             state={state}
             answers={answers}
+            note={note}
             closed={closed}
             onShow={setTab}
             onAnswerRest={answerRest}
+            onNote={setWritten}
           />
         ) : (
           <ItemPanel

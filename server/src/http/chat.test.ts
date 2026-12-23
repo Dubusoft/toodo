@@ -135,10 +135,17 @@ describe("chat", () => {
     const submitted = await rpc("submit_chat_form", { messageId: asked.id, answers, clientId: "f1" });
     expect(submitted.status).toBe(200);
     expect([submitted.body.author, submitted.body.body]).toEqual(["user", 'Q1 → 1. A\nQ2 → "Mine"']);
-    expect(submitted.body.formOf).toEqual({ messageId: asked.id, answers });
+    // A web app that sends no note submits none.
+    expect(submitted.body.formOf).toEqual({ messageId: asked.id, answers, note: null });
     expect(stream.ready().map((event) => event.name)).toEqual([READY, "chat-changed", "chat-changed"]);
     const offered = await rpc("get_chat_message", { id: asked.id });
-    expect(offered.body.form.submitted).toMatchObject({ answerId: submitted.body.id, answers });
+    expect(offered.body.form.submitted).toMatchObject({ answerId: submitted.body.id, answers, note: null });
+    const noted = await rpc("submit_chat_form", { messageId: asked.id, answers, clientId: "f2", note: " Ship it " });
+    expect([noted.status, noted.body.body, noted.body.formOf.note]).toEqual([
+      200,
+      'Q1 → 1. A\nQ2 → "Mine"\nNote → "Ship it"',
+      "Ship it",
+    ]);
 
     const both = await rpc("save_chat_form_draft", { messageId: asked.id, answers: [{ item: "D2", choice: 1, text: "x" }] });
     expect([both.status, both.body.code]).toEqual([422, "invalidInput"]);

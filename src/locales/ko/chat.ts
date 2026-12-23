@@ -63,6 +63,8 @@ export const chat: Partial<Messages["chat"]> = {
     left: (count) => `아직 답하지 않은 질문 ${count}개`,
     allAnswered: "모든 질문에 답했습니다.",
     restAsRecommended: "나머지는 추천대로",
+    addNote: "덧붙일 말",
+    addNoteHint: "선택 사항입니다. 답과 함께 전달됩니다.",
     submit: "제출",
     submitChanges: "변경 사항 제출",
     submitting: "제출 중...",

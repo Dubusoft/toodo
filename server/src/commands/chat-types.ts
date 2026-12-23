@@ -353,9 +353,14 @@ export function message(m: ChatMessage, now: number): B.ChatMessage {
         at: m.form.submitted.at,
         answerId: m.form.submitted.answerId,
         answers: m.form.submitted.answers.map(answer),
+        note: m.form.submitted.note,
       },
     },
-    formOf: m.formOf === null ? null : { messageId: m.formOf.messageId, answers: m.formOf.answers.map(answer) },
+    formOf: m.formOf === null ? null : {
+      messageId: m.formOf.messageId,
+      answers: m.formOf.answers.map(answer),
+      note: m.formOf.note,
+    },
     choiceOf: m.choiceOf === null ? null : { messageId: m.choiceOf.messageId, key: m.choiceOf.key },
     attachments: m.attachments.map(attachment),
   };

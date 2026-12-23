@@ -380,9 +380,9 @@ const interview = report(2, "[Interview] Toodo #7", 40, {
 
 /**
  * Serves task 7's thread, holding `messages`, as the server does: it stores a message posted there, a choice on one
- * as the owner's message that holds the option's label and answers the card, and a form's answers as the owner's
- * message that submits them, which the form then holds as its submission. The page's report of the chat it shows is
- * taken, and every other request is left to the fetch stubbed before.
+ * as the owner's message that holds the option's label and answers the card, and a form's answers and note as the
+ * owner's message that submits them, which the form then holds as its submission. The page's report of the chat it
+ * shows is taken, and every other request is left to the fetch stubbed before.
  * Returns the commands the conversation sent, by name with their arguments.
  */
 function serveThread(messages: ChatMessage[]): { name: string; args: Record<string, unknown> }[] {
@@ -430,13 +430,14 @@ function serveThread(messages: ChatMessage[]): { name: string; args: Record<stri
       }
       if (name === "submit_chat_form") {
         const answers = args.answers as ChatFormAnswer[];
+        const note = args.note as string | null;
         const asked = stored.find((message) => message.id === args.messageId)!;
         const answer = chatMessage(100 + stored.length, "user", "Answers submitted", {
           threadId: THREAD,
           at: BASE + 45,
-          formOf: { messageId: asked.id, answers },
+          formOf: { messageId: asked.id, answers, note },
         });
-        const submitted = { at: answer.at, answerId: answer.id, answers };
+        const submitted = { at: answer.at, answerId: answer.id, answers, note };
         stored = [
           ...stored.map((message) =>
             message === asked ? { ...message, form: { ...message.form!, draft: answers, submitted } } : message,
@@ -1904,11 +1905,11 @@ describe("LaneConversation with the task's thread", () => {
       report(2, "", 40, {
         form: {
           form: { title: "Destination", items: [item] },
-          draft: [], draftAt: null, submitted: { at: BASE + 41, answerId: 3, answers },
+          draft: [], draftAt: null, submitted: { at: BASE + 41, answerId: 3, answers, note: null },
         },
       }),
-      report(3, "Stay here", 41, { author: "user", formOf: { messageId: 2, answers } }),
-      report(4, "Other answer", 42, { author: "user", formOf: { messageId: 1, answers } }),
+      report(3, "Stay here", 41, { author: "user", formOf: { messageId: 2, answers, note: null } }),
+      report(4, "Other answer", 42, { author: "user", formOf: { messageId: 1, answers, note: null } }),
     ]);
     renderConversation({ thread: taskThread() });
     expect(await screen.findByText("Destination")).toBeVisible();
@@ -1952,6 +1953,7 @@ describe("LaneConversation with the task's thread", () => {
             { item: "D2", choice: 2, text: null },
           ],
           clientId: expect.any(String),
+          note: null,
         },
       }),
     );

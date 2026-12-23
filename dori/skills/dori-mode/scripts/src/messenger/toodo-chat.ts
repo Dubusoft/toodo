@@ -58,7 +58,8 @@ export type ToodoChatMessage = {
   readonly attachments: readonly ToodoAttachment[];
   readonly choiceOf?: { readonly message: number; readonly key: string };
   readonly form?: ChatFormState;
-  readonly formOf?: { readonly messageId: number; readonly answers: readonly FormAnswer[] };
+  /** A form submission: the agent's message, the answers, and the note the person added to the whole submission. */
+  readonly formOf?: { readonly messageId: number; readonly answers: readonly FormAnswer[]; readonly note?: string };
 };
 
 /** The most files one message takes (`attachments` of `reply_in_chat`). */
@@ -72,6 +73,13 @@ const isId = (v: unknown): v is number => Number.isSafeInteger(v) && (v as numbe
 const wireAnswers = (answers: FormAnswer[]): ChatFormState["draft"] =>
   answers.map(({ item, choice, text }) => ({ item, choice: choice ?? null, text: text ?? null }));
 
+/**
+ * A submission's note: trimmed, null for none (blank, or absent from a server older than notes); undefined when it is
+ * neither a string nor null, which makes the submission unreadable.
+ */
+const parseNote = (raw: unknown): string | null | undefined =>
+  raw === undefined || raw === null ? null : typeof raw === "string" ? raw.trim() || null : undefined;
+
 const parseFormState = (raw: unknown): ChatFormState | undefined => {
   if (!isRecord(raw) || !isRecord(raw.form) || typeof raw.form.title !== "string"
     || (raw.draftAt !== null && typeof raw.draftAt !== "number")) return undefined;
@@ -82,8 +90,9 @@ const parseFormState = (raw: unknown): ChatFormState | undefined => {
   if (raw.submitted === null) return { form, draft: wireAnswers(draft), draftAt: raw.draftAt, submitted: null };
   if (!isRecord(raw.submitted) || typeof raw.submitted.at !== "number" || !isId(raw.submitted.answerId)) return undefined;
   const answers = parseFormAnswers(raw.submitted.answers);
-  return answers ? { form, draft: wireAnswers(draft), draftAt: raw.draftAt,
-    submitted: { at: raw.submitted.at, answerId: raw.submitted.answerId, answers: wireAnswers(answers) } } : undefined;
+  const note = parseNote(raw.submitted.note);
+  return answers && note !== undefined ? { form, draft: wireAnswers(draft), draftAt: raw.draftAt,
+    submitted: { at: raw.submitted.at, answerId: raw.submitted.answerId, answers: wireAnswers(answers), note } } : undefined;
 };
 
 const toMessage = (raw: unknown, tool: string): ToodoChatMessage => {
@@ -98,8 +107,10 @@ const toMessage = (raw: unknown, tool: string): ToodoChatMessage => {
   if (choice !== null && choice !== undefined && !(isRecord(choice) && isId(choice.messageId) && typeof choice.key === "string")) return bad(`an unreadable choiceOf (${raw.id})`);
   const form = raw.form == null ? undefined : parseFormState(raw.form) ?? bad(`an unreadable form (${raw.id})`);
   const formOf = raw.formOf;
-  const submission = formOf == null ? undefined : isRecord(formOf) && isId(formOf.messageId)
-    ? { messageId: formOf.messageId, answers: parseFormAnswers(formOf.answers) ?? bad(`unreadable form answers (${raw.id})`) }
+  const note = isRecord(formOf) ? parseNote(formOf.note) : undefined;
+  const submission = formOf == null ? undefined : isRecord(formOf) && isId(formOf.messageId) && note !== undefined
+    ? { messageId: formOf.messageId, answers: parseFormAnswers(formOf.answers) ?? bad(`unreadable form answers (${raw.id})`),
+      ...(note ? { note } : {}) }
     : bad(`an unreadable formOf (${raw.id})`);
   return {
     id: raw.id, author: raw.author, body: raw.body,

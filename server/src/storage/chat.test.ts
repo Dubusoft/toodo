@@ -642,8 +642,12 @@ describe("chat actions and attachments", () => {
     expect(invalid([{ item: "D1", choice: 3, text: null }]).kind).toBe("chat_form_answers_invalid");
     expect(invalid([{ item: "D1", choice: null, text: "Free" }]).kind).toBe("chat_form_answers_invalid");
     expect(invalid([mine, mine]).kind).toBe("chat_form_answers_invalid");
-    const submit = (answers: { item: string; choice: number | null; text: string | null }[], clientId: string, at: number) =>
-      submitChatForm(db, { message: asked.id, answers, clientId }, at);
+    const submit = (
+      answers: { item: string; choice: number | null; text: string | null }[],
+      clientId: string,
+      at: number,
+      note: string | null = null,
+    ) => submitChatForm(db, { message: asked.id, answers, clientId, note }, at);
     expect(failure(() => submit([mine], "c0", 200))).toEqual({
       kind: "chat_form_answers_invalid",
       message: asked.id,
@@ -654,13 +658,29 @@ describe("chat actions and attachments", () => {
     const { answer, offered } = submit([mine, { item: "D1", choice: 2, text: null }], "c1", 200);
     const answers = [{ item: "D1", choice: 2, text: null }, mine];
     expect([answer.author, answer.body, answer.threadId]).toEqual(["user", 'Q1 → 2. B\nQ2 → "Mine"', thread.id]);
-    expect(answer.formOf).toEqual({ messageId: asked.id, answers });
-    expect(offered.form?.submitted).toEqual({ at: 200, answerId: answer.id, answers });
+    expect(answer.formOf).toEqual({ messageId: asked.id, answers, note: null });
+    expect(offered.form?.submitted).toEqual({ at: 200, answerId: answer.id, answers, note: null });
     expect([offered.form?.draft, offered.form?.draftAt]).toEqual([answers, 200]);
     expect(pendingChatMessages(db, true, 200).map((m) => [m.id, m.formOf])).toEqual([[answer.id, answer.formOf]]);
     // Sending it again, or the same answers again, returns it; other answers are a correction.
     expect(submit(answers, "c1", 250).answer.id).toBe(answer.id);
     expect(submit(answers, "c2", 250).answer.id).toBe(answer.id);
+    expect(submit(answers, "c2b", 250, "   ").answer.id).toBe(answer.id);
+    // The same answers with a note are a new submission; the note is trimmed and closes the summary.
+    const noted = submit(answers, "n1", 260, "  Ship it Friday ");
+    expect(noted.answer.id).not.toBe(answer.id);
+    expect([noted.answer.body, noted.answer.formOf?.note]).toEqual([
+      'Q1 → 2. B\nQ2 → "Mine"\nNote → "Ship it Friday"',
+      "Ship it Friday",
+    ]);
+    expect(noted.offered.form?.submitted).toEqual({ at: 260, answerId: noted.answer.id, answers, note: "Ship it Friday" });
+    expect(submit(answers, "n2", 270, "Ship it Friday").answer.id).toBe(noted.answer.id);
+    expect(failure(() => submit(answers, "n3", 270, "x".repeat(1001)))).toEqual({
+      kind: "chat_form_answers_invalid",
+      message: asked.id,
+      problem: "the note has 1001 characters, more than the limit of 1000; shorten it",
+    });
+    expect(submit(answers, "n4", 280, "x".repeat(1000)).answer.formOf?.note?.length).toBe(1000);
     const corrected = submit([{ item: "D1", choice: 1, text: null }, mine], "c3", 300);
     expect(corrected.answer.id).not.toBe(answer.id);
     expect(corrected.offered.form?.submitted?.answerId).toBe(corrected.answer.id);
@@ -672,7 +692,7 @@ describe("chat actions and attachments", () => {
 
     const plain = reply(db, { place, body: "No form" });
     expect(failure(() => saveChatFormDraft(db, plain.id, [], 300))).toEqual({ kind: "chat_form_not_found", message: plain.id });
-    expect(failure(() => submitChatForm(db, { message: answer.id, answers, clientId: "c4" }, 300)).kind).toBe(
+    expect(failure(() => submitChatForm(db, { message: answer.id, answers, clientId: "c4", note: null }, 300)).kind).toBe(
       "not_an_agents_message",
     );
     expect(closeChatActions(db, asked.id, 400).actionsClosed).toEqual({ at: 400 });
@@ -692,16 +712,16 @@ describe("chat actions and attachments", () => {
     };
     const asked = reply(db, { place: GENERAL, body: "Questions", form });
     const answers = [{ item: "D1", choice: 2, text: null }];
-    const submitted = submitChatForm(db, { message: asked.id, answers, clientId: "c1" }, 200).answer;
+    const submitted = submitChatForm(db, { message: asked.id, answers, clientId: "c1", note: "Later" }, 200).answer;
 
     // The closing reaches the agent where the form is, as a submission without answers that replaces the earlier one.
     const { answer, offered } = dismissChatForm(db, { message: asked.id, clientId: "c2" }, 300);
     expect([answer.author, answer.body, answer.channelId]).toEqual(["user", DISMISSED_FORM_BODY, FIRST_CHANNEL]);
-    expect(answer.formOf).toEqual({ messageId: asked.id, answers: [] });
-    expect(offered.form?.submitted).toEqual({ at: 300, answerId: answer.id, answers: [] });
+    expect(answer.formOf).toEqual({ messageId: asked.id, answers: [], note: null });
+    expect(offered.form?.submitted).toEqual({ at: 300, answerId: answer.id, answers: [], note: null });
     expect([offered.actionsClosed, offered.decided]).toEqual([{ at: 300 }, null]);
     expect(pendingChatMessages(db, true, 300).map((m) => [m.id, m.formOf])).toEqual([
-      [submitted.id, { messageId: asked.id, answers }],
+      [submitted.id, { messageId: asked.id, answers, note: "Later" }],
       [answer.id, answer.formOf],
     ]);
 
@@ -712,7 +732,7 @@ describe("chat actions and attachments", () => {
       message: asked.id,
       at: 300,
     });
-    expect(failure(() => submitChatForm(db, { message: asked.id, answers, clientId: "c4" }, 400)).kind).toBe(
+    expect(failure(() => submitChatForm(db, { message: asked.id, answers, clientId: "c4", note: null }, 400)).kind).toBe(
       "chat_actions_closed",
     );
     const plain = reply(db, { place: GENERAL, body: "Deploy now?", actions: yesNo() });

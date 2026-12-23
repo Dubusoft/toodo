@@ -690,6 +690,27 @@ describe("schema creation and migrations", () => {
     }
   });
 
+  test("version 84 keeps the form submissions of a version 83 database, with no note", () => {
+    const old = new Database(path, { create: true, strict: true });
+    initializeSchema(old, 0, MIGRATIONS.slice(0, 27));
+    expect(schemaVersion(old)).toBe(83);
+    old.run("INSERT INTO chat_messages (id, author, body, at, channel_id) VALUES (1, 'lead', 'Ask', 0, 1), (2, 'user', 'Q1', 1, 1)");
+    old.run("INSERT INTO chat_forms (message_id, form) VALUES (1, '{}')");
+    old.run("INSERT INTO chat_form_answers (answer_id, message_id, answers, at) VALUES (2, 1, '[]', 1)");
+    old.close();
+
+    const db = openWriter(path);
+    try {
+      expect(schemaVersion(db)).toBe(SCHEMA_VERSION);
+      expect(db.query("SELECT answer_id, answers, note FROM chat_form_answers").all()).toEqual([
+        { answer_id: 2, answers: "[]", note: null },
+      ]);
+      expect(integrityCheck(db)).toEqual(["ok"]);
+    } finally {
+      db.close();
+    }
+  });
+
   test("a migration that leaves a dangling reference is rolled back", () => {
     const db = baseline();
     expect(() =>

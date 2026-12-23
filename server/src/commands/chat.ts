@@ -172,13 +172,13 @@ export const saveChatFormDraft: Command<"saveChatFormDraft"> = command((storage,
 
 /** Submits `answers`, one for every item, to the form on the agent's message `messageId`: the agent gets them
  * as a person's message with `formOf`. A new submission replaces the earlier one until the agent closes the
- * message's actions. `clientId` names the submission, so sending it again stores it once. Returns the
- * person's message. */
-export const submitChatForm: Command<"submitChatForm"> = command((storage, messageId, answers, client) => {
+ * message's actions. `clientId` names the submission, so sending it again stores it once. `note` is what the
+ * person adds to the whole submission, or `null` for nothing. Returns the person's message. */
+export const submitChatForm: Command<"submitChatForm"> = command((storage, messageId, answers, client, note) => {
   const id = clientId(client);
   const { answer } = posts.submitChatForm(
     storage.db,
-    { message: chatMessageId(messageId), answers: formAnswers(answers), clientId: id },
+    { message: chatMessageId(messageId), answers: formAnswers(answers), clientId: id, note },
     storage.now(),
   );
   return message(answer, storage.now());

@@ -26,6 +26,7 @@ import {
   chatMessageId,
   chatThreadId,
   checkFormAnswers,
+  checkFormNote,
   formSummary,
 } from "../domain/chat.ts";
 import type { TaskId } from "../domain/model.ts";
@@ -363,6 +364,15 @@ function fitAnswers(
   return checked.answers;
 }
 
+/** The note on a submission to the form on message `id`, trimmed, or `null` for none; refused when too long. */
+function fitNote(id: ChatMessageId, note: string | null): string | null {
+  const checked = checkFormNote(note);
+  if ("problem" in checked) {
+    throw new StorageError({ kind: "chat_form_answers_invalid", message: id, problem: checked.problem });
+  }
+  return checked.note;
+}
+
 /**
  * Saves `answers` (any of the form's items, one answer each) as the draft of the form on the agent's message
  * `id`, replacing the earlier draft, while the form takes answers. Returns the agent's message.
@@ -389,6 +399,8 @@ export interface FormSubmission {
   answers: readonly ChatFormAnswer[];
   /** Names the submission, so sending it again returns the stored one. */
   clientId: string;
+  /** What the person adds to the whole submission, or `null` for nothing; blank is nothing. */
+  note: string | null;
 }
 
 /** The person's message that records a form's submission, and the agent's message with the form. */
@@ -401,8 +413,9 @@ export interface SubmittedForm {
  * Records a person's answers to every item of the form on the agent's message, as a person's message in the
  * same place whose body sums them up (`formSummary`), so the agent receives it like any other message; the
  * answers become the form's draft too. The form takes a new submission, which replaces the earlier one,
- * until the agent closes the message's actions; submitting the current answers again returns their message.
- * `submission.clientId` names the submission, so sending it again returns the stored one.
+ * until the agent closes the message's actions; submitting the current answers with the same note again returns
+ * their message, while another note makes a new submission. `submission.clientId` names the submission, so
+ * sending it again returns the stored one.
  */
 export function submitChatForm(db: Database, submission: FormSubmission, at: number): SubmittedForm {
   return db.transaction(() => {
@@ -410,13 +423,14 @@ export function submitChatForm(db: Database, submission: FormSubmission, at: num
     if (answerId === null) {
       const offered = openForm(db, submission.message);
       const answers = fitAnswers(submission.message, offered.form.form, submission.answers, true);
+      const note = fitNote(submission.message, submission.note);
       const stored = JSON.stringify(answers);
       const { submitted } = offered.form;
-      if (submitted !== null && JSON.stringify(submitted.answers) === stored) {
+      if (submitted !== null && JSON.stringify(submitted.answers) === stored && submitted.note === note) {
         return { answer: storedMessage(db, submitted.answerId), offered };
       }
-      const body = formSummary(offered.form.form, answers);
-      answerId = recordFormResponse(db, offered, { body, answers, clientId: submission.clientId }, at);
+      const body = formSummary(offered.form.form, answers, note);
+      answerId = recordFormResponse(db, offered, { body, answers, note, clientId: submission.clientId }, at);
       db.run("UPDATE chat_forms SET draft = ?2, draft_at = ?3 WHERE message_id = ?1", [submission.message, stored, at]);
     }
     return storedFormResponse(db, answerId, submission.clientId);
@@ -439,7 +453,7 @@ export function dismissChatForm(
     let answerId = messageWithClientId(db, dismissal.clientId);
     if (answerId === null) {
       const offered = openForm(db, dismissal.message);
-      const response = { body: DISMISSED_FORM_BODY, answers: [], clientId: dismissal.clientId };
+      const response = { body: DISMISSED_FORM_BODY, answers: [], note: null, clientId: dismissal.clientId };
       answerId = recordFormResponse(db, offered, response, at);
       closeActions(db, dismissal.message, at, null);
     }
@@ -448,19 +462,21 @@ export function dismissChatForm(
 }
 
 /** Records `response` to the form on the agent's message `offered` as a person's message in the same place, with
- * its body and the answers it gives, named by its client id, so the agent receives it like any other message. */
+ * its body, the answers it gives, and its note, named by its client id, so the agent receives it like any other
+ * message. */
 function recordFormResponse(
   db: Database,
   offered: ChatMessage,
-  response: { body: string; answers: readonly ChatFormAnswer[]; clientId: string },
+  response: { body: string; answers: readonly ChatFormAnswer[]; note: string | null; clientId: string },
   at: number,
 ): ChatMessageId {
   const answerId = insert(db, openPlace(db, messagePlace(offered)), "user", response.body, at);
   setClientId(db, answerId, response.clientId);
-  db.run("INSERT INTO chat_form_answers (answer_id, message_id, answers, at) VALUES (?1, ?2, ?3, ?4)", [
+  db.run("INSERT INTO chat_form_answers (answer_id, message_id, answers, note, at) VALUES (?1, ?2, ?3, ?4, ?5)", [
     answerId,
     offered.id,
     JSON.stringify(response.answers),
+    response.note,
     at,
   ]);
   return answerId;

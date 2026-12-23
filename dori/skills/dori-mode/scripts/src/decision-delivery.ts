@@ -9,6 +9,7 @@ import { type LaneMessage, type LaneMessageStore, queueLaneMessage, updateLaneMe
 import { RUNNER_LANE_CLI } from "./launch-footer.ts";
 import { choiceLabel, closeOwnerDecision, interviewRecordingText, ownWordsLabel, short, type TickDeps } from "./owner-decisions.ts";
 import { LANE_QUESTION_TOOL_DOC } from "./runner/decision-text.ts";
+import { formNoteLine } from "./runner/interview-form.ts";
 import { LOCAL_RUNNER } from "./runner/serve.ts";
 import { errLine } from "./line-text.ts";
 
@@ -85,7 +86,7 @@ export const recordAnswerRevision = (stateDir: string, id: string, input: Answer
     const revision: AnswerRevision = {
       rev, channel: input.channel, message: input.message, edit: input.edit, hash, ...(input.choice !== undefined ? { choice: input.choice } : {}),
       ...(input.form !== undefined ? { form: input.form } : {}), ...(input.text !== undefined ? { text: input.text } : {}),
-      ...(input.submitted ? { submitted: true } : {}),
+      ...(input.submitted ? { submitted: true } : {}), ...(input.note ? { note: input.note } : {}),
       target: d.target, at: now, delivery: { id: decisionMessageId(d.id, rev), state: "intended", updatedAt: now },
     };
     const older = revisions.map((r): AnswerRevision => (r.delivery.state === "intended" || r.delivery.state === "queued"
@@ -106,19 +107,23 @@ export const reachedLane = (m: LaneMessage | undefined): boolean => m?.state ===
 export const decisionAnswerText = (d: OwnerDecision, r: AnswerRevision, replaces?: number): string => {
   const q = short(d.question, 120);
   const ack = `Confirm with: ${r.target.runner === LOCAL_RUNNER ? "dori" : RUNNER_LANE_CLI} report ack ${r.delivery.id}`;
+  // The owner's note on a form submission, on its own line after the answer; this text is also the comment of the
+  // answer to the lane's question call, so the note reaches the lane either way.
+  const noteLine = r.note ? formNoteLine(r.note) : undefined;
+  const note = noteLine ? `\n${noteLine}\n` : " ";
   if (r.form) {
     const status = replaces === undefined ? `Revision r${r.rev}.` : `Revision r${r.rev} replaces r${replaces}; follow r${r.rev}.`;
-    return `[dori] Owner answered interview ${d.id} (${q}). ${status}\n${interviewRecordingText(d, r.form, "lane")}\n${ack}`;
+    return `[dori] Owner answered interview ${d.id} (${q}). ${status}\n${interviewRecordingText(d, r.form, "lane")}${noteLine ? `\n${noteLine}` : ""}\n${ack}`;
   }
   if (r.text) {
     return replaces === undefined
-      ? `[dori] Owner answered ${d.id} (${q}) in their own words: "${r.text}". Revision r${r.rev}. ${ack}`
-      : `[dori] Owner changed the answer to ${d.id} (${q}) to their own words: "${r.text}". Revision r${r.rev} replaces r${replaces}; follow r${r.rev}. ${ack}`;
+      ? `[dori] Owner answered ${d.id} (${q}) in their own words: "${r.text}".${note}Revision r${r.rev}. ${ack}`
+      : `[dori] Owner changed the answer to ${d.id} (${q}) to their own words: "${r.text}".${note}Revision r${r.rev} replaces r${replaces}; follow r${r.rev}. ${ack}`;
   }
   if (r.choice === undefined) return `[dori] Owner withdrew the answer to ${d.id} (${q}). Revision r${r.rev} replaces r${replaces ?? r.rev - 1}: do not act on that answer; the question is open again. ${ack}`;
   const picked = `${r.choice}. ${short(d.options[r.choice - 1] ?? "", 120)}`;
-  if (replaces !== undefined) return `[dori] Owner changed the answer to ${d.id} (${q}): ${picked}. Revision r${r.rev} replaces r${replaces}; follow r${r.rev}. ${ack}`;
-  return `[dori] Owner answered ${d.id} (${q}): ${picked}. Revision r${r.rev}. ${ack}`;
+  if (replaces !== undefined) return `[dori] Owner changed the answer to ${d.id} (${q}): ${picked}.${note}Revision r${r.rev} replaces r${replaces}; follow r${r.rev}. ${ack}`;
+  return `[dori] Owner answered ${d.id} (${q}): ${picked}.${note}Revision r${r.rev}. ${ack}`;
 };
 
 export type QueueOutcome =

@@ -251,8 +251,8 @@ const ENTRIES: readonly Entry[] = [
     chatChanged(s, chat.chooseChatAction(s.storage, message, key, client))),
   def("saveChatFormDraft", ["messageId:int", "answers:objects:ChatFormAnswer"], (s, message, answers) =>
     chatChanged(s, chat.saveChatFormDraft(s.storage, message, answers))),
-  def("submitChatForm", ["messageId:int", "answers:objects:ChatFormAnswer", "clientId:string"], (s, message, answers, client) =>
-    chatChanged(s, chat.submitChatForm(s.storage, message, answers, client))),
+  def("submitChatForm", ["messageId:int", "answers:objects:ChatFormAnswer", "clientId:string", "note:string?"], (s, message, answers, client, note) =>
+    chatChanged(s, chat.submitChatForm(s.storage, message, answers, client, note))),
   def("dismissChatForm", ["messageId:int", "clientId:string"], (s, message, client) =>
     chatChanged(s, chat.dismissChatForm(s.storage, message, client))),
   def("deleteChatMessage", ["id:int"], (s, id) => {

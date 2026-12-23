@@ -73,6 +73,9 @@ export const chat = {
     left: (count: number) => `${count} not answered yet`,
     allAnswered: "Every question is answered.",
     restAsRecommended: "Rest as recommended",
+    /** The review's field for a note the person adds to the whole submission, and the hint under its label. */
+    addNote: "Add a note",
+    addNoteHint: "Optional. Sent with your answers.",
     submit: "Submit",
     submitChanges: "Submit changes",
     submitting: "Submitting...",
