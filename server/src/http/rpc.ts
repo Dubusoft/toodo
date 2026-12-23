@@ -9,7 +9,6 @@ import * as completion from "../commands/completion.ts";
 import { getDisplayTimeZone, setDisplayTimeZone } from "../commands/display-time-zone.ts";
 import { CommandError, commandError, panicked } from "../commands/errors.ts";
 import * as guidelines from "../commands/guidelines.ts";
-import * as issues from "../commands/issues.ts";
 import * as review from "../commands/review.ts";
 import * as snapshots from "../commands/snapshots.ts";
 import * as sticky from "../commands/sticky.ts";
@@ -29,7 +28,6 @@ import {
   reviewPeriodKind,
   taskStatus,
   taskType,
-  threadStatus,
 } from "../mcp/tools/requests.ts";
 import { formatScopes } from "../domain/scopes.ts";
 import { appLanguage, setAppLanguage } from "../storage/app-language.ts";
@@ -233,7 +231,6 @@ const ENTRIES: readonly Entry[] = [
     completion.completeTask(s.storage, id, note, refs)),
   def("concludeTask", ["id:int", "note:string", "outcome:enum:not_adopted|shipped_with?", "shippedWith:int?"], (s, id, note, outcome, shippedWith) =>
     completion.concludeTask(s.storage, id, note, outcome, shippedWith)),
-  def("linkIssue", ["id:int", "reference:string"], (s, id, reference) => issues.linkIssue(s.storage, id, reference)),
 
   def("mcpServerInfo", [], (s) => s.mcp),
   def("reviewPeriod", ["from:string", "to:string"], (s, from, to) => review.reviewPeriod(s.reader, from, to)),
@@ -279,8 +276,6 @@ const ENTRIES: readonly Entry[] = [
   def("listChatThreads", ["filter:object:ChatThreadFilter"], (s, filter) => chat.listChatThreads(s.reader, filter)),
   def("createChatThread", ["thread:object:NewChatThread"], (s, thread) =>
     chatChanged(s, chat.createChatThread(s.storage, thread))),
-  def("updateChatThread", ["id:int", "edit:object:ChatThreadEdit"], (s, id, edit) =>
-    chatChanged(s, chat.updateChatThread(s.storage, id, edit))),
 
   def("listStickyNotes", ["filter:object:StickyNoteFilter"], (s, filter) => sticky.listStickyNotes(s.reader, filter)),
   def("createStickyNote", ["note:object:NewStickyNote"], (s, note) =>
@@ -414,12 +409,6 @@ const STRUCTS: Readonly<Record<string, Decoder<unknown>>> = {
   NewChatThread: struct("NewChatThread", {
     title: required(string),
     taskId: required(i64),
-  }, false),
-  ChatThreadEdit: struct("ChatThreadEdit", {
-    title: optional(string),
-    status: optional(threadStatus),
-    taskId: optional(i64),
-    unlinkTask: optional(bool),
   }, false),
   StickyNoteFilter: struct("StickyNoteFilter", { open: required(bool), before: optional(i64) }, false),
   NewStickyNote: struct("NewStickyNote", {

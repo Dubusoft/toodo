@@ -199,8 +199,6 @@ export function makeCommands(invoke: Invoke) {
 		completeTask: (id: TaskId, note: string | null, refs: string[] | null) => typedError<Task, CommandError>(invoke("complete_task", { id, note, refs })),
 		/**  Records the conclusion of work or identifies the completed task that shipped it. */
 		concludeTask: (id: TaskId, note: string, outcome: "not_adopted" | "shipped_with" | null, shippedWith: number | null) => typedError<Task, CommandError>(invoke("conclude_task", { id, note, outcome, shippedWith })),
-		/**  Appends an issue reference without querying the issue service. */
-		linkIssue: (id: TaskId, reference: string) => typedError<Task, CommandError>(invoke("link_issue", { id, reference })),
 		mcpServerInfo: () => invoke<McpServerInfo>("mcp_server_info"),
 		/**  Lists live OAuth connections and the MCP URL to paste into a chat app. */
 		listConnectedApps: () => typedError<ConnectedApps, CommandError>(invoke("list_connected_apps")),
@@ -322,8 +320,6 @@ export function makeCommands(invoke: Invoke) {
 		listChatThreads: (filter: ChatThreadFilter) => typedError<ChatThread[], CommandError>(invoke("list_chat_threads", { filter })),
 		/**  Opens a thread under a channel, following a task if one is given. */
 		createChatThread: (thread: NewChatThread) => typedError<ChatThread, CommandError>(invoke("create_chat_thread", { thread })),
-		/**  Retitles a thread, links or unlinks its task, or opens or closes it. */
-		updateChatThread: (id: ChatThreadId, edit: ChatThreadEdit) => typedError<ChatThread, CommandError>(invoke("update_chat_thread", { id, edit })),
 		/**
 		 *  The open sticky notes (posted, taken, or asked about), oldest first; or, with `open`
 		 *  false, a page of the closed ones before the note `before`, the latest posted first.

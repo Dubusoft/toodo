@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test";
 
 import type * as B from "../../../src/lib/api.ts";
+import { chatThreadId } from "../domain/chat.ts";
+import { updateChatThread } from "../storage/chat-threads.ts";
 import { memoryStorage, newTask, workspace } from "../storage/storage-fixtures.ts";
 import {
   ACTIVITY_FOR,
@@ -14,7 +16,6 @@ import {
   reorderChatChannels,
   sendChatMessage,
   updateChatChannel,
-  updateChatThread,
 } from "./chat.ts";
 import { commandFailure as failure } from "./command-fixtures.ts";
 
@@ -123,7 +124,7 @@ describe("chat commands", () => {
     const task = storage.createTask(newTask(workspace(storage), "Deploy"));
     const thread = createChatThread(storage, { title: " Deploy ", taskId: task.id });
     expect([thread.title, thread.channelId, thread.taskId]).toEqual(["Deploy", 1, task.id]);
-    const closed = updateChatThread(storage, thread.id, { status: "closed" });
+    const closed = updateChatThread(storage.db, chatThreadId(thread.id), { status: "closed" }, storage.now());
     expect(closed.status).toBe("closed");
     const refused = failure(() => sendChatMessage(storage, { thread: thread.id }, "Hi", "c1", []));
     expect(refused.code).toBe("rejected");
