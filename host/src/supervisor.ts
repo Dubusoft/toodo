@@ -12,7 +12,7 @@ import {
   type GitHubSignal, HEARTBEAT_INTERVAL_MS, type HostToWorker, type ManualLaneEnded, type ServerUpdateReply, type ServerUpdateRequest, type WorkerToHost,
 } from "./protocol.ts";
 
-export type WorkerHandle = {
+type WorkerHandle = {
   readonly post: (message: HostToWorker) => void;
   readonly terminate: () => void;
 };
@@ -67,7 +67,7 @@ export type SupervisorTunables = {
   readonly serverUpdateTimeoutMs: number;
 };
 
-export const DEFAULT_TUNABLES: SupervisorTunables = {
+const DEFAULT_TUNABLES: SupervisorTunables = {
   heartbeatIntervalMs: HEARTBEAT_INTERVAL_MS,
   heartbeatTimeoutMs: 3 * HEARTBEAT_INTERVAL_MS,
   backoffBaseMs: 1_000,
@@ -86,7 +86,7 @@ export const DEFAULT_TUNABLES: SupervisorTunables = {
   serverUpdateTimeoutMs: 90_000,
 };
 
-export type SupervisorState = "idle" | "starting" | "running" | "backoff" | "open" | "stopping" | "stopped";
+type SupervisorState = "idle" | "starting" | "running" | "backoff" | "open" | "stopping" | "stopped";
 
 export type SupervisorSnapshot = {
   readonly state: SupervisorState;

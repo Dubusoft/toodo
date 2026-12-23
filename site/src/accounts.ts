@@ -71,7 +71,7 @@ export async function logout(store: Store, request: Request): Promise<Response> 
  * How long the handle of a deleted account stays released before another account may take its name (30 days), so no
  * one takes over the name the deleted account's links and bookmarks still point at.
  */
-export const DELETED_HANDLE_QUARANTINE = 30 * 24 * 3600;
+const DELETED_HANDLE_QUARANTINE = 30 * 24 * 3600;
 
 /** Revokes a stored Sign in with Apple refresh token at Apple; throws when Apple does not confirm it. */
 export type RevokeApple = (token: string) => Promise<void>;

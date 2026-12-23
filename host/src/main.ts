@@ -25,7 +25,7 @@ import { type SupervisorEvent, SupervisorHost, type SupervisorSnapshot, type Sup
 import { errorMessage } from "./util.ts";
 
 /** Whether this runs as the binary `bun build --compile` made rather than from a checkout. */
-export const COMPILED = inCompiledBinary(import.meta.url);
+const COMPILED = inCompiledBinary(import.meta.url);
 
 /** A file of the repository by its path from the root. `bun build --compile` puts the bundle at the binary's root
  * and the extra entry points under it by their path from the repository root (scripts/build-binary.sh). */
@@ -36,20 +36,20 @@ const SUPERVISOR_WORKER = "dori/skills/dori-mode/scripts/src/supervise-worker.ts
  * The supervisor Worker's entry. A release loads it from Dori's source in the bundle's dori-src/, with the dependencies
  * `toodo init` installed there (host/src/dori-install.ts); the binary itself does not carry it.
  */
-export const SUPERVISOR_ENTRY = COMPILED
+const SUPERVISOR_ENTRY = COMPILED
   ? pathToFileURL(join(dirname(process.execPath), "..", "dori-src", SUPERVISOR_WORKER))
   : repositoryFile(SUPERVISOR_WORKER);
 /** Dori's config file for the Settings page, loaded by URL like the Worker entry so Dori's code stays out of the host's. */
-export const DORI_CONFIG_EDIT = repositoryFile("dori/skills/dori-mode/scripts/src/config-edit.ts");
+const DORI_CONFIG_EDIT = repositoryFile("dori/skills/dori-mode/scripts/src/config-edit.ts");
 
 /** The config file Dori reads (`DORI_CONFIG`, else `~/.dori/config.json`), as the core serves it. */
-export const loadDoriConfigStore = async (entry: URL = DORI_CONFIG_EDIT): Promise<DoriConfigStore> => {
+const loadDoriConfigStore = async (entry: URL = DORI_CONFIG_EDIT): Promise<DoriConfigStore> => {
   const module = (await import(entry.href)) as { readonly doriConfigStore: () => DoriConfigStore };
   return module.doriConfigStore();
 };
 
 /** Dori's secret store for the Settings page, loaded by URL like the config file. */
-export const DORI_SECRETS_EDIT = repositoryFile("dori/skills/dori-mode/scripts/src/secrets-edit.ts");
+const DORI_SECRETS_EDIT = repositoryFile("dori/skills/dori-mode/scripts/src/secrets-edit.ts");
 
 /** The secrets Dori hands to lanes, as the core lists and changes them; the core never sees a value. */
 export const loadDoriSecretStore = async (entry: URL = DORI_SECRETS_EDIT): Promise<DoriSecretStore> => {
@@ -57,7 +57,7 @@ export const loadDoriSecretStore = async (entry: URL = DORI_SECRETS_EDIT): Promi
   return module.doriSecretStore();
 };
 
-export type CoreFetch = (request: Request, server: Server<undefined>) => Response | Promise<Response>;
+type CoreFetch = (request: Request, server: Server<undefined>) => Response | Promise<Response>;
 
 export type HostOptions = {
   readonly listen: { readonly hostname: string; readonly port: number };
@@ -193,10 +193,10 @@ export const parseRelay = (value: string | undefined): string | "off" => {
 };
 
 /** The direct listener's address when `TOODO_DIRECT` is unset: every interface, on the port after the core's. */
-export const DEFAULT_DIRECT = { hostname: "0.0.0.0", port: 47618 } as const;
+const DEFAULT_DIRECT = { hostname: "0.0.0.0", port: 47618 } as const;
 
 /** `TOODO_DIRECT`: the direct listener's `a.b.c.d:port` or `[v6]:port`, {@link DEFAULT_DIRECT} when unset, or `off`. */
-export const parseDirect = (value: string | undefined): { readonly hostname: string; readonly port: number } | "off" => {
+const parseDirect = (value: string | undefined): { readonly hostname: string; readonly port: number } | "off" => {
   if (value === undefined || value === "") return DEFAULT_DIRECT;
   if (value === "off") return "off";
   const match = /^(?:(\d{1,3}(?:\.\d{1,3}){3})|\[([0-9A-Fa-f:.]+)\]):(\d{1,5})$/.exec(value);

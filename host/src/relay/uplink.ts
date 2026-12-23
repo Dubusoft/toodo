@@ -30,10 +30,10 @@ import {
   utf8,
 } from "../../../src/lib/relay/wire.ts";
 
-export const IDENTITY_FILE = "relay-identity.json";
+const IDENTITY_FILE = "relay-identity.json";
 export const DEFAULT_RELAY = "wss://relay.toodo.dev";
 
-export type RelayKey = { readonly hostId: string; readonly signSecret: Uint8Array };
+type RelayKey = { readonly hostId: string; readonly signSecret: Uint8Array };
 
 /** The host's relay key from `dataDir`, made and kept on first use. */
 export async function loadRelayKey(dataDir: string): Promise<RelayKey> {
@@ -62,7 +62,7 @@ export type RelayState =
 /** Answers one request of a session; `source` is the client's address as the relay saw it, or empty. */
 export type Forward = (head: RequestHead, body: ReadableStream<Uint8Array> | null, signal: AbortSignal, source: string) => Promise<Response>;
 
-export type UplinkOptions = {
+type UplinkOptions = {
   readonly relay: string;
   readonly key: RelayKey;
   readonly forward: Forward;

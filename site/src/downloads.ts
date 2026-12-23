@@ -24,7 +24,7 @@ const TARGETS = {
 } as const;
 
 export type DownloadTarget = keyof typeof TARGETS;
-export const DOWNLOAD_TARGETS = Object.keys(TARGETS) as DownloadTarget[];
+const DOWNLOAD_TARGETS = Object.keys(TARGETS) as DownloadTarget[];
 
 type Asset = { readonly name: string; readonly size: number; readonly url: string };
 type Release = {

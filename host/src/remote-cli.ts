@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { relayLink, type RemoteAccessView, type RemoteOp } from "../../src/lib/remote-access.ts";
 import { WEB_TOKEN_FILE } from "../../server/src/home/data-files.ts";
 
-export const REMOTE_USAGE = `Usage: toodo remote connect [--link CODE] | status | disconnect | forget
+const REMOTE_USAGE = `Usage: toodo remote connect [--link CODE] | status | disconnect | forget
 
 Turns remote access through toodo.dev on and off from a terminal on this machine. It stays on
 while the machine is signed in to toodo.dev. The server must be running.
@@ -21,18 +21,18 @@ while the machine is signed in to toodo.dev. The server must be running.
   disconnect  turn remote access off; the machine stays signed in, so connect turns it back on
   forget      turn it off and sign this machine out of toodo.dev`;
 
-export const WAIT_MS = 2_000;
+const WAIT_MS = 2_000;
 
-export type RemoteDeps = {
+type RemoteDeps = {
   readonly fetch: (input: string, init?: RequestInit) => Promise<Response>;
   readonly log: (line: string) => void;
   readonly sleep: (ms: number) => Promise<void>;
 };
 
 /** The running server: its loopback origin and its data directory, which holds the web token. */
-export type RemoteServer = { readonly base: string; readonly dataDir: string };
+type RemoteServer = { readonly base: string; readonly dataDir: string };
 
-export const describeRemote = (view: RemoteAccessView): string[] => {
+const describeRemote = (view: RemoteAccessView): string[] => {
   const app = view.relayHost === undefined ? [] : [`  App link: ${relayLink(view.relayHost, view.relayApp)} (open it on your phone or another computer)`];
   switch (view.state) {
     case "off":
@@ -58,7 +58,7 @@ export const describeRemote = (view: RemoteAccessView): string[] => {
 const isOn = (view: RemoteAccessView): boolean => view.state === "online";
 
 /** What remote access is doing, or with `op` what it does after the server carried `op` out. */
-export const askRemote = async (d: RemoteDeps, server: RemoteServer, op?: RemoteOp, linkCode?: string): Promise<RemoteAccessView> => {
+const askRemote = async (d: RemoteDeps, server: RemoteServer, op?: RemoteOp, linkCode?: string): Promise<RemoteAccessView> => {
   const tokenFile = join(server.dataDir, WEB_TOKEN_FILE);
   let token: string;
   try {

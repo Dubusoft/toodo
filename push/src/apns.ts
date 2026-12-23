@@ -13,7 +13,7 @@ export type ApnsConfig = {
   readonly topic: string;
 };
 
-export const APNS_HOSTS = { production: "api.push.apple.com", sandbox: "api.sandbox.push.apple.com" } as const;
+const APNS_HOSTS = { production: "api.push.apple.com", sandbox: "api.sandbox.push.apple.com" } as const;
 
 /** Apple takes a provider token for an hour and refuses one refreshed more often than every 20 minutes. */
 export const APNS_TOKEN_REFRESH_MS = 50 * 60 * 1000;
@@ -27,7 +27,7 @@ const TOKEN_REASONS = new Set(["ExpiredProviderToken", "InvalidProviderToken"]);
  * The notification's JSON: a generic visible alert the iOS Notification Service Extension replaces with the text it
  * decrypts from `e`, the sealed envelope as the server sent it. The alert stays if the extension fails.
  */
-export function apnsPayload(envelope: string): string {
+function apnsPayload(envelope: string): string {
   return JSON.stringify({
     aps: { alert: { title: "Toodo", body: "New notification" }, "mutable-content": 1, sound: "default" },
     e: envelope,
@@ -35,7 +35,7 @@ export function apnsPayload(envelope: string): string {
 }
 
 /** The HTTP/2 request APNs takes for `message` to `device`; Apple assigns the `apns-id`. */
-export function apnsRequest(
+function apnsRequest(
   config: ApnsConfig,
   device: Device,
   message: PushMessage,

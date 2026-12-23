@@ -15,7 +15,7 @@ type RequestRow = {
 };
 const expiry = 600;
 /** The machines one handle links: its Toodo server and the runner machines that work for it. */
-export const MAX_MACHINES = 16;
+const MAX_MACHINES = 16;
 
 export function parseUserCode(value: string): string {
   const upper = value.toUpperCase();

@@ -10,18 +10,18 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { resolveToodoHome, toodoDataDir } from "../../server/src/home/root.ts";
 
-export const PING_FILE = join(".config", "host-healthcheck.env");
-export const PING_INTERVAL_MS = 60_000;
+const PING_FILE = join(".config", "host-healthcheck.env");
+const PING_INTERVAL_MS = 60_000;
 export const DORI_MAX_AGE_MS = 120_000;
 const PROBE_TIMEOUT_MS = 5_000;
 const SEND_TIMEOUT_MS = 10_000;
 /** Tries per ping, as `curl --retry 3` made: the first and three more. */
 const SEND_TRIES = 4;
 
-export type CheckName = "toodo" | "dori";
+type CheckName = "toodo" | "dori";
 
 /** The ping URL of each check; a check without one is not pinged. */
-export type PingUrls = Readonly<Record<CheckName, string | undefined>>;
+type PingUrls = Readonly<Record<CheckName, string | undefined>>;
 
 const KEYS: Readonly<Record<CheckName, string>> = { toodo: "HC_TOODO_URL", dori: "HC_DORI_URL" };
 
@@ -89,7 +89,7 @@ const errorName = (e: unknown): string =>
   (typeof e === "object" && e !== null && typeof (e as { code?: unknown }).code === "string" ? (e as { code: string }).code : undefined) ??
   (e instanceof Error ? e.name : "error");
 
-export type HealthcheckDeps = {
+type HealthcheckDeps = {
   readonly probes: Readonly<Record<CheckName, Probe>>;
   readonly send?: (url: string, body: string) => Promise<void>;
   readonly log: (line: string) => void;
