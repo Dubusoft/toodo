@@ -78,7 +78,7 @@ test("the account's server gets a single-repository token with the observe profi
   expect(response.headers.get("Cache-Control")).toBe("no-store");
   expect(await response.json<GitHubTokenReply>()).toEqual({
     token: "ghs_minted", expiresAt: (f.now() + 3600) * 1000, installationId, repo: "workshop/toodo", purpose: "observe",
-    botLogin: "toodo-by-dubusoft[bot]",
+    botLogin: "toodo-connector-for-github[bot]",
   });
   expect(mints).toHaveLength(1);
   expect(mints[0]?.body).toEqual({ repositories: ["toodo"], permissions: {

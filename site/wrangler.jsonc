@@ -39,6 +39,6 @@
     "APPLE_CLIENT_ID": "com.dubusoft.toodo.web",
     "APPLE_TEAM_ID": "4MWZABLD8B",
     "APPLE_KEY_ID": "TXFS68K62Z",
-    "GITHUB_APP_SLUG": "toodo-by-dubusoft"
+    "GITHUB_APP_SLUG": "toodo-connector-for-github"
   }
 }
