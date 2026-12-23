@@ -446,11 +446,11 @@ const questionWorld = async (keys = new Map<string, string>()) => {
     }),
   };
   const events: string[] = [];
-  const pass = (enqueue = (id: string) => { events.push(id); }) =>
+  const pass = (enqueue: (id: string, line: string) => void = (id) => { events.push(id); }) =>
     routeReports(deps, store, enqueue, ctx.home, (l, report) => openLaneDecision(ctx, l, report));
   const ask = (i: number) => store.append({ lane: target.key, generation: 0, kind: "question", at: clock.now(),
     text: serializeDecisionText({ question: `Question ${i}?`, options: ["Keep", "Replace"], recommend: 2,
-      reason: `Reason ${i}`, waiting: "Implementation", blocking: true }) });
+      reason: `Reason ${i}`, waiting: "Implementation", blocking: true, doc: LANE_QUESTION_TOOL_DOC }) });
   /** One lane question tool call with these questions, as the runner reports it (one QUESTIONS v1 row). */
   const askCall = (...questions: number[]) => {
     const items = toolQuestionItems(questions.map((i) => ({ question: `Question ${i}?`, options: ["Keep", "Replace"], truncated: false })), "lane");
@@ -458,7 +458,8 @@ const questionWorld = async (keys = new Map<string, string>()) => {
     return store.append({ lane: target.key, generation: 0, kind: "question", at: clock.now(),
       text: serializeQuestionsText({ doc: LANE_QUESTION_TOOL_DOC, items }) });
   };
-  return { dir, clock, target, ctx, posts, events, pass, ask, askCall, decisions: () => readDecisions(dir).decisions,
+  return { dir, clock, target, ctx, posts, events, pass, ask, askCall, store: { append: (row: Parameters<typeof store.append>[0]) => store.append(row) },
+    decisions: () => readDecisions(dir).decisions,
     rows: () => store.list(), restart: () => { store.close(); store = new SqliteLaneReports(storePath(dir)); } };
 };
 
@@ -472,10 +473,11 @@ test("each question report opens its own decision on the pass that routes it, ne
   expect(w.posts).toHaveLength(3);
   expect(w.events).toEqual(["owner-decision-opened:d1", "owner-decision-opened:d2", "owner-decision-opened:d3"]);
   expect(w.rows().map((r) => [r.route, r.eventId])).toEqual(w.events.map((e) => ["decision", e]));
-  // An ordinary question keeps the recommendation its asker gave.
+  // A lane question tool's question marks no option as recommended.
   expect(w.decisions().map((d) => d.form?.items)).toEqual([1, 2, 3].map((i) => [{
-    id: "D1", question: `Question ${i}?`, options: ["Keep", "Replace"], recommend: 2, allowText: true,
-    details: [expect.objectContaining({ text: `Reason ${i}` }), expect.objectContaining({ text: "Implementation" })],
+    id: "D1", question: `Question ${i}?`, options: ["Keep", "Replace"], recommend: null, allowText: true,
+    details: [expect.objectContaining({ text: `Reason ${i}` }), expect.objectContaining({ text: "Implementation" }),
+      { label: "출처", text: LANE_QUESTION_TOOL_DOC }],
   }]));
 });
 
@@ -564,7 +566,7 @@ test("routing: a question with choices opens an owner decision through the opene
   const deps = depsFor(newWorld(), fakeClock(T0), dir);
   await deps.registry.write(lane(dir));
   const store = new SqliteLaneReports(storePath(dir));
-  const choices = { question: "which base?", options: ["main", "develop"], recommend: 1, reason: "main is current", waiting: "the PR", blocking: true };
+  const choices = { question: "which base?", options: ["main", "develop"], recommend: 1, reason: "main is current", waiting: "the PR", blocking: true, doc: LANE_QUESTION_TOOL_DOC };
   const row = store.append({ lane: "local-lane", generation: 0, kind: "question", text: serializeDecisionText(choices), at: T0 });
   const asked: string[] = [];
   const decision: OwnerDecision = { ...choices, id: "d1", state: "open", lane: "local-lane", source: "lane", sourceRef: row.id, channel: "9", thread: "10", openedAt: T0 };
@@ -578,6 +580,34 @@ test("routing: a question with choices opens an owner decision through the opene
   expect(journal).toEqual([["owner-decision-opened:d1", openedLine(decision)]]);
   expect(journal[0]?.[1]).toStartWith("OWNER_DECISION_OPENED d1 lane-question local-lane blocking");
   expect(store.list()[0]).toMatchObject({ route: "decision", eventId: "owner-decision-opened:d1" });
+});
+
+test("routing: a DECISION question not from the lane's question tool opens no owner decision and wakes the lead with its next step", async () => {
+  const w = await questionWorld();
+  const journal: [string, string][] = [];
+  const rows = [
+    w.store.append({ lane: w.target.key, generation: 0, kind: "question", at: w.clock.now(), text: serializeDecisionText({
+      question: "Which cache?", options: ["Redis", "Memory"], recommend: 1, reason: "Shared", waiting: "The PR", blocking: true, doc: "plan.md D2" }) }),
+    w.store.append({ lane: w.target.key, generation: 0, kind: "question", at: w.clock.now(), text: serializeDecisionText({
+      question: "Which base?", options: ["main", "dev"], recommend: 2, reason: "Current", waiting: "The PR", blocking: true }) }),
+  ];
+  expect(await w.pass((id, line) => { journal.push([id, line]); })).toEqual(rows.map((r) => `LANE_REPORT_ROUTED ${r.id} question journal`));
+  expect(w.posts).toEqual([]);
+  expect(w.decisions()).toEqual([]);
+  expect(journal.map(([id]) => id)).toEqual(rows.map((r) => `lane-question-not-posted:${r.id}`));
+  expect(journal[0]?.[1]).toStartWith(`LANE_QUESTION_NOT_POSTED ${w.target.key} Which cache?: not posted to the owner;`);
+  expect(journal[1]?.[1]).toContain(`with dori runner upgrade, then tell the lane with dori lane send ${w.target.key} to ask again with ask_user_question`);
+  expect(eventClass(journal[0]?.[1] ?? "", DEFAULT_EVENT_POLICY)).toBe("lead-urgent");
+  expect(w.rows().map((r) => [r.route, r.eventId, r.consumedAt !== undefined])).toEqual(journal.map(([id]) => ["journal", id, true]));
+});
+
+test("routing: a tool DECISION v2 question and a QUESTIONS v1 call each still open exactly one decision", async () => {
+  const w = await questionWorld();
+  const one = w.ask(1);
+  const call = w.askCall(2, 3);
+  expect(await w.pass()).toEqual([`LANE_REPORT_ROUTED ${one.id} question decision`, `LANE_REPORT_ROUTED ${call.id} question decision`]);
+  expect(w.decisions().map((d) => [d.sourceRef, d.doc])).toEqual([[one.id, LANE_QUESTION_TOOL_DOC], [call.id, LANE_QUESTION_TOOL_DOC]]);
+  expect(w.posts).toHaveLength(2);
 });
 
 test("routing: a nonblocking input request opens no owner decision and reaches the lead as a digest event", async () => {
