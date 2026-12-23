@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { open, readdir } from "node:fs/promises";
+import { type FileHandle, open, readdir } from "node:fs/promises";
 import { isAbsolute, join, relative } from "node:path";
 
 import {
@@ -449,6 +449,8 @@ const withDeliveries = (items: readonly OmoItem[], lines: readonly SessionLine[]
  * its messages and deliveries become items at their place, each with its line's offset as
  * `line` (so their ids hash it) and, with `times`, its line's time, sanitized as an omo window is
  * (`sanitizeConversation`), with `more` when the file holds lines before the slice and `older` when `older` asks.
+ * A slice that gives no entry yet starts after the file's start (it holds only bookkeeping, or nothing: its line is
+ * too long to read, see `readSessionTail`) gives `slice.from` as `older` when asked, so the next page reads before it.
  * The state is unknown (`null`).
  */
 export const sessionWindow = (
@@ -460,16 +462,38 @@ export const sessionWindow = (
     ...(input.times === true && line.timestamp !== undefined ? { timestamp: line.timestamp } : {}),
     offset: line.offset, line: line.offset,
   }));
-  return sanitizeConversation(
+  const window = sanitizeConversation(
     items, slice.from > 0, null, input.failed, input.titles === true ? { cwd: input.cwd } : undefined, input.progress,
     input.thinking === true, input.older === true ? earlierIn(lines, slice.from) : undefined,
   );
+  return input.older === true && window.entries.length === 0 && slice.from > 0 ? { ...window, older: slice.from } : window;
+};
+
+/** How many bytes `lineStart` reads at a time while it looks back for a line's start. */
+const LINE_SCAN_BYTES = 1_048_576;
+
+/**
+ * The byte offset of `file` where the line holding the byte before `at` starts: just after the last newline before
+ * `at`, or 0 when there is none. It reads back LINE_SCAN_BYTES at a time, so a line of any length costs no more memory.
+ */
+const lineStart = async (file: FileHandle, at: number): Promise<number> => {
+  const buffer = Buffer.alloc(Math.min(LINE_SCAN_BYTES, at));
+  for (let end = at; end > 0;) {
+    const from = Math.max(0, end - LINE_SCAN_BYTES);
+    const { bytesRead } = await file.read(buffer, 0, end - from, from);
+    const newline = buffer.subarray(0, bytesRead).lastIndexOf(0x0a);
+    if (newline >= 0) return from + newline + 1;
+    end = from;
+  }
+  return 0;
 };
 
 /**
  * Up to SESSION_TAIL_MAX_BYTES of omo session `session`'s JSONL file in session directory `dir`
  * (`<timestamp>_<session>.jsonl`), ending at the file's end, or at byte offset `before` for a page of older entries,
- * from the first whole line. Undefined when the file is missing or cannot be read.
+ * from the first whole line. When no whole line fits in the read (the line ending there is longer than
+ * SESSION_TAIL_MAX_BYTES), the slice is empty and starts where that line starts (`lineStart`), so a page of older
+ * entries can read before it (`sessionWindow`). Undefined when the file is missing or cannot be read.
  */
 export const readSessionTail = async (dir: string, session: string, before?: number): Promise<SessionSlice | undefined> => {
   try {
@@ -484,11 +508,14 @@ export const readSessionTail = async (dir: string, session: string, before?: num
       const { bytesRead } = await file.read(buffer, 0, buffer.length, from);
       const bytes = buffer.subarray(0, bytesRead);
       if (from === 0) return { text: bytes.toString("utf8"), from: 0 };
-      // The read starts inside a line: drop it, or answer nothing when no line starts in the read.
+      // The read starts inside a line: drop it. When the only newline (if any) ends the read, the line ending there
+      // starts before the read: answer nothing from its start, or the whole read when it starts exactly at `from`.
       const newline = bytes.indexOf(0x0a);
-      return newline < 0
-        ? { text: "", from: end }
-        : { text: bytes.subarray(newline + 1).toString("utf8"), from: from + newline + 1 };
+      if (newline >= 0 && newline < bytes.length - 1) {
+        return { text: bytes.subarray(newline + 1).toString("utf8"), from: from + newline + 1 };
+      }
+      const start = await lineStart(file, from);
+      return start === from ? { text: bytes.toString("utf8"), from } : { text: "", from: start };
     } finally {
       await file.close();
     }
@@ -591,6 +618,9 @@ const once = async (run: Runner, input: OmoReadInput, allScope: boolean): Promis
  * the window cannot be placed in the file (its newest message is still being written, or a compaction made omo's view
  * differ from the file), the file's own window is answered instead (`sessionWindow`, with the state omo answered)
  * when it holds an entry, so the older entries can still be paged; without `older` the window is answered as it is.
+ * A window that gives no entry yet says more exist (its newest message alone filled the read budget: a tool result
+ * whose call lies outside the window gives none) is answered from the file's own window too, with omo's state, when
+ * that window holds an entry or an `older` offset, so the tab never shows nothing with no way to page back.
  * A session omo refuses as too large for its live read (`message_too_large`, at any limit), or cannot read because
  * its host is down (`host_unavailable`), or whose read timed out (after OMO_READ_FALLBACK_TIMEOUT_MS when there is a
  * transcript, else OMO_READ_TIMEOUT_MS), is answered from the transcript alone instead (`sessionWindow`). Throws an
@@ -614,13 +644,16 @@ export const omoThreadRead = async (run: Runner, input: OmoReadInput): Promise<L
   const lines = slice === undefined ? undefined : sessionLines(slice);
   const state = typeof read.answer.state === "string" ? read.answer.state : null;
   const window = lines === undefined ? items : withDeliveries(items, lines, input.times === true);
-  if (input.older === true && slice !== undefined && items.length > 0 && window === items) {
-    const fromFile = sessionWindow(slice, input);
-    if (fromFile.entries.length > 0) return { ...fromFile, state };
-  }
-  return sanitizeConversation(
+  const answer = sanitizeConversation(
     window, read.answer.truncated === true, state, input.failed,
     input.titles === true ? { cwd: input.cwd } : undefined, input.progress, input.thinking === true,
     input.older === true && slice !== undefined && lines !== undefined ? earlierIn(lines, slice.from) : undefined,
   );
+  const unplaced = input.older === true && items.length > 0 && window === items;
+  const empty = answer.entries.length === 0 && answer.more;
+  if (slice !== undefined && (unplaced || empty)) {
+    const fromFile = sessionWindow(slice, input);
+    if (fromFile.entries.length > 0 || (empty && fromFile.older !== undefined)) return { ...fromFile, state };
+  }
+  return answer;
 };
