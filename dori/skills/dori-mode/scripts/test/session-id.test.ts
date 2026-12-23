@@ -7,10 +7,13 @@ const SESSION = "22222222-2222-4222-8222-222222222222";
 const STARTED = "Fri Jan 15 08:00:00 2027";
 const FILE = `2027-01-15T08-00-01-000Z_${SESSION}.jsonl`;
 
-/** hc reports the pane's shell 10; `ps -o lstart` answers the agent's start time and other ps calls print nothing. */
+/** hc reports shell 10; `ps -o lstart` uses Korean locale names unless prefixed by `env LC_ALL=C`. */
 const run: Runner = async (argv) => {
   if (argv[0] === "hc") return { code: 0, err: "", out: JSON.stringify({ address: "t1", state: "live", pid: 10 }) };
-  if (argv[0] === "ps" && argv[2] === "lstart=") return { code: 0, err: "", out: `${STARTED} UTC` };
+  const psAt = argv.indexOf("ps");
+  if (psAt >= 0 && argv[psAt + 1] === "-o" && argv[psAt + 2] === "lstart=") {
+    return { code: 0, err: "", out: psAt > 0 && argv[0] === "env" && argv[1] === "LC_ALL=C" ? `${STARTED} UTC` : "금  1월 15 08:00:00 2027" };
+  }
   return { code: 0, err: "", out: "" };
 };
 
@@ -73,4 +76,9 @@ test("without --session-dir the session directory still comes from the cwd", asy
   expect(hit).toEqual({ id: SESSION, via: "start-time", pid: 101 });
   expect(listed).toEqual([sessionDirFor("/s", "/old/lead")]);
   expect(sessionDirOf(hit, "/s", "/old/lead")).toBe(sessionDirFor("/s", "/old/lead"));
+});
+
+test("a runner in a Korean locale still finds the session by its start time", async () => {
+  expect(Date.parse((await run(["ps", "-o", "lstart=", "-p", "101"])).out)).toBeNaN();
+  expect((await resolve("omo")).hit).toEqual({ id: SESSION, via: "start-time", pid: 101 });
 });
