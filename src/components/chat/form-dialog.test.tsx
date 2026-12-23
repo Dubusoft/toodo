@@ -146,7 +146,7 @@ describe("a form on the agent's message", () => {
     expect(within(row(1)).queryByText(/^Submitted/)).not.toBeInTheDocument();
     // A submission counts over a later draft.
     expect(within(row(2)).getByText("3 of 3 answered")).toBeInTheDocument();
-    expect(within(row(2)).getByText(/Change an answer and submit again to correct it\./)).toHaveTextContent(/^Submitted /);
+    expect(within(row(2)).getByText(/change an answer and submit again to correct it\./)).toHaveTextContent(/^Submitted /);
     expect(within(row(4)).getByText("Closed: the answers can no longer be changed.")).toBeInTheDocument();
     expect(within(row(4)).queryByText(/^Submitted/)).not.toBeInTheDocument();
     // Each form shows its questions in place; none opens a dialog, and a form's message has no menu.
@@ -327,10 +327,10 @@ describe("a form on the agent's message", () => {
 
     // A submitted form opens at the review, which takes no submission until an answer changes.
     expect(within(card).getByRole("tab", { name: "Review" })).toHaveAttribute("aria-selected", "true");
-    const note = within(card).getByText(/Change an answer and submit again to correct it\./);
-    expect(note).toHaveTextContent(/^Submitted .+\. Change an answer/);
+    const note = within(card).getByText(/change an answer and submit again to correct it\./);
+    expect(note).toHaveTextContent(/^Submitted .+\. The form closes once the agent takes the answers/);
     expect(note.querySelector("time")).toHaveAttribute("datetime", new Date(1700000050 * 1000).toISOString());
-    expect(within(card).getByRole("button", { name: "Submit changes" })).toHaveAttribute("aria-disabled", "true");
+    expect(within(card).getByRole("button", { name: "Submitted" })).toHaveAttribute("aria-disabled", "true");
 
     fireEvent.click(within(card).getByRole("tab", { name: /^Q3/ }));
     fireEvent.click(within(card).getByRole("radio", { name: /Next month/ }));
@@ -339,6 +339,23 @@ describe("a form on the agent's message", () => {
 
     await waitFor(() => expect(mocked.submitChatForm).toHaveBeenCalledOnce());
     expect(mocked.submitChatForm.mock.calls[0].slice(0, 2)).toEqual([1, [choice("D1", 1), choice("D2", 2), choice("D3", 2)]]);
+  });
+
+  it("tells a submitted, still open form that it closes once the agent takes the answers", async () => {
+    const submitted = [choice("D1", 1), choice("D2", 2), choice("D3", 1)];
+    serve([formMessage({ draft: submitted, submitted: { at: 1700000050, answerId: 2, answers: submitted, note: null } })]);
+    renderChat();
+    const card = await showForm();
+
+    expect(within(card).getByRole("button", { name: "Submitted" })).toHaveAttribute("aria-disabled", "true");
+    expect(within(card).getByText(/until then, change an answer and submit again to correct it\./)).toHaveTextContent(
+      /^Submitted .+\. The form closes once the agent takes the answers; until then,/,
+    );
+
+    fireEvent.click(within(card).getByRole("tab", { name: /^Q3/ }));
+    fireEvent.click(within(card).getByRole("radio", { name: /Next month/ }));
+    fireEvent.click(within(card).getByRole("tab", { name: "Review" }));
+    expect(within(card).getByRole("button", { name: "Submit changes" })).not.toHaveAttribute("aria-disabled", "true");
   });
 
   it("sends a note added at the review with the answers, trimmed, and keeps it out of the draft", async () => {
@@ -377,7 +394,8 @@ describe("a form on the agent's message", () => {
     renderChat();
     const card = await showForm();
     const noteField = () => within(card).getByRole("textbox", { name: "Add a note" });
-    const submitChanges = () => within(card).getByRole("button", { name: "Submit changes" });
+    // The button reads "Submitted" while the note and answers are those submitted, "Submit changes" once either changes.
+    const submitChanges = () => within(card).getByRole("button", { name: /^Submit(ted| changes)$/ });
 
     // The review opens with the submitted note, and takes no submission until the note or an answer changes.
     expect(noteField()).toHaveValue("Keep the old port.");

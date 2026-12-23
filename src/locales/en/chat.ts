@@ -78,9 +78,11 @@ export const chat = {
     addNoteHint: "Optional. Sent with your answers.",
     submit: "Submit",
     submitChanges: "Submit changes",
+    submittedButton: "Submitted",
     submitting: "Submitting...",
     dismiss: "Close without answering",
-    submittedNote: "Submitted {time}. Change an answer and submit again to correct it.",
+    submittedNote:
+      "Submitted {time}. The form closes once the agent takes the answers; until then, change an answer and submit again to correct it.",
     closedNote: "Closed: the answers can no longer be changed.",
     dismissedNote: "Closed without answering.",
     saveFailed: (error: string) => `Your answers were not saved: ${error}`,

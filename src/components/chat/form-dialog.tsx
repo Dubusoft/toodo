@@ -183,6 +183,7 @@ function ReviewAnswer({ item, answer }: { item: ChatFormItem; answer: ChatFormAn
  * Every item's answer, each opening its item's tab, an unanswered one flagged, then a field for a note the person adds
  * to the whole submission. While the form takes answers, a line says how many are left, beside a button that answers
  * the rest with what the agent suggests; an item it suggests nothing for stays unanswered. A submitted form says when,
+ * that it closes once the agent takes the answers, and that changing an answer and submitting again corrects them,
  * a closed one that its answers no longer change, or that it was closed without answering when its newest submission
  * answers nothing. Closed, the note is read-only, and shows only when the submission has one.
  */
@@ -277,7 +278,8 @@ function ReviewPanel({
  * does; closed, it shows the answers and the note submitted and takes no change. Once the answers are submitted, the
  * content stays at the review, which then says when they were. While the form takes answers, a button under every tab
  * closes it without answering, as a submission of no answers and no note that closes it too, and the content goes to
- * the review, which then says so.
+ * the review, which then says so. Until the agent closes it, the submit button reads "Submitted" and stays disabled
+ * while the answers and note are those submitted, and "Submit changes" once either changes.
  */
 export function FormContent({ message, state }: { message: ChatMessage; state: ChatFormState }) {
   const m = useMessages();
@@ -458,7 +460,15 @@ export function FormContent({ message, state }: { message: ChatMessage; state: C
             <Button
               variant="primary"
               className="ml-auto"
-              label={submit.isPending ? t.submitting : submitted === null ? t.submit : t.submitChanges}
+              label={
+                submit.isPending
+                  ? t.submitting
+                  : submitted === null
+                    ? t.submit
+                    : unchanged
+                      ? t.submittedButton
+                      : t.submitChanges
+              }
               isDisabled={sent.length < form.items.length || unchanged || submit.isPending || dismiss.isPending}
               changesData
               onClick={send}
