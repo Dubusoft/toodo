@@ -70,7 +70,7 @@ describe("question tool calls", () => {
   const which = { question: "Which?", options: ["A", "B", "C"], truncated: false };
 
   test("a call with several questions round-trips through QUESTIONS v1 as one item per question, as asked", () => {
-    const items = toolQuestionItems([where, which], "lane");
+    const items = toolQuestionItems([where, which]);
     if (!items) throw new Error("expected a form");
     expect(items.map((i) => [i.id, i.question, i.options, i.recommend, i.allowText])).toEqual([
       ["Q1", where.question, where.options, null, true], ["Q2", which.question, which.options, null, true],
@@ -82,14 +82,14 @@ describe("question tool calls", () => {
   });
 
   test("a call that cannot be one form has no items", () => {
-    expect(toolQuestionItems([where], "lane")).toBeUndefined();
-    expect(toolQuestionItems([where, { ...which, options: ["Only"] }], "lane")).toBeUndefined();
-    expect(toolQuestionItems([where, { ...which, truncated: true }], "lane")).toBeUndefined();
-    expect(toolQuestionItems(Array.from({ length: 31 }, () => where), "lane")).toBeUndefined();
+    expect(toolQuestionItems([where])).toBeUndefined();
+    expect(toolQuestionItems([where, { ...which, options: ["Only"] }])).toBeUndefined();
+    expect(toolQuestionItems([where, { ...which, truncated: true }])).toBeUndefined();
+    expect(toolQuestionItems(Array.from({ length: 31 }, () => where))).toBeUndefined();
   });
 
   test("QUESTIONS v1 text that is malformed, lacks a doc or holds fewer than 2 items is refused", () => {
-    const items = toolQuestionItems([where, which], "lane")!;
+    const items = toolQuestionItems([where, which])!;
     const text = serializeQuestionsText({ doc: LANE_QUESTION_TOOL_DOC, items });
     expect(parseQuestionsText(text.replace("MODE: blocking", "MODE: nonblocking"))).toBeUndefined();
     expect(parseQuestionsText(text.replace(`DOC: ${LANE_QUESTION_TOOL_DOC}`, "DOC: "))).toBeUndefined();
@@ -100,24 +100,24 @@ describe("question tool calls", () => {
 
   test("option descriptions round-trip through DECISION text as NOTE lines into the form item", () => {
     const described = { ...which, optionDescriptions: ["First\nchoice.", null, "Third."] };
-    const text = serializeDecisionText(toolQuestionChoices(described, "lane"));
+    const text = serializeDecisionText(toolQuestionChoices(described));
     expect(text.split("\n").slice(3, 8)).toEqual(["1) A", "2) B", "3) C", "NOTE 1: First choice.", "NOTE 3: Third."]);
     const parsed = parseDecisionText(text);
     expect(parsed?.optionDescriptions).toEqual(["First choice.", null, "Third."]);
     expect(questionFormItem(parsed!, "D1", null).optionDescriptions).toEqual(["First choice.", null, "Third."]);
-    expect("optionDescriptions" in questionFormItem(toolQuestionChoices({ ...which, optionDescriptions: [null, null, null] }, "lane"), "D1", null))
+    expect("optionDescriptions" in questionFormItem(toolQuestionChoices({ ...which, optionDescriptions: [null, null, null] }), "D1", null))
       .toBe(false);
   });
 
   test("NOTE lines out of order or past the options make the text free text", () => {
-    const text = serializeDecisionText(toolQuestionChoices({ ...which, optionDescriptions: ["One.", null, "Three."] }, "lane"));
+    const text = serializeDecisionText(toolQuestionChoices({ ...which, optionDescriptions: ["One.", null, "Three."] }));
     expect(parseDecisionText(text.replace("NOTE 1: One.\nNOTE 3: Three.", "NOTE 3: Three.\nNOTE 1: One."))).toBeUndefined();
     expect(parseDecisionText(text.replace("NOTE 3:", "NOTE 4:"))).toBeUndefined();
     expect(parseDecisionText(text.replace("NOTE 1: One.", `NOTE 1: ${"x".repeat(501)}`))).toBeUndefined();
   });
 
   test("option descriptions survive QUESTIONS v1 as form items", () => {
-    const items = toolQuestionItems([where, { ...which, optionDescriptions: [null, "Bee.", null] }], "lane")!;
+    const items = toolQuestionItems([where, { ...which, optionDescriptions: [null, "Bee.", null] }])!;
     expect(items.map((i) => i.optionDescriptions)).toEqual([undefined, [null, "Bee.", null]]);
     expect(parseQuestionsText(serializeQuestionsText({ doc: LANE_QUESTION_TOOL_DOC, items }))).toEqual({ doc: LANE_QUESTION_TOOL_DOC, items });
     expect(parseQuestionsText(serializeQuestionsText({ doc: LANE_QUESTION_TOOL_DOC, items: [items[0]!, { ...items[1]!, optionDescriptions: ["Bee."] }] })))
@@ -125,7 +125,7 @@ describe("question tool calls", () => {
   });
 
   test("a single tool question keeps its DECISION v2 text", () => {
-    expect(serializeDecisionText(toolQuestionChoices(where, "lane"))).toBe([
+    expect(serializeDecisionText(toolQuestionChoices(where))).toBe([
       "DECISION v2", "Q: [Region] Where?", `DOC: ${LANE_QUESTION_TOOL_DOC}`, "1) East", "2) West",
       "REC 1: Asked in the lane's question tool; the lane gave no recommendation.",
       "WAIT: The lane's question tool waits for this answer.", "MODE: blocking",

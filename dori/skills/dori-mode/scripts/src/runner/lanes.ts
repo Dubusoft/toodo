@@ -234,14 +234,14 @@ type Launched = { readonly pane: string; readonly resumed: boolean; readonly sta
 
 /** One question's report: DECISION v2 from the lane question tool, or the bare question when it has too few options. */
 const questionReport = (question: OmoQuestion): string =>
-  question.options.length < DECISION_OPTIONS_MIN ? question.question : serializeDecisionText(toolQuestionChoices(question, "lane"));
+  question.options.length < DECISION_OPTIONS_MIN ? question.question : serializeDecisionText(toolQuestionChoices(question));
 
 /**
  * The one report of a question tool call with several questions (QUESTIONS v1), or undefined when the call has one
  * question or cannot be one form (toolQuestionItems): then each question is reported on its own.
  */
 const callReport = (questions: readonly OmoQuestion[]): string | undefined => {
-  const items = toolQuestionItems(questions, "lane");
+  const items = toolQuestionItems(questions);
   return items && serializeQuestionsText({ doc: LANE_QUESTION_TOOL_DOC, items });
 };
 

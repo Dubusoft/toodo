@@ -194,7 +194,7 @@ test("a form answer to a lane question call with several questions carries a lab
     { question: "Where?", options: ["East", "West"], truncated: false },
     { question: "Who pays?", options: ["Free", "Team", "Owner"], truncated: false },
     { question: "When?", options: ["Now", "Later"], truncated: false },
-  ], "lane");
+  ]);
   if (!items) throw new Error("expected form items");
   const asked = await openLaneDecision(context(dir), laneOf("ap-955-2"), { id: "row-ap-955-2", text: serializeQuestionsText({ doc: LANE_QUESTION_TOOL_DOC, items }) });
   if (!asked) throw new Error("expected a decision card");
