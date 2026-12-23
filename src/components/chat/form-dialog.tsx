@@ -11,7 +11,7 @@ import { When } from "@/components/when";
 import type { ChatForm, ChatFormAnswer, ChatFormItem, ChatFormState, ChatMessage } from "@/lib/bindings";
 import { errorMessage } from "@/lib/error-messages";
 import { fill, useMessages } from "@/lib/i18n";
-import { useSaveChatFormDraft, useSubmitChatForm } from "@/lib/queries";
+import { useDismissChatForm, useSaveChatFormDraft, useSubmitChatForm } from "@/lib/queries";
 import { randomId } from "@/lib/random-id";
 import { toneText } from "@/lib/status-styles";
 import { cn } from "@/lib/utils";
@@ -179,7 +179,8 @@ function ReviewAnswer({ item, answer }: { item: ChatFormItem; answer: ChatFormAn
 /**
  * Every item's answer, each opening its item's tab, an unanswered one flagged. While the form takes answers, a line
  * says how many are left, beside a button that answers the rest with what the agent suggests; an item it suggests
- * nothing for stays unanswered. A submitted form says when, a closed one that its answers no longer change.
+ * nothing for stays unanswered. A submitted form says when, a closed one that its answers no longer change, or that it
+ * was closed without answering when its newest submission answers nothing.
  */
 function ReviewPanel({
   state,
@@ -202,7 +203,7 @@ function ReviewPanel({
       {closed ? (
         <p className="flex items-center gap-1.5 text-muted-foreground">
           <Lock aria-hidden className="size-3.5 shrink-0" />
-          {t.closedNote}
+          {submitted?.answers.length === 0 ? t.dismissedNote : t.closedNote}
         </p>
       ) : (
         submitted !== null && (
@@ -251,12 +252,15 @@ function ReviewPanel({
  * opens at the first item not yet answered, or at the review once every item is or the form was submitted. A submitted
  * form takes a new submission, which corrects it, until the agent closes it; closed, it shows the answers submitted
  * and takes no change. Once the answers are submitted, the content stays at the review, which then says when they were.
+ * While the form takes answers, a button under every tab closes it without answering, as a submission of no answers
+ * that closes it too, and the content goes to the review, which then says so.
  */
 export function FormContent({ message, state }: { message: ChatMessage; state: ChatFormState }) {
   const m = useMessages();
   const t = m.chat.form;
   const save = useSaveChatFormDraft();
   const submit = useSubmitChatForm();
+  const dismiss = useDismissChatForm();
   const panelId = useId();
   const { form, submitted } = state;
   const closed = message.actionsClosed !== null;
@@ -272,19 +276,22 @@ export function FormContent({ message, state }: { message: ChatMessage; state: C
   const key = JSON.stringify(sent);
   // The draft the server holds, as far as the content knows: the one it opened with, then each one it saved.
   const savedKey = useRef(key);
-  const latest = useRef({ key, sent, closed });
-  latest.current = { key, sent, closed };
+  // The draft is saved while the form takes answers: not once it is closed, nor while a person closes it without
+  // answering, since the server refuses a draft once the form is closed.
+  const drafting = !closed && !dismiss.isPending && !dismiss.isSuccess;
+  const latest = useRef({ key, sent, drafting });
+  latest.current = { key, sent, drafting };
   const saveDraft = () => {
-    const { key, sent, closed } = latest.current;
-    if (closed || key === savedKey.current) return;
+    const { key, sent, drafting } = latest.current;
+    if (!drafting || key === savedKey.current) return;
     savedKey.current = key;
     save.mutate({ messageId: message.id, answers: sent });
   };
   useEffect(() => {
-    if (closed || key === savedKey.current) return;
+    if (!drafting || key === savedKey.current) return;
     const timer = setTimeout(saveDraft, DRAFT_DELAY_MS);
     return () => clearTimeout(timer);
-  }, [key, closed]);
+  }, [key, drafting]);
   // Going, the content saves the answers the delay still holds.
   useEffect(() => saveDraft, []);
 
@@ -303,6 +310,12 @@ export function FormContent({ message, state }: { message: ChatMessage; state: C
         },
       },
     );
+  };
+  // Closing the form again keeps the closing's id, so a retry after a lost answer is stored once.
+  const dismissal = useRef<string | null>(null);
+  const dismissForm = () => {
+    dismissal.current ??= randomId();
+    dismiss.mutate({ messageId: message.id, clientId: dismissal.current }, { onSuccess: () => setTab(REVIEW) });
   };
 
   const answer = (id: string, value: ChatFormAnswer | null) =>
@@ -394,6 +407,11 @@ export function FormContent({ message, state }: { message: ChatMessage; state: C
           {breakAtHyphens(t.submitFailed(errorMessage(submit.error, m)))}
         </p>
       )}
+      {dismiss.isError && (
+        <p role="alert" className="shrink-0 pb-2 text-xs break-words-keep text-destructive">
+          {breakAtHyphens(t.dismissFailed(errorMessage(dismiss.error, m)))}
+        </p>
+      )}
       <div className="flex shrink-0 flex-wrap items-center gap-2">
         <Button variant="ghost" label={t.previous} isDisabled={index === 0} onClick={() => setTab(tabs[index - 1])} />
         {item !== undefined ? (
@@ -404,13 +422,28 @@ export function FormContent({ message, state }: { message: ChatMessage; state: C
               variant="primary"
               className="ml-auto"
               label={submit.isPending ? t.submitting : submitted === null ? t.submit : t.submitChanges}
-              isDisabled={sent.length < form.items.length || unchanged || submit.isPending}
+              isDisabled={sent.length < form.items.length || unchanged || submit.isPending || dismiss.isPending}
               changesData
               onClick={send}
             />
           )
         )}
       </div>
+      {/* A row of its own, so on a phone it crowds neither the way through the form nor its submission. */}
+      {!closed && (
+        <div className="flex shrink-0 pt-2">
+          <Button
+            size="sm"
+            variant="ghost"
+            className="max-md:min-h-11"
+            label={t.dismiss}
+            isLoading={dismiss.isPending}
+            isDisabled={submit.isPending}
+            changesData
+            onClick={dismissForm}
+          />
+        </div>
+      )}
     </>
   );
 }

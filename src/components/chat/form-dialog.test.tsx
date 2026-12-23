@@ -10,6 +10,7 @@ vi.mock("@/lib/bindings", () => ({
     chooseChatAction: vi.fn(),
     saveChatFormDraft: vi.fn(),
     submitChatForm: vi.fn(),
+    dismissChatForm: vi.fn(),
     searchChat: vi.fn(),
     markChatRead: vi.fn(),
     listChatChannels: vi.fn(),
@@ -112,6 +113,11 @@ describe("a form on the agent's message", () => {
     mocked.submitChatForm.mockImplementation(async (messageId, answers) => ({
       status: "ok",
       data: message(9, "user", "D1 → 2. Postgres", { formOf: { messageId, answers } }),
+    }));
+    mocked.dismissChatForm.mockReset();
+    mocked.dismissChatForm.mockImplementation(async (messageId) => ({
+      status: "ok",
+      data: message(9, "user", "Closed the form without answering.", { formOf: { messageId, answers: [] } }),
     }));
   });
 
@@ -343,6 +349,68 @@ describe("a form on the agent's message", () => {
     fireEvent.click(screen.getByRole("button", { name: "Close chat", expanded: true }));
     expect(screen.queryByText("Toodo #42")).not.toBeInTheDocument();
     expect(mocked.saveChatFormDraft).not.toHaveBeenCalled();
+  });
+
+  it("closes without answering from every tab, keeping the closing's id on a retry, then shows its review", async () => {
+    serve([formMessage({ draft: [choice("D1", 2)] })]);
+    renderChat();
+    const card = await showForm();
+    const close = () => within(card).getByRole("button", { name: "Close without answering" });
+    // It opens at Q2, the first item not answered; the review and every other item offer it too.
+    expect(close()).toBeInTheDocument();
+    fireEvent.click(within(card).getByRole("tab", { name: "Review" }));
+    expect(close()).toBeInTheDocument();
+    fireEvent.click(within(card).getByRole("tab", { name: /^Q1/ }));
+
+    mocked.dismissChatForm.mockResolvedValueOnce({
+      status: "error",
+      error: { code: "internal", kind: "internal", message: "the server could not answer" },
+    });
+    fireEvent.click(close());
+    expect(await within(card).findByRole("alert")).toHaveTextContent(
+      "The form could not be closed: the server could not answer",
+    );
+
+    // The retry closes it: the server now serves the form closed, with a submission that answers nothing.
+    serve([
+      formMessage(
+        { draft: [choice("D1", 2)], submitted: { at: 1700000070, answerId: 9, answers: [] } },
+        { actionsClosed: { at: 1700000070 } },
+      ),
+    ]);
+    fireEvent.click(close());
+    await waitFor(() => expect(mocked.dismissChatForm).toHaveBeenCalledTimes(2));
+    const [first, retry] = mocked.dismissChatForm.mock.calls;
+    expect(first[0]).toBe(1);
+    expect(first[1]).toMatch(/^[0-9a-f-]{36}$/);
+    expect(retry).toEqual(first);
+    expect(await within(card).findByText("Closed without answering.")).toBeInTheDocument();
+    expect(within(card).getByRole("tab", { name: "Review" })).toHaveAttribute("aria-selected", "true");
+    expect(within(card).queryByRole("button", { name: "Close without answering" })).not.toBeInTheDocument();
+    expect(within(card).queryByRole("alert")).not.toBeInTheDocument();
+    expect(mocked.saveChatFormDraft).not.toHaveBeenCalled();
+  });
+
+  it("says at its review that a form was closed without answering, in place of the closed note", async () => {
+    serve([
+      formMessage(
+        { draft: [choice("D1", 2)], submitted: { at: 1700000050, answerId: 2, answers: [] } },
+        { actionsClosed: { at: 1700000050 } },
+      ),
+    ]);
+    renderChat();
+    const card = await showForm();
+
+    // It opens at the review, which shows no answer, not even the draft's.
+    expect(within(card).getByRole("tab", { name: "Review" })).toHaveAttribute("aria-selected", "true");
+    expect(within(card).getByText("Closed without answering.")).toBeInTheDocument();
+    expect(within(card).queryByText("Closed: the answers can no longer be changed.")).not.toBeInTheDocument();
+    expect(reviewRows(card)).toEqual([
+      expect.stringContaining("Not answered"),
+      expect.stringContaining("Not answered"),
+      expect.stringContaining("Not answered"),
+    ]);
+    expect(within(card).queryByRole("button", { name: /Submit|Close without answering/ })).not.toBeInTheDocument();
   });
 
   it("shows an option's description under it, while the form takes answers and once it is closed", async () => {

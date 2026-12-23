@@ -311,6 +311,19 @@ export function useSubmitChatForm() {
   });
 }
 
+/**
+ * Closes the form on the agent's message without answering it, which the agent receives as the person's message with
+ * no answers; `clientId` names the closing, so a retry stores it once.
+ */
+export function useDismissChatForm() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ messageId, clientId }: { messageId: ChatMessageId; clientId: string }) =>
+      unwrap(commands.dismissChatForm(messageId, clientId)),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.chat }),
+  });
+}
+
 /** Messages matching `query`, best first; nothing is asked while it is blank. */
 export function useSearchChat(query: string, place: ChatPlace | null) {
   const trimmed = query.trim();

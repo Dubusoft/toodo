@@ -160,6 +160,9 @@ export function formSummary(form: ChatForm, answers: readonly ChatFormAnswer[]):
     .join("\n");
 }
 
+/** The body of a person's message that closes a form without answering it, which records no answers. */
+export const DISMISSED_FORM_BODY = "Closed the form without answering.";
+
 /** A file uploaded to the chat, attached to a message once it is sent with one. */
 export type ChatAttachment = {
   readonly id: ChatAttachmentId;
