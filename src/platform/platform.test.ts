@@ -228,6 +228,71 @@ describe("capacitor platform", () => {
     await expect(createCapacitorPlatform({ Plugins: {} }).appReady()).resolves.toBeUndefined();
   });
 
+  describe("live update", () => {
+    const bundle = (id: string, version: string, status = "success") => ({ id, version, status });
+    const updater = (next: ReturnType<typeof bundle> | null, current = bundle("cur", "1.0.0")) => {
+      const listeners = new Map<string, (event: { bundle: ReturnType<typeof bundle> }) => void>();
+      const remove = vi.fn(async () => {});
+      return {
+        listeners,
+        remove,
+        plugin: {
+          notifyAppReady: vi.fn(async () => ({})),
+          getNextBundle: vi.fn(async () => next),
+          current: vi.fn(async () => ({ bundle: current })),
+          set: vi.fn(async () => {}),
+          addListener: vi.fn((event: string, cb: (event: { bundle: ReturnType<typeof bundle> }) => void) => {
+            listeners.set(event, cb);
+            return { remove };
+          }),
+        },
+      };
+    };
+    const appUpdate = (CapacitorUpdater: object) => createCapacitorPlatform({ Plugins: { CapacitorUpdater } }).appUpdate!;
+
+    it("reports the version of a queued successful bundle", async () => {
+      await expect(appUpdate(updater(bundle("new", "2.0.0")).plugin).ready!()).resolves.toBe("2.0.0");
+    });
+
+    it("reports no ready bundle when none is queued, it is the running or builtin one, or it did not download", async () => {
+      await expect(appUpdate(updater(null).plugin).ready!()).resolves.toBeNull();
+      await expect(appUpdate(updater(bundle("cur", "1.0.0")).plugin).ready!()).resolves.toBeNull();
+      await expect(appUpdate(updater(bundle("builtin", "1.0.0")).plugin).ready!()).resolves.toBeNull();
+      await expect(appUpdate(updater(bundle("new", "2.0.0", "downloading")).plugin).ready!()).resolves.toBeNull();
+    });
+
+    it("restarts into the queued bundle, and does nothing when none is ready", async () => {
+      const queued = updater(bundle("new", "2.0.0"));
+      await appUpdate(queued.plugin).restart!();
+      expect(queued.plugin.set).toHaveBeenCalledExactlyOnceWith({ id: "new" });
+
+      const none = updater(null);
+      await appUpdate(none.plugin).restart!();
+      expect(none.plugin.set).not.toHaveBeenCalled();
+    });
+
+    it("announces a download from either event and removes both listeners when unsubscribed", async () => {
+      const { plugin, listeners, remove } = updater(null);
+      const ready = vi.fn();
+
+      const stop = appUpdate(plugin).onReady!(ready);
+      listeners.get("updateAvailable")!({ bundle: bundle("a", "2.0.0") });
+      listeners.get("setNext")!({ bundle: bundle("b", "2.0.1") });
+      stop();
+
+      expect([...listeners.keys()].sort()).toEqual(["setNext", "updateAvailable"]);
+      expect(ready.mock.calls).toEqual([["2.0.0"], ["2.0.1"]]);
+      await vi.waitFor(() => expect(remove).toHaveBeenCalledTimes(2));
+    });
+
+    it("has no ready, onReady, or restart without the plugin", () => {
+      const { appUpdate: update } = createCapacitorPlatform({ Plugins: {} });
+      expect(update!.ready).toBeUndefined();
+      expect(update!.onReady).toBeUndefined();
+      expect(update!.restart).toBeUndefined();
+    });
+  });
+
   it("maps network status changes and removes its listener", async () => {
     let listener: (status: { connected: boolean }) => void = () => {};
     const remove = vi.fn(async () => {});

@@ -3,6 +3,7 @@ import type { ChatMessageId, ChatPlace } from "@/lib/api";
 import {
   deferUnsubscribe,
   PlatformError,
+  type AppUpdate,
   type CapacitorListenerHandle,
   type Platform,
   type Unsubscribe,
@@ -89,9 +90,19 @@ type PushKeyPlugin = {
 type FilesPlugin = {
   open(options: { name: string; type: string; data: string }): Promise<void>;
 };
-type UpdaterPlugin = {
+/** The part of the plugin's `BundleInfo` the adapter reads: `builtin` is the bundle shipped inside the store build. */
+type UpdaterBundle = { id: string; version: string; status: string };
+type UpdaterPlugin = Listen<{
+  updateAvailable: { bundle: UpdaterBundle };
+  setNext: { bundle: UpdaterBundle };
+}> & {
   /** Marks the running bundle as good; a downloaded bundle that never calls it is rolled back. */
   notifyAppReady(): Promise<unknown>;
+  /** The bundle queued to run at the next background, or null when none is. */
+  getNextBundle(): Promise<UpdaterBundle | null>;
+  current(): Promise<{ bundle: UpdaterBundle }>;
+  /** Reloads the app into the bundle at once. */
+  set(options: { id: string }): Promise<void>;
 };
 type BarcodeScannerPlugin = {
   isSupported(): Promise<{ supported: boolean }>;
@@ -207,6 +218,43 @@ export function createCapacitorPlatform(capacitor: CapacitorGlobal): Platform {
     }
   }
 
+  /**
+   * The downloaded bundle waiting to be applied: the plugin queues it as the next one once the download succeeds, and
+   * the builtin bundle or the one already running is no update.
+   */
+  async function readyBundle(updater: UpdaterPlugin): Promise<UpdaterBundle | null> {
+    const next = await updater.getNextBundle();
+    if (next === null || next.status !== "success" || next.id === "builtin") return null;
+    return next.id === (await updater.current()).bundle.id ? null : next;
+  }
+
+  /**
+   * The live-update plugin's side of `AppUpdate`, absent in a store build older than the plugin. With `atBackground`
+   * updates the plugin downloads in the foreground and applies the bundle only when the app next goes to the
+   * background, so this tells the person a bundle is waiting and lets them reload into it sooner.
+   */
+  function liveUpdate(): Pick<AppUpdate, "ready" | "onReady" | "restart"> {
+    if (capacitor.Plugins[UPDATER_PLUGIN] === undefined) return {};
+    return {
+      ready: async () => (await readyBundle(plugin(UPDATER_PLUGIN)))?.version ?? null,
+      // Either event may announce a queued download, depending on the plugin's update flow.
+      onReady: (cb) => {
+        const updater = plugin(UPDATER_PLUGIN);
+        const stopAvailable = listen(updater.addListener("updateAvailable", ({ bundle }) => cb(bundle.version)));
+        const stopNext = listen(updater.addListener("setNext", ({ bundle }) => cb(bundle.version)));
+        return () => {
+          stopAvailable();
+          stopNext();
+        };
+      },
+      restart: async () => {
+        const updater = plugin(UPDATER_PLUGIN);
+        const bundle = await readyBundle(updater);
+        if (bundle !== null) await updater.set({ id: bundle.id });
+      },
+    };
+  }
+
   async function scanQr() {
     const scanner = plugin(BARCODE_SCANNER_PLUGIN);
     if (!(await scanner.isSupported()).supported) return null;
@@ -248,9 +296,11 @@ export function createCapacitorPlatform(capacitor: CapacitorGlobal): Platform {
     // Only the desktop shell has a tray and update notifications of its own.
     setShellTexts: async () => {},
     server: null,
-    // The stores update the app, so only the installed version is known and there is nothing to run.
+    // The stores update the app, so the installed version is all `status` knows and there is no installer to run; the
+    // live-update plugin only swaps the web bundle, which `ready`, `onReady`, and `restart` report and apply.
     appUpdate: {
       status: async () => ({ version: (await plugin("App").getInfo()).version, latest: null, error: null }),
+      ...liveUpdate(),
     },
   };
 }

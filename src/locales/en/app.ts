@@ -163,6 +163,7 @@ export const app = {
     region: "Toodo update",
     title: (version: string) => `Toodo ${version} is ready`,
     description: "Restart now to update, or it installs the next time you quit Toodo.",
+    mobileDescription: "Restart now to update, or it applies the next time you leave the app.",
     restart: "Restart to update",
     restarting: "Restarting...",
   },
