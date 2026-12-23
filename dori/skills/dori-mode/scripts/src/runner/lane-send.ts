@@ -11,9 +11,9 @@ import { omoSendKey, omoThreadSend } from "./omo-send.ts";
 import type { OmoAnswer, OmoQuestion } from "./omo-watch.ts";
 
 /**
- * How a runner delivers text to its lanes (runner/lanes.ts `RunnerLanes`): `lane.send` over omo thread RPC or typed
- * into the lane's pane, an owner's answer closed in omo's question call, and `lane.answer`'s keys for the prompt the
- * lane's screen shows. The lane records and the question samples stay the lanes' own state, read and written only
+ * How a runner delivers text to its lanes (runner/lanes.ts `RunnerLanes`): `lane.send` over omo thread RPC (on win32,
+ * through the session's terminal endpoint) or typed into the lane's pane, an owner's answer closed in omo's question
+ * call, and `lane.answer`'s keys for the prompt the lane's screen shows. The lane records and the question samples stay the lanes' own state, read and written only
  * through the context `RunnerLanes` passes in.
  */
 
@@ -25,7 +25,7 @@ export type LaneQuestionAnswer = {
   readonly questions: readonly string[]; readonly answers: OmoAnswer["answers"]; readonly cancelled?: true;
 };
 
-/** Whether omo lane sends use thread RPC: on unless `DORI_LANE_SEND_RPC` is `off`. */
+/** Whether omo lane sends go through omo (thread RPC, or the endpoint on win32): on unless `DORI_LANE_SEND_RPC` is off. */
 export const laneSendRpc = (env: Readonly<Record<string, string | undefined>>): boolean => env.DORI_LANE_SEND_RPC !== "off";
 
 /**
@@ -44,7 +44,7 @@ export const webManualRefusal = (key: string, what: string): string => `RUNNER_W
  * `RUNNER_LANE_ABSENT`).
  */
 export type LaneSendContext = LaneQuestionContext & {
-  readonly deps: Pick<RunnerLanesDeps, "run" | "clock" | "policy" | "publish" | "sendRpc" | "sessionsDir" | "platform" | "respond" | "log">;
+  readonly deps: Pick<RunnerLanesDeps, "run" | "clock" | "policy" | "publish" | "sendRpc" | "sessionsDir" | "platform" | "respond" | "steer" | "log">;
   readonly record: (key: string) => LaneRecord;
   readonly requirePane: (record: LaneRecord) => Promise<void>;
 };
@@ -73,14 +73,20 @@ export async function laneSession(
   return (await resolvePaneSession(record.pane, record.cwd, table, paneDeps, record.startedAt)).id;
 }
 
+/**
+ * Delivers `text` to the lane's omo session. omo refuses `omo thread` on win32, so there the OmoWatch's endpoint steer
+ * takes it (`deps.steer`), under the same key so a retry deduplicates; elsewhere it is `omo thread send`.
+ */
 export async function sendRpc(ctx: LaneSendContext, record: LaneRecord, text: string, messageId?: string, refuseWhileAsking?: boolean) {
   const { run } = ctx.deps;
-  const session = await laneSession(ctx.deps, record, run, await procTable(run, ctx.deps.platform ?? process.platform));
+  const platform = ctx.deps.platform ?? process.platform;
+  const session = await laneSession(ctx.deps, record, run, await procTable(run, platform));
   // A question can start while the process table and session files are being read.
   if (refuseWhileAsking && toolAsking(ctx.samples, record)) return { kind: "asking" as const };
-  return session
-    ? omoThreadSend(run, { session, cwd: record.cwd, text, key: omoSendKey(record.key, text, messageId) })
-    : { kind: "unavailable" as const, reason: "no omo session" };
+  if (!session) return { kind: "unavailable" as const, reason: "no omo session" };
+  const key = omoSendKey(record.key, text, messageId);
+  if (platform !== "win32") return omoThreadSend(run, { session, cwd: record.cwd, text, key });
+  return ctx.deps.steer ? ctx.deps.steer(session, text, key) : { kind: "unavailable" as const, reason: "no omo watch" };
 }
 
 /** The body of `RunnerLanes.send` (its doc comment says how a message is delivered). */
