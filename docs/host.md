@@ -6,17 +6,9 @@ contributors and lanes. To install Toodo as a user, run the toodo.dev install sc
 
 On the owner's host, Toodo and Dori run as one systemd user service, `toodo.service`, from
 one checkout of this repository: `~/.toodo/src` on the `dev` branch, the checkout `dori`
-itself runs from. It replaces two services that ran from two places:
+itself runs from.
 
-| Before | Now |
-| --- | --- |
-| `toodo-server.service`: the Rust server from `scripts/install-server.sh` (`~/.local/bin/toodo-server`, web app in `~/.local/share/toodo-server-web`) | the core on the main thread of `toodo.service` (`server/`) |
-| `dori-supervisor.service`: `dori supervise` from `~/.toodo/src`, with `~/.toodo/env` as its `EnvironmentFile` | the supervisor in a Worker of `toodo.service` (`dori/`) |
-| `host-healthcheck.timer`: a script that pinged healthchecks.io every minute | pings sent by `toodo.service` itself |
-| the `toodo` CLI of the Rust release (npm or GitHub release) | `toodo` from the checkout (`host/src/cli.ts`) |
-
-The core is the TypeScript server: the same `TOODO_*` environment, data directory, and
-database file as `toodo-server` (see [server.md](server.md)). It migrates the database
+The core is the TypeScript server (see [server.md](server.md)). It migrates the database
 forward from the schema the Rust server last migrated it to (version 56), and creates one
 in a new data directory.
 
@@ -152,16 +144,13 @@ so the two never drift:
 - `toodo review [--period ...] [--format markdown|csv]`: the review of a period, with the
   options of the Rust command, read from the database directly.
 - `toodo doctor`: `toodo.service` is active and runs this checkout with no secret in its
-  environment, `toodo-server.service` and `dori-supervisor.service` no longer run beside
-  it, the supervisor runs, the server's version matches the checkout, the database opens
+  environment, the supervisor runs, the server's version matches the checkout, the database opens
   at the baseline schema and passes `quick_check`, the tokens exist, and both ping URLs are
   set; then it runs `dori doctor`. Exits 1 on a FAIL in either.
 - `toodo service install`: writes `~/.config/systemd/user/toodo.service` for this checkout
-  and runs `systemctl --user daemon-reload`. It carries the `TOODO_*` settings of
-  `toodo-server.service` and its drop-ins in `toodo-server.service.d/` (listen address,
-  data directory, public URL, chat agent) and `DORI_CONFIG` and `PATH` of `dori-supervisor.service`, sets
-  `TOODO_WEB_DIR` to the checkout's `dist-web`, and nothing else. It enables and starts
-  nothing.
+  and runs `systemctl --user daemon-reload`. It sets `TOODO_WEB_DIR` to the checkout's
+  `dist-web` and `PATH` to the one it runs with, and nothing else. It enables and starts
+  nothing; `systemctl --user enable --now toodo.service` starts it.
 
 The data directory is `--data-dir`, else `TOODO_DATA_DIR`, else the one `toodo.service`
 sets, else the one `toodo init` recorded in `~/.config/toodo/data-dir`.
@@ -202,11 +191,7 @@ To move a checkout host onto a release install:
 4. Remove any global npm copy with `npm rm -g @dubusoft/toodo`, so the `toodo` on your PATH
    is the release one.
 
-## Switching Over
-
-Do this once, on a host that still runs the Rust server.
-
-### Before Switching: the Baseline Schema
+## The Baseline Schema
 
 The core migrates a database from `BASELINE_SCHEMA_VERSION` (56, the last schema of the
 Rust server; see `AGENTS.md`) and refuses an older one. A host still on an older Rust
@@ -233,74 +218,3 @@ build, so no Rust toolchain is needed:
    the server from the npm package) keeps the service on the old binary: move it out of
    `toodo-server.service.d/` and run `systemctl --user daemon-reload` first.
 3. `PRAGMA user_version` prints `56`, and the web app works as before.
-
-### Steps
-
-1. Pause autopilot and wait until no lane runs on this host (`dori status`).
-2. Update the checkout and build the web app:
-   ```sh
-   dori update --dev
-   cd ~/.toodo/src && npm ci && npx vite build && bun link
-   ```
-3. Take a backup of the database right before the switch (Settings, Backups in the web
-   app, or a copy of the data directory while the server is stopped), and note its path.
-4. Write the unit and look at it: `toodo service install`, then
-   `cat ~/.config/systemd/user/toodo.service`.
-5. Replace the services, in one go:
-   ```sh
-   systemctl --user disable --now toodo-server.service dori-supervisor.service host-healthcheck.timer
-   systemctl --user enable --now toodo.service
-   ```
-6. Check: `toodo doctor` and `dori doctor` have no FAIL, the journal shows
-   `HOST_HEALTHCHECK toodo ok` and `HOST_HEALTHCHECK dori ok`, both checks are up on
-   healthchecks.io, and the web app and a Toodo chat message to Dori work.
-7. Resume autopilot.
-
-### Rolling Back
-
-Only between step 5 and retiring the old deployment, when a check of step 6 fails, and only
-while the core has applied no migration after version 56 (`PRAGMA user_version` prints
-`56`): the database is then still at the Rust server's schema version, so going back takes
-one step and the data stays in the same file:
-
-```sh
-systemctl --user disable --now toodo.service
-systemctl --user enable --now toodo-server.service dori-supervisor.service host-healthcheck.timer
-```
-
-A core that carries version 57 (one chat thread per task, which merges a task's extra
-threads into its first) applies it the first time it opens the database; after that, the
-Rust server refuses the database and the backup of step 3 is the way back.
-
-## Retiring the Old Deployment
-
-Once the checks of step 6 pass, remove what only the old services used; after this, the
-backup from step 3 is the way back, not the old services. Keep the data directory
-(`~/.local/share/toodo-server` unless `TOODO_DATA_DIR` moved it): it holds the database,
-tokens, and backups that `toodo.service` serves.
-
-1. Check that nothing depends on the old pieces: `toodo doctor` shows `unit checkout` as
-   `~/.toodo/src`, and `systemctl --user is-enabled toodo-server.service
-   dori-supervisor.service host-healthcheck.timer` prints `disabled` for each.
-2. The Rust server installed by `scripts/install-server.sh`:
-   ```sh
-   rm ~/.config/systemd/user/toodo-server.service
-   rm ~/.local/bin/toodo-server
-   rm -r ~/.local/share/toodo-server-web
-   ```
-3. The Rust `toodo` CLI: `npm rm -g @dubusoft/toodo` for an npm install, or
-   `rm -r ~/.local/lib/toodo ~/.local/bin/toodo` for a GitHub release install. Then
-   `command -v toodo` must print `~/.bun/bin/toodo`; run `bun link` in `~/.toodo/src` again
-   if it prints nothing.
-4. A checkout `install-server.sh` built from (a deployment checkout other than
-   `~/.toodo/src`): make sure `git status` is clean and nothing is unpushed, then delete it.
-5. The standalone supervisor unit: `rm ~/.config/systemd/user/dori-supervisor.service`.
-   Do not run `dori setup --autostart` on this host afterwards: it installs that unit
-   again.
-6. The health check timer: `rm ~/.config/systemd/user/host-healthcheck.timer
-   ~/.config/systemd/user/host-healthcheck.service ~/.local/bin/host-healthcheck.sh`.
-   Keep `~/.config/host-healthcheck.env`; `toodo.service` reads it.
-7. `systemctl --user daemon-reload`, then `toodo doctor` and `dori doctor` once more.
-
-`scripts/install-server.sh` became `scripts/install.sh`, which installs 2.0 releases; the
-script that installs the Rust server is kept at the tag `v1.11.1-dev.215`.

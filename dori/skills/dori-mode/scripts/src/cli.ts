@@ -52,7 +52,7 @@ if (process.argv[2] === "status") process.exit(await statusMain(process.argv.sli
 
 if (process.argv[2] === "runner") {
   // These commands also run in the standalone worker bundle (runner/bin.ts).
-  if (["serve", "probe", "relay-link", "migrate-home"].includes(process.argv[3] ?? "")) {
+  if (["serve", "probe", "relay-link"].includes(process.argv[3] ?? "")) {
     const { runnerHostMain } = await import("./runner/main.ts");
     process.exit(await runnerHostMain(process.argv.slice(3)));
   }

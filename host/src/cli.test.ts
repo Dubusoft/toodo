@@ -21,20 +21,11 @@ const tempDir = () => {
   return dir;
 };
 
-/** A home with the old units, a dori env file, a data directory with a database and tokens, and the ping file. */
+/** A home with a unit directory, a dori env file, a data directory with a database and tokens, and the ping file. */
 const home = () => {
   const dir = tempDir();
   const units = join(dir, ".config", "systemd", "user");
   mkdirSync(units, { recursive: true });
-  writeFileSync(join(units, "toodo-server.service"), [
-    "[Service]", "ExecStart=/home/a/.local/bin/toodo-server", "Environment=TOODO_LISTEN=127.0.0.1:47616",
-    `Environment=TOODO_DATA_DIR=${join(dir, "data")}`, "Environment=TOODO_WEB_DIR=/home/a/.local/share/toodo-server-web",
-    "Environment=TOODO_PUBLIC_URL=https://toodo.example.com", "",
-  ].join("\n"));
-  writeFileSync(join(units, "dori-supervisor.service"), [
-    "[Service]", "EnvironmentFile=/home/a/.dori/env", "Environment=DORI_CONFIG=/home/a/.dori/config.json",
-    "Environment=PATH=/home/a/.bun/bin:/usr/bin", "Environment=GH_TOKEN=leaked", "",
-  ].join("\n"));
   mkdirSync(join(dir, ".dori"));
   writeFileSync(join(dir, ".dori", "env"), "DORI_DISCORD_TOKEN=x\nGH_TOKEN=y\n");
   mkdirSync(join(dir, "data"));
@@ -47,7 +38,7 @@ const home = () => {
 };
 
 describe("service install", () => {
-  test("writes the unit for this checkout with the old units' settings, no secret, and reloads systemd", async () => {
+  test("writes the unit for this checkout with its web app and PATH, no secret, and reloads systemd", async () => {
     const h = home();
     const calls: string[] = [];
     const run = async (argv: readonly string[]): Promise<Ran> => { calls.push(argv.join(" ")); return { code: 0, out: "" }; };
@@ -55,31 +46,12 @@ describe("service install", () => {
     const unit = readFileSync(join(h.units, UNIT), "utf8");
     expect(unit).toContain(`WorkingDirectory=${ROOT}\n`);
     expect(unit).toContain(`ExecStart=/home/a/.bun/bin/bun ${ROOT}/host/src/main.ts\n`);
-    expect(unit).toContain("Environment=TOODO_LISTEN=127.0.0.1:47616\n");
-    expect(unit).toContain("Environment=TOODO_PUBLIC_URL=https://toodo.example.com\n");
     expect(unit).toContain(`Environment=TOODO_WEB_DIR=${ROOT}/dist-web\n`);
-    expect(unit).toContain("Environment=DORI_CONFIG=/home/a/.dori/config.json\n");
-    expect(unit).toContain("Environment=PATH=/home/a/.bun/bin:/usr/bin\n");
+    expect(unit).toContain("Environment=PATH=/usr/bin\n");
     expect(unit).not.toMatch(/^EnvironmentFile=/m);
     expect(unit).not.toContain("GH_TOKEN");
     expect(unit).not.toContain("{{");
     expect(calls).toEqual(["systemctl --user daemon-reload"]);
-  });
-
-  test("carries the settings of toodo-server.service's drop-ins, applied in name order after the unit", async () => {
-    const h = home();
-    const dropIns = join(h.units, "toodo-server.service.d");
-    mkdirSync(dropIns);
-    writeFileSync(join(dropIns, "first.conf"), "[Service]\nEnvironment=TOODO_LISTEN=127.0.0.1:4900\n");
-    writeFileSync(join(dropIns, "listen.conf"), "[Service]\nEnvironment=TOODO_LISTEN=127.0.0.1:5000\n");
-    writeFileSync(join(dropIns, "npm.conf"), "[Service]\nExecStart=\nExecStart=/npm/toodo-server\nEnvironment=TOODO_WEB_DIR=/npm/web\n");
-    writeFileSync(join(dropIns, "notes.txt"), "[Service]\nEnvironment=TOODO_PUBLIC_URL=https://ignored.example.com\n");
-    expect(await serviceInstall({ env: h.env, run: async () => ({ code: 0, out: "" }), platform: "linux", bun: "/b", log: () => {} })).toBe(0);
-    const unit = readFileSync(join(h.units, UNIT), "utf8");
-    expect(unit).toContain("Environment=TOODO_LISTEN=127.0.0.1:5000\n");
-    expect(unit).toContain("Environment=TOODO_PUBLIC_URL=https://toodo.example.com\n");
-    expect(unit).toContain(`Environment=TOODO_WEB_DIR=${ROOT}/dist-web\n`);
-    expect(unit).not.toContain("/npm/");
   });
 
   test("refuses a host without systemd", async () => {
@@ -88,8 +60,8 @@ describe("service install", () => {
   });
 
   test("quotes a value with spaces", () => {
-    const unit = renderCheckoutUnit(TEMPLATE, { src: "/s", bun: "/b", path: "/p", server: "Environment=\"TOODO_CHAT_AGENT_NAME=Dori Bot\"\n", supervisor: "" });
-    expect(unit).toContain('Environment="TOODO_CHAT_AGENT_NAME=Dori Bot"\n');
+    const unit = renderCheckoutUnit(TEMPLATE, { src: "/s", bun: "/b", path: "/opt/my tools/bin:/usr/bin" });
+    expect(unit).toContain('Environment="PATH=/opt/my tools/bin:/usr/bin"\n');
   });
 });
 
@@ -168,13 +140,13 @@ describe("toodo doctor", () => {
     expect(levels(checks)).toMatchObject({ [`unit ${UNIT}`]: "OK", "unit secrets": "OK", supervisor: "OK", "server version": "OK", database: "OK", healthcheck: "OK" });
   });
 
-  test("fails another checkout, a dori secret in the unit, and an old unit running beside it", async () => {
+  test("fails another checkout and a dori secret in the unit", async () => {
     const h = home();
     writeFileSync(join(h.units, UNIT), "[Service]\n");
-    const checks = await runDoctor(deps(h, { [UNIT]: "active", "dori-supervisor.service": "active" }, {
+    const checks = await runDoctor(deps(h, { [UNIT]: "active" }, {
       [`show ${UNIT} --property=WorkingDirectory --value`]: "/home/a/old-deploy",
       [`show ${UNIT} --property=Environment --value`]: "GH_TOKEN=y PATH=/usr/bin",
     }));
-    expect(levels(checks)).toMatchObject({ "unit checkout": "FAIL", "unit secrets": "FAIL", "unit dori-supervisor.service": "FAIL" });
+    expect(levels(checks)).toMatchObject({ "unit checkout": "FAIL", "unit secrets": "FAIL" });
   });
 });

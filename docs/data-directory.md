@@ -16,26 +16,25 @@ are relative to the root. Code paths under `dori/` are shortened: `scripts/` mea
 
 | Entry | Written by | Class | Retention | Secrets |
 | --- | --- | --- | --- | --- |
-| `.layout` | Layout marker, `server/src/home/root.ts` (`LAYOUT_MARKER`); created by the home migration `scripts/src/runner/migrate-home.ts` | code | Never removed automatically | No |
+| `.layout` | Layout marker read by `server/src/home/root.ts` (`LAYOUT_MARKER`); left by earlier home migrations, no current code creates it | code | Never removed automatically | No |
 | `bin/` | Installer, `host/src/install.ts` and `host/src/dori-install.ts` (the `dori` and `toodo` links) | code | Replaced on install or update; removed by `host/src/machine-uninstall.ts` | No |
 | `config.json` | Dori setup, `scripts/src/setup.ts` (`saveConfig`), read by `scripts/src/config.ts` (`loadConfig`) | code | Never removed automatically | No (secrets live in `secrets/`) |
 | `config.json.<UTC stamp>.bak` | `scripts/src/setup.ts` (`configBackupPath`) on each config save | code | Newest 3 kept (`CONFIG_BACKUP_KEEP`); older ones deleted by `pruneConfigBackups` | No |
 | `config.json.bak-*` and other copies | Left by a person or agent | people | Never removed automatically; `unmanagedConfigBackups` lists them | Possibly |
 | `data/` | The server's data directory (`TOODO_DATA_DIR`, else this one, in `server/src/home/root.ts`): the SQLite database, push keys, attachments | code | Never removed automatically; the server prunes its own rows | Yes (push and gateway keys) |
-| `backup/` | Home migration snapshots, `host/src/migrate-home.ts` (`backup/pre-migrate-<ts>`) and `scripts/src/runner/migrate-artifacts.ts` (`backup/pre-runner-migrate-<ts>`) | archive | Never removed automatically | Yes (copies of `env` and `secrets`) |
-| `migrate-journal.json` | `scripts/src/runner/migrate-journal.ts` and `host/src/migrate-home.ts` | code | Kept after a migration completes or rolls back | No |
+| `backup/` | Snapshots left by earlier home migrations (`backup/pre-migrate-<ts>`, `backup/pre-runner-migrate-<ts>`); hidden from lanes (`ROOT_DENY` in `scripts/src/lane-sandbox-install.ts`) | archive | Never removed automatically | Yes (copies of `env` and `secrets`) |
 | `state/` | Dori's `stateDir` (`root.state`, `scripts/src/config.ts`): lane registry, briefs, schedules, `data-usage.json` | code | Lane entries go with the closed-lane cleanup; never removed as a whole | Yes (tokens in lane state) |
-| `runner/` | The runner, `scripts/src/runner/fs-safety.ts` (`RUNNER_PATHS`: `runner.json`, `state.sqlite`, `outbox.sqlite`, `bodies`, `briefs`, `keys`, `sock`, `logs`, `bin`, `bun`, `lanes`, `relay`) and `runner-config.json` (`scripts/src/runner/migrate-config.ts`) | code | Empty dirs under `runner/evidence/` go after 1 day in the daily sweep (`scripts/src/runner/cleanup.ts`); the rest is never removed automatically | Yes (`keys/`, `relay/`, lane tokens in `briefs/`; hidden from lanes with the sockets, state and outbox, `RUNNER_DENY` in `scripts/src/lane-sandbox-install.ts`) |
+| `runner/` | The runner, `scripts/src/runner/fs-safety.ts` (`RUNNER_PATHS`: `runner.json`, `state.sqlite`, `outbox.sqlite`, `bodies`, `briefs`, `keys`, `sock`, `logs`, `bin`, `bun`, `lanes`, `relay`) and `runner-config.json` (read by `scripts/src/runner/local-policy.ts`) | code | Empty dirs under `runner/evidence/` go after 1 day in the daily sweep (`scripts/src/runner/cleanup.ts`); the rest is never removed automatically | Yes (`keys/`, `relay/`, lane tokens in `briefs/`; hidden from lanes with the sockets, state and outbox, `RUNNER_DENY` in `scripts/src/lane-sandbox-install.ts`) |
 | `env` | Host environment written at install, `host/src/dori-install.ts`; hidden from lanes (`ROOT_DENY` in `scripts/src/lane-sandbox-install.ts`) | code | Removed by `host/src/machine-uninstall.ts` | Yes |
 | `secrets/` | `scripts/src/secret-store.ts` (`secretsDir`), `dori secret` | code | Never removed; the daily sweep skips it | Yes |
 | `gateway-locks/` | Gateway lock files; readable by lanes | code | Never removed automatically | No |
 | `heavy/` | Heavy-command slots for scheduled jobs, `scripts/src/schedule.ts` (heavy slots) | code | Slots are released when the job ends | No |
 | `lane-attachments/` | Attachment pins per lane, `scripts/src/lane-files.ts` (`attachmentPinPath`) | code | Never removed automatically | No |
-| `lane-sandbox-hide/` | Lane sandbox install, `scripts/src/lane-sandbox-install.ts`; moved by `scripts/src/runner/migrate-artifacts.ts` | code | Rewritten on each sandbox install | No |
-| `memory/` | Left by the lead and agents (the home migration copies omo memory, `host/src/migrate-home.ts`) | people | Never removed automatically | Possibly |
+| `lane-sandbox-hide/` | Lane sandbox install, `scripts/src/lane-sandbox-install.ts` | code | Rewritten on each sandbox install | No |
+| `memory/` | Left by the lead and agents | people | Never removed automatically | Possibly |
 | `ops/` | Left by a person or agent; `scripts/src/doctor.ts` lists it as a known entry | people | Never removed automatically | Possibly |
 | `research/` | Lane reports, `scripts/src/lane-files.ts` (`dirname(stateDir)/research`, `research/<key>/report.md`) | archive | Never removed automatically | No |
-| `repos/` | Repository clones (`root.repos`); moved in by `scripts/src/runner/migrate-home.ts` | code | Never removed automatically | No |
+| `repos/` | Repository clones (`root.repos`) | code | Never removed automatically | No |
 | `worktree/` | Lane worktrees `worktree/<repo>-<key>` (`root.worktree`, `worktreeRoot` in `scripts/src/config.ts`) | code | Removed by the closed-lane cleanup (`scripts/src/closed-cleanup.ts`, then `git worktree prune`); the daily sweep removes only `node_modules` and build output of closed lanes (3 to 14 days) and never a checkout | No |
 | `src/` | Left by a person or agent; `scripts/src/doctor.ts` lists it as a known entry | people | Never removed automatically | No |
 | `dori/` | The lead's working directory (`root.lead`) | see below | see below | see below |

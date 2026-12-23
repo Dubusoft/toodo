@@ -9,7 +9,7 @@
 // takes all of it out again with the machine's toodo.dev sign-in, its Dori runner, and the runners its Dori installed on
 // other machines (host/src/machine-uninstall.ts), and with --purge the data and Dori's state too.
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readlinkSync, renameSync, rmSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
 import { parseArgs } from "node:util";
 
@@ -31,7 +31,6 @@ import { protectWindowsDir, registerTask, removeFromUserPath, removeTask, TASK_P
 import { LAUNCHD_LABEL, renderPlist } from "./install/unit-launchd.ts";
 import { MARKER, renderUnit } from "./install/unit-systemd.ts";
 import { forgetLink, forgetRemoteAccess, remoteRunners, removeRemoteRunners, removeWorkerRunner, stopLeftovers, unloadUpdateJob } from "./machine-uninstall.ts";
-import { hostLayout, migrateHomeCommand, MigrateRefused, systemAdapter } from "./migrate-home.ts";
 import { askSecret, passwordCommand } from "./password-cli.ts";
 import { remoteCommand } from "./remote-cli.ts";
 import { type Env, errorMessage, UNIT } from "./util.ts";
@@ -59,7 +58,6 @@ const USAGE = `Usage: toodo init [--port N | --listen HOST:PORT] [--data-dir DIR
        toodo uninstall [--purge [--yes]]
        toodo remote connect [--link CODE] | status | disconnect | forget
        toodo password [set | off | status]
-       toodo migrate-home [--rollback] [--allow-lane KEY]...
        toodo serve
        toodo --version | --help
 
@@ -120,11 +118,6 @@ Commands:
            HTTPS or a private network without running the sign-in command here; off turns
            it off, status shows
            whether it is on; see toodo password --help
-  migrate-home
-           move the legacy host layout into ~/.toodo on a Linux systemd user install, with
-           autopilot paused and no open lanes except those allowed; --rollback undoes a run
-           from its journal. Repeat --allow-lane KEY to permit named idle lanes; rollback
-           ignores it.
   serve    run the server in the foreground (what the service runs)`;
 
 // `--scope user` makes Toodo reach Claude Code in every project, not only the directory the
@@ -200,10 +193,6 @@ export const init = async (d: Deps, argv: readonly string[]): Promise<number> =>
     if (text !== undefined && !text.includes(MARKER.slice(2))) {
       throw new Error(`${file} was not written by toodo init (a checkout's toodo.service?); remove it or run Toodo from that checkout instead`);
     }
-  }
-  const legacy = [join(dirname(p.unit), "toodo-server.service"), join(dirname(p.plist), "toodo-server.plist")].find(existsSync);
-  if (legacy) {
-    throw new Error(`${legacy} runs Toodo 1.x; move its data over and remove it first (docs/releases/v2.0.0.md, "Upgrading from 1.x")`);
   }
   // The standalone dori-mode's supervisor takes the same supervisor lock in ~/.dori/state that the service's supervisor needs.
   const standalone = join(dirname(p.unit), "dori-supervisor.service");
@@ -535,25 +524,6 @@ export const installCommand = async (d: Deps, command: string, argv: readonly st
       return uninstall(d, argv);
     case "update":
       return update(d, argv);
-    case "migrate-home":
-      return migrateHomeCommand({ ...d, error: d.log }, argv, (rollback) => {
-        const p = paths(d.env);
-        const install = readInstall(p);
-        if (install?.manager !== "systemd") throw new MigrateRefused(`migrate-home requires an installed ${UNIT} systemd user service`);
-        const home = d.env.HOME || homedir();
-        const layout = hostLayout(d.env, home, dirname(p.unit));
-        // The journal always describes the legacy source, even after install.json has been switched to ~/.toodo/data.
-        if (!rollback && resolve(install.dataDir) !== layout.serverData) {
-          throw new MigrateRefused(`the installed data directory ${install.dataDir} is not the legacy directory ${layout.serverData}`);
-        }
-        return {
-          layout,
-          adapter: systemAdapter({
-            ...d, home, base: localUrl(install.listen), dataDir: install.dataDir,
-            bun: d.env.DORI_BUN || install.dori?.bun || "bun",
-          }),
-        };
-      });
     case "start":
     case "restart": {
       const install = installed(d);
