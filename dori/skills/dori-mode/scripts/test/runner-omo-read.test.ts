@@ -347,6 +347,27 @@ test("a live read's window, with system items and tool calls lacking the file's 
   expect(JSON.stringify(read)).not.toContain(SECRET_SYSTEM);
 });
 
+test("a live read placed in the file gives every entry, thinking and tool ones included, the id a read of the file does", async () => {
+  const timed = { ...thinking("plan"), startedAt: 1_000, endedAt: 1_500 };
+  const [brief, a1, done, a2] = [user("brief"), assistant(timed, text("one"), call("bash")), tool("ok"), assistant(text("two"))];
+  // The file's tool call block carries a runtimeItemKey that the live read leaves out.
+  const inFile = (item: OmoItem): string => fileLine({
+    ...item, content: JSON.stringify((JSON.parse(item.content) as object[]).map((b) => "arguments" in b ? { ...b, runtimeItemKey: "blk:1" } : b)),
+  });
+  const transcript = file(
+    fileLine(brief), inFile(a1), fileLine(done), delivery("From unclassified / toodo\nhello"), fileLine(a2),
+  );
+  const fromFile = sessionWindow(whole(transcript), { cwd: "/repo", thinking: true });
+  expect(fromFile.entries.map((e) => e.kind)).toEqual(["user", "thinking", "assistant", "tool", "user", "assistant"]);
+  const input = { session: SESSION, cwd: "/repo", thinking: true, transcript: async () => whole(transcript) };
+  const viaCli = await omoThreadRead(fakeOmo(ok([brief, a1, done, a2])).run, input);
+  expect(viaCli.entries).toEqual(fromFile.entries);
+  const messages = async () => [brief, a1, done, a2].map((item) => ({
+    role: item.role === "tool" ? "toolResult" : item.role, content: JSON.parse(item.content),
+  }));
+  expect((await omoThreadRead(fakeOmo().run, { ...input, messages })).entries).toEqual(fromFile.entries);
+});
+
 test("entries carry the time the file recorded their message only when asked, a tool entry its assistant message's", async () => {
   const [brief, a1, done, a2] = [user("brief"), assistant(text("one"), call("bash"), call("read")), tool("ok"), assistant(text("two"))];
   const transcript = file(
