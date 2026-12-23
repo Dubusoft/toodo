@@ -555,15 +555,14 @@ export function TaskList({
                 <PlanView tasks={timelineTasks} shownId={detailsOpen ? detailId : null} onShowTask={setDetailId} />
               </>
             ) : (
-            // The bottom padding lets the last row scroll clear of the floating chat button. On a phone the
-            // top margin leaves the touch areas of the filter row and the Done toggle their full 44px.
+            // On a phone the top margin leaves the filter row and Done toggle their full 44px touch areas.
             // Below `xl` the rows keep their width under an open details sheet, as they do below `lg`: kept clear,
             // they would narrow to a few hundred pixels, wrap again, and move under the pointer that opened it.
             <ListTaskGraph.Provider value={graph}>
             <div
               role="region"
               aria-label={m.tasks.region}
-              className="flex flex-col gap-4 pb-14 max-md:mt-2 lg:max-xl:details-open:-mr-(--details-alone-width,var(--details-width))"
+              className="flex flex-col gap-4 max-md:mt-2 lg:max-xl:details-open:-mr-(--details-alone-width,var(--details-width))"
             >
               {numbered && (
                 <section aria-label={m.tasks.numberMatch} className="flex flex-col gap-2">

@@ -4,7 +4,7 @@ import type { ChatChannel, ChatPlace } from "@/lib/bindings";
 export type SectionUnread = { count: number; places: readonly ChatPlace[] };
 
 /**
- * The unread messages the chat lists, which the floating button shows: every channel's. The chat lists no threads,
+ * The unread messages the chat lists, which the chat's button shows: every channel's. The chat lists no threads,
  * so theirs are left out; a thread waiting on an answer shows as a decision instead. Reading a channel clears its
  * share.
  */

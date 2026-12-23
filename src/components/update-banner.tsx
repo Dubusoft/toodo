@@ -135,8 +135,7 @@ function UpdateOffer({
       aria-label={region}
       data-update-offer
       // The toast sits at the top centre of the screen: on a phone below the header's menu button and under the
-      // drawer's z-30 backdrop; from md up 1rem below the top edge, over the page header and above the sidebar and
-      // the floating chat.
+      // drawer's z-30 backdrop; from md up 1rem below the top edge, over the page header and above the sidebar.
       className={cn(
         "fixed inset-x-2 top-[calc(4rem+env(safe-area-inset-top))] z-20 mx-auto flex max-w-xl flex-wrap items-center gap-x-3 gap-y-2 rounded-lg p-3 text-sm shadow-md print:hidden",
         "md:top-[calc(1rem+env(safe-area-inset-top))] md:z-50",

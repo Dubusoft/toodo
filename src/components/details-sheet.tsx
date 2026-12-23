@@ -124,8 +124,7 @@ export function DetailsSheet({
         />
       </div>
       {banner}
-      {/* The bottom padding lets the end scroll clear of the floating chat button. */}
-      <ul className="min-h-0 flex-1 overflow-y-auto overscroll-contain pb-20">
+      <ul className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
         <ErrorBoundary label="the task details" as="li" className="m-4">
           {children}
         </ErrorBoundary>

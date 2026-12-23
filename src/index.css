@@ -96,7 +96,7 @@
         --sidebar-width: clamp(12rem, var(--sidebar-width-saved, 16rem), 28rem);
         --list-room: calc(var(--sidebar-width) + 12rem);
         --chat-width: clamp(24rem, var(--chat-width-saved), calc(100vw - 2rem - var(--list-room)));
-        --chat-height: clamp(20rem, var(--chat-height-saved), calc(100dvh - 7rem));
+        --chat-height: clamp(20rem, var(--chat-height-saved), calc(100dvh - 2rem));
         --details-alone-width: clamp(
             20rem,
             var(--details-width-saved),
@@ -165,13 +165,12 @@
         }
     }
     /*
-     * The chat window pops out of its floating button with a slight spring and shrinks back into
-     * it when it closes; the button's chat mark turns into a close mark while the chat is open.
-     * Used only under `motion-safe`, so reduced-motion users get none of it.
+     * The chat window grows out from the side of its button with a slight spring and shrinks back
+     * that way when it closes (`chat-panel.tsx` sets where from). Used only under `motion-safe`, so
+     * reduced-motion users get none of it.
      */
     --animate-chat-in: chat-in var(--duration-medium) var(--ease-standard);
     --animate-chat-out: chat-out var(--duration-exit) var(--ease-exit) forwards;
-    --animate-chat-icon-turn: chat-icon-turn var(--duration-medium) var(--ease-entrance);
 
     @keyframes chat-in {
         from {
@@ -190,13 +189,6 @@
         to {
             opacity: 0;
             scale: 0.2;
-        }
-    }
-    @keyframes chat-icon-turn {
-        from {
-            opacity: 0;
-            rotate: -90deg;
-            scale: 0.4;
         }
     }
 }
@@ -352,7 +344,7 @@ dialog.exit-confirm button {
  * over a backdrop the page shows through, so they landed on what sits there: the status bar and the notch, and on a
  * phone, where the chat fills the screen (`chat-panel.tsx`), the chat's header row with its own back and close
  * buttons. There the viewer starts below that row (`min-h-11` in `place-header.tsx`, under the safe area the chat
- * keeps clear). From `md` up the chat floats 5rem above the window's bottom (`md:bottom-20`), as tall as the owner
+ * keeps clear). From `md` up the chat floats 1rem above the window's bottom (`md:bottom-4`), as tall as the owner
  * sized it or its default; once its top comes within the 3.25rem band the controls take, the viewer starts below its
  * header row instead. The clamp is that step: zero while the chat's top lies below the band, the header row's bottom
  * edge once it lies inside. The backdrop still dims the whole screen.
@@ -369,7 +361,7 @@ dialog.exit-confirm button {
 }
 @media (width >= 48rem) {
   .chat-photo-viewer {
-    --chat-top: calc(100dvh - 5rem - var(--chat-height, min(42rem, calc(100dvh - 7rem))));
+    --chat-top: calc(100dvh - 1rem - var(--chat-height, min(42rem, calc(100dvh - 2rem))));
     --viewer-top: max(
       env(safe-area-inset-top),
       clamp(0px, (env(safe-area-inset-top) + 3.25rem - var(--chat-top)) * 1000, var(--chat-top) + 2.75rem)
@@ -417,6 +409,15 @@ dialog.exit-confirm button {
 .astryx-selector-option-row svg.lucide {
   width: 1rem;
   height: 1rem;
+}
+
+/*
+ * The sidebar rows of the chat and the sticky notes (`chat-panel.tsx`, `sticky-notes.tsx`) end with their counts,
+ * as the sidebar's other counts do. Astryx's Button draws its end content right after the label, so the span it
+ * holds the counts (`data-counts`) in takes the room left in the row.
+ */
+.astryx-button span:has(> [data-counts]) {
+  margin-inline-start: auto;
 }
 
 /*
