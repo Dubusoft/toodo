@@ -221,8 +221,28 @@ test("setup without a session goes to sign-in and binds nothing", async () => {
   visible(f, [installationId]);
   const response = await setup(f, `code=abc&installation_id=${installationId}`);
   expect(response.status).toBe(303);
-  expect(response.headers.get("Location")).toBe(`${origin}/account/?mode=signin`);
+  const next = `/api/v1/github/setup?code=abc&installation_id=${installationId}`;
+  expect(response.headers.get("Location")).toBe(`${origin}/account/?mode=signin&next=${encodeURIComponent(next)}`);
   expect(installations(f)).toEqual([]);
+  // A request without a code has nothing to bind, so its sign-in carries no next.
+  const requested = await setup(f, `installation_id=${installationId}&setup_action=request`);
+  expect(requested.headers.get("Location")).toBe(`${origin}/account/?mode=signin`);
+});
+
+test("setup without a session binds the installation to the account the browser then signs in with", async () => {
+  using f = fixture();
+  visible(f, [installationId]);
+  const response = await setup(f, `code=abc&installation_id=${installationId}&setup_action=install`);
+  const next = new URL(response.headers.get("Location") ?? "").searchParams.get("next") ?? "";
+  expect(next).toBe(`/api/v1/github/setup?code=abc&installation_id=${installationId}&setup_action=install`);
+  const signedIn = await f.signIn({ subject: "workshop", email: "workshop@example.com" }, { fields: { next } });
+  expect(signedIn.location).toBe(`${origin}${next}`);
+  expect(installations(f)).toEqual([]);
+  const bound = await f.request(next.slice("/api/v1".length), { headers: signedIn.cookie ?? {} });
+  expect(bound.headers.get("Location")).toBe(`${origin}/account/?github=connected`);
+  const { id: userId } = f.db.query("SELECT id FROM users").get() as { readonly id: number };
+  expect(installations(f)).toEqual([{ installation_id: installationId, user_id: userId, account_login: "workshop-org",
+    created_at: f.now() }]);
 });
 
 test("setup waiting for an organization's approval redirects as requested and binds nothing", async () => {

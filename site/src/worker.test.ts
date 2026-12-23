@@ -896,17 +896,24 @@ test("a native open naming a host the account does not hold opens the account's 
   expect(await open(`?host=${hostB}&native=1`, await f.signUp("newcomer"))).toBe("toodo://open#error=machine");
 });
 
-test("a sign-in goes on only to a native open link on the service origin, and ignores any other next", async () => {
+test("a sign-in goes on only to a native open link or the GitHub setup URL on the service origin, and ignores any other next", async () => {
   using f = fixture();
   for (const next of [
     "https://evil.example/api/v1/account/open?native=1", "//evil.example/api/v1/account/open?native=1",
     "javascript:alert(1)", "/account/", `/api/v1/account/open?host=${hostA}`, "/api/v1/account/open?native=1&host=x",
     `/api/v1/account/open?native=1&host=${hostA}`, "/api/v1/account/open?native=1#elsewhere",
+    "/api/v1/github/setup?code=abc&installation_id=7&extra=1", "/api/v1/github/setup?code=abc&installation_id=7&setup_action=evil",
+    "/api/v1/github/setup?code=abc&installation_id=0", "/api/v1/github/setup?code=a/b&installation_id=7",
+    "/api/v1/github/setup?code=abc&installation_id=7#elsewhere", "/api/v1/github/setup?installation_id=7",
+    "/api/v1/github/setup?installation_id=7&code=abc", "https://evil.example/api/v1/github/setup?code=abc&installation_id=7",
   ]) {
     expect((await f.signIn({}, { fields: { next } })).location).toBe(accountPage);
   }
   const absolute = `${origin}/api/v1/account/open?native=1`;
   expect((await f.signIn({}, { fields: { next: absolute } })).location).toBe(absolute);
+  for (const next of ["/api/v1/github/setup?code=abc_-9&installation_id=7", "/api/v1/github/setup?code=abc&installation_id=7&setup_action=update"]) {
+    expect((await f.signIn({}, { fields: { next } })).location).toBe(`${origin}${next}`);
+  }
 });
 
 test("an account deletes itself: its sign-ins, sessions, and machines go, and its handle stays quarantined", async () => {
