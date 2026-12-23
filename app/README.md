@@ -78,6 +78,13 @@ The bundle is signed: the Capgo CLI encrypts it with the private key of the `MOB
 secret, and the app only applies a bundle that the public key in `mobile/capacitor.config.json` (`publicKey`)
 verifies. Its `nativeVersion` (for `production`) is `mobile/package.json`'s version, which every store build that
 changes native code bumps, so an app on an older native build never receives a bundle built for a newer one.
+`mobile/native-version.json` records that version with a fingerprint of the native side (the tracked files of
+`mobile/android` and `mobile/ios`, `mobile/capacitor.config.json`, and the app's `package.json` and lockfile without
+their version). `npm run check-mobile-version` fails when either no longer matches, and the bundle script and the
+`Android` and `iOS` workflows run that check first, so a native change without a new version publishes no bundle
+and makes no store build. `npm run bump:mobile <major|minor|patch|X.Y.Z>` raises the version and records the new
+native side; `node scripts/mobile-version.mjs --record` records it without a new version, a deliberate decision for
+a native change that needs no new store build.
 
 The web app calls `notifyAppReady()` once it has rendered. A bundle that does not within `appReadyTimeout` (10
 seconds) is rolled back to the previous one and kept marked as failed (`autoDeleteFailed: false`): the Worker still

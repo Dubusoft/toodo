@@ -13,6 +13,8 @@ name: Android
 # testing track only. Such a build carries the versionName "<version>-dev" and must never be promoted to production.
 # A later upload from main to the internal track replaces the test app for testers until the dev-channel build is
 # dispatched again.
+# Every run first checks mobile/native-version.json (scripts/mobile-version.mjs): a native change without a new mobile
+# version fails the build, since live-update bundles are matched to that version.
 on:
   push:
     branches:
@@ -67,6 +69,9 @@ jobs:
       CHANNEL: ${{ inputs.channel || 'production' }}
     steps:
       - uses: actions/checkout@v4
+
+      - name: Check the mobile native version
+        run: node scripts/mobile-version.mjs --check
 
       # The dev channel's bundles are built from dev, so its native build must come from dev too.
       - name: Require dev for the dev channel

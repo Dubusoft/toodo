@@ -5,6 +5,8 @@ name: iOS
 # attached to an App Store version for review, on every push to main that touches the app and when
 # dispatched by hand. A push to dev does not upload: the mobile apps are released only from main. This workflow
 # never submits a build for review or releases it; mobile/ios/scripts/testflight.sh does the signing and the upload.
+# It first checks mobile/native-version.json (scripts/mobile-version.mjs): a native change without a new mobile version
+# fails the build, since live-update bundles are matched to that version.
 on:
   push:
     branches:
@@ -31,6 +33,9 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+
+      - name: Check the mobile native version
+        run: node scripts/mobile-version.mjs --check
 
       - uses: maxim-lobanov/setup-xcode@v1
         with:
