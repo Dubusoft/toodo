@@ -83,9 +83,10 @@ export type SessionSlice = { readonly text: string; readonly from: number };
  * One item of `omo thread read --json`: `content` is a JSON string (a string, or an array of blocks). `timestamp` is
  * never in omo's answer: `withDeliveries` sets it, when asked, to the `timestamp` of the session file's line the item
  * was placed at. `offset` is the byte offset of the session file's line the item was placed at or read from, where a
- * page of older entries would end; `line` is set on an item read from the file itself (`sessionWindow`), the same
- * offset, which its entries' ids hash instead of how many identical items came earlier, so they stay the same in every
- * read that holds the line and never collide between pages.
+ * page of older entries would end; `line` is set on an item read from the file itself (`sessionWindow`) and on a live
+ * item `withDeliveries` placed in the file (or a delivery it put back), the same offset, which its entries' ids hash
+ * (with the content as `comparableContent`) instead of how many identical items came earlier, so they stay the same in
+ * every read that holds the line, live or from the file, and never collide between pages.
  */
 export type OmoItem = {
   readonly role: string; readonly content: string; readonly timestamp?: string; readonly offset?: number;
@@ -208,7 +209,9 @@ const entryBytes = (entry: LaneConversationEntry): number => Buffer.byteLength(J
  * identical items came earlier in the window, so the same item keeps its id in an overlapping window; a tool entry's id
  * hashes its assistant item's id and the call's index. An item with a `timestamp` gives its entries, its tool entries
  * included, that time as `at` (milliseconds since the epoch); an item without one gives none. An item read from the
- * session's file (`line`) hashes that line's offset instead of how many identical items came earlier.
+ * session's file (`line`, whether read from it or a live item placed in it) hashes that line's offset and its content as
+ * `comparableContent` instead of how many identical items came earlier, so a live read and a read of the file give
+ * one message the same id.
  * Only the newest LANE_CONVERSATION_MAX_ENTRIES entries that fit CONVERSATION_MAX_BYTES are kept; `more` says older ones
  * exist (in the session, dropped here, or before `older`: omo may call a window whole that the file shows has more).
  * With `earlier` (whether entries may come from the session file's lines
@@ -240,7 +243,8 @@ export const sanitizeConversation = (
     const same = `${item.role}\0${item.content}`;
     const occurrence = seen.get(same) ?? 0;
     seen.set(same, occurrence + 1);
-    const id = hash(item.role, item.content, item.line !== undefined ? `@${item.line}` : String(occurrence));
+    const id = item.line !== undefined
+      ? hash(item.role, comparedContent(item), `@${item.line}`) : hash(item.role, item.content, String(occurrence));
     const value = parsed(item.content);
     const recorded = item.timestamp === undefined ? NaN : Date.parse(item.timestamp);
     const time = Number.isFinite(recorded) ? { at: recorded } : {};
@@ -329,12 +333,13 @@ const comparableContent = (content: unknown): string =>
     })
     : content);
 
-/** The comparison key of a window item: its role and its content as `comparableContent` (raw when not JSON). */
-const itemKey = (item: OmoItem): string => {
-  let content: string;
-  try { content = comparableContent(JSON.parse(item.content)); } catch { content = item.content; }
-  return `${item.role}\0${content}`;
+/** A window item's content as `comparableContent` (raw when not JSON). */
+const comparedContent = (item: OmoItem): string => {
+  try { return comparableContent(JSON.parse(item.content)); } catch { return item.content; }
 };
+
+/** The comparison key of a window item: its role and its content as `comparableContent` (raw when not JSON). */
+const itemKey = (item: OmoItem): string => `${item.role}\0${comparedContent(item)}`;
 
 /**
  * One line of a session's JSONL file that may give entries, with the byte offset where it starts and the `timestamp`
@@ -394,7 +399,8 @@ const earlierIn = (lines: readonly SessionLine[], from: number) => (offset: numb
  * its first item is left out. When the window cannot be placed in the file the window itself is returned (the
  * same array, which `omoThreadRead` tells it by) and nothing is added to it. With `times`, each placed item takes
  * the `timestamp` of the file line it matched and each delivery that of its own line, so an item left unplaced has
- * none. Each placed item and delivery takes its line's `offset`.
+ * none. Each placed item and delivery takes its line's `offset` and the same value as its `line`, so its entries get
+ * the ids a read of the file gives them (`sanitizeConversation`).
  */
 const withDeliveries = (items: readonly OmoItem[], lines: readonly SessionLine[], times = false): readonly OmoItem[] => {
   if (items.length === 0) return items;
@@ -415,7 +421,9 @@ const withDeliveries = (items: readonly OmoItem[], lines: readonly SessionLine[]
     }
     const at = keys.length - 1;
     const timestamp = times && line.timestamp !== undefined ? { timestamp: line.timestamp } : {};
-    const delivered = { role: "user", content: JSON.stringify(line.delivery), ...timestamp, offset: line.offset };
+    const delivered = {
+      role: "user", content: JSON.stringify(line.delivery), ...timestamp, offset: line.offset, line: line.offset,
+    };
     after.set(at, [...(after.get(at) ?? []), delivered]);
   }
   const placed = items.filter((item) => item.role !== "system");
@@ -430,7 +438,8 @@ const withDeliveries = (items: readonly OmoItem[], lines: readonly SessionLine[]
     if (item.role === "system") return [item];
     const at = start + next++;
     const timestamp = times ? stamps[at] : undefined;
-    return [{ ...item, ...(timestamp !== undefined ? { timestamp } : {}), offset: offsets[at]! }, ...(after.get(at) ?? [])];
+    const offset = offsets[at]!;
+    return [{ ...item, ...(timestamp !== undefined ? { timestamp } : {}), offset, line: offset }, ...(after.get(at) ?? [])];
   });
 };
 
