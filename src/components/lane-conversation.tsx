@@ -396,9 +396,10 @@ const ToolCall = memo(function ToolCall({
 
 /**
  * One message of the conversation: the owner's, in a bubble, or its agent's text, across the column without one. The
- * session calls the supervisor a user too, so what it types, marked `[LEAD]` or `[dori]`, or tagged with `<hc>` from
- * another agent's terminal, folds into a muted system line instead of an owner's bubble. It is memoized, so a read that
- * left the message as it was neither renders it nor parses its Markdown again.
+ * session calls the supervisor a user too, so what it types, marked `[LEAD]` or `[dori]`, tagged with `<hc>` from
+ * another agent's terminal, or the session's question-tool answer frame carrying Dori's relay of the owner's answer,
+ * folds into a muted system line instead of an owner's bubble. It is memoized, so a read that left the message as it
+ * was neither renders it nor parses its Markdown again.
  */
 const Entry = memo(function Entry({
   entry,
@@ -440,9 +441,13 @@ const Entry = memo(function Entry({
   );
 });
 
-/** Whether a user entry came from Dori or another agent: `[LEAD]`, `[dori]`, or an hc tag such as `<hc from="t3">`. */
+/**
+ * Whether a user entry came from Dori or another agent: `[LEAD]`, `[dori]`, an hc tag such as `<hc from="t3">`, or the
+ * session's question-tool answer frame carrying Dori's relay of the owner's answer.
+ */
 function isSupervisorInput(text: string): boolean {
-  return text.startsWith("[LEAD]") || text.startsWith("[dori]") || /^\s*<hc(?:\s[^>]*)?>/.test(text);
+  return text.startsWith("[LEAD]") || text.startsWith("[dori]") || text.startsWith("[Answer to question ") ||
+    /^\s*<hc(?:\s[^>]*)?>/.test(text);
 }
 
 /** The assistant message the lane's agent is writing now, as far as it came; replaced by its entry once it ends. */
