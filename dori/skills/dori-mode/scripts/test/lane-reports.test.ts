@@ -453,7 +453,7 @@ const questionWorld = async (keys = new Map<string, string>()) => {
       reason: `Reason ${i}`, waiting: "Implementation", blocking: true, doc: LANE_QUESTION_TOOL_DOC }) });
   /** One lane question tool call with these questions, as the runner reports it (one QUESTIONS v1 row). */
   const askCall = (...questions: number[]) => {
-    const items = toolQuestionItems(questions.map((i) => ({ question: `Question ${i}?`, options: ["Keep", "Replace"], truncated: false })), "lane");
+    const items = toolQuestionItems(questions.map((i) => ({ question: `Question ${i}?`, options: ["Keep", "Replace"], truncated: false })));
     if (!items) throw new Error("expected a form");
     return store.append({ lane: target.key, generation: 0, kind: "question", at: clock.now(),
       text: serializeQuestionsText({ doc: LANE_QUESTION_TOOL_DOC, items }) });

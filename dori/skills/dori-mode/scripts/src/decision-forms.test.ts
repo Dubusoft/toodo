@@ -6,7 +6,7 @@ import { SqliteLaneMessages } from "./lane-messages.ts";
 import type { ToodoChat } from "./messenger/toodo-chat.ts";
 import { closeOwnerDecision, type DecisionContext, openLaneDecision, openOwnerDecision } from "./owner-decisions.ts";
 import { applyInterviewAnswer, interviewForm, parseDecisionDoc, parseInterviewAnswer } from "./runner/decision-doc.ts";
-import { LEAD_QUESTION_TOOL_DOC, serializeDecisionText, serializeInterviewText } from "./runner/decision-text.ts";
+import { serializeDecisionText, serializeInterviewText } from "./runner/decision-text.ts";
 import type { FormAnswer } from "./runner/interview-form.ts";
 
 const cleanup: (() => void)[] = [];
@@ -62,13 +62,6 @@ test("one lead decision posts a form and a numbered submission supplies the clos
     ack: async () => {}, handled: async (_, id) => { handled.push(id); },
   } }, "d1", { choice: 2, text: "Replace it." });
   expect(handled).toEqual(["50"]);
-});
-
-test("a lead question tool decision posts a form item with no recommended option", async () => {
-  const w = setup();
-  await openOwnerDecision(w.ctx, { ...choices, doc: LEAD_QUESTION_TOOL_DOC, source: "lead", origin: lane.thread });
-  expect(w.item()).toMatchObject({ id: "D1", options: choices.options, recommend: null, allowText: true });
-  expect(w.decision()?.recommend).toBe(1);
 });
 
 test("one lane question posts a form and delivers the same revisions as numbered and own-words replies", async () => {

@@ -15,7 +15,7 @@ import { type Lane, statusOf } from "./registry.ts";
 import { errLine } from "./line-text.ts";
 import { parseToodoRef, TOODO_DEFAULT_ROOM, TOODO_THREAD_REF, type ToodoChat, toodoRef } from "./messenger/toodo-chat.ts";
 import {
-  type DecisionChoices, LANE_QUESTION_TOOL_DOC, LEAD_QUESTION_TOOL_DOC, parseDecisionText, parseInterviewText, parseQuestionsText, parseRequestText,
+  type DecisionChoices, LANE_QUESTION_TOOL_DOC, parseDecisionText, parseInterviewText, parseQuestionsText, parseRequestText,
   questionFormItem, type ToolQuestions,
 } from "./runner/decision-text.ts";
 import { encodeFormValue, formAnswerLines, type FormAnswer } from "./runner/interview-form.ts";
@@ -473,11 +473,11 @@ export const requestSpec = (request: {
 });
 
 /**
- * The form item of a single-question decision. A question from a question tool (lane or lead) marks no option as
- * recommended: the asker gave none, and its decision's `recommend` of 1 only satisfies the DECISION text form.
+ * The form item of a single-question decision. A question from the lane question tool marks no option as
+ * recommended: the lane gave none, and its decision's `recommend` of 1 only satisfies the DECISION text form.
  */
 const questionItem = (choices: DecisionChoices, id: string) => questionFormItem(choices, id,
-  choices.doc === LANE_QUESTION_TOOL_DOC || choices.doc === LEAD_QUESTION_TOOL_DOC ? null : choices.recommend);
+  choices.doc === LANE_QUESTION_TOOL_DOC ? null : choices.recommend);
 
 /**
  * The decision of one question tool call with several questions: one form holding an item per question as asked, its

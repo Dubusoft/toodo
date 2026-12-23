@@ -26,7 +26,7 @@ import { decodeFormValue, encodeFormValue, INTERVIEW_FORM_MAX_ITEMS, parseFormIt
  * its last option R closes every remaining item on its recommendation) and, when the document gives background, an
  * impact or a dependency on an earlier answer, `CONTEXT: <text>`.
  *
- * An option the asker described (omo's `ask_user_question` option `description`) gets one `NOTE <n>: <description>`
+ * An option the lane described (omo's `ask_user_question` option `description`) gets one `NOTE <n>: <description>`
  * line after the option lines, in increasing `n`; an option without one gets none, and a question whose options have
  * no description has no NOTE line, so its text is the same as an older runner's.
  */
@@ -50,11 +50,6 @@ export const INTERVIEW_TEXT_HEAD = "INTERVIEW v1";
  * text steered into the session, which is how the answer reaches the waiting tool call.
  */
 export const LANE_QUESTION_TOOL_DOC = "lane question tool";
-/**
- * The `DOC:` of a decision an older supervisor opened from the lead's question tool. The lead no longer has that tool;
- * the doc stays so such decisions, still in the store, keep showing as tool questions.
- */
-export const LEAD_QUESTION_TOOL_DOC = "lead question tool";
 
 export type InterviewChoices = DecisionChoices & { readonly form: InterviewForm };
 
@@ -240,19 +235,16 @@ export type ToolQuestion = {
   readonly optionDescriptions?: readonly (string | null)[];
 };
 
-/** Who asked a tool question: only a lane's omo session has the question tool. */
-export type ToolAsker = "lane";
-
 /**
- * The decision a question from `asker`'s question tool becomes: blocking, its source doc the asker's tool doc, and a
- * reason that says the asker gave no recommendation. `recommend` is 1 only because the DECISION text form needs one in
+ * The decision a question from a lane's question tool becomes: blocking, its source doc the lane's tool doc, and a
+ * reason that says the lane gave no recommendation. `recommend` is 1 only because the DECISION text form needs one in
  * range; the owner's form marks no option for a tool question (owner-decisions.ts questionItem).
  */
-export const toolQuestionChoices = ({ question, options, truncated, optionDescriptions }: ToolQuestion, asker: ToolAsker): DecisionChoices => ({
+export const toolQuestionChoices = ({ question, options, truncated, optionDescriptions }: ToolQuestion): DecisionChoices => ({
   question, options, ...(optionDescriptions ? { optionDescriptions } : {}), recommend: 1, blocking: true, doc: LANE_QUESTION_TOOL_DOC,
-  reason: `Asked in the ${asker}'s question tool; the ${asker} gave no recommendation.`
+  reason: "Asked in the lane's question tool; the lane gave no recommendation."
     + (truncated ? ` Only the first ${options.length} options are shown.` : ""),
-  waiting: `The ${asker}'s question tool waits for this answer.`,
+  waiting: "The lane's question tool waits for this answer.",
 });
 
 /**
@@ -261,15 +253,15 @@ export const toolQuestionChoices = ({ question, options, truncated, optionDescri
  * than 2 or more than INTERVIEW_FORM_MAX_ITEMS questions, or a question with fewer than DECISION_OPTIONS_MIN options or
  * with options cut at DECISION_OPTIONS_MAX.
  */
-export const toolQuestionItems = (questions: readonly ToolQuestion[], asker: ToolAsker): ChatFormItem[] | undefined =>
+export const toolQuestionItems = (questions: readonly ToolQuestion[]): ChatFormItem[] | undefined =>
   questions.length >= 2 && questions.length <= INTERVIEW_FORM_MAX_ITEMS
   && questions.every((q) => !q.truncated && q.options.length >= DECISION_OPTIONS_MIN && q.options.length <= DECISION_OPTIONS_MAX)
-    ? questions.map((q, i) => questionFormItem(toolQuestionChoices(q, asker), `Q${i + 1}`, null))
+    ? questions.map((q, i) => questionFormItem(toolQuestionChoices(q), `Q${i + 1}`, null))
     : undefined;
 
 /**
  * The fixed text form of one lane question tool call with several questions, carried over a single `question` report
- * so the call stays one owner decision with one form item per question, as asked. `DOC` is the asker's tool doc
+ * so the call stays one owner decision with one form item per question, as asked. `DOC` is the lane's tool doc
  * (LANE_QUESTION_TOOL_DOC) and `ITEMS` the form items (toolQuestionItems) in the encoding INTERVIEW v1 uses. A call
  * with one question is sent as DECISION v2 instead, so an older supervisor still reads it.
  *
