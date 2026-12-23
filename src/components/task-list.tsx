@@ -49,7 +49,7 @@ import {
 } from "@/components/task-common";
 import { ListTaskGraph, TaskRow } from "@/components/task-row";
 import { useDoriConnected } from "@/components/dori-config-panel";
-import { TaskWithLane } from "@/components/lane-view";
+import { TaskWithLane } from "@/components/task-with-lane";
 import { WorkspaceDetails } from "@/components/workspace-settings";
 import { Guidelines } from "@/components/workspace-guidelines";
 import { type TaskDraft, emptyDraft, NewTaskForm } from "@/components/new-task-form";

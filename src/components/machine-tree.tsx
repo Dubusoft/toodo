@@ -11,7 +11,7 @@ import { DecisionFlag, decisionFill } from "@/components/chat/place-list";
 import { Collapse, CollapseChevron } from "@/components/collapse";
 import { useCursorTooltip } from "@/components/cursor-tooltip";
 import { MoreMenu } from "@/components/more-menu";
-import { laneStatus, LaneStatusBadge, laneTones } from "@/components/lane-view";
+import { laneStatus, LaneStatusBadge, laneTones } from "@/components/lane-status";
 import { MachineStateIcon, onServerHost, useMachineName } from "@/components/machine-state";
 import { STALE_AFTER_MS, useNow } from "@/components/supervisor-status-panel";
 import { TypingDots } from "@/components/typing-dots";

@@ -32,7 +32,7 @@ import { useDoriConnected } from "@/components/dori-config-panel";
 import { ErrorBoundary } from "@/components/error-boundary";
 import { ExitOnBack } from "@/components/exit-on-back";
 import { InstallBanner } from "@/components/install-banner";
-import { showTaskWork } from "@/components/lane-view";
+import { showTaskWork } from "@/components/task-with-lane";
 import { NeedsAttention } from "@/components/needs-attention";
 import { usePushPromptAfterSignIn } from "@/components/notifications-panel";
 import { TaskList, loadTaskGraph, type TaskDraft, type ShownTask } from "@/components/task-list";
