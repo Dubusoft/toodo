@@ -168,7 +168,7 @@ shared fragments the agents read:
   ```
 
 - Work that didn't ship (research not adopted, a duplicate, work no longer needed):
-  `conclude_task` with the reason. Its dependents stay blocked.
+  `conclude_task` with the reason. It counts as done, so its dependents are released.
 
   ```json
   { "id": 44, "note": "Duplicate of #42." }

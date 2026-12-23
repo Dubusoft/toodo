@@ -181,14 +181,15 @@ describe("rootBlockers", () => {
 });
 
 describe("dependenciesDone", () => {
-  it("waits for every prerequisite to be done and adopted", () => {
+  it("waits for every prerequisite to be done, not adopted ones included", () => {
     const merged = task(1, { status: "done", resolution: "merged" });
     const notAdopted = task(2, { status: "done", resolution: "not_adopted" });
     const working = task(3, { status: "in_review" });
     const byId = new Map([merged, notAdopted, working].map((each) => [each.id, each]));
 
     expect(dependenciesDone(task(4, { dependsOn: [1] }), byId)).toBe(true);
-    expect(dependenciesDone(task(5, { dependsOn: [1, 2] }), byId)).toBe(false);
+    expect(dependenciesDone(task(5, { dependsOn: [1, 2] }), byId)).toBe(true);
+    expect(dependenciesDone(task(7, { dependsOn: [1, 2, 3] }), byId)).toBe(false);
     expect(dependenciesDone(task(6, { dependsOn: [3] }), byId)).toBe(false);
   });
 });

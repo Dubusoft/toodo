@@ -73,7 +73,8 @@ describe("matchesFilter", () => {
     expect(matchesFilter(task({ id: 5, dependsOn: [1] }), planned, byId)).toBe(false);
     expect(matchesFilter(task({ id: 6, dependsOn: [1, 2] }), ready, byId)).toBe(false);
     expect(matchesFilter(task({ id: 6, dependsOn: [1, 2] }), planned, byId)).toBe(true);
-    expect(matchesFilter(task({ id: 7, dependsOn: [3] }), ready, byId)).toBe(false);
+    expect(matchesFilter(task({ id: 7, dependsOn: [3] }), ready, byId)).toBe(true);
+    expect(matchesFilter(task({ id: 7, dependsOn: [3] }), planned, byId)).toBe(false);
     expect(matchesFilter(working, ready, byId)).toBe(false);
   });
 

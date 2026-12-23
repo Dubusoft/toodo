@@ -7,6 +7,7 @@ import { invalidInput, rejected } from "../../commands/errors.ts";
 import { attachToTask as attachFiles } from "../../commands/task-attachments.ts";
 import { reviewReport as renderReport } from "../../commands/review.ts";
 import { DEFAULT_SEARCH_LIMIT, MAX_SEARCH_LIMIT, task as taskShape, taskPageLimit } from "../../commands/types.ts";
+import { blocksDependents } from "../../domain/dag.ts";
 import type { Task, TaskId } from "../../domain/model.ts";
 import type { TaskStatus } from "../../domain/status.ts";
 import { taskId, workspaceId } from "../../domain/model.ts";
@@ -43,10 +44,9 @@ export type TaskLink = {
 /** A task as list_tasks returns it, with whether it can start now. */
 export type ListedTask = B.Task & {
   /** Whether the task is planned, does not wait until a time, and every task it depends on
-   * is done and adopted, so start_task (or resume_task for a paused task) can begin it now. */
+   * is done, whatever its resolution, so start_task (or resume_task for a paused task) can begin it now. */
   ready: boolean;
-  /** The tasks it depends on that keep it from starting: not done yet, or done as
-   * not_adopted, which never unblocks it. */
+  /** The tasks it depends on that keep it from starting: those not done yet. */
   blockedBy: TaskLink[];
   /** Tasks that depend on this task, ordered by ascending ID. */
   dependents: TaskLink[];
@@ -180,14 +180,13 @@ function prerequisites(storage: Storage, tasks: readonly Task[]): Map<TaskId, Ta
   return known;
 }
 
-/** The tasks `task` depends on that keep it from starting: not done, or done as not
- * adopted. `tasks` holds them by ID. */
+/** The tasks `task` depends on that keep it from starting: those not done yet. `tasks` holds them by ID. */
 function blockedByOf(tasks: ReadonlyMap<TaskId, TaskSummary>, task: Task): TaskLink[] {
   return taskLinks(
     tasks,
     [...task.dependsOn].filter((id) => {
       const prerequisite = tasks.get(id);
-      return prerequisite !== undefined && (prerequisite.status !== "done" || prerequisite.resolution === "not_adopted");
+      return prerequisite !== undefined && blocksDependents(prerequisite);
     }),
   );
 }
@@ -249,10 +248,10 @@ export function dependencyMessage(details: TaskDetails, paused: boolean): string
   if (paused) {
     message = `task ${id} is paused until ${waiting} ${blockers.length === 1 ? "is" : "are"} done; call resume_task once its prerequisites are complete.`;
   } else if (task.status === "in_progress") {
-    message = `task ${id} stays in_progress: every task it depends on is done and adopted.`;
+    message = `task ${id} stays in_progress: every task it depends on is done.`;
   } else if (task.status === "in_review") {
     message = blockers.length === 0
-      ? `task ${id} stays in_review: every task it depends on is done and adopted.`
+      ? `task ${id} stays in_review: every task it depends on is done.`
       : `task ${id} is in_review, so it was not paused and can still complete before ${waiting}; call pause_task if it must wait for them.`;
   } else if (task.status === "done") {
     message = `task ${id} is done.`;
@@ -264,12 +263,6 @@ export function dependencyMessage(details: TaskDetails, paused: boolean): string
     message = `task ${id} is paused and no longer waits on any task: resume_task resumes it.`;
   } else {
     message = `task ${id} is ready: nothing it depends on blocks start_task.`;
-  }
-  for (const blocker of blockers) {
-    if (blocker.resolution === "not_adopted") {
-      const prerequisite = blocker.id;
-      message += ` #${prerequisite} was not adopted, so it never unblocks task ${id}: call remove_dependency {"task_id": ${id}, "depends_on": ${prerequisite}} if the work can go ahead without it, or conclude_task ${prerequisite} with outcome shipped_with and shipped_with set to the completed task id if another merged pull request shipped it.`;
-    }
   }
   return message;
 }
@@ -320,10 +313,9 @@ export type TaskDetails = {
   /** Tasks this task waits on. */
   dependsOn: TaskLink[];
   /** Whether the task is planned, does not wait until a time, and every task it depends on
-   * is done and adopted, so start_task (or resume_task for a paused task) can begin it now. */
+   * is done, whatever its resolution, so start_task (or resume_task for a paused task) can begin it now. */
   ready: boolean;
-  /** The tasks of `dependsOn` that keep it from starting: not done yet, or done as
-   * not_adopted, which never unblocks it. */
+  /** The tasks of `dependsOn` that keep it from starting: those not done yet. */
   blockedBy: TaskLink[];
   /** Tasks that wait on this task. */
   dependents: TaskLink[];
@@ -406,8 +398,7 @@ export class Links {
     };
   }
 
-  /** The tasks `task` depends on that keep it from starting: not done, or done as not
-   * adopted. */
+  /** The tasks `task` depends on that keep it from starting: those not done yet. */
   blockedBy(task: Task): TaskLink[] {
     return blockedByOf(this.tasks, task);
   }

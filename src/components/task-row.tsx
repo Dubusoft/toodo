@@ -40,7 +40,7 @@ import { reachedMilestones } from "@/lib/timeline";
 import { When } from "@/components/when";
 import { formatDueDate, type MissingPlanField } from "@/lib/plan";
 import { firstParagraph } from "@/lib/markdown";
-import { toneChip, toneOutline, toneText } from "@/lib/status-styles";
+import { toneChip, toneText } from "@/lib/status-styles";
 import { cn } from "@/lib/utils";
 import {
   completeStyle,
@@ -182,8 +182,6 @@ export const TaskRow = memo(function TaskRow({
   const completable = inReview || (task.status === "in_progress" && criteriaMet);
   const paused = isPaused(task);
   const startable = task.status === "planned" && dependenciesDone(task, context.byId);
-  // Prerequisites concluded without merging: this task cannot build on them.
-  const notAdopted = task.status === "planned" ? task.dependsOn.filter((id) => isNotAdopted(context.byId.get(id))) : [];
   const dependenciesEditable = dependencyEditableStatuses.includes(task.status);
   // A planned task can start (or a paused one resume) once these prerequisites are done.
   const waitingOn = waitingPrerequisites(task, context.byId);
@@ -236,11 +234,7 @@ export const TaskRow = memo(function TaskRow({
           label: startTask.isPending ? m.tasks.starting : paused ? m.tasks.resume : m.tasks.start,
           ariaLabel: paused ? m.tasks.resumeTask(task.id) : m.tasks.startTask(task.id),
           icon: <Play />,
-          title: startable
-            ? undefined
-            : notAdopted.length > 0
-              ? m.tasks.startNotAdopted
-              : m.tasks.startBlocked,
+          title: startable ? undefined : m.tasks.startBlocked,
           disabled: !startable || startTask.isPending,
           onSelect: () => {
             const resumeInPlace = paused && hasAutopilotLane(task);
@@ -537,11 +531,6 @@ export const TaskRow = memo(function TaskRow({
           {preview && <p className="break-words-keep line-clamp-2 text-sm text-muted-foreground">{breakAtHyphens(preview)}</p>}
           {!detailed && (
             <p className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground empty:hidden">
-              {notAdopted.length > 0 && (
-                <span role="note" aria-label={m.tasks.blockedPrerequisites(task.id)} className={cn("break-words-keep", toneText.attention)}>
-                  {m.tasks.prerequisitesNotAdopted(notAdopted.map((id) => taskRef(id, task.workspaceId, context)).join(", "))}
-                </span>
-              )}
               {waitingOn.length > 0 && (
                 <span role="note" aria-label={m.tasks.waitingPrerequisites(task.id)} className={cn("break-words-keep", toneText.neutral)}>
                   {m.tasks.waitingOn(waitingOn.map((id) => taskRef(id, task.workspaceId, context)).join(", "))}
@@ -611,8 +600,6 @@ export const TaskRow = memo(function TaskRow({
                       context={context}
                       navigation={navigation}
                       openLabel={m.tasks.openLinkedTask}
-                      tooltip={notAdopted.includes(id) ? m.tasks.notAdoptedTitle(context.byId.get(id)?.title) : undefined}
-                      className={cn(notAdopted.includes(id) && cn("rounded-md border p-0.5", toneOutline.attention))}
                     >
                       {dependenciesEditable && (
                         <IconButton
@@ -710,15 +697,6 @@ export const TaskRow = memo(function TaskRow({
             <RelatedTasks task={task} tasks={tasks} context={context} navigation={navigation} />
           </Suspense>
         </div>
-      )}
-      {detailed && notAdopted.length > 0 && (
-        <p
-          role="note"
-          aria-label={m.tasks.blockedPrerequisites(task.id)}
-          className={cn("break-words-keep text-xs", toneText.attention)}
-        >
-          {m.tasks.prerequisitesNotAdoptedHint(notAdopted.map((id) => taskRef(id, task.workspaceId, context)).join(", "), notAdopted.length)}
-        </p>
       )}
       {detailed && waitingOn.length > 0 && (
         <p

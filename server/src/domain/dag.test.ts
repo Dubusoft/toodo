@@ -111,7 +111,7 @@ describe("dag", () => {
     });
   });
 
-  test("blocking dependencies skip merged and completed and list the rest", () => {
+  test("blocking dependencies skip every done one and list the rest", () => {
     const tasks = [
       task(1, "done", [], "merged"),
       task(2, "done", []),
@@ -121,10 +121,7 @@ describe("dag", () => {
       task(6, "done", [], "completed"),
       task(7, "planned", [1, 6]),
     ];
-    expect(blockingDependencies(tasks, taskId(5))).toEqual([
-      { id: taskId(3), status: "done", resolution: "not_adopted" },
-      { id: taskId(4), status: "planned", resolution: null },
-    ]);
+    expect(blockingDependencies(tasks, taskId(5))).toEqual([{ id: taskId(4), status: "planned" }]);
     expect(blockingDependencies(tasks, taskId(4))).toEqual([]);
     expect(isReady(tasks, taskId(7))).toBe(true);
   });
@@ -161,15 +158,16 @@ describe("dag", () => {
     ]);
   });
 
-  test("a dependency that was not adopted keeps its dependents waiting", () => {
+  test("a dependency that was not adopted releases its dependents like any done one", () => {
     const tasks = [
       task(1, "done", [], "merged"),
       task(2, "done", [], "not_adopted"),
-      task(3, "planned", [1]),
+      task(3, "planned", [2]),
       task(4, "planned", [1, 2]),
+      task(5, "in_progress", []),
+      task(6, "planned", [2, 5]),
     ];
-    expect(isReady(tasks, taskId(3))).toBe(true);
-    expect(isReady(tasks, taskId(4))).toBe(false);
+    expect([3, 4, 6].map((id) => isReady(tasks, taskId(id)))).toEqual([true, true, false]);
   });
 
   test("topological order puts dependencies first and breaks ties by id", () => {

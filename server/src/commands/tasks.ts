@@ -322,7 +322,7 @@ export function reopenNote(storage: Storage, id: number, rawReason: string): str
 
 /** Corrects how a `done` task ended without reopening it: `resolution` replaces its
  * resolution and `note`, required, its completion note; the earlier outcome is kept as a
- * progress note. Not adopted keeps its dependents waiting. */
+ * progress note. Every outcome of a done task releases its dependents alike. */
 export const setTaskOutcome: Command<"setTaskOutcome"> = command((storage, id, resolution, rawNote) => {
   const note = trim(rawNote);
   if (note === "") throw invalidInput("say why the outcome changes; the note becomes the task's completion note");

@@ -373,7 +373,7 @@ describe("App: task status and completion", () => {
     expect(within(row("Verify configuration")).getByText("Ready")).toBeInTheDocument();
   });
 
-  it("concludes research without merging and keeps its dependents blocked", async () => {
+  it("concludes research without merging and releases its dependents", async () => {
     const research = task(1, 1, "Try a new cache", {
       taskType: "rnd",
       status: "in_review",
@@ -404,8 +404,8 @@ describe("App: task status and completion", () => {
     fireEvent.click(await within(await taskList()).findByRole("button", { name: "Done 1" }));
     expect(mocked.concludeTask).toHaveBeenCalledWith(1, "Twice as slow as the current cache", "not_adopted", null);
     expect(within(row("Try a new cache")).getByText("Not adopted")).toBeInTheDocument();
-    expect(screen.getByRole("note", { name: "Blocked prerequisites of #2" })).toHaveTextContent("#1 not adopted");
-    expect(isDisabled(screen.getByRole("button", { name: "Start #2" }))).toBe(true);
+    expect(screen.queryByRole("note", { name: "Blocked prerequisites of #2" })).toBeNull();
+    expect(isDisabled(screen.getByRole("button", { name: "Start #2" }))).toBe(false);
     const details = await openDetails("Try a new cache");
     expect(within(details).getByLabelText("Completion note of #1")).toHaveTextContent(
       "Twice as slow as the current cache",

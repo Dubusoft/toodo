@@ -531,7 +531,7 @@ export type VerdictKind = "LAUNCH" | "HOLD" | "REFUSE";
 
 export const REFUSE_REASONS = [
   "not-flagged", "owner-ref-missing", "owner-ref-unverified", "criteria-missing", "oracle-missing", "experience-missing", "task-missing", "not-planned", "prerequisite-missing",
-  "prerequisite-open", "prerequisite-not-adopted", "cross-workspace-prerequisite", "already-attempted", "ledger-ambiguous",
+  "prerequisite-open", "cross-workspace-prerequisite", "already-attempted", "ledger-ambiguous",
   "retry-limit",
 ] as const;
 export const HOLD_REASONS = ["waiting", "paused", "lane-live", "quota-unreadable", "quota-over-threshold", "host-hold", "no-slot", "decision-open"] as const;
@@ -638,8 +638,8 @@ const laneRefLive = (input: JudgeInput, key: string): boolean => {
   return owner === undefined || owner === input.taskId;
 };
 
-/** A dependency counts as satisfied only when done with resolution merged or completed. */
-export const depSatisfied = (dep: ToodoTask): boolean => dep.status === "done" && (dep.resolution === "merged" || dep.resolution === "completed");
+/** A dependency counts as satisfied once it is done, whatever its resolution (merged, completed, or not adopted). */
+export const depSatisfied = (dep: ToodoTask): boolean => dep.status === "done";
 
 const verdictOf = (taskId: number, found: ReadonlySet<Reason>, siblingChain: readonly number[] = []): Verdict => {
   const reasons = ORDER.filter((r) => found.has(r));
@@ -679,8 +679,7 @@ export const judge = (input: JudgeInput): Verdict => {
       const dep = tasks.get(depId);
       if (!dep) { found.add("prerequisite-missing"); continue; }
       if (dep.workspaceId !== task.workspaceId) found.add("cross-workspace-prerequisite");
-      if (dep.status === "done" && dep.resolution === "not_adopted") found.add("prerequisite-not-adopted");
-      else if (!depSatisfied(dep)) {
+      if (!depSatisfied(dep)) {
         found.add("prerequisite-open");
         if (dep.workspaceId === task.workspaceId && dep.refs.some((ref) => OWNER_REF.test(ref) && task.refs.includes(ref))) siblingChain.push(depId);
       }

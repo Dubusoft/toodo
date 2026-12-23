@@ -129,10 +129,8 @@ test("a live lane's task paused by toodo-server for a prerequisite now done is r
   expect(logs).toEqual(["LANE_TASK_RESUMED ap-12-1 #12", "LANE_TASK_RESUMED ap-12-2 #12"]);
 });
 
-test("a dependency-paused task stays paused while a prerequisite is open or not done as merged or completed", async () => {
-  for (const dep of [toodoTask(11, { status: "in_review" }), toodoTask(11, { status: "done", resolution: "not_adopted" })]) {
-    expect(await resumeOver([taskLane], DEPENDENCY_PAUSED, dep)).toEqual({ calls: [], logs: [] });
-  }
+test("a dependency-paused task stays paused while a prerequisite is open", async () => {
+  expect(await resumeOver([taskLane], DEPENDENCY_PAUSED, toodoTask(11, { status: "in_review" }))).toEqual({ calls: [], logs: [] });
   expect(await resumeOver([taskLane], { ...DEPENDENCY_PAUSED, task: toodoTask(12, { dependsOn: [11, 10] }) })).toEqual({ calls: [], logs: [] });
 });
 

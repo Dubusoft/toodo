@@ -503,7 +503,6 @@ const REFUSE_NEXT = (reason: Reason, taskId: number, attempt: number): string =>
     case "owner-ref-missing": case "criteria-missing": case "oracle-missing": case "experience-missing": return contractFixes([reason]);
     case "prerequisite-missing": return "a prerequisite is gone from Toodo; remove it with remove_dependency";
     case "prerequisite-open": return "complete the prerequisites first (or remove_dependency)";
-    case "prerequisite-not-adopted": return "a prerequisite was concluded not adopted; remove_dependency if the task no longer needs it";
     case "cross-workspace-prerequisite": return "a prerequisite lives in another workspace; remove_dependency";
     case "already-attempted": return "the attempts so far still refuse it";
     case "ledger-ambiguous": return `settle the ambiguous launch attempt (dori autopilot launch ${taskId} --failed)`;

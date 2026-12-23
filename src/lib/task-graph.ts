@@ -13,25 +13,19 @@ export type DependencyEdge = { id: string; source: TaskId; target: TaskId };
  */
 export const dependencyEditableStatuses: TaskStatus[] = ["planned", "in_progress", "in_review"];
 
-/** Whether `task` was concluded without merging, so tasks that depend on it cannot build on it. */
+/** Whether `task` was concluded as not adopted: done, with the work found not needed. */
 export function isNotAdopted(task: Task | undefined): boolean {
   return task?.resolution === "not_adopted";
 }
 
-/** Whether every dependency of `task` is done and adopted, so it can be started. */
+/** Whether every dependency of `task` is done, whatever its resolution, so it can be started. */
 export function dependenciesDone(task: Task, byId: ReadonlyMap<TaskId, Task>): boolean {
-  return task.dependsOn.every((id) => {
-    const dependency = byId.get(id);
-    return dependency?.status === "done" && !isNotAdopted(dependency);
-  });
+  return task.dependsOn.every((id) => byId.get(id)?.status === "done");
 }
 
-/**
- * Prerequisites a planned task waits on before it can start (or resume): those not done yet.
- * Empty when a prerequisite was not adopted, which blocks the task instead.
- */
+/** Prerequisites a planned task waits on before it can start (or resume): those not done yet. */
 export function waitingPrerequisites(task: Task, byId: ReadonlyMap<TaskId, Task>): TaskId[] {
-  if (task.status !== "planned" || task.dependsOn.some((id) => isNotAdopted(byId.get(id)))) {
+  if (task.status !== "planned") {
     return [];
   }
   return task.dependsOn.filter((id) => byId.get(id)?.status !== "done");
@@ -52,7 +46,7 @@ function pausedByPrerequisite(task: Task, pausedAt: Timestamp): boolean {
 
 /**
  * Whether paused `task` waited on prerequisites that no longer block it: every prerequisite is
- * now done and adopted, and the pause came from a new prerequisite, which was completed since
+ * now done, and the pause came from a new prerequisite, which was completed since
  * or removed. A task paused by hand had its prerequisites done before it started.
  */
 export function prerequisitesResolved(task: Task, byId: ReadonlyMap<TaskId, Task>): boolean {
@@ -80,14 +74,11 @@ function resumeAt(task: Task, now: Timestamp): Timestamp | null {
 }
 
 /**
- * When the last dependency of `task` was completed, if all of them are done and adopted; null
- * without dependencies or when one is not done, not adopted, or not in `byId`.
+ * When the last dependency of `task` was completed, if all of them are done; null without
+ * dependencies or when one is not done or not in `byId`.
  */
 function readyAt(task: Task, byId: ReadonlyMap<TaskId, Task>): Timestamp | null {
-  const completed = task.dependsOn.map((id) => {
-    const dependency = byId.get(id);
-    return isNotAdopted(dependency) ? null : (dependency?.milestones.completedAt ?? null);
-  });
+  const completed = task.dependsOn.map((id) => byId.get(id)?.milestones.completedAt ?? null);
   return completed.length === 0 || completed.includes(null) ? null : Math.max(...(completed as Timestamp[]));
 }
 
@@ -505,7 +496,7 @@ function dependencyOrder(placed: Placed[]): Placed[] {
     if (!isActive(item.task)) continue;
     for (const id of item.task.dependsOn) {
       const prerequisite = byId.get(id)?.task;
-      if (prerequisite?.status !== "done" || isNotAdopted(prerequisite)) continue;
+      if (prerequisite?.status !== "done") continue;
       const current = sortedAs.get(id);
       if (current === undefined || byStart(item, current) < 0) sortedAs.set(id, item);
     }
@@ -764,7 +755,7 @@ export function layoutTimeline(
       const after = task.dependsOn.flatMap((id) => {
         // A finished prerequisite no longer holds the task back, so it stays at `now`.
         const dependency = byId.get(id);
-        if (dependency?.status === "done" && !isNotAdopted(dependency)) {
+        if (dependency?.status === "done") {
           return [];
         }
         const edge = rightEdges.get(id);

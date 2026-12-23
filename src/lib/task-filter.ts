@@ -3,8 +3,8 @@ import { dependenciesDone, isNotAdopted, isPaused, prerequisitesResolved } from 
 
 /**
  * The status a task is shown with: its stored status, with paused and not adopted tasks told
- * apart, and a planned task that can be started now (every prerequisite done and adopted, or
- * none) shown as ready. A planned task still waiting on a prerequisite stays planned. A task
+ * apart, and a planned task that can be started now (every prerequisite done, or none)
+ * shown as ready. A planned task still waiting on a prerequisite stays planned. A task
  * paused by a new prerequisite is shown as ready again once that prerequisite is done. A task
  * that waits until a time is shown as waiting until the wait ends, neither ready nor blocked:
  * it goes on by itself then.
