@@ -338,9 +338,8 @@ function LaneScreen({
           </ul>
         </div>
       )}
-      {/* A column that does not scroll: the lane's view fills it. It ends above the chat buttons floating over its
-          corner. */}
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden p-4 pb-18">
+      {/* A column that does not scroll: the lane's view fills it. */}
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden p-4">
         {snapshot === null ? (
           error !== null ? (
             <p role="alert" className="text-sm text-destructive break-words-keep">
@@ -441,7 +440,7 @@ export function AgentStatus({
       {listShows ? (
         // The list scrolls by itself, its cards no wider than they read well.
         <div ref={listRef} className="flex min-h-0 flex-1 flex-col overflow-y-auto">
-          <div className="mx-auto flex w-full max-w-3xl flex-col gap-4 px-4 pt-4 pb-20 md:px-8 md:pt-6">
+          <div className="mx-auto flex w-full max-w-3xl flex-col gap-4 px-4 pt-4 pb-4 md:px-8 md:pt-6">
             <h2 className="text-xl font-semibold tracking-tight">{t.title}</h2>
             {error !== null && (
               <p role="alert" className="text-sm text-destructive break-words-keep">

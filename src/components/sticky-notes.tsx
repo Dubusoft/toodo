@@ -1,4 +1,14 @@
-import { Suspense, useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent, type RefObject } from "react";
+import {
+  Suspense,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type FormEvent,
+  type KeyboardEvent,
+  type Ref,
+  type RefObject,
+} from "react";
 import { MessageCircleQuestionMark, Pencil, Reply, StickyNote as StickyNoteIcon, Trash2, X } from "lucide-react";
 import { Badge, type BadgeVariant } from "@astryxdesign/core/Badge";
 import { CheckboxInput } from "@astryxdesign/core/CheckboxInput";
@@ -46,32 +56,105 @@ function closeNoteText(closeNote: string, t: ReturnType<typeof useMessages>["sti
 const editHoldRefreshMs = 60_000;
 
 /**
- * The floating sticky notes button, left of the chat's, with the count of open notes, and the
- * board it opens: post a note for the lead, see where each open one stands, answer what the lead
- * asks about one, and change or remove one until the lead closes it. The badge turns red while a
- * note waits undelivered for over 10 minutes.
- * The app keeps `open`, so the board and the chat never show at once. On a phone the board fills
- * the screen and the button hides while it or the chat (`chatOpen`) is open.
+ * The sticky notes button, beside the chat's and placed by the app the same way: from `md` up a row of the sidebar
+ * with the board's name, and on a phone (`placement="header"`) an icon in the header. It counts the open notes, in
+ * red while a note waits undelivered for over 10 minutes. While the board is open the count gives way, the row shows
+ * as pressed, and the button closes the board.
+ */
+export function StickyNotesButton({
+  open,
+  onOpenChange,
+  placement,
+  ref,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  placement: "sidebar" | "header";
+  ref?: Ref<HTMLButtonElement>;
+}) {
+  const t = useMessages().sticky;
+  const openNotes = useStickyNotes().data ?? [];
+  const overdue = openNotes.filter((note) => note.overdue).length;
+  const label = open
+    ? t.close
+    : [
+        t.open,
+        ...(openNotes.length > 0 ? [t.openCount(openNotes.length)] : []),
+        ...(overdue > 0 ? [t.overdueCount(overdue)] : []),
+      ].join(", ");
+  const header = placement === "header";
+  const count = !open && openNotes.length > 0 && (
+    <span
+      aria-hidden
+      className={cn(
+        "flex h-5 min-w-5 items-center justify-center rounded-full text-xs font-semibold tabular-nums",
+        overdue > 0 ? "bg-destructive text-white dark:bg-red-700" : "bg-primary text-primary-foreground",
+        // On a phone it sits on the icon's corner, ringed in the header's background.
+        header ? "absolute -right-2 -top-2 border-2 border-background px-1" : "px-1.5",
+      )}
+    >
+      {openNotes.length > 99 ? "99+" : openNotes.length}
+    </span>
+  );
+  const toggle = () => onOpenChange(!open);
+
+  if (header) {
+    return (
+      <IconButton
+        ref={ref}
+        variant="ghost"
+        size="sm"
+        className="min-h-11 min-w-11"
+        label={label}
+        icon={
+          <span className="relative">
+            <StickyNoteIcon />
+            {count}
+          </span>
+        }
+        aria-expanded={open}
+        onClick={toggle}
+      />
+    );
+  }
+  return (
+    <Button
+      ref={ref}
+      variant={open ? "secondary" : "ghost"}
+      className="justify-start"
+      label={label}
+      icon={<StickyNoteIcon />}
+      aria-expanded={open}
+      // At the row's end, where the sidebar's other counts sit (`src/index.css`).
+      endContent={count ? <span data-counts="">{count}</span> : undefined}
+      onClick={toggle}
+    >
+      {t.title}
+    </Button>
+  );
+}
+
+/**
+ * The sticky notes board its button (`StickyNotesButton`) opens: post a note for the lead, see where each open one
+ * stands, answer what the lead asks about one, and change or remove one until the lead closes it. The app keeps
+ * `open`, so the board and the chat never show at once. On a phone the board fills the screen.
  */
 export function StickyNotes({
   open,
   onOpenChange,
-  chatOpen,
+  returnFocus = () => null,
   onShowThread,
   onShowTask,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  chatOpen: boolean;
+  /** Where the focus goes once the board closed itself: its button. */
+  returnFocus?: () => HTMLElement | null;
   onShowThread: (thread: ChatThread) => void;
   onShowTask: (id: TaskId) => void;
 }) {
-  const m = useMessages();
-  const t = m.sticky;
-  const notes = useStickyNotes();
-  const openNotes = notes.data ?? [];
-  const overdue = openNotes.filter((note) => note.overdue).length;
-  const button = useRef<HTMLButtonElement>(null);
+  // Closing itself (its close button, Escape, or back on a phone), the board gives the focus back to its button; one
+  // the app closes for another reason, such as the chat opening, leaves it.
   const refocus = useRef(false);
   const close = () => {
     refocus.current = true;
@@ -80,45 +163,10 @@ export function StickyNotes({
   useEffect(() => {
     if (open || !refocus.current) return;
     refocus.current = false;
-    button.current?.focus();
+    returnFocus()?.focus();
   }, [open]);
 
-  return (
-    <>
-      {open && <Board onClose={close} onShowThread={onShowThread} onShowTask={onShowTask} />}
-      <div className={cn("fixed bottom-4 right-20 z-40 print:hidden", (open || chatOpen) && "max-md:hidden")}>
-        <button
-          ref={button}
-          type="button"
-          aria-label={
-            open
-              ? t.close
-              : [
-                  t.open,
-                  ...(openNotes.length > 0 ? [t.openCount(openNotes.length)] : []),
-                  ...(overdue > 0 ? [t.overdueCount(overdue)] : []),
-                ].join(", ")
-          }
-          aria-expanded={open}
-          className="grid size-12 cursor-pointer place-items-center rounded-full bg-amber-200 text-amber-950 shadow-lg ring-2 ring-background transition-transform hover:scale-105 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary dark:bg-amber-300"
-          onClick={() => (open ? close() : onOpenChange(true))}
-        >
-          {open ? <X aria-hidden className="size-5" /> : <StickyNoteIcon aria-hidden className="size-5" />}
-        </button>
-        {!open && openNotes.length > 0 && (
-          <span
-            aria-hidden
-            className={cn(
-              "pointer-events-none absolute -right-1 -top-1 flex min-w-5 items-center justify-center rounded-full px-1 text-xs font-semibold",
-              overdue > 0 ? "bg-destructive text-white dark:bg-red-700" : "bg-primary text-primary-foreground",
-            )}
-          >
-            {openNotes.length > 99 ? "99+" : openNotes.length}
-          </span>
-        )}
-      </div>
-    </>
-  );
+  return open ? <Board onClose={close} onShowThread={onShowThread} onShowTask={onShowTask} /> : null;
 }
 
 /** The board: a form that posts a note, the open notes, and below them the past ones, loaded as they scroll near. */
@@ -156,7 +204,7 @@ function Board({
       }}
       className={cn(
         "fixed z-50 flex flex-col overflow-hidden bg-background shadow-xl print:hidden break-words-keep",
-        "inset-0 md:inset-auto md:bottom-20 md:right-4 md:z-40 md:h-[min(40rem,calc(100dvh-7rem))] md:w-[26rem] md:max-w-[calc(100vw-2rem)] md:rounded-xl md:border",
+        "inset-0 md:inset-auto md:bottom-4 md:right-4 md:z-40 md:h-[min(40rem,calc(100dvh-2rem))] md:w-[26rem] md:max-w-[calc(100vw-2rem)] md:rounded-xl md:border",
         // Filling a phone's screen, it keeps clear of the status bar, the notch and the home indicator.
         "max-md:pt-[env(safe-area-inset-top)] max-md:pr-[env(safe-area-inset-right)] max-md:pb-[env(safe-area-inset-bottom)] max-md:pl-[env(safe-area-inset-left)]",
       )}

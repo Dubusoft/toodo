@@ -58,8 +58,7 @@ export function PlanView({
   const verdict = capacity === null ? null : overloaded > 0 ? m.tasks.overloadedPeriods(overloaded) : m.tasks.capacityFits;
 
   return (
-    // The bottom padding lets the last row scroll clear of the floating chat button.
-    <div role="region" aria-label={m.tasks.plan} className="flex flex-col gap-4 pb-14 break-words-keep">
+    <div role="region" aria-label={m.tasks.plan} className="flex flex-col gap-4 break-words-keep">
       <div className="flex flex-wrap items-end gap-x-4 gap-y-2">
         <ToggleButtonGroup
           label={m.tasks.planPeriod}

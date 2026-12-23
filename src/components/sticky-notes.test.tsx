@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { StickyNotes } from "@/components/sticky-notes";
+import { StickyNotes, StickyNotesButton } from "@/components/sticky-notes";
 import { commands, type ChatThread, type StickyNote, type Task, type Workspace } from "@/lib/bindings";
 
 vi.mock("@/lib/bindings", () => ({
@@ -86,7 +86,8 @@ function renderBoard(notes: StickyNote[], open = true, closed: (before: number |
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={queryClient}>
-      <StickyNotes open={open} onOpenChange={onOpenChange} chatOpen={false} onShowThread={onShowThread} onShowTask={onShowTask} />
+      <StickyNotes open={open} onOpenChange={onOpenChange} onShowThread={onShowThread} onShowTask={onShowTask} />
+      <StickyNotesButton placement="sidebar" open={open} onOpenChange={onOpenChange} />
     </QueryClientProvider>,
   );
   return { onOpenChange, onShowThread, onShowTask };

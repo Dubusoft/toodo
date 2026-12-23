@@ -1,7 +1,7 @@
-import { useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { ArrowLeft, MessageCircle, Search, X } from "lucide-react";
+import { useContext, useEffect, useLayoutEffect, useRef, useState, type Ref } from "react";
+import { ArrowLeft, Search, X } from "lucide-react";
 import { AgentAccountGate } from "@/components/agent-account-gate";
-import { IconButton } from "@/components/button";
+import { Button, IconButton } from "@/components/button";
 import { detailsSheet } from "@/components/details-sheet";
 import {
   firstChannel,
@@ -71,7 +71,7 @@ function chatThreads(threads: readonly ChatThread[]): ChatThread[] {
  * The chat window. It stays drawn while it closes (`open` false) until its closing animation
  * ends, then reports `onClosed`; with no animation (reduced motion) it reports that at once.
  *
- * From `md` up it is a popup above the floating button, and it stays open with a task's details,
+ * From `md` up it is a popup at the window's bottom right, and it stays open with a task's details,
  * floating over them like a sticky note with its own size and place (see `src/index.css`): it opens
  * on top, a pointer press or the focus inside the details brings them to the front, and one inside
  * the popup brings it back. On a phone it fills the screen. Narrower than `@2xl` it shows either the
@@ -301,12 +301,14 @@ function ChatPanel({
         // On desktop widths the owner's size, if any (`src/index.css`), replaces the default.
         // On a phone it fills the visual viewport, which the keyboard shrinks (see above).
         "inset-x-0 top-[var(--chat-viewport-top,0px)] h-[var(--chat-viewport-height,100dvh)]",
-        "md:inset-auto md:bottom-20 md:right-4 md:h-[var(--chat-height,min(42rem,calc(100dvh-7rem)))] md:w-[var(--chat-width,48rem)] md:max-w-[calc(100vw-2rem)] md:rounded-xl md:border",
+        "md:inset-auto md:bottom-4 md:right-4 md:h-[var(--chat-height,min(42rem,calc(100dvh-2rem)))] md:w-[var(--chat-width,48rem)] md:max-w-[calc(100vw-2rem)] md:rounded-xl md:border",
         // On a phone it keeps clear of the status bar, the notch and the home indicator; the keyboard covers the home
         // indicator, so the foot keeps only the part of that inset the keyboard leaves uncovered.
         "max-md:pt-[env(safe-area-inset-top)] max-md:pr-[env(safe-area-inset-right)] max-md:pb-[max(0px,calc(env(safe-area-inset-bottom)_-_(100dvh_-_var(--chat-viewport-height,100dvh))))] max-md:pl-[env(safe-area-inset-left)]",
-        // It grows from and shrinks into the floating button's center.
-        "origin-[calc(100%-2.5rem)_calc(100%-2.5rem)] md:origin-[calc(100%-1.5rem)_calc(100%+2.5rem)]",
+        // It grows out from the side of its button and shrinks back that way: on a phone from Dori's avatar in
+        // the header, left of the sticky notes' icon (`App.tsx`), and from `md` up from its bottom left, toward
+        // the sidebar.
+        "origin-[calc(100%_-_4.875rem)_calc(env(safe-area-inset-top)_+_1.75rem)] md:origin-bottom-left",
         open ? "motion-safe:animate-chat-in" : "motion-safe:animate-chat-out",
       )}
     >
@@ -397,35 +399,147 @@ function ChatPanel({
 }
 
 /**
- * The floating chat button, with the count of unread messages in every channel and in the threads that follow no
- * task, and the chat it opens. A small chat mark on the button turns into a close mark while the chat is open; on a
- * phone, where the chat fills the screen, the button is hidden then and the chat's own close button
- * closes it.
- * While threads that follow no task wait on the owner's decision it rings in amber and carries a flag with their
- * count, which stays until they are answered; the chat never opens by itself.
- * The chat opens and closes with an animation. `open` is kept by the app so a clicked notification can open it too, at the channel
- * or thread in `target`, which `onTargetShown` reports the chat took.
+ * The chat's button, which the app places: from `md` up a row of the sidebar above the account row, Dori's avatar
+ * beside the chat's name, and on a phone (`placement="header"`) Dori's avatar alone in the header. It counts the
+ * unread messages in every channel and in the threads that follow no task. While threads that follow no task wait on
+ * the owner's decision the avatar rings in amber and carries a flag, in the sidebar with their count, which stays
+ * until they are answered; the chat never opens by itself. While the chat is open the counts give way, the row shows
+ * as pressed, and the button closes the chat.
  */
-export function Chat({
+export function ChatButton({
   open,
   onOpenChange,
-  onShowTask,
-  target = null,
-  onTargetShown = () => {},
+  placement,
+  ref,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  onShowTask: (id: TaskId) => void;
-  target?: ChatOpening | null;
-  onTargetShown?: () => void;
+  placement: "sidebar" | "header";
+  ref?: Ref<HTMLButtonElement>;
 }) {
   const m = useMessages();
   const channels = useChatChannels();
   const threads = chatThreads(useChatThreads({}).data ?? []);
   const unread = open ? 0 : totalUnread(channels.data ?? []);
   const decisions = open ? 0 : waitingThreads(threads).length;
-  const button = useRef<HTMLButtonElement>(null);
-  // On a phone the button is hidden while the chat is open, so closing the chat focuses it once it shows again.
+  const label = open
+    ? m.chat.close
+    : [
+        m.chat.open,
+        ...(decisions > 0 ? [m.chat.decisionCount(decisions)] : []),
+        ...(unread > 0 ? [m.chat.unreadCount(unread)] : []),
+      ].join(", ");
+  const header = placement === "header";
+  const unreadCount = unread > 0 && (
+    <span
+      aria-hidden
+      className={cn(
+        "flex h-5 min-w-5 items-center justify-center rounded-full bg-primary text-xs font-semibold text-primary-foreground tabular-nums",
+        header ? "absolute -right-1.5 -top-1.5 border-2 border-background px-1" : "px-1.5",
+      )}
+    >
+      {unread > 99 ? "99+" : unread}
+    </span>
+  );
+  // On a phone the counts sit on the avatar's corners, ringed in the header's background, and the flag goes without
+  // its count for room: the label still tells it.
+  const avatar = (
+    <span className={cn("relative", header ? "size-7" : "size-5")}>
+      {decisions > 0 && (
+        <span
+          aria-hidden
+          className={cn(
+            "absolute rounded-full border-2 border-amber-400 motion-safe:animate-pulse",
+            header ? "-inset-1" : "-inset-0.5",
+          )}
+        />
+      )}
+      <img src={doriAvatar} alt="" className="relative size-full rounded-full object-cover" />
+      {header && decisions > 0 && (
+        <span
+          aria-hidden
+          className={cn(
+            "absolute -bottom-1.5 -left-1.5 grid size-5 place-items-center rounded-full border-2 border-background",
+            decisionFill,
+          )}
+        >
+          <DecisionFlag />
+        </span>
+      )}
+      {header && unreadCount}
+    </span>
+  );
+  const toggle = () => onOpenChange(!open);
+
+  if (header) {
+    return (
+      <IconButton
+        ref={ref}
+        variant="ghost"
+        size="sm"
+        className="min-h-11 min-w-11"
+        label={label}
+        icon={avatar}
+        aria-expanded={open}
+        onClick={toggle}
+      />
+    );
+  }
+  return (
+    <Button
+      ref={ref}
+      variant={open ? "secondary" : "ghost"}
+      className="justify-start"
+      label={label}
+      icon={avatar}
+      aria-expanded={open}
+      // At the row's end, where the sidebar's other counts sit (`src/index.css`).
+      endContent={
+        decisions > 0 || unread > 0 ? (
+          <span data-counts="" className="flex items-center gap-1">
+            {decisions > 0 && (
+              <span
+                aria-hidden
+                className={cn("flex h-5 items-center gap-0.5 rounded-full px-1.5 text-xs font-semibold tabular-nums", decisionFill)}
+              >
+                <DecisionFlag />
+                {decisions > 9 ? "9+" : decisions}
+              </span>
+            )}
+            {unreadCount}
+          </span>
+        ) : undefined
+      }
+      onClick={toggle}
+    >
+      {m.chat.title}
+    </Button>
+  );
+}
+
+/**
+ * The chat window its button (`ChatButton`) opens and closes, with an animation. `open` is kept by the app so a
+ * clicked notification can open it too, at the channel or thread in `target`, which `onTargetShown` reports the chat
+ * took.
+ */
+export function Chat({
+  open,
+  onOpenChange,
+  onShowTask,
+  returnFocus = () => null,
+  target = null,
+  onTargetShown = () => {},
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onShowTask: (id: TaskId) => void;
+  /** Where the focus goes once the chat closed itself: its button. */
+  returnFocus?: () => HTMLElement | null;
+  target?: ChatOpening | null;
+  onTargetShown?: () => void;
+}) {
+  // Closing itself (its close button, Escape, or back on a phone), the chat gives the focus back to its button once
+  // the closed chat is drawn; one the app closes for another reason, such as the sticky notes opening, leaves it.
   const refocus = useRef(false);
   const close = () => {
     refocus.current = true;
@@ -434,7 +548,7 @@ export function Chat({
   useEffect(() => {
     if (open || !refocus.current) return;
     refocus.current = false;
-    button.current?.focus();
+    returnFocus()?.focus();
   }, [open]);
   // The panel stays drawn while its closing animation runs.
   const [shown, setShown] = useState(open);
@@ -443,71 +557,14 @@ export function Chat({
   // text until React reveals the loaded Markdown, some 300 ms after its fallback.
   useEffect(() => void loadMarkdown(), []);
 
-  return (
-    <>
-      {shown && (
-        <ChatPanel
-          open={open}
-          onClose={close}
-          onClosed={() => setShown(false)}
-          onShowTask={onShowTask}
-          target={target}
-          onTargetShown={onTargetShown}
-        />
-      )}
-      <div className={cn("fixed bottom-4 right-4 z-40 print:hidden", open && "max-md:hidden")}>
-        <button
-          ref={button}
-          type="button"
-          aria-label={
-            open
-              ? m.chat.close
-              : [
-                  m.chat.open,
-                  ...(decisions > 0 ? [m.chat.decisionCount(decisions)] : []),
-                  ...(unread > 0 ? [m.chat.unreadCount(unread)] : []),
-                ].join(", ")
-          }
-          aria-expanded={open}
-          className="relative block size-12 cursor-pointer rounded-full shadow-lg ring-2 ring-background transition-transform hover:scale-105 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
-          onClick={() => (open ? close() : onOpenChange(true))}
-        >
-          {decisions > 0 && (
-            <span aria-hidden className="absolute -inset-1.5 rounded-full border-4 border-amber-400 motion-safe:animate-pulse" />
-          )}
-          <img src={doriAvatar} alt="" className="relative size-full rounded-full object-cover" />
-          <span
-            aria-hidden
-            className="absolute -bottom-1 -right-1 grid size-5 place-items-center rounded-full border-2 border-background bg-primary text-primary-foreground"
-          >
-            {open ? (
-              <X key="close" className="size-2.5 motion-safe:animate-chat-icon-turn" strokeWidth={4} />
-            ) : (
-              <MessageCircle key="chat" className="size-2.5" fill="currentColor" strokeWidth={2} />
-            )}
-          </span>
-        </button>
-        {decisions > 0 && (
-          <span
-            aria-hidden
-            className={cn(
-              "pointer-events-none absolute -bottom-1 -left-2 flex h-5 items-center gap-0.5 rounded-full border-2 border-background px-1 text-xs font-bold shadow",
-              decisionFill,
-            )}
-          >
-            <DecisionFlag />
-            {decisions > 9 ? "9+" : decisions}
-          </span>
-        )}
-        {unread > 0 && (
-          <span
-            aria-hidden
-            className="pointer-events-none absolute -right-1 -top-1 flex h-5 min-w-5 items-center justify-center rounded-full border-2 border-background bg-primary px-1 text-xs font-semibold text-primary-foreground"
-          >
-            {unread > 99 ? "99+" : unread}
-          </span>
-        )}
-      </div>
-    </>
-  );
+  return shown ? (
+    <ChatPanel
+      open={open}
+      onClose={close}
+      onClosed={() => setShown(false)}
+      onShowTask={onShowTask}
+      target={target}
+      onTargetShown={onTargetShown}
+    />
+  ) : null;
 }

@@ -23,7 +23,7 @@ import {
 } from "lucide-react";
 import { AccountMenu } from "@/components/account-menu";
 import { AgentStatus } from "@/components/agent-status";
-import { Chat, type ChatOpening } from "@/components/chat-panel";
+import { Chat, ChatButton, type ChatOpening } from "@/components/chat-panel";
 import { firstChannel } from "@/components/chat/storage";
 import { OpenThreadInChat, ShowMessageInChat, ShowTask, ShowThread } from "@/components/chat/conversation";
 import { CommandPalette, ShortcutsDialog, type PaletteCommand } from "@/components/command-palette";
@@ -38,7 +38,7 @@ import { usePushPromptAfterSignIn } from "@/components/notifications-panel";
 import { TaskList, loadTaskGraph, type TaskDraft, type ShownTask } from "@/components/task-list";
 import { EmptyState, useServerDown } from "@/components/task-common";
 import { SettingsDialog, type SettingsSection } from "@/components/settings-dialog";
-import { StickyNotes } from "@/components/sticky-notes";
+import { StickyNotes, StickyNotesButton } from "@/components/sticky-notes";
 import { Button, IconButton } from "@/components/button";
 import type { Viewing } from "@/components/machine-tree";
 import { NewWorkspaceDialog, WorkspaceList, WorkspaceLoadError } from "@/components/workspace-list";
@@ -136,8 +136,8 @@ export default function App() {
     setMenuOpen(false);
   };
   const showSettings = () => openSettings(null);
-  // Without Dori the chat's button opens how to set it up instead of a chat nobody answers; a
-  // decision, a notification, or `?chat` still opens the chat.
+  // Without Dori the chat and the sticky notes leave, as nobody would answer them, and Add machine opens how to set
+  // Dori up; a decision, a notification, or `?chat` still opens the chat.
   const doriConnected = useDoriConnected();
   // The Agents page shows Dori's agents: without Dori, an old link or a phone's first screen moves
   // to the timeline in that entry's place, so back never returns to it.
@@ -214,6 +214,13 @@ export default function App() {
     setStickyOpenState(open);
     if (open) setChatOpenState(false);
   };
+  // The chat and its button are there while Dori is connected or not yet known, and while the chat is open; the sticky
+  // notes and theirs, which only Dori reads, while Dori is connected or not yet known.
+  const hasChat = doriConnected !== false || chatOpen;
+  const hasStickyNotes = doriConnected !== false;
+  // Each button takes the focus back when its panel closes itself.
+  const chatButton = useRef<HTMLButtonElement>(null);
+  const stickyButton = useRef<HTMLButtonElement>(null);
   const serverDown = useServerDown();
   const [chatTarget, setChatTarget] = useState<ChatOpening | null>(() =>
     initialTarget !== null && initialTarget.thread === null ? initialTarget : null,
@@ -466,7 +473,8 @@ export default function App() {
           aria-modal={menuOpen || undefined}
           aria-label={menuOpen ? m.app.menu : undefined}
           className={cn(
-            // The title and the account row stay put and only the list between them scrolls; a short window scrolls it all.
+            // The title and the foot (the account row, and from `md` up the chat and the sticky notes above it) stay
+            // put and only the list between them scrolls; a short window scrolls it all.
             "flex min-h-0 w-(--sidebar-width) shrink-0 flex-col gap-4 overflow-hidden border-r md:relative bg-sidebar p-3 text-sidebar-foreground short:overflow-y-auto print:hidden",
             "max-md:fixed max-md:inset-y-0 max-md:left-0 max-md:z-40 max-md:shadow-lg",
             // A phone's drawer is up to 20rem wide, more than the sidebar's default, so a long machine name has room
@@ -557,12 +565,31 @@ export default function App() {
               />
             </ErrorBoundary>
           </div>
-          <ErrorBoundary label="the account menu">
-            <AccountMenu onOpenSettings={showSettings} triggerRef={settingsButton} />
-          </ErrorBoundary>
+          {/* From `md` up Dori's chat and the sticky notes open from the sidebar's foot, just above the account row;
+              on a phone they are icons in the header instead. */}
+          <div className="mt-auto flex shrink-0 flex-col gap-0.5">
+            {!narrow && hasChat && (
+              <ErrorBoundary label="the chat">
+                <ChatButton ref={chatButton} placement="sidebar" open={chatOpen} onOpenChange={setChatOpen} />
+              </ErrorBoundary>
+            )}
+            {!narrow && hasStickyNotes && (
+              <ErrorBoundary label="the sticky notes">
+                <StickyNotesButton
+                  ref={stickyButton}
+                  placement="sidebar"
+                  open={stickyOpen}
+                  onOpenChange={setStickyOpen}
+                />
+              </ErrorBoundary>
+            )}
+            <ErrorBoundary label="the account menu">
+              <AccountMenu onOpenSettings={showSettings} triggerRef={settingsButton} />
+            </ErrorBoundary>
+          </div>
         </aside>
         <div className="flex min-w-0 flex-1 flex-col" inert={menuOpen || settingsOpen}>
-          <header className="flex items-center gap-2 border-b px-2 py-1.5 md:hidden print:hidden">
+          <header className="@container flex items-center gap-2 border-b px-2 py-1.5 md:hidden print:hidden">
             <IconButton
               variant="ghost"
               size="sm"
@@ -573,19 +600,41 @@ export default function App() {
               onClick={() => setMenuOpen(true)}
             />
             <span className="font-semibold tracking-tight">Toodo</span>
-            {waiting > 0 && (
-              <Button
-                size="sm"
-                variant="secondary"
-                className="ml-auto min-h-11"
-                label={m.app.agents.needsAnswerButton(waiting)}
-                icon={<MessageCircleQuestion />}
-                onClick={showWaiting}
-              >
-                {m.app.agents.needsAnswer}
-                <span className={cn("ml-1.5 rounded-full px-1.5 text-xs tabular-nums", toneChip.attention)}>{waiting}</span>
-              </Button>
-            )}
+            <div className="ml-auto flex min-w-0 items-center gap-1">
+              {waiting > 0 && (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  className="min-h-11"
+                  label={m.app.agents.needsAnswerButton(waiting)}
+                  icon={<MessageCircleQuestion />}
+                  onClick={showWaiting}
+                >
+                  {/* A narrow phone shows the count alone, so Dori's chat and the sticky notes fit beside it. */}
+                  <span className="@max-sm:hidden">{m.app.agents.needsAnswer}</span>
+                  <span
+                    className={cn("ml-1.5 rounded-full px-1.5 text-xs tabular-nums @max-sm:ml-0", toneChip.attention)}
+                  >
+                    {waiting}
+                  </span>
+                </Button>
+              )}
+              {narrow && hasChat && (
+                <ErrorBoundary label="the chat">
+                  <ChatButton ref={chatButton} placement="header" open={chatOpen} onOpenChange={setChatOpen} />
+                </ErrorBoundary>
+              )}
+              {narrow && hasStickyNotes && (
+                <ErrorBoundary label="the sticky notes">
+                  <StickyNotesButton
+                    ref={stickyButton}
+                    placement="header"
+                    open={stickyOpen}
+                    onOpenChange={setStickyOpen}
+                  />
+                </ErrorBoundary>
+              )}
+            </div>
           </header>
           {/* The update offer's Later passes the focus to the page itself (`tabIndex`), which shows no ring. */}
           <main
@@ -594,10 +643,10 @@ export default function App() {
               "relative flex min-w-0 flex-1 flex-col outline-none print:block print:overflow-visible print:p-0",
               // The Agents page fills it edge to edge, so the lane beside its list gets the most room, and its list and
               // lane scroll inside themselves.
-              agentsRoute ? "overflow-hidden" : "overflow-y-auto px-4 pt-4 pb-20 md:px-8 md:pt-6",
+              agentsRoute ? "overflow-hidden" : "overflow-y-auto px-4 pt-4 pb-4 md:px-8 md:pt-6 md:pb-6",
               // The offline banner floats over the page's foot (`offline-screen.tsx`), so the page keeps the room
-              // to scroll its end out from under it.
-              serverDown && "pb-40",
+              // to scroll its end out from under it, at every width.
+              serverDown && "pb-40 md:pb-40",
             )}
           >
             <div className="contents print:hidden">
@@ -706,25 +755,27 @@ export default function App() {
           />
         )}
         {/* The chat stays open in its place behind Settings' backdrop, and is there as it was once they close. */}
-        {/* The drawer is a modal on a phone: its floating chat and sticky-note buttons give way while it is open, kept mounted. */}
+        {/* The drawer is a modal on a phone: the chat and the sticky notes board give way while it is open, kept
+            mounted, so one a notification opens meanwhile shows once the drawer closes. */}
         <div className={menuOpen ? "hidden" : "contents"}>
-          {(doriConnected !== false || chatOpen) && (
+          {hasChat && (
             <ErrorBoundary label="the chat">
               <Chat
                 open={chatOpen}
                 onOpenChange={setChatOpen}
+                returnFocus={() => chatButton.current}
                 target={chatTarget}
                 onTargetShown={() => setChatTarget(null)}
                 onShowTask={showTaskFromLink}
               />
             </ErrorBoundary>
           )}
-          {doriConnected !== false && (
+          {hasStickyNotes && (
             <ErrorBoundary label="the sticky notes">
               <StickyNotes
                 open={stickyOpen}
                 onOpenChange={setStickyOpen}
-                chatOpen={chatOpen}
+                returnFocus={() => stickyButton.current}
                 onShowThread={showThread}
                 onShowTask={(id) => {
                   if (narrow) setStickyOpen(false);
