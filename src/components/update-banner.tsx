@@ -11,8 +11,8 @@ import { dismissNewBuild, newBuild, reloadIntoNewBuild, subscribeNewBuild } from
 
 /**
  * Offers one update at a time, as a toast fixed over the page: the desktop app's own once its shell has it downloaded
- * and ready, else a newer build of the web app. The app's update wins, since restarting into it brings the build its
- * release bundles.
+ * and ready, or the mobile app's live update once its web bundle is downloaded and queued, else a newer build of the
+ * web app. The app's update wins, since restarting into it brings the build its release bundles.
  */
 export function UpdateBanner() {
   const appUpdate = platform.appUpdate;
@@ -38,7 +38,10 @@ function focusPage() {
   document.querySelector("main")?.focus();
 }
 
-/** Offers to restart the desktop app into the update its shell downloaded, which installs anyway when Toodo quits. */
+/**
+ * Offers to restart the app into the update its shell downloaded. The desktop app installs it anyway when Toodo quits;
+ * the mobile app applies its live update the next time the person leaves the app.
+ */
 function AppUpdateBanner({ appUpdate, version, onLater }: {
   appUpdate: AppUpdate;
   version: string;
@@ -56,7 +59,11 @@ function AppUpdateBanner({ appUpdate, version, onLater }: {
   });
   // The spinner of a pending restart shows at full strength, where a disabled button's label would fade.
   return (
-    <UpdateOffer region={t.region} title={t.title(version)} description={t.description}>
+    <UpdateOffer
+      region={t.region}
+      title={t.title(version)}
+      description={platform.kind === "capacitor" ? t.mobileDescription : t.description}
+    >
       <Button
         size="sm"
         variant="primary"

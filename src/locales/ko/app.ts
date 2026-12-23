@@ -139,6 +139,7 @@ export const app: Partial<Messages["app"]> = {
     region: "Toodo 업데이트",
     title: (version) => `Toodo ${version} 업데이트가 준비되었습니다`,
     description: "지금 재시작하지 않아도 Toodo를 종료하면 설치됩니다.",
+    mobileDescription: "지금 재시작하면 업데이트되고, 아니면 다음에 앱을 나갈 때 적용됩니다.",
     restart: "재시작하여 업데이트",
     restarting: "재시작 중...",
   },
