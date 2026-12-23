@@ -267,6 +267,7 @@ export const details = {
       sendTakeover: "Not sent: you control this lane's terminal. Release control, then send the message again.",
       sendAsking: "Not sent: the lane is waiting on a question or approval prompt. Answer it, then send the message again.",
       askingHint: "The lane is waiting on a question or approval prompt. Answer it in the Terminal tab.",
+      formQuestionHint: "The lane is waiting on your answer to its question. Answer it in the question form above.",
       openTerminal: "Open terminal",
       // The composer's `@` menu of the files and folders in the lane's working folder, one folder at a time.
       filesMenu: "Files",

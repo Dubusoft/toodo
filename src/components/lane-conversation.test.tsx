@@ -255,6 +255,7 @@ type Listed = {
   opening?: boolean;
   asking?: boolean;
   question?: SupervisorLaneQuestion;
+  questionInForm?: boolean;
   takeover?: boolean;
 };
 
@@ -270,7 +271,7 @@ function renderConversation({
   queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } }),
   ...listed
 }: Listed & { onShowTerminal?: () => void; thread?: ChatThread; queryClient?: QueryClient } = {}) {
-  function Tab({ working = true, opening, asking = false, question, takeover = false }: Listed) {
+  function Tab({ working = true, opening, asking = false, question, questionInForm, takeover = false }: Listed) {
     const [draft, setDraft] = useState("");
     return (
       <LaneConversation
@@ -280,6 +281,7 @@ function renderConversation({
         opening={opening}
         asking={asking}
         question={question}
+        questionInForm={questionInForm}
         takeover={takeover}
         draft={draft}
         onDraftChange={setDraft}
@@ -1511,6 +1513,16 @@ describe("LaneConversation", () => {
 
     fireEvent.click(screen.getByRole("button", { name: t.openTerminal }));
     expect(onShowTerminal).toHaveBeenCalledOnce();
+  });
+
+  it("points at the question form instead of the terminal while the lane's own question tool waits on an answer", async () => {
+    serve(windowOf(brief));
+    renderConversation({ asking: true, questionInForm: true });
+    expect(await screen.findByText(t.formQuestionHint)).toBeVisible();
+    expect(screen.queryByText(t.askingHint)).toBeNull();
+    expect(screen.queryByRole("button", { name: t.openTerminal })).toBeNull();
+    expect(screen.queryByRole("region", { name: t.questionLabel })).toBeNull();
+    expect(screen.queryByRole("combobox", { name: t.message("ap-7-1") })).toBeNull();
   });
 
   it("asks for the answer in the terminal once the lane refused a send for a question prompt", async () => {

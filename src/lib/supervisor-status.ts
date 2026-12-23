@@ -192,6 +192,12 @@ export type SupervisorLane = {
    */
   readonly question?: SupervisorLaneQuestion;
   /**
+   * The lane's question prompt is one it asked with its question tool, and the owner form it opened in the lane's
+   * conversation is still open: that form is the one place to answer it, so `question` is left out for that prompt.
+   * Absent otherwise, and from an older supervisor.
+   */
+  readonly questionInForm?: true;
+  /**
    * The lane's workflow runs, read with its screen while a panel is watching: `null` when nobody was, or when its omo
    * has reported none (an agent without the DAG bridge, a runner too old to read it); an error when the read failed.
    * Absent from an older supervisor.

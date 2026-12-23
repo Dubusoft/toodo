@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -259,6 +259,30 @@ test("an asking lane carries its prompt, keyed as the runner checks an answer an
   });
   expect(snapshot.lanes[0]!.question?.text).toStartWith("use ");
   expect("question" in snapshot.lanes[1]!).toBe(false);
+});
+
+test("a question dialog of a lane whose tool question has an open form is not sent as a question", async () => {
+  const dialog = "? Question pending (1 unanswered) · 30m\n Deploy - which target should I use?\n [ staging ]  [ production ]";
+  const permission = readFileSync(join(import.meta.dir, "fixtures", "omo-permission-prompt.txt"), "utf8");
+  const source = (text: string, formQuestions?: readonly string[]) => deps({
+    screen: async (key) => ({ text: key === "ap-1-1" ? text : "❯ " }),
+    ...(formQuestions ? { formQuestions: () => formQuestions } : {}),
+  });
+  const inForm = (await collectPanel(source(dialog, ["ap-1-1"]), true)).lanes[0]!;
+  expect(inForm.asking).toBe(true);
+  expect(inForm.questionInForm).toBe(true);
+  expect("question" in inForm).toBe(false);
+  // A selection list has no form card, so its prompt is sent as before.
+  const selection = (await collectPanel(source(permission, ["ap-1-1"]), true)).lanes[0]!;
+  expect(selection.asking).toBe(true);
+  expect(selection.question?.options).toContain("Allow once");
+  expect("questionInForm" in selection).toBe(false);
+  // A lane without such a decision, or a panel without the dep, is unchanged.
+  for (const lanes of [["ap-2-1"], undefined]) {
+    const plain = (await collectPanel(source(dialog, lanes), true)).lanes[0]!;
+    expect(plain.question?.options).toEqual(["staging", "production"]);
+    expect("questionInForm" in plain).toBe(false);
+  }
 });
 
 test("only a lane with an owner/name repo links its pull request", async () => {
