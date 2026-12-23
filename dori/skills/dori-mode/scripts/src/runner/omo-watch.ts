@@ -264,8 +264,20 @@ class Session {
    * the call's arguments only after it starts, so a call it refuses must never reach the owner.
    */
   private readonly asked = new Map<string, readonly OmoQuestion[]>();
-  /** Question calls omo waits on (its `waitingOn.human` names the call id), until the call or the agent ends. */
+  /**
+   * Question calls omo waits on (its `waitingOn.human` names the call id), until the call or the agent ends; a call
+   * asked without waiting stays while omo still waits on it (`unwaited`).
+   */
   readonly questions = new Map<string, readonly OmoQuestion[]>();
+  /**
+   * Question calls asked with `waitForAnswer` false, by call id: omo ends such a call at once ("Question accepted") and
+   * keeps its question open past the turn, so the call stays in `asked` or `questions` across its end and agent
+   * boundaries until a status read issued after its end shows omo no longer waiting on it. The value is the count of
+   * status reads issued when the call ended, undefined while it runs.
+   */
+  private readonly unwaited = new Map<string, number | undefined>();
+  /** Status reads issued so far, which tells a read issued after a call's end from one in flight before it. */
+  private reads = 0;
   /** The endpoint the subscription lives on, which the status line and conversation are read from. */
   private path?: string;
   /** Reads belong to this subscription and must not outlive its socket. */
@@ -332,7 +344,7 @@ class Session {
     return true;
   }
 
-  /** No work survives the agent or the connection that observed it. */
+  /** No work survives the agent or the connection that observed it, but an unwaited question omo keeps open. */
   private resetAgent(busy: boolean): void {
     this.finishLine();
     this.turnStart = this.now();
@@ -341,8 +353,10 @@ class Session {
     this.laneStep = undefined;
     this.line = "";
     this.running.clear();
-    this.asked.clear();
-    this.questions.clear();
+    for (const calls of [this.asked, this.questions]) {
+      for (const call of calls.keys()) if (this.unwaited.get(call) === undefined) calls.delete(call);
+    }
+    for (const [call, ended] of this.unwaited) if (ended === undefined) this.unwaited.delete(call);
     this.text = "";
     this.progress.clear();
     this.thinkingSince = undefined;
@@ -443,11 +457,12 @@ class Session {
     this.statusReading = true;
     this.timers.clear(this.statusTimer);
     this.statusTimer = undefined;
+    const read = ++this.reads;
     void request(this.deps, path, { id: "st", type: "get_state", observe: true }, this.pendingReads).then((data) => {
       this.statusReading = false;
       if (this.stopped || this.path !== path) return;
       if (data?.sessionId === this.id) {
-        this.confirmQuestions(data);
+        this.confirmQuestions(data, read);
         const status = sessionStatusOf(data, this.deps.home ?? homedir(), this.status?.goal);
         const json = JSON.stringify(status);
         if (json !== this.statusJson) {
@@ -466,17 +481,30 @@ class Session {
     });
   }
 
-  /** Moves each asked call that the `get_state` answer `data` shows omo waiting on into `questions`. */
-  private confirmQuestions(data: Record<string, unknown>): void {
-    if (!this.asked.size) return;
+  /**
+   * Moves each asked call that the `get_state` answer `data` to status read `read` shows omo waiting on into
+   * `questions`, and drops each ended unwaited call that a read issued after its end no longer shows.
+   */
+  private confirmQuestions(data: Record<string, unknown>, read: number): void {
+    if (!this.asked.size && !this.unwaited.size) return;
     const lifecycle = isRecord(data.lifecycle) ? data.lifecycle : {};
-    const waiting = isRecord(lifecycle.waitingOn) ? lifecycle.waitingOn : {};
-    for (const entry of Array.isArray(waiting.human) ? waiting.human : []) {
+    const waitingOn = isRecord(lifecycle.waitingOn) ? lifecycle.waitingOn : {};
+    const waiting = new Set<string>();
+    for (const entry of Array.isArray(waitingOn.human) ? waitingOn.human : []) {
       if (!isRecord(entry) || entry.kind !== "question" || typeof entry.requestId !== "string") continue;
+      waiting.add(entry.requestId);
       const questions = this.asked.get(entry.requestId);
       if (!questions) continue;
       this.asked.delete(entry.requestId);
       this.questions.set(entry.requestId, questions);
+      this.version++;
+      this.notify();
+    }
+    for (const [call, ended] of this.unwaited) {
+      if (ended === undefined || read <= ended || waiting.has(call)) continue;
+      this.unwaited.delete(call);
+      this.asked.delete(call);
+      if (!this.questions.delete(call)) continue;
       this.version++;
       this.notify();
     }
@@ -550,6 +578,8 @@ class Session {
           const questions = questionsOf(row.args);
           if (questions.length) {
             this.asked.set(row.toolCallId, questions);
+            if (isRecord(row.args) && row.args.waitForAnswer === false) this.unwaited.set(row.toolCallId, undefined);
+            else this.unwaited.delete(row.toolCallId);
             this.readStatus();
           }
         }
@@ -563,8 +593,15 @@ class Session {
       } else if (row.type === "tool_execution_end" && typeof row.toolCallId === "string") {
         this.progress.delete(row.toolCallId);
         this.running.delete(row.toolCallId);
-        this.asked.delete(row.toolCallId);
-        this.questions.delete(row.toolCallId);
+        if (this.unwaited.has(row.toolCallId) && row.isError !== true) {
+          // Accepted without waiting: the question stays open until a later status read shows it answered.
+          this.unwaited.set(row.toolCallId, this.reads);
+          this.readStatus();
+        } else {
+          this.unwaited.delete(row.toolCallId);
+          this.asked.delete(row.toolCallId);
+          this.questions.delete(row.toolCallId);
+        }
         if (row.toolName === "todo" && row.isError === false) {
           // Only the marked line of the final list matters here, not the full phase tree the lane tab renders.
           const output = resultText(row.result);
@@ -632,6 +669,7 @@ class Session {
     this.stopped = true;
     this.asked.clear();
     this.questions.clear();
+    this.unwaited.clear();
     this.timers.clear(this.idle);
     this.timers.clear(this.retry);
     this.timers.clear(this.statusTimer);

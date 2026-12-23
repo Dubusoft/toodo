@@ -183,6 +183,76 @@ test("the mirror exposes only sanitized questions omo waits on, until timeout, a
   expect(calls.size).toBe(0);
 });
 
+test("a question asked without waiting stays exposed past its end and the turn until omo stops waiting on it", async () => {
+  const peers: FakePeer[] = [];
+  let arrived = Promise.withResolvers<void>();
+  const watch = new OmoWatch({
+    agentDir: "/fake", list: async (dir) => dir.endsWith("/tui") ? ["t.sock"] : [],
+    timers: { set: (fn) => fn, clear: () => {} }, read: async () => Buffer.alloc(32),
+    connect: () => {
+      const peer = new FakePeer();
+      peers.push(peer);
+      queueMicrotask(() => {
+        peer.emit("connect");
+        const done = arrived;
+        arrived = Promise.withResolvers<void>();
+        done.resolve();
+      });
+      return peer;
+    },
+  });
+  const peerAt = async (at: number): Promise<FakePeer> => {
+    while (peers.length <= at) await arrived.promise;
+    return peers[at] as FakePeer;
+  };
+  const settled = () => new Promise<void>((resolve) => setImmediate(resolve));
+  const waitingOn = async (at: number, ...ids: string[]) => {
+    (await peerAt(at)).reply("st", { sessionId: id, lifecycle: { state: ids.length ? "waiting_human" : "idle", waitingOn: {
+      children: 0, background: [], human: ids.map((requestId) => ({ kind: "question", requestId })),
+    } } });
+    await settled();
+  };
+  cleanups.push(async () => watch.close());
+  watch.activity(id);
+  const calls = watch.questions(id);
+  const peer = await peerAt(0);
+  peer.reply("p", { mode: "tui", capabilities: ["tui_observer"] });
+  peer.reply("l", { sessions: [{ sessionId: id }] });
+  peer.reply("s", { snapshot: [{ sessionId: id }] });
+  const emit = (row: object) => peer.emit("data", JSON.stringify({ sessionId: id, ...row }) + "\n");
+  const question = { header: "Build", question: "Which build ships?", options: [{ label: "962" }, { label: "754" }] };
+  // The rows omo sends for a call that does not wait: it ends at once with the question still open.
+  emit({ type: "tool_execution_start", toolName: "ask_user_question", toolCallId: "later",
+    args: { waitForAnswer: false, questions: [question] } });
+  emit({ type: "tool_execution_end", toolName: "ask_user_question", toolCallId: "later", isError: false, result: {
+    content: [{ type: "text", text: "Question accepted; the answer will arrive as a user message." }],
+    details: { accepted: true, requestId: "later", status: "pending" } } });
+  // A read issued before the end shows no wait yet: that does not drop the call.
+  await waitingOn(1);
+  expect(calls.size).toBe(0);
+  await waitingOn(2, "later");
+  expect(calls.get("later")).toEqual([{ question: "[Build] Which build ships?", options: ["962", "754"], truncated: false }]);
+  // The lead's turn ends and another starts while the question stays open; a blocking call does not survive them.
+  emit({ type: "tool_execution_start", toolName: "ask_user_question", toolCallId: "now",
+    args: { waitForAnswer: true, questions: [question] } });
+  await waitingOn(3, "later", "now");
+  expect([...calls.keys()]).toEqual(["later", "now"]);
+  emit({ type: "agent_end" });
+  await waitingOn(4, "later");
+  emit({ type: "agent_start" });
+  expect([...calls.keys()]).toEqual(["later"]);
+  // Refused at start (an error end): never exposed and not kept.
+  emit({ type: "tool_execution_start", toolName: "ask_user_question", toolCallId: "bad",
+    args: { waitForAnswer: false, questions: [question] } });
+  emit({ type: "tool_execution_end", toolName: "ask_user_question", toolCallId: "bad", isError: true, result: { content: [] } });
+  await waitingOn(5, "later", "bad");
+  expect([...calls.keys()]).toEqual(["later"]);
+  // Answered: the next read shows omo no longer waiting on it.
+  emit({ type: "turn_end" });
+  await waitingOn(6);
+  expect(calls.size).toBe(0);
+});
+
 test("messages authenticate a separate read on the subscribed path and handle large replies, refusal and timeout", async () => {
   const secret = Buffer.alloc(32, 0xff);
   const alarms = new Map<unknown, number>();
