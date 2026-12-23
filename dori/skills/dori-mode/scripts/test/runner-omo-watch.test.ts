@@ -485,6 +485,107 @@ test("respond answers an open question on the subscribed path and tells success 
   expect(await dismissed).toEqual({ ok: true });
 });
 
+/** A terminal endpoint of session `session` that answers `list_sessions` itself and each steer with `answer`. */
+class SteerPeer extends FakePeer {
+  constructor(private readonly session: string, private readonly answer: object | undefined, private readonly onSteer: () => void) {
+    super();
+  }
+  override write(chunk: unknown): boolean {
+    super.write(chunk);
+    if (typeof chunk !== "string") return true;
+    const frame = JSON.parse(chunk);
+    if (frame.type === "steer") this.onSteer();
+    const row = frame.type === "list_sessions" ? { success: true, data: { sessions: [{ sessionId: this.session }] } } : this.answer;
+    if (row) queueMicrotask(() => this.emit("data", `${JSON.stringify({ type: "response", id: frame.id, ...row })}\n`));
+    return true;
+  }
+}
+
+/** A watch over unix-style endpoints (`name` to the session it serves) that answers steers with `answer`. */
+const steering = (sessions: Record<string, string>, answer?: object, platform?: NodeJS.Platform) => {
+  const peers: { address: string; peer: SteerPeer }[] = [];
+  const secret = Buffer.alloc(32, 7);
+  const steered = Promise.withResolvers<void>();
+  const addressOf = (name: string): string => {
+    const logical = join("/fake", "rpc", "tui", name);
+    if (platform !== "win32") return logical;
+    const digest = createHash("sha256")
+      .update(Buffer.concat([Buffer.from(win32.normalize(logical).toLowerCase(), "utf8"), secret])).digest("hex");
+    return `\\\\.\\pipe\\senpi-rpc-${digest.slice(0, 32)}`;
+  };
+  const watch = new OmoWatch({
+    agentDir: "/fake", platform, timers: { set: (fn) => fn, clear: () => {} },
+    list: async (dir) => dir.endsWith("tui") ? Object.keys(sessions).map((name) => platform === "win32" ? `${name}.secret` : name) : [],
+    read: async () => secret,
+    connect: (address) => {
+      const name = Object.keys(sessions).find((candidate) => addressOf(candidate) === address);
+      const peer = new SteerPeer(name ? sessions[name] as string : "unknown", answer, steered.resolve);
+      peers.push({ address, peer });
+      queueMicrotask(() => peer.emit("connect"));
+      return peer;
+    },
+  });
+  cleanups.push(async () => watch.close());
+  const steers = () => peers.flatMap(({ peer }) => peer.writes.filter((chunk) => typeof chunk === "string" && chunk.includes("\"steer\"")));
+  return { watch, peers, secret, steers, steered: steered.promise };
+};
+
+test("steer on Windows sends one steer frame to the session's named pipe after the secret, with the text as written", async () => {
+  const secret = Buffer.alloc(32, 7);
+  const logical = join("/fake", "rpc", "tui", "t.sock");
+  const digest = createHash("sha256")
+    .update(Buffer.concat([Buffer.from(win32.normalize(logical).toLowerCase(), "utf8"), secret])).digest("hex");
+  const pipe = `\\\\.\\pipe\\senpi-rpc-${digest.slice(0, 32)}`;
+  const text = "run `date` and \"$(whoami)\" with 'quotes'\nsecond line";
+  const { watch, peers, steers } = steering({ "t.sock": id }, { success: true, data: { disposition: "started" } }, "win32");
+  expect(await watch.steer(id, text, "key-1")).toEqual({ kind: "delivered", delivery: "started", deduplicated: false });
+  expect(peers.map(({ address }) => address)).toEqual([pipe, pipe]);
+  const sender = peers[1]?.peer;
+  expect(sender?.writes).toEqual([secret, `${JSON.stringify({
+    id: "d", type: "steer", message: text, whenIdle: "start", clientMessageId: "key-1",
+  })}\n`]);
+  expect(steers().length).toBe(1);
+});
+
+test("steer sends nothing to an endpoint serving another session", async () => {
+  const answer = { success: true, data: { disposition: "queued" } };
+  const other = steering({ "a.sock": "another-session" }, answer);
+  expect(await other.watch.steer(id, "hello", "key")).toEqual({ kind: "unavailable", reason: "no endpoint" });
+  expect(other.steers()).toEqual([]);
+  const both = steering({ "a.sock": "another-session", "b.sock": id }, answer);
+  expect(await both.watch.steer(id, "hello", "key")).toEqual({ kind: "delivered", delivery: "queued", deduplicated: false });
+  expect(both.steers().length).toBe(1);
+  expect(both.peers.filter(({ peer }) => peer.writes.some((chunk) => typeof chunk === "string" && chunk.includes("\"steer\"")))
+    .map(({ address }) => address)).toEqual(["/fake/rpc/tui/b.sock"]);
+});
+
+test("steer reads a replayed admission as deduplicated", async () => {
+  const replayed = steering({ "t.sock": id }, { success: true, data: { admission: { disposition: "held", replayed: true } } });
+  expect(await replayed.watch.steer(id, "hello", "key")).toEqual({ kind: "delivered", delivery: "held", deduplicated: true });
+  const duplicate = steering({ "t.sock": id }, { success: true, data: { disposition: "started", duplicate: true } });
+  expect(await duplicate.watch.steer(id, "hello", "key")).toEqual({ kind: "delivered", delivery: "started", deduplicated: true });
+});
+
+test("steer reads a refusal or an unknown disposition as unavailable with the reason", async () => {
+  const refused = steering({ "t.sock": id }, { success: false, error: "draft held", errorCode: "held_draft" });
+  expect(await refused.watch.steer(id, "hello", "key")).toEqual({ kind: "unavailable", reason: "omo held_draft" });
+  const plain = steering({ "t.sock": id }, { success: false, error: "turn mismatch" });
+  expect(await plain.watch.steer(id, "hello", "key")).toEqual({ kind: "unavailable", reason: "omo turn mismatch" });
+  const odd = steering({ "t.sock": id }, { success: true, data: { disposition: "turn_conflict" } });
+  expect(await odd.watch.steer(id, "hello", "key")).toEqual({ kind: "unavailable", reason: "omo delivery turn_conflict" });
+  const none = steering({ "t.sock": id }, { success: true, data: {} });
+  expect(await none.watch.steer(id, "hello", "key")).toEqual({ kind: "unavailable", reason: "omo delivery missing" });
+});
+
+test("steer reads no endpoint and no reply as unavailable", async () => {
+  expect(await steering({}).watch.steer(id, "hello", "key")).toEqual({ kind: "unavailable", reason: "no endpoint" });
+  const silent = steering({ "t.sock": id });
+  const sent = silent.watch.steer(id, "hello", "key");
+  await silent.steered;
+  silent.watch.close();
+  expect(await sent).toEqual({ kind: "unavailable", reason: "unreachable" });
+});
+
 test("the lane line follows the newest item and retains the last reply without exposing technical text", async () => {
   const t = await terminal({ now: () => 42 });
   const initial = await t.watch.wait(id);

@@ -152,7 +152,9 @@ test("on Windows, where no ps lists the pane's tree, the lane's session file wri
   for (const [platform, writtenAt, session] of [
     ["win32", T0 + 1_000, SESSION], ["win32", T0 - 1_000, undefined], ["linux", T0 + 1_000, undefined],
   ] as const) {
-    const t = await setup(() => ({ code: 0, out: OK, err: "" }), { platform });
+    const steered: string[] = [];
+    const steer: NonNullable<RunnerLanesDeps["steer"]> = async (id) => { steered.push(id); return { kind: "delivered", delivery: "steer", deduplicated: false }; };
+    const t = await setup(() => ({ code: 0, out: OK, err: "" }), { platform, steer });
     // No process below the pane's shell, as on a Windows runner: ps finds no agent there.
     t.world.panes = [{ pane_id: "hc:t1", shellPid: 999, agent: "omo", agent_status: "idle" }];
     const dir = sessionDirFor(join(dirs.at(-1) ?? "", "runner", "sessions"), "/repo");
@@ -161,14 +163,68 @@ test("on Windows, where no ps lists the pane's tree, the lane's session file wri
     writeFileSync(file, "{}\n");
     utimesSync(file, writtenAt / 1000, writtenAt / 1000);
     const sent = await t.lanes.send("lane-a", "hello", true);
+    // omo refuses `omo thread` on Windows, so the session is steered through its endpoint instead.
     if (session) {
-      expect(sent).toEqual({ detail: "sent rpc steered", result: { delivery: "delivered" } });
-      expect(t.omoCalls.map((c) => c.argv[3])).toEqual([session]);
+      expect(sent).toEqual({ detail: "sent rpc steer", result: { delivery: "delivered" } });
+      expect(steered).toEqual([session]);
     } else {
       expect(sent.result).toMatchObject({ delivery: "failed", refusal: expect.stringContaining("rpc unavailable: no omo session") });
-      expect(t.omoCalls).toHaveLength(0);
+      expect(steered).toHaveLength(0);
     }
+    expect(t.omoCalls).toHaveLength(0);
     expect(sentTo(t.calls, "hc:t1")).not.toContain("hello");
+  }
+});
+
+/**
+ * A Windows lane whose session is found by the session file written since launch (no process tree there), steering
+ * through `steer`.
+ */
+const windows = async (steer: NonNullable<RunnerLanesDeps["steer"]>) => {
+  const t = await setup(() => ({ code: 0, out: OK, err: "" }), { platform: "win32", steer });
+  t.world.panes = [{ pane_id: "hc:t1", shellPid: 999, agent: "omo", agent_status: "idle" }];
+  const dir = sessionDirFor(join(dirs.at(-1) ?? "", "runner", "sessions"), "/repo");
+  mkdirSync(dir, { recursive: true });
+  const file = join(dir, `2027-01-15T08-00-00-000Z_${SESSION}.jsonl`);
+  writeFileSync(file, "{}\n");
+  utimesSync(file, (T0 + 1_000) / 1000, (T0 + 1_000) / 1000);
+  return t;
+};
+
+test("on Windows the text goes through the omo endpoint steer under the message's key, and no omo command runs", async () => {
+  const steered: { session: string; text: string; key: string }[] = [];
+  const t = await windows(async (session, text, key) => {
+    steered.push({ session, text, key });
+    return { kind: "delivered", delivery: "steer", deduplicated: false };
+  });
+  const typedBefore = sentTo(t.calls, "hc:t1").length;
+  const sent = await t.lanes.send("lane-a", TRICKY, true, { messageId: "op:lane-a/lane-message/m1" });
+  expect(sent).toEqual({ detail: "sent rpc steer", result: { delivery: "delivered" } });
+  expect(steered).toEqual([{ session: SESSION, text: TRICKY, key: omoSendKey("lane-a", TRICKY, "op:lane-a/lane-message/m1") }]);
+  expect(t.omoCalls).toHaveLength(0);
+  expect(sentTo(t.calls, "hc:t1").length).toBe(typedBefore);
+});
+
+test("on Windows an endpoint steer that is unavailable refuses the send, and nothing is typed", async () => {
+  const t = await windows(async () => ({ kind: "unavailable", reason: "omo endpoint refused" }));
+  const typedBefore = sentTo(t.calls, "hc:t1").length;
+  const sent = await t.lanes.send("lane-a", "hello", true);
+  const why = "rpc unavailable: omo endpoint refused";
+  expect(sent).toEqual({
+    detail: `refused rpc-only; ${why}`,
+    result: { delivery: "failed", refusal: `RUNNER_LANE_RPC_ONLY lane-a not typed: ${why}; check the lane's omo session and retry over RPC` },
+  });
+  expect(t.omoCalls).toHaveLength(0);
+  expect(sentTo(t.calls, "hc:t1").length).toBe(typedBefore);
+});
+
+test("off Windows the text still goes over omo thread send and the endpoint steer is never called", async () => {
+  for (const platform of ["linux", "darwin"] as const) {
+    let steers = 0;
+    const t = await setup(() => ({ code: 0, out: OK, err: "" }), { platform, steer: async () => { steers++; return { kind: "delivered", delivery: "steer", deduplicated: false }; } });
+    expect(await t.lanes.send("lane-a", "hello", true)).toEqual({ detail: "sent rpc steered", result: { delivery: "delivered" } });
+    expect(t.omoCalls).toHaveLength(1);
+    expect(steers).toBe(0);
   }
 });
 

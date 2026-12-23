@@ -302,6 +302,7 @@ const serveMain = async (values: { label?: string; enroll?: boolean; "enroll-onl
     const runnerLanes = new RunnerLanes({
       runnerDir, run, clock: realClock, policy, publish, remote, sendRpc: laneSendRpc(process.env), log,
       respond: (session, call, answer) => omoWatch.respond(session, call, answer),
+      steer: (session, text, key) => omoWatch.steer(session, text, key),
       laneSandboxRoot: cleanupPaths(process.platform, process.env, homedir()).laneSandbox,
       ...(winSample ? { procs: hostProcs } : {}), ...(browserCheck ? { browserCheck } : {}),
     });

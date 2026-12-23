@@ -5,7 +5,8 @@ import type { Runner } from "../run.ts";
 /**
  * Delivering a lane message to the lane's running omo session over omo's thread RPC (`omo thread send`), instead of
  * typing it into the lane's pane. The text is one argv element, never a shell word, so backticks, quotes, `$(...)` and
- * newlines arrive as written.
+ * newlines arrive as written. This is the path of Linux and macOS: omo refuses `omo thread` on win32, where lane.send
+ * goes through the session's terminal endpoint instead (omo-watch.ts `OmoWatch.steer`).
  */
 
 /** How long one `omo thread send` may take; omo answers a live session in well under a second. */

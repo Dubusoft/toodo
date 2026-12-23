@@ -19,6 +19,7 @@ import { checkCwd, effectiveWorktreeRoot, laneCwd, laneRoot, rejectionText, reso
 import { infoOf, sessionRuntime } from "../runtime/index.ts";
 import { procTable, type Proc as PsProc } from "../session-id.ts";
 import { laneTree, REAP_GRACE_MS, reapLaneTree } from "./lane-reap.ts";
+import type { OmoSendResult } from "./omo-send.ts";
 import type { OmoAnswer, OmoDismissal, OmoResponse } from "./omo-watch.ts";
 import { SESSION_RESOLUTION_TIMEOUT_MS } from "./queries.ts";
 import { askTick, sampleQuestions, toolAsking, type AskTickContext, type QuestionSample } from "./lane-question-report.ts";
@@ -153,7 +154,7 @@ export type RunnerLanesDeps = {
   readonly browserCheck?: (key: string) => Promise<void>;
   /** This host's OS (default `process.platform`): on win32 a lane's terminal runs Windows PowerShell, which gets `powershellLaunchLine`. */
   readonly platform?: NodeJS.Platform;
-  /** Whether omo lane messages require `omo thread send` (default on; see `laneSendRpc`). */
+  /** Whether omo lane messages must go through omo and never be typed (default on; see `laneSendRpc`). */
   readonly sendRpc?: boolean;
   /** omo's sessions directory, where `send` finds a lane's session by its start time (default `omoSessionsDir()`). */
   readonly sessionsDir?: string;
@@ -162,6 +163,12 @@ export type RunnerLanesDeps = {
    * `send` with an answer steers the text.
    */
   readonly respond?: (session: string, call: string, answer: OmoAnswer | OmoDismissal) => Promise<OmoResponse>;
+  /**
+   * Delivers `text` to omo session `session` through its terminal endpoint (the OmoWatch's `steer`), with `key` as the
+   * endpoint's client message id so a retry deduplicates. It is the win32 delivery path, where omo refuses
+   * `omo thread send`; without it a win32 `send` over RPC is refused ("no omo watch").
+   */
+  readonly steer?: (session: string, text: string, key: string) => Promise<OmoSendResult>;
   /** Where `send` logs how it delivered an answer (default `console.log`). */
   readonly log?: (line: string) => void;
 };
@@ -765,8 +772,9 @@ export class RunnerLanes {
   }
 
   /**
-   * Omo lanes use thread RPC only: a missing session or failed RPC returns RUNNER_LANE_RPC_ONLY so queued
-   * messages can retry with the same key. Only other agents or `sendRpc` off allow guarded or verified typing.
+   * Omo lanes are messaged through omo only (`omo thread send`, or the omo endpoint on win32): a missing session or
+   * failed delivery returns RUNNER_LANE_RPC_ONLY so queued messages can retry with the same key. Only other agents or
+   * `sendRpc` off allow guarded or verified typing.
    * `rpcOnly` forbids even those exceptions. `refuseWhileAsking` blocks both paths during a question. An `answer` first
    * closes the lane's open question call in omo (answerQuestion); only when that fails does the text go either path.
    */

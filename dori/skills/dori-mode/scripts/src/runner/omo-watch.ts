@@ -16,6 +16,7 @@ import { redactSecrets } from "../redact.ts";
 import { DECISION_OPTION_DESCRIPTION_MAX, DECISION_OPTION_MAX, DECISION_OPTIONS_MAX, DECISION_QUESTION_MAX } from "./decision-text.ts";
 import { activityStep, laneLineText, toolDoing } from "../lead-activity.ts";
 import { textOf, titleOf } from "./omo-read.ts";
+import type { OmoSendResult } from "./omo-send.ts";
 import { realTimers, type Timers } from "./call.ts";
 import { LineSplitter } from "./protocol.ts";
 
@@ -60,6 +61,8 @@ const CLOSED_CALLS_MAX = 16;
 const STATUS_POLL_MS = 3_000;
 /** How long to wait for the subscribed terminal's messages before leaving the read to the CLI. */
 export const OMO_MESSAGES_TIMEOUT_MS = 2_000;
+/** How long one `steer` may take to be admitted by the terminal; the other requests wait 1.5 seconds. */
+export const OMO_STEER_TIMEOUT_MS = 5_000;
 /** The records after which the status line is read at once: a reply's usage, or a change of the session's jobs. */
 const statusChanges = ["message_end", "turn_end", "agent_end", "session_lifecycle", "session_status"];
 /** The background sources omo names terminal monitors and an active goal by (`waitingOn.background[].source`). */
@@ -325,6 +328,10 @@ class Session {
   private reads = 0;
   /** The endpoint the subscription lives on, which the status line and conversation are read from. */
   private path?: string;
+  /** The endpoint this session is subscribed on, while it is. */
+  get endpoint(): string | undefined {
+    return this.path;
+  }
   /** Reads belong to this subscription and must not outlive its socket. */
   private readonly pendingReads = new Set<() => void>();
   /** The status line as last read, and its JSON, which tells a changed one apart. */
@@ -835,6 +842,8 @@ class Session {
 /** Shares a session across tabs and successive polls. Unavailable observers leave the plain thread read intact. */
 export class OmoWatch {
   private readonly sessions = new Map<string, Session>();
+  /** Cancels of the sends in flight, which belong to no subscription. */
+  private readonly sends = new Set<() => void>();
 
   constructor(private readonly deps: OmoWatchDeps = {}) {}
 
@@ -873,6 +882,47 @@ export class OmoWatch {
     return this.sessions.get(id)?.respond(call, response) ?? { ok: false, reason: "no endpoint" };
   }
 
+  /**
+   * Delivers `text` to omo session `id` as one `steer` frame on its terminal endpoint, the pipe or socket the watch
+   * reads, so a runner on Windows, where omo refuses `omo thread` (it needs a unix socket), can deliver a lane message.
+   * `whenIdle: "start"` steers a running turn and starts one on an idle session, as `omo thread send --mode auto` does.
+   * `key` is the `clientMessageId`: omo answers a retry from its admission receipt, delivering nothing twice.
+   * The endpoint is the subscribed one, else the one whose `list_sessions` names exactly session `id`.
+   */
+  async steer(id: string, text: string, key: string): Promise<OmoSendResult> {
+    const path = this.sessions.get(id)?.endpoint ?? await this.endpointOf(id);
+    if (!path) return { kind: "unavailable", reason: "no endpoint" };
+    const row = await request(
+      this.deps, path, { id: "d", type: "steer", message: text, whenIdle: "start", clientMessageId: key }, this.sends,
+    );
+    if (!row) return { kind: "unavailable", reason: "unreachable" };
+    if (row.success !== true) {
+      const code = [row.errorCode, row.error].find((value) => typeof value === "string" && value);
+      return { kind: "unavailable", reason: `omo ${code ?? "refused"}` };
+    }
+    const data = isRecord(row.data) ? row.data : {};
+    const admission = isRecord(data.admission) ? data.admission : {};
+    const disposition = [data.disposition, admission.disposition].find((value) => typeof value === "string");
+    if (disposition !== "started" && disposition !== "queued" && disposition !== "held") {
+      return { kind: "unavailable", reason: `omo delivery ${disposition ?? "missing"}` };
+    }
+    const replayed = data.replayed === true || data.duplicate === true
+      || admission.replayed === true || admission.duplicate === true;
+    return { kind: "delivered", delivery: disposition, deduplicated: replayed };
+  }
+
+  /** The endpoint serving session `id` alone, probing every endpoint at once and skipping stale or failing ones. */
+  private async endpointOf(id: string): Promise<string | undefined> {
+    const paths = await endpoints(this.deps).catch(() => new Set<string>());
+    const owners = await Promise.all([...paths].map(async (path) => {
+      const sessions = dataOf(await request(this.deps, path, { id: "l", type: "list_sessions", observe: true }, this.sends))
+        ?.sessions;
+      const only = Array.isArray(sessions) && sessions.length === 1 ? sessions[0] : undefined;
+      return isRecord(only) && only.sessionId === id ? path : undefined;
+    }));
+    return owners.find((path) => path !== undefined);
+  }
+
   /** The question calls of watched session `id` that closed since the last take (`Session.takeClosed`). */
   takeClosed(id: string): ReadonlyMap<string, readonly OmoQuestion[]> {
     return this.sessions.get(id)?.takeClosed() ?? new Map();
@@ -898,6 +948,7 @@ export class OmoWatch {
   }
 
   close(): void {
+    for (const cancel of this.sends) cancel();
     for (const session of this.sessions.values()) session.close();
     this.sessions.clear();
   }
@@ -966,6 +1017,8 @@ class MessageLines {
 }
 
 type RequestFrame = { id: "st"; type: "get_state"; observe: true } | { id: "m"; type: "get_messages"; sessionId: string }
+  | { id: "l"; type: "list_sessions"; observe: true }
+  | { id: "d"; type: "steer"; message: string; whenIdle: "start"; clientMessageId: string }
   | ({ id: "a"; type: "extension_ui_response"; uiRequestId: string } & (OmoAnswer | OmoDismissal));
 
 const dataOf = (row: Record<string, unknown> | undefined): Record<string, unknown> | undefined =>
@@ -990,7 +1043,7 @@ const request = (
     };
     const cancel = () => finish();
     pending.add(cancel);
-    const deadline = timers.set(cancel, frame.id === "m" ? OMO_MESSAGES_TIMEOUT_MS : 1_500);
+    const deadline = timers.set(cancel, frame.id === "m" ? OMO_MESSAGES_TIMEOUT_MS : frame.id === "d" ? OMO_STEER_TIMEOUT_MS : 1_500);
     const start = async () => {
       const secret = await (deps.read ?? readFile)(`${path}.secret`);
       if (!pending.has(cancel) || secret.length !== 32) return finish();
