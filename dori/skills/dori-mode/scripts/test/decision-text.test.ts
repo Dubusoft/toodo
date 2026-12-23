@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
-  LANE_QUESTION_TOOL_DOC, OWNER_DECISION_KINDS, ownerDecisionKindProblem, parseDecisionText, parseQuestionsText, questionFormItem, serializeDecisionText,
+  DECISION_OPTION_DESCRIPTION_MAX, LANE_QUESTION_TOOL_DOC, OWNER_DECISION_KINDS, ownerDecisionKindProblem, parseDecisionText, parseQuestionsText, questionFormItem, serializeDecisionText,
   serializeQuestionsText, toolQuestionChoices, toolQuestionItems,
 } from "../src/runner/decision-text.ts";
 
@@ -98,6 +98,13 @@ describe("question tool calls", () => {
       .toBeUndefined();
   });
 
+  test("a 2500-character question and option descriptions round-trip through DECISION v2 text unchanged", () => {
+    const long = { question: "q".repeat(2500), options: ["A", "B"], optionDescriptions: ["a".repeat(2500), "b".repeat(2500)], truncated: false };
+    const parsed = parseDecisionText(serializeDecisionText(toolQuestionChoices(long)));
+    expect(parsed?.question).toBe(long.question);
+    expect(parsed?.optionDescriptions).toEqual(long.optionDescriptions);
+  });
+
   test("option descriptions round-trip through DECISION text as NOTE lines into the form item", () => {
     const described = { ...which, optionDescriptions: ["First\nchoice.", null, "Third."] };
     const text = serializeDecisionText(toolQuestionChoices(described));
@@ -113,7 +120,7 @@ describe("question tool calls", () => {
     const text = serializeDecisionText(toolQuestionChoices({ ...which, optionDescriptions: ["One.", null, "Three."] }));
     expect(parseDecisionText(text.replace("NOTE 1: One.\nNOTE 3: Three.", "NOTE 3: Three.\nNOTE 1: One."))).toBeUndefined();
     expect(parseDecisionText(text.replace("NOTE 3:", "NOTE 4:"))).toBeUndefined();
-    expect(parseDecisionText(text.replace("NOTE 1: One.", `NOTE 1: ${"x".repeat(501)}`))).toBeUndefined();
+    expect(parseDecisionText(text.replace("NOTE 1: One.", `NOTE 1: ${"x".repeat(DECISION_OPTION_DESCRIPTION_MAX + 1)}`))).toBeUndefined();
   });
 
   test("option descriptions survive QUESTIONS v1 as form items", () => {

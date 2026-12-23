@@ -1,7 +1,7 @@
 import { basename } from "node:path";
 import type { ChatFormItem } from "../../../../../../src/lib/api.ts";
 import { oneLine } from "../line-text.ts";
-import { decodeFormValue, encodeFormValue, INTERVIEW_FORM_MAX_ITEMS, parseFormItems, type InterviewForm } from "./interview-form.ts";
+import { decodeFormValue, encodeFormValue, FORM_TEXT_MAX, INTERVIEW_FORM_MAX_ITEMS, parseFormItems, type InterviewForm } from "./interview-form.ts";
 
 /**
  * The fixed text form of a lane question that asks the owner to choose (owner decision channel). The lane CLI checks
@@ -35,9 +35,15 @@ export const DECISION_TEXT_HEAD = "DECISION v1";
 export const DECISION_DOC_TEXT_HEAD = "DECISION v2";
 export const DECISION_OPTIONS_MIN = 2;
 export const DECISION_OPTIONS_MAX = 9;
-export const DECISION_QUESTION_MAX = 300;
-export const DECISION_OPTION_MAX = 200;
-export const DECISION_OPTION_DESCRIPTION_MAX = 500;
+/**
+ * The longest question, option and option description of a decision. They match the Toodo server's form limits
+ * (server/src/commands/chat-types.ts), so a lane's question shows in the form exactly as long as it was written.
+ */
+export const DECISION_QUESTION_MAX = FORM_TEXT_MAX;
+export const DECISION_OPTION_MAX = FORM_TEXT_MAX;
+export const DECISION_OPTION_DESCRIPTION_MAX = FORM_TEXT_MAX;
+/** A request has no form: its "what is needed" is shown in the card's chat body, so it stays short. */
+export const REQUEST_NEED_MAX = 300;
 export const DECISION_REASON_MAX = 300;
 export const DECISION_WAITING_MAX = 300;
 export const DECISION_DOC_MAX = 200;
@@ -347,7 +353,7 @@ export const inputRequestProblem = (request: {
     if (!v) return `needs ${name}`;
     return v.length > max ? `${name} is longer than ${max} characters` : undefined;
   };
-  const problem = text("what is needed (--text)", request.need, DECISION_QUESTION_MAX) ?? text("--reason", request.reason, DECISION_REASON_MAX)
+  const problem = text("what is needed (--text)", request.need, REQUEST_NEED_MAX) ?? text("--reason", request.reason, DECISION_REASON_MAX)
     ?? text("--waiting", request.waiting, DECISION_WAITING_MAX);
   if (problem) return problem;
   const file = request.file === undefined ? undefined : oneLine(request.file);

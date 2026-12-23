@@ -43,13 +43,14 @@ const FORM_TITLE_LIMIT = 200;
 /** The most items one form asks. */
 const FORM_ITEM_LIMIT = 30;
 const FORM_ITEM_ID = /^[A-Za-z0-9_-]{1,16}$/;
-const FORM_QUESTION_LIMIT = 300;
+/** Forms show an agent's question, options, and descriptions as written, so they take as much as a message. */
+const FORM_QUESTION_LIMIT = CHAT_BODY_LIMIT;
 const FORM_DETAIL_LIMIT = 6;
 const FORM_DETAIL_LABEL_LIMIT = 40;
 const FORM_DETAIL_TEXT_LIMIT = 1000;
 const FORM_OPTION_LIMIT = 9;
-const FORM_OPTION_TEXT_LIMIT = 200;
-const FORM_OPTION_DESCRIPTION_LIMIT = 500;
+const FORM_OPTION_TEXT_LIMIT = CHAT_BODY_LIMIT;
+const FORM_OPTION_DESCRIPTION_LIMIT = CHAT_BODY_LIMIT;
 const FORM_ANSWER_TEXT_LIMIT = 1000;
 
 function hasControl(text: string): boolean {

@@ -233,6 +233,15 @@ test("a question's option descriptions reach the posted form as option_descripti
   ] });
 });
 
+test("a card for a 7000-character question keeps its body within the server's message limit and the form keeps the question", async () => {
+  const w = world();
+  const question = "q".repeat(7000);
+  await w.ask("ap-1731-1", 1731, serializeDecisionText({ ...choices, question }));
+  await w.tick();
+  expect(w.toodo.posts[0]?.body.length).toBeLessThanOrEqual(8000);
+  expect((w.toodo.posts[0]?.form as { items: { question: string }[] }).items[0]?.question).toBe(question);
+});
+
 test("an older runner's STEP report retains its source, context and options in a single form", async () => {
   const w = world();
   const d = await w.ask("ap-1731-1", 1731, [

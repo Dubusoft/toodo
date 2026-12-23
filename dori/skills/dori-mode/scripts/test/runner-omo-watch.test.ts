@@ -147,7 +147,7 @@ test("the mirror exposes only sanitized questions omo waits on, until timeout, a
     args: { waitForAnswer: true, questions: [
       { header: "Region", question: "Use\npassword=1234", multiSelect: true,
         options: [{ label: "East", description: "Near\npassword=4321" }, { label: "password=5678", description: " " }] },
-      { question: "a".repeat(400), options: Array.from({ length: 10 }, () => ({ label: "b".repeat(300), description: "d".repeat(600) })) },
+      { question: "a".repeat(9000), options: Array.from({ length: 10 }, () => ({ label: "b".repeat(9000), description: "d".repeat(9000) })) },
       { question: "Notes?" }, null, { question: " " },
     ] },
   };

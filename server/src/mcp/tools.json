@@ -1974,7 +1974,7 @@
               "type": "string"
             },
             "options": {
-              "description": "1 to 9 options, each one line of up to 200 characters; answers choose them by number from 1.",
+              "description": "1 to 9 options, each one line of up to 8000 characters; answers choose them by number from 1.",
               "items": {
                 "type": "string"
               },
@@ -1982,7 +1982,7 @@
             },
             "option_descriptions": {
               "default": null,
-              "description": "A description shown under each option: one entry per option, in the order of `options`, each up to 500 characters or null for an option without one. Omit it when no option has a description.",
+              "description": "A description shown under each option: one entry per option, in the order of `options`, each up to 8000 characters or null for an option without one. Omit it when no option has a description.",
               "items": {
                 "type": [
                   "string",
@@ -1995,7 +1995,7 @@
               ]
             },
             "question": {
-              "description": "Up to 300 characters.",
+              "description": "Up to 8000 characters.",
               "type": "string"
             },
             "recommend": {

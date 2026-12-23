@@ -487,7 +487,7 @@ test("A form keeps the description under each option, given one per option", asy
   const closed = await value(served, "close_chat_actions", { id: asked.id });
   expect(closed.form.form.items).toEqual(asked.form.form.items);
 
-  for (const option_descriptions of [["Only one"], ["A", "B", "C", "D"], ["", null, null], ["x".repeat(501), null, null]]) {
+  for (const option_descriptions of [["Only one"], ["A", "B", "C", "D"], ["", null, null], ["x".repeat(8001), null, null]]) {
     const refused = await call(served, "reply_in_chat", { body: "Bad", form: { title: "Plan", items: [{ ...item, option_descriptions }] } });
     expect(refused.isError).toBe(true);
   }

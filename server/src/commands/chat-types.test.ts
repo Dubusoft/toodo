@@ -8,6 +8,7 @@ import {
   channelName,
   chatActions,
   chatBody,
+  chatForm,
   clientId,
   contentType,
   fileName,
@@ -19,6 +20,34 @@ import {
 } from "./chat-types.ts";
 
 describe("chat shapes", () => {
+  test("form questions, options, and descriptions allow up to the message limit", () => {
+    const question = "q".repeat(2500);
+    const option = "o".repeat(1000);
+    const description = "d".repeat(2500);
+    const form: B.ChatForm = {
+      title: "Question",
+      items: [{
+        id: "item",
+        question,
+        details: [],
+        options: [option],
+        optionDescriptions: [description],
+        recommend: null,
+        allowText: false,
+      }],
+    };
+
+    expect(chatForm(form).items[0]).toMatchObject({
+      question,
+      options: [option],
+      optionDescriptions: [description],
+    });
+    expect(() => chatForm({
+      ...form,
+      items: [{ ...form.items[0]!, question: "q".repeat(CHAT_BODY_LIMIT + 1) }],
+    })).toThrow();
+  });
+
   test("bodies are trimmed and limited", () => {
     expect(chatBody("  Hi \n")).toBe("Hi");
     expect(() => chatBody(" \n ")).toThrow();
