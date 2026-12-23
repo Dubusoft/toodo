@@ -1,4 +1,4 @@
-import type { AccountGitHubReply, GitHubEvent, GitHubEventsReply, GitHubInstallation } from "../../src/lib/remote-access.ts";
+import type { AccountGitHubReply, GitHubAckRequest, GitHubEvent, GitHubEventsReply, GitHubInstallation } from "../../src/lib/remote-access.ts";
 import { installationDetails, manageUrl } from "./github-app.ts";
 import type { GitHubAppConfig, InstallationDetails, Send } from "./github-app.ts";
 import { checkMachine, machineHandle } from "./handles.ts";
@@ -249,8 +249,8 @@ export async function pullEvents(store: Store, request: Request): Promise<Respon
 /** `POST /api/v1/github/events/ack` `{ cursor }`: the server handled every event up to the cursor; they are dropped. */
 export async function ackEvents(store: Store, request: Request): Promise<Response> {
   const userId = await accountServer(store, request);
-  const cursor = cursorValue((await body(request))["cursor"], "cursor");
-  await store.sql("DELETE FROM github_events WHERE user_id = ? AND id <= ?", userId, cursor).run();
+  const ack: GitHubAckRequest = { cursor: cursorValue((await body(request))["cursor"], "cursor") };
+  await store.sql("DELETE FROM github_events WHERE user_id = ? AND id <= ?", userId, ack.cursor).run();
   return json(ok);
 }
 

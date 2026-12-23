@@ -48,11 +48,6 @@ function recognitionConstructor(): RecognitionConstructor | undefined {
   return scope.SpeechRecognition ?? scope.webkitSpeechRecognition;
 }
 
-/** Whether this browser has speech recognition, so voice input and its settings apply. */
-export function voiceInputSupported(): boolean {
-  return recognitionConstructor() !== undefined;
-}
-
 /**
  * How long the person stays silent after a phrase before the countdown starts. Chrome finishes a
  * phrase after a short pause, so a pause inside a sentence ends well within this.
