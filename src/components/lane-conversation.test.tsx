@@ -1755,26 +1755,30 @@ describe("LaneConversation with the task's thread", () => {
   it("folds supervisor instructions but leaves the owner's words visible", async () => {
     const lead = "[LEAD] Recheck the build.";
     const relay = "[dori] Owner answered.";
+    const answer = "[Answer to question toolu_019LDz]\nThe user responded: (see [The user's comment for question toolu_019LDz] below)\nQ: A\n[The user's comment for question toolu_019LDz]\n[dori] Owner answered: 1. A.";
     const hcLead = '<hc from="analysis-server/t2z">Lead: Recheck the build.</hc>';
     const hcReview = '<hc from="t3 lead" reach="hc send t3 when done or stuck">Review x.rs</hc>';
     serve(windowOf(
       { ...brief, text: lead },
       { ...brief, id: "u2", text: relay },
-      { ...brief, id: "u3", text: hcLead },
-      { ...brief, id: "u4", text: hcReview },
-      { ...brief, id: "u5" },
+      { ...brief, id: "u3", text: answer },
+      { ...brief, id: "u4", text: hcLead },
+      { ...brief, id: "u5", text: hcReview },
+      { ...brief, id: "u6" },
     ));
     renderConversation();
     expect(await screen.findByText(brief.text)).toBeVisible();
     const lines = screen.getAllByText(t.systemMessage);
-    expect(lines).toHaveLength(4);
+    expect(lines).toHaveLength(5);
     expect(screen.getByText(lead)).not.toBeVisible();
     expect(screen.getByText(relay)).not.toBeVisible();
+    expect(screen.getByText(answer, { normalizer: (text) => text })).not.toBeVisible();
     expect(screen.getByText(hcLead)).not.toBeVisible();
     expect(screen.getByText(hcReview)).not.toBeVisible();
     fireEvent.click(lines[0]);
     expect(screen.getByText(lead)).toBeVisible();
     expect(screen.getByText(relay)).not.toBeVisible();
+    expect(screen.getByText(answer, { normalizer: (text) => text })).not.toBeVisible();
     expect(screen.getByText(hcLead)).not.toBeVisible();
     expect(screen.getByText(hcReview)).not.toBeVisible();
   });
