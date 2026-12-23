@@ -63,6 +63,12 @@ export type StatusPanelDeps = {
   readonly machines?: () => readonly string[];
   /** Open lanes with a pending prompt, read without fetching their screens. */
   readonly asking?: () => Promise<readonly string[]>;
+  /**
+   * Open lanes with an open owner decision their own question tool opened, read once per snapshot. The owner answers
+   * that question in its form card, so a question dialog or widget on such a lane's screen is not sent as `question`
+   * (the lane carries `questionInForm` instead): the app would otherwise offer a second, independent answer path.
+   */
+  readonly formQuestions?: () => readonly string[];
   /** Live activity also wakes quiet navigation streams, which do not count as panel watchers. */
   readonly activities?: () => Promise<ReadonlyMap<string, NonNullable<SupervisorLane["activity"]>>>;
   readonly fetch?: ToodoFetch;
@@ -178,9 +184,7 @@ const publicReport = (
  * The prompt `screen` shows, as the lane panel's question card answers it: keyed as the runner checks an answer
  * (`questionKey`, over the prompt as read, before redaction), its text redacted as the LANE_ASKING line is.
  */
-const panelQuestion = (screen: string): SupervisorLaneQuestion | undefined => {
-  const q = screenQuestion(screen);
-  if (!q) return undefined;
+const panelQuestion = (q: NonNullable<ReturnType<typeof screenQuestion>>): SupervisorLaneQuestion => {
   return {
     key: questionKey(q), ...(q.header ? { header: redactSecrets(q.header) } : {}), text: redactSecrets(q.question),
     options: q.options.map((option) => redactSecrets(option)), ownAnswer: q.ownAnswer === true, pending: q.pending,
@@ -203,14 +207,19 @@ export const collectPanel = async (
   const peeked = watched ? undefined : deps.cachedQuota();
   const quota = !watched ? Promise.resolve(peeked === undefined ? null : panelQuota(peeked))
     : deps.quota(AbortSignal.timeout(QUOTA_TIMEOUT_MS)).then(panelQuota, (e: unknown) => ({ error: message(e) }));
+  const inForm = new Set(deps.formQuestions?.());
   const open = [...status.lanes.map((lane) => ({ ...lane, status: "working" as const })), ...(status.otherLanes ?? [])];
   const lanes = Promise.all(open.map(async (lane): Promise<SupervisorLane> => {
     const [screen, dag] = await Promise.all([
       watched && lane.status === "working" ? deps.screen(lane.key).catch((e: unknown) => ({ error: message(e) })) : null,
       watched && deps.dag ? readDag(deps.dag, lane.key) : null,
     ]);
-    const question = screen !== null && "text" in screen ? panelQuestion(screen.text) : undefined;
-    const asking = screen !== null && "text" in screen ? question !== undefined : lane.asking;
+    const read = screen !== null && "text" in screen ? screenQuestion(screen.text) : null;
+    const prompt = read ? panelQuestion(read) : undefined;
+    // A selection list (permission or approval) has no form card, so it is still sent.
+    const questionInForm = !!read && read.selected === undefined && inForm.has(lane.key);
+    const question = questionInForm ? undefined : prompt;
+    const asking = screen !== null && "text" in screen ? prompt !== undefined : lane.asking;
     const activity = lane.status === "working" ? activities?.get(lane.key) : undefined;
     return {
       key: lane.key,
@@ -231,6 +240,7 @@ export const collectPanel = async (
       ...(asking ? { asking: true as const } : {}),
       // The prompt itself, as the runner's ask-user sweep reads it: a question, a permission or approval selection list.
       ...(question ? { question } : {}),
+      ...(questionInForm ? { questionInForm: true as const } : {}),
       ...(deps.dag ? { dag } : {}),
     };
   }));

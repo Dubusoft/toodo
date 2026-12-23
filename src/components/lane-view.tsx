@@ -659,6 +659,7 @@ function TerminalOrConversation({
   working,
   asking,
   question,
+  questionInForm,
   takeover,
   thread,
   terminal,
@@ -669,6 +670,7 @@ function TerminalOrConversation({
   working: boolean;
   asking: boolean;
   question: SupervisorLaneQuestion | undefined;
+  questionInForm: boolean;
   takeover: boolean;
   thread: ChatThread | undefined;
   terminal: boolean;
@@ -689,6 +691,7 @@ function TerminalOrConversation({
           working={working}
           asking={asking}
           question={question}
+          questionInForm={questionInForm}
           takeover={takeover}
           draft={draft}
           onDraftChange={setDraft}
@@ -902,6 +905,7 @@ export function LaneView({
             working={working}
             asking={lane.asking === true}
             question={lane.question}
+            questionInForm={lane.questionInForm === true}
             takeover={lane.takeover === true}
             thread={thread}
             terminal={terminal}

@@ -36,6 +36,8 @@ import { writeGatewayStatus } from "./gateway-status.ts";
 import { collectStatus, type StatusDeps } from "./status.ts";
 import { recentClosedReader, STATUS_PANEL_PASS_MS, STATUS_PANEL_SCREEN_LINES, statusPanelPass } from "./status-panel.ts";
 import { leadActivityPass } from "./lead-activity.ts";
+import { readDecisions } from "./decision-store.ts";
+import { LANE_QUESTION_TOOL_DOC } from "./runner/decision-text.ts";
 import { OmoWatch } from "./runner/omo-watch.ts";
 import { RetryingDelivery, SuperviseError, Supervisor } from "./supervise.ts";
 import { Waits } from "./waits.ts";
@@ -890,6 +892,9 @@ export const supervise = async (
         machines: () => readRunnerRows(deps.config.stateDir).map((row) => row.label),
         activities: async () => hub.activities.snapshot(await deps.registry.open()),
         asking: async () => (await deps.registry.open()).filter((lane) => lane.asking).map((lane) => lane.key),
+        formQuestions: () => readDecisions(deps.config.stateDir).decisions.flatMap((decision) =>
+          decision.source === "lane" && decision.kind !== "request" && decision.state !== "closed" && decision.lane !== undefined
+            && decision.doc === LANE_QUESTION_TOOL_DOC ? [decision.lane] : []),
       })),
     ]);
     probe.close();

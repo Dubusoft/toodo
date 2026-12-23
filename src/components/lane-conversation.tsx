@@ -1275,9 +1275,10 @@ type Refusal = { readonly code: "asking" | "takeover" } | { readonly code: "fail
  * While the lane waits on a question or approval prompt that the status lists (`question`), a card that answers it
  * takes the composer's place (`QuestionCard`). While it waits on one the status does not list (`asking` from an older
  * supervisor, or a send refused for one until the lane lists the prompt answered, `refusedAsking`), a hint to answer it
- * in the Terminal
- * tab, with a button that opens the tab (`onShowTerminal`), takes that place instead. While the owner holds the lane's
- * terminal (`takeover`), a note says the lane takes no messages.
+ * in the Terminal tab, with a button that opens the tab (`onShowTerminal`), takes that place instead. While the lane's
+ * own question tool waits on an answer its form card in the conversation takes (`questionInForm`), a line pointing at
+ * that form takes the place, so the question has one answer path. While the owner holds the lane's terminal
+ * (`takeover`), a note says the lane takes no messages.
  */
 function Composer({
   laneKey,
@@ -1297,7 +1298,7 @@ function Composer({
   const box = useRef<HTMLDivElement>(null);
   useTriggerMenuAboveComposer(box);
   const triggers = useMemo(() => [laneDirTrigger(laneKey, m, box)], [laneKey, m]);
-  const { asking, question, draft, onDraftChange } = lane;
+  const { asking, question, questionInForm, draft, onDraftChange } = lane;
   const text = draft.trim();
   const tooLong = text.length > LANE_SEND_TEXT_MAX;
   const ready = text !== "" && !tooLong && reach !== "unreachable" && reach !== "retrying";
@@ -1311,6 +1312,16 @@ function Composer({
     // Keyed by the prompt, so that what became of an answer to one prompt says nothing of the next.
     return (
       <QuestionCard key={question.key} laneKey={laneKey} question={question} onShowTerminal={lane.onShowTerminal} />
+    );
+  }
+  if (questionInForm === true) {
+    // The lane's own question tool asked, and its form card in the conversation takes the answer: no second path here.
+    return (
+      <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-t px-3 py-2">
+        <p role="status" className={cn("min-w-0 flex-1 basis-48 text-xs break-words-keep", toneText.attention)}>
+          {t.formQuestionHint}
+        </p>
+      </div>
     );
   }
   if (asking || refusedAsking) {
@@ -1402,6 +1413,8 @@ type OpenLane = {
   asking: boolean;
   /** The prompt the lane waits on, which the status lists with `asking`; absent from an older supervisor. */
   question?: SupervisorLaneQuestion;
+  /** Whether the lane's question tool asked, so that its form card in the conversation takes the answer. */
+  questionInForm?: boolean;
   takeover: boolean;
   draft: string;
   onDraftChange: (draft: string) => void;
