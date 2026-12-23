@@ -375,6 +375,24 @@ test("no prompt or another question on the lane's screen presses nothing and ref
   }
 });
 
+test("a screen read that comes back empty, as a timed-out hc read does, is read again before the answer is keyed", async () => {
+  const t = await unreachable(WHERE_DIALOG);
+  const reads = () => t.calls.filter((a) => a[0] === "hc" && a[2] === "read").length;
+  const failing = reads() + 1;
+  Object.defineProperty(t.world, "screen", { get: () => (t.keys().length ? "❯ \n" : reads() <= failing ? "" : WHERE_DIALOG) });
+  const sent = await t.lanes.send("lane-a", "[dori] Owner answered d1", true, { answer: ANSWER });
+  expect(sent).toEqual({ detail: "answered on screen", result: { delivery: "delivered", answeredOnScreen: true } });
+  expect(t.keys()).toEqual([["2"]]);
+});
+
+test("a screen that never reads presses nothing, says so, and refuses as before", async () => {
+  const t = await unreachable("");
+  const sent = await t.lanes.send("lane-a", "[dori] Owner answered d1", true, { answer: ANSWER });
+  expect(sent).toEqual({ detail: "refused rpc-only; rpc unavailable: omo host_unavailable", result: { delivery: "failed", refusal: REFUSED_RPC } });
+  expect(t.keys()).toEqual([]);
+  expect(t.logs).toContain("LANE_QUESTION_SCREEN_SKIPPED lane-a: the lane's screen could not be read");
+});
+
 test("an answer without a single label is never keyed, even when its question shows", async () => {
   for (const answers of [{}, { q1: { selected: ["East", "West"] } }] as OmoAnswer["answers"][]) {
     const t = await unreachable(WHERE_DIALOG);
