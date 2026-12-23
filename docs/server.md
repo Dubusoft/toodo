@@ -879,8 +879,7 @@ choice. A person may choose one; the message then takes no other choice. The cho
 reaches the agent as a person's message in the same place, with the action's label as its
 body and `choiceOf: { messageId, key }`, so `take_pending`, the receipts, and the overdue
 note apply to it as to any message; the agent's message shows it in `chosen`
-(`{ key, at, choiceId }`). `GET /api/events` also announces it as `chat-action-chosen`.
-Toodo stores the choice only: what it means stays with the agent.
+(`{ key, at, choiceId }`). Toodo stores the choice only: what it means stays with the agent.
 
 With `changeable: true` on `reply_in_chat`, a person may change the choice: choosing a
 different action stores a new choice message, delivered and announced like the first, and
@@ -1300,7 +1299,7 @@ Settings > Account & devices shows them under GitHub, with the button that insta
   `{ "change": "ask" }` for the lead's question, and `null` for any other change.
 - `GET /api/events`: server-sent events `tasks-changed`, `workspaces-changed`,
   `guidelines-changed`, `task-status-changed`, `task-ready`, `chat-changed`,
-  `chat-typing`, `chat-action-chosen`, `app-language-changed`, and `sticky-notes-changed`
+  `chat-typing`, `app-language-changed`, and `sticky-notes-changed`
   with the payloads of the events in
   `src/lib/bindings.ts` (see [Task Events for Other
   Clients](#task-events-for-other-clients)). Every event has an id `<epoch>-<sequence>`; `epoch`

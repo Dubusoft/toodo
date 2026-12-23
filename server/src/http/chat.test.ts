@@ -62,7 +62,7 @@ describe("chat", () => {
     expect(readdirSync(join(server.dir, "attachments"))).toHaveLength(2);
   });
 
-  test("choosing an action announces it once", async () => {
+  test("choosing an action announces the chat change once", async () => {
     const server = await start();
     const { storage } = server.services;
     const asked = postAgentMessage(
@@ -79,8 +79,7 @@ describe("chat", () => {
     expect(chosen.body.choiceOf.key).toBe("go");
     expect((await choose("k2")).status).toBe(409);
     const events = stream.ready();
-    expect(events.map((event) => event.name)).toEqual([READY, "chat-action-chosen", "chat-changed"]);
-    expect(JSON.parse(events[1]!.data)).toMatchObject({ messageId: asked.id, key: "go", label: "Go", choiceId: chosen.body.id });
+    expect(events.map((event) => event.name)).toEqual([READY, "chat-changed"]);
   });
 
   test("a changeable choice changes until the agent closes the actions", async () => {
@@ -95,15 +94,12 @@ describe("chat", () => {
       { place: null, body: "Which?", handles: [], actions, changeable: true, form: null, attachments: [] },
       storage.now(),
     );
-    const stream = server.services.events.stream(null);
     const choose = (key: string, client: string) =>
       server.send("POST", "/api/rpc/choose_chat_action", WEB, { messageId: asked.id, key, clientId: client });
     const first = await choose("a", "k1");
     const second = await choose("b", "k2");
     expect([first.status, second.status]).toEqual([200, 200]);
     expect(second.body.id).not.toBe(first.body.id);
-    const chosen = stream.ready().filter((event) => event.name === "chat-action-chosen").map((event) => JSON.parse(event.data).key);
-    expect(chosen).toEqual(["a", "b"]);
     const listed = await server.send("POST", "/api/rpc/list_chat", WEB, { place: { channel: FIRST_CHANNEL }, before: null });
     const offered = (listed.body.messages as { id: number; choices: { key: string }[]; changeable: boolean }[])
       .find((m) => m.id === asked.id);

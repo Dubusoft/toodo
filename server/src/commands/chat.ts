@@ -191,20 +191,6 @@ export const deleteChatMessage: (storage: Storage, ...args: Args<"deleteChatMess
   (storage, id) => posts.deleteUserMessage(storage.db, chatMessageId(id), storage.now()),
 );
 
-/** The event announcing `choice`, a person's message that records a choice. */
-export function chosenEvent(choice: B.ChatMessage): B.ChatActionChosen | null {
-  if (choice.choiceOf === null) return null;
-  return {
-    messageId: choice.choiceOf.messageId,
-    key: choice.choiceOf.key,
-    label: choice.body,
-    choiceId: choice.id,
-    channelId: choice.channelId,
-    threadId: choice.threadId,
-    at: choice.at,
-  };
-}
-
 /** The messages matching `query` (every word, as a case-insensitive substring), best match
  * first; `place` keeps to a channel with its threads, or one thread. */
 export const searchChat: Command<"searchChat"> = command((storage, query, at) => {
