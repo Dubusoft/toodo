@@ -579,7 +579,7 @@ const memory = (d: DoctorDeps): Check[] => {
 };
 
 /**
- * The gh check. With githubApp the supervisor needs no gh (merges, PR reads, polling and the review gate go through
+ * The gh check. With githubApp the supervisor needs no gh (merges, PR reads, syncs and the review gate go through
  * the toodo.dev GitHub App); only the lead's own CLI checks (dori memory check, dori done check) still use it.
  */
 const ghCheck = (app: boolean, installed: boolean, authenticated: boolean): Check => {
