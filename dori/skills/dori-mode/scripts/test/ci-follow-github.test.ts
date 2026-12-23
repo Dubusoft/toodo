@@ -14,7 +14,7 @@ import { SQLITE_FILE, SqliteStore } from "../src/store.ts";
 import { fakeGitHubApi } from "./fake-github.ts";
 import { depsFor, fakeClock, fakeRunner, newWorld, withState, type World } from "./fakes.ts";
 
-// The supervisor's PR reads, merge and issue close through FlowDeps.github (the App's REST API) instead of gh.
+// The supervisor's PR reads, merge and issue close through FlowDeps.github (the App's REST API).
 
 const T0 = Date.parse("2026-01-01T12:00:00.000Z");
 const MIN = 60_000;
@@ -101,7 +101,7 @@ beforeEach(async () => {
   fake = { pull: greenPull(), issue: "OPEN", pulls: [], merges: [], closes: [] };
   ghArgv = [];
   const base = fakeRunner(world);
-  // Every gh argv is recorded: with FlowDeps.github set, the supervisor must never run one.
+  // Every gh argv is recorded: the supervisor must never run one.
   const run: Runner = async (argv, opts) => {
     if (argv[0] === "gh") ghArgv.push([...argv]);
     return base(argv, opts);
@@ -145,7 +145,7 @@ test("a 409 (the head moved) is reported at once as OPERATION_FAILED and never r
   expect(new Set(events.filter(([, l]) => l.startsWith("OPERATION_FAILED")).map(([id]) => id)).size).toBe(1);
 });
 
-test("a 405 refusal is a failed merge like a failed gh merge: retried on later polls, OPERATION_FAILED after MERGE_ATTEMPTS", async () => {
+test("a 405 refusal is retried on later polls, OPERATION_FAILED after MERGE_ATTEMPTS", async () => {
   fake.merge = { error: "Pull Request is not mergeable", status: 405 };
   const ci = follow();
   for (let i = 0; i < MERGE_ATTEMPTS + 1; i++) await ci.tick([pull()], emit);

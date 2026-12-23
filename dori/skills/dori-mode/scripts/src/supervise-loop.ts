@@ -368,7 +368,9 @@ const githubPolling = (deps: FlowDeps, probe: StartupProbe, enqueue: SourceEnque
       if (base === "dev" && pull.repo.toLowerCase() === await ownRepo()) noteDevMerge(deps.config.stateDir, `${pull.repo}#${pull.number}`);
     },
   }));
+  if (!deps.github) console.warn("GITHUB_UNAVAILABLE Run the Toodo host for GitHub polling, CI and review.");
   const poll = async (pass: GitHubPass): Promise<void> => {
+    if (!deps.github) return;
     const changed = await github.pass(deps, enqueue, pass);
     await follow.tick(github.openPulls(), enqueue, github.mergedPulls(), changed);
     // Timeouts, reviewer intake and close, snapshot release (review-gate.ts); errors per job are logged there.

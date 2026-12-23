@@ -3,8 +3,7 @@ import { isAbsolute, join } from "node:path";
 
 import { latestChecks, type RollupCheck } from "./check-rollup.ts";
 import { fetchHttp, type Http } from "./messenger/http.ts";
-import { ghJson, type GhJson } from "./gh-json.ts";
-import type { GitHubApi } from "./github-types.ts";
+import type { GitHubApi, GitHubPull } from "./github-types.ts";
 import { readRepoHasCi } from "./repo-facts.ts";
 import type { Runner } from "./run.ts";
 
@@ -19,10 +18,19 @@ export type Signal =
   | { readonly kind: "file"; readonly path: string; readonly sha256?: string; readonly json?: { readonly path: readonly (string | number)[]; readonly value: unknown } }
   | { readonly kind: "url"; readonly url: string; readonly status: number; readonly body?: RegExp };
 
-/**
- * `github` (the supervisor's GitHub App, FlowDeps.github) reads the merged/closed/pr signals instead of gh; lanes and
- * the CLI have none and keep gh.
- */
+const directGh = (sig: Extract<Signal, { kind: "command" }>) => /(?:^|[\\/])gh(?:\.exe)?$/i.test(sig.argv[0] ?? "");
+
+/** The supervisor owns native GitHub reads and rejects legacy gh commands before dispatch to older runners. */
+export const githubSignal = (raw: string): boolean => {
+  try {
+    const sig = parseSignal(raw);
+    return sig.kind === "merged" || sig.kind === "closed" || sig.kind === "pr" || (sig.kind === "command" && directGh(sig));
+  } catch (error) {
+    if (error instanceof SignalSyntaxError) return false;
+    throw error;
+  }
+};
+
 export type SignalIo = { readonly http?: Http; readonly cwd?: string; readonly home?: string; readonly github?: GitHubApi };
 
 export const COMMAND_TIMEOUT_MS = 120_000;
@@ -207,32 +215,28 @@ export const checkSignal = async (signal: string, run: Runner, io: SignalIo = {}
   }
   switch (sig.kind) {
     case "merged": {
-      const r: GhJson<{ state?: string; mergeCommit?: { oid?: string } | null }> = io.github
-        ? await io.github.pull(sig.repo, Number(sig.n))
-        : await ghJson(run, ["gh", "pr", "view", sig.n, "--repo", sig.repo, "--json", "state,mergeCommit"], "object");
+      if (!io.github) return failed(s, "GitHub App unavailable; use the Toodo host");
+      const r = await io.github.pull(sig.repo, Number(sig.n));
       if (!r.ok) return failed(s, r.error);
       const j = r.value;
       const sha = j.mergeCommit?.oid ?? "";
       return { signal: s, ok: j.state === "MERGED" && sha.length > 0, detail: j.state ? `${j.state} ${sha.slice(0, 10)}`.trim() : "no answer" };
     }
     case "closed": {
-      const r: GhJson<{ state?: string }> = io.github
-        ? await io.github.issueState(sig.repo, Number(sig.n))
-        : await ghJson(run, ["gh", "issue", "view", sig.n, "--repo", sig.repo, "--json", "state"], "object");
+      if (!io.github) return failed(s, "GitHub App unavailable; use the Toodo host");
+      const r = await io.github.issueState(sig.repo, Number(sig.n));
       if (!r.ok) return failed(s, r.error);
       return { signal: s, ok: r.value.state === "CLOSED", detail: r.value.state ?? "no answer" };
     }
     case "pr": {
-      // No cwd: the check reads GitHub only, so a deleted worktree cannot break it.
-      type Pr = { number?: number; state?: string; isDraft?: boolean; isCrossRepository?: boolean; url?: string; createdAt?: string; statusCheckRollup?: readonly RollupCheck[] | null };
-      const r: GhJson<readonly Pr[]> = io.github
-        ? await io.github.pullsByHead(sig.repo, sig.branch, "all")
-        : await ghJson(run, ["gh", "pr", "list", "--repo", sig.repo, "--head", sig.branch, "--state", "all", "--json", "number,state,isDraft,statusCheckRollup,isCrossRepository,url,createdAt"], "array");
+      if (!io.github) return failed(s, "GitHub App unavailable; use the Toodo host");
+      const r = await io.github.pullsByHead(sig.repo, sig.branch, "all");
       if (!r.ok) return failed(s, r.error);
       // The newest PR decides, so an older merged PR from a reused branch name never counts for new work.
-      let latest = [...r.value].sort((a, b) => (b.createdAt ?? "").localeCompare(a.createdAt ?? ""))[0];
+      let latest: (GitHubPull & { readonly statusCheckRollup?: readonly RollupCheck[] }) | undefined =
+        [...r.value].sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
       // The App's list carries no checks: they are read for the one PR that decides, and only when they can decide it.
-      if (io.github && latest && latest.state === "OPEN" && !latest.isDraft && !latest.isCrossRepository && typeof latest.number === "number") {
+      if (latest && latest.state === "OPEN" && !latest.isDraft && !latest.isCrossRepository && typeof latest.number === "number") {
         const full = await io.github.pull(sig.repo, latest.number, { checks: true });
         if (!full.ok) return failed(s, full.error);
         latest = full.value;
@@ -244,11 +248,8 @@ export const checkSignal = async (signal: string, run: Runner, io: SignalIo = {}
         const head = await run(["git", "-C", io.cwd, "rev-parse", "HEAD"]);
         const sha = head.out.trim();
         if (head.code !== 0 || !/^[0-9a-f]{40}$/.test(sha)) return plain;
-        type Open = { url?: string; headRefName?: string; headRefOid?: string; isCrossRepository?: boolean };
-        const open: GhJson<readonly Open[]> = io.github
-          ? await io.github.openPulls(sig.repo)
-          : await ghJson(run, ["gh", "pr", "list", "--repo", sig.repo, "--state", "open", "--limit", "100", "--json", "number,url,headRefName,headRefOid,isCrossRepository"], "array");
-        if (!open.ok) return plain;
+        const open = await io.github.openPulls(sig.repo);
+        if (!open.ok) return failed(s, open.error);
         const same = open.value.filter((p) => !p.isCrossRepository && p.headRefOid === sha);
         if (!same.length) return plain;
         return { ...plain, detail: `${plain.detail}; open at this worktree's head from another branch: ${same.map((p) => `${p.url ?? ""} (${p.headRefName ?? ""})`).join(", ")}` };
@@ -264,7 +265,7 @@ export const checkSignal = async (signal: string, run: Runner, io: SignalIo = {}
       // A check that ran twice at this head is judged by its newest run, so a superseded CANCELLED run is not red.
       const checks = latestChecks(latest.statusCheckRollup ?? []);
       if (!checks.length) {
-        if (await readRepoHasCi(run, sig.repo, io.github) === false) return { signal: s, ok: true, detail: `OPEN, repo has no CI workflows ${url}` };
+        if (await readRepoHasCi(sig.repo, io.github) === false) return { signal: s, ok: true, detail: `OPEN, repo has no CI workflows ${url}` };
         return { signal: s, ok: false, detail: `OPEN with no checks yet ${url}` };
       }
       const notGreen = checks.filter((c) => !["SUCCESS", "SKIPPED", "NEUTRAL"].includes(c.conclusion || c.state || "")).length;
@@ -282,6 +283,7 @@ export const checkSignal = async (signal: string, run: Runner, io: SignalIo = {}
       return { signal: s, ok, detail: ok ? `registry has ${sig.pkg}@${sig.version}` : r.err || r.out || "not published" };
     }
     case "command": {
+      if (directGh(sig)) return failed(s, "gh commands are unsupported; use merged, closed or pr signals");
       const r = await run(sig.argv, { ...(io.cwd ? { cwd: io.cwd } : {}), timeoutMs: COMMAND_TIMEOUT_MS });
       if (r.code !== 0 || r.timedOut) {
         const detail = `exit ${r.code}: ${short(r.err || r.out) || "no output"}`;

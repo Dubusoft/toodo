@@ -284,7 +284,7 @@ export const prepareLeadLaneBrief = async (deps: FlowDeps, lane: Lane, runId?: s
   // A conversation lane on a runner without the feature (a relaunch onto an older runner) keeps its mode and gets the skill inline.
   const skillOnRunner = lane.conversation === "c" && await deps.ops.laneAnswerSupported(lane.machine);
   // A failed read leaves a repo out: the owner's rules then stand as configured.
-  const repoFacts = (await Promise.all(doneRepos(lane.done).map((repo) => readRepoFacts(deps.run, repo, deps.config.ciMergeBase, deps.github).catch(() => undefined)))).filter((f): f is RepoFacts => f !== undefined);
+  const repoFacts = (await Promise.all(doneRepos(lane.done).map((repo) => readRepoFacts(repo, deps.config.ciMergeBase, deps.github).catch(() => undefined)))).filter((f): f is RepoFacts => f !== undefined);
   const briefText = `${body.replace(/\s*$/, "")}\n${footer(forFooter, deps.config.ownerLanguage, deps.config.laneRules, worktreeRoot, repoFacts, browser, skillOnRunner)}`;
   const prepare = (allowed?: readonly string[]) => {
     const { files, notes, sources, skipped } = prepareLaneBrief({

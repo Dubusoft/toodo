@@ -17,9 +17,9 @@ const T0 = 1_800_000_000_000;
 const HOUR = 60 * 60_000;
 const DAY = 24 * HOUR;
 
-/** A busy lead pane (every due event is appended to the log without a restart), a fake gh, and the sqlite store. */
-const fixture = (gh?: Runner, root?: string) => {
-  const state = withState(root);
+/** A busy lead pane (every due event is appended to the log without a restart) and the sqlite store. */
+const fixture = () => {
+  const state = withState();
   cleanups.push(state.done);
   const clock = fakeClock(T0);
   const world = newWorld();
@@ -28,7 +28,6 @@ const fixture = (gh?: Runner, root?: string) => {
   const terminal = fakeRunner(world);
   const run: Runner = async (argv, opts) => {
     if (argv[0] === "hc") return terminal(argv, opts);
-    if (argv[0] === "gh" && gh) return gh(argv, opts);
     throw new Error(`unexpected ${argv.join(" ")}`);
   };
   const deps = () => ({ ...depsFor(world, clock, state.dir), run });

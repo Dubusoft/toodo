@@ -67,7 +67,7 @@ const URGENT_KINDS = [
   "OWNER_MESSAGE_UNDELIVERED",
   "OWNER_QUESTION_HANDOVER", "OWNER_QUESTION_STUCK", "OWNER_MESSAGE_HANDOVER",
   // A merged lane PR whose merge the supervisor could not read back, an open one it has been unable to merge, and an open
-  // one whose follow-up keeps throwing (gh login, GitHub, the state store).
+  // one whose follow-up keeps throwing (GitHub access, the state store).
   "MERGE_UNVERIFIED", "MERGE_STALLED", "CI_FOLLOW_STUCK",
   // A lane's done claim wakes the lead when the lane finishes; its window then starts at that delivery (done-flow.ts).
   // A clean claim the supervisor reports to the owner itself is digest LANE_DONE_AUTO_REPORTED (below); a failed auto

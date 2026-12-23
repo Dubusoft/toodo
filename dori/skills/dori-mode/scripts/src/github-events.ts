@@ -10,7 +10,6 @@ import type { LaneOps } from "./lane-ops.ts";
 import { mapLimit } from "./map-limit.ts";
 import type { Lane } from "./registry.ts";
 import { Repos } from "./repos.ts";
-import type { Runner } from "./run.ts";
 import { parseSignal, splitDone } from "./signals.ts";
 import { RETENTION, SQLITE_FILE, SqliteStore } from "./store.ts";
 import { GITHUB_FILE, headOf, importGithub, loadGithub, retireGithubFile, saveGithub, slimBody, type Cached, type Issue, type Pull, type RepoState, type State } from "./github-state.ts";
@@ -21,8 +20,8 @@ export class GitHubError extends Error {}
 
 export { GITHUB_FILE, PRE_SQLITE_GITHUB_FILE, githubSummary, importGithub, loadGithub, retireGithubFile, slimBody } from "./github-state.ts";
 /**
- * PRs of one repo inspected at once in a read. Each open PR costs about six `gh api` calls; read one after another,
- * a repo with a dozen open PRs overran the read's time budget (githubTimeoutMs) and the read ended `exit=124`.
+ * PRs of one repo inspected at once in a read. Each open PR costs about six REST calls; read one after another,
+ * a repo with a dozen open PRs overran the read's time budget (githubTimeoutMs) and the read timed out.
  */
 const PULL_CONCURRENCY = 4;
 /** GitHub computes mergeability lazily after a base move. Bound both the refresh and the final merge check. */
@@ -107,21 +106,19 @@ export const githubTargets = async (lanes: readonly Lane[], ops: Pick<LaneOps, "
   return targets;
 };
 
-/** A 200 answer to a conditional read, before slimming. */
-type Fresh = { readonly etag?: string | undefined; readonly body: unknown; readonly next?: string | undefined };
+const pollClient = (deps: FlowDeps): GitHubApi => {
+  if (!deps.github) throw new GitHubError("GitHub unavailable: run the Toodo host");
+  return deps.github;
+};
 
-/**
- * Conditional REST cache is staged until all events have reached the durable queue. With `github` (Dori's `githubApp`
- * setting) the reads go to GitHub's REST API with the App's installation token for the repo; without it, through
- * `gh api`.
- */
+/** Conditional REST cache is staged until all events have reached the durable queue. */
 class Api {
   readonly cache: Record<string, Cached>;
   private readonly deadline: number;
 
   constructor(
-    private readonly run: Runner, old: Readonly<Record<string, Cached>>, timeoutMs: number, private readonly now: number,
-    readonly github?: { readonly api: GitHubApi; readonly repo: string },
+    private readonly github: GitHubApi, private readonly repo: string,
+    old: Readonly<Record<string, Cached>>, timeoutMs: number, private readonly now: number,
   ) {
     this.cache = { ...old };
     this.deadline = Date.now() + timeoutMs;
@@ -129,47 +126,20 @@ class Api {
 
   async get(path: string): Promise<Cached> {
     const old = this.cache[path];
-    const remaining = this.deadline - Date.now();
-    if (remaining <= 0) throw new GitHubError("repo poll timeout");
-    const fresh = this.github ? await this.rest(this.github, path, old) : await this.gh(path, old, remaining);
-    if (!fresh) {
-      if (this.now - (old!.usedAt ?? 0) < CACHE_TOUCH_MS) return old!;
-      const used = { ...old!, usedAt: this.now };
+    if (Date.now() >= this.deadline) throw new GitHubError("repo poll timeout");
+    const answer = await this.github.conditionalGet(this.repo, path, old?.etag);
+    if (!answer.ok) throw new GitHubError(`github api HTTP ${answer.status ?? "unavailable"} code=${answer.code}`);
+    const fresh = answer.value;
+    if (fresh.status === 304) {
+      if (!old) throw new GitHubError("github api HTTP 304 without a cached response");
+      if (this.now - (old.usedAt ?? 0) < CACHE_TOUCH_MS) return old;
+      const used = { ...old, usedAt: this.now };
       this.cache[path] = used;
       return used;
     }
     const cached = { etag: fresh.etag, body: slimBody(fresh.body), next: fresh.next, usedAt: this.now };
     this.cache[path] = cached;
     return cached;
-  }
-
-  /** The REST read; undefined when GitHub answered 304 to the cached entry. A refusal carries no token or body text. */
-  private async rest(github: NonNullable<Api["github"]>, path: string, old: Cached | undefined): Promise<Fresh | undefined> {
-    const answer = await github.api.conditionalGet(github.repo, path, old?.etag);
-    if (!answer.ok) throw new GitHubError(`github api HTTP ${answer.status ?? "unavailable"} code=${answer.code}`);
-    if (answer.value.status === 304 && old) return undefined;
-    if (answer.value.status !== 200) throw new GitHubError("github api HTTP 304 without a cached response");
-    return { etag: answer.value.etag, body: answer.value.body, next: answer.value.next };
-  }
-
-  /** The `gh api` read; undefined when GitHub answered 304 to the cached entry. */
-  private async gh(path: string, old: Cached | undefined, remaining: number): Promise<Fresh | undefined> {
-    const result = await this.run([
-      "gh", "api", "--method", "GET", "--include", path,
-      "-H", "Accept: application/vnd.github+json",
-      ...(old?.etag ? ["-H", `If-None-Match: ${old.etag}`] : []),
-    ], { timeoutMs: remaining });
-    const split = /\r?\n\r?\n/.exec(result.out);
-    const headers = split ? result.out.slice(0, split.index) : result.out;
-    const status = Number(/^HTTP\/[\d.]+\s+(\d+)/.exec(headers)?.[1]);
-    // gh versions may return a nonzero exit for a bodyless 304.
-    if (status === 304 && old) return undefined;
-    if (result.code !== 0 || status !== 200) throw new GitHubError(`gh api HTTP ${status || "unavailable"} exit=${result.code}`);
-    const etag = /^etag:\s*(.+)$/im.exec(headers)?.[1]?.trim();
-    const link = /^link:\s*(.+)$/im.exec(headers)?.[1];
-    const next = link?.split(",").find((part) => /rel="next"/.test(part))?.match(/<https:\/\/api\.github\.com\/([^>]+)>/)?.[1];
-    const body: unknown = JSON.parse(result.out.slice((split?.index ?? 0) + (split?.[0].length ?? 0)));
-    return { etag, body, next };
   }
 
   async pages(path: string, key?: string): Promise<readonly unknown[]> {
@@ -220,18 +190,7 @@ const retainHistory = (pulls: Record<string, Pull>, cache: Readonly<Record<strin
 /** What inspecting one repo's PRs reads against: its requests, its committed snapshot, and the lanes' PRs in it. */
 type RepoScan = {
   readonly api: Api; readonly repo: string; readonly old: RepoState | undefined; readonly lanes: Targets;
-  /** The authenticated login and the repo owner, whose own activity on a PR stays quiet. */
-  readonly self: string; readonly owner: string; readonly emit: Emit;
-};
-
-/**
- * An installation token may not read `user`, and the App has no login of its own beyond its `[bot]` actor, which the
- * bot rule already keeps quiet; so with the App the owner stands in for the authenticated login.
- */
-const scanOf = async (api: Api, repo: string, old: RepoState | undefined, lanes: Targets, emit: Emit): Promise<RepoScan> => {
-  const owner = repo.split("/")[0] ?? "";
-  const self = api.github ? owner.toLowerCase() : text(object((await api.get("user")).body).login).toLowerCase();
-  return { api, repo, old, lanes, emit, self, owner };
+  readonly emit: Emit;
 };
 
 /**
@@ -240,7 +199,8 @@ const scanOf = async (api: Api, repo: string, old: RepoState | undefined, lanes:
  * history is baselined from that row alone and keeps its recorded activity.
  */
 const inspectPull = async (scan: RepoScan, number: number, listed?: Json, pause?: FlowDeps["clock"]["sleep"]): Promise<Pull> => {
-  const { api, repo, old, lanes, self, owner, emit } = scan;
+  const { api, repo, old, lanes, emit } = scan;
+  const owner = repo.split("/")[0]?.toLowerCase();
   const inspect = listed === undefined;
   const prior = old?.pulls[number];
   const path = `repos/${repo}/pulls/${number}`;
@@ -278,8 +238,8 @@ const inspectPull = async (scan: RepoScan, number: number, listed?: Json, pause?
         const item = object(entry);
         const actor = object(item.user);
         const login = text(actor.login).toLowerCase();
-        // Pending reviews are not published activity; bots and the authenticated owner's automation stay quiet.
-        if ((kind === "review" && !item.submitted_at) || actor.type === "Bot" || login.endsWith("[bot]") || login === self || login === owner) continue;
+        // Pending reviews are not published activity; bots and the repository owner stay quiet.
+        if ((kind === "review" && !item.submitted_at) || actor.type === "Bot" || login.endsWith("[bot]") || login === owner) continue;
         const id = `${endpoint}:${item.id}:${text(item.updated_at) || text(item.submitted_at)}:${text(item.state)}`;
         activity.push(id);
         const timestamp = text(item.updated_at) || text(item.submitted_at) || text(item.created_at);
@@ -411,6 +371,7 @@ export class GitHubEvents {
 
   /** Full PR reads are confined to startup, recovery and targets still missing their first successful sync. */
   async pass(deps: FlowDeps, emit: Emit, pass: GitHubPass): Promise<ReadonlySet<string>> {
+    pollClient(deps);
     const targets = await this.targets(deps);
     if (pass.sync) {
       this.synced.clear();
@@ -448,11 +409,11 @@ export class GitHubEvents {
 
   /** Issue reads have their own budget and never fetch the user, pull list or PR detail. */
   private async pollIssues(deps: FlowDeps, emit: Emit, targets: GitHubTargets): Promise<void> {
+    const github = pollClient(deps);
     let next = this.state;
     await Promise.all([...targets.keys()].map(async (repo) => {
       const old = this.state.repos[repo];
-      const api = new Api(deps.run, old?.cache ?? {}, deps.tunables.githubTimeoutMs, deps.clock.now(),
-        deps.github ? { api: deps.github, repo } : undefined);
+      const api = new Api(github, repo, old?.cache ?? {}, deps.tunables.githubTimeoutMs, deps.clock.now());
       try {
         const issues = await this.issues(api, repo, old?.issues, deps.config.githubIssueAuthors, emit);
         const state = { cache: api.cache, pulls: old?.pulls ?? {}, issues };
@@ -471,17 +432,17 @@ export class GitHubEvents {
   async tick(deps: FlowDeps, emit: Emit, scope: {
     readonly repos?: ReadonlySet<string>; readonly targets?: GitHubTargets; readonly pullsOnly?: boolean;
   } = {}): Promise<void> {
+    const github = pollClient(deps);
     const targets = scope.targets ?? await this.targets(deps);
     let next = this.state;
     await Promise.all([...targets].filter(([repo]) => !scope.repos || scope.repos.has(repo)).map(async ([repo, lanes]) => {
       const old = this.state.repos[repo];
       const carried = this.partial.get(repo);
-      const api = new Api(deps.run, carried?.cache ?? old?.cache ?? {}, deps.tunables.githubTimeoutMs, deps.clock.now(),
-        deps.github ? { api: deps.github, repo } : undefined);
+      const api = new Api(github, repo, carried?.cache ?? old?.cache ?? {}, deps.tunables.githubTimeoutMs, deps.clock.now());
       const pulls: Record<string, Pull> = { ...old?.pulls, ...carried?.pulls };
       const done = new Set(carried?.done);
       try {
-        const scan = await scanOf(api, repo, old, lanes, emit);
+        const scan: RepoScan = { api, repo, old, lanes, emit };
         const rows = await api.pages(`repos/${repo}/pulls?state=all&sort=updated&direction=desc&per_page=100`);
         await mapLimit(rows, PULL_CONCURRENCY, async (row) => {
           const summary = object(row);
@@ -527,6 +488,7 @@ export class GitHubEvents {
    */
   async refresh(deps: FlowDeps, emit: Emit, signals: readonly GitHubSignal[], targets?: GitHubTargets,
     changed?: Set<string>, pollingIssues = false): Promise<void> {
+    const github = pollClient(deps);
     const byRepo = new Map<string, GitHubSignal[]>();
     for (const repo of this.movedBases.keys()) if (this.synced.has(repo)) byRepo.set(repo, []);
     for (const signal of signals) {
@@ -563,11 +525,11 @@ export class GitHubEvents {
         }
       }
       if (numbers.size === 0 && !issueList) return;
-      const api = new Api(deps.run, old.cache, deps.tunables.githubTimeoutMs, deps.clock.now(), deps.github ? { api: deps.github, repo } : undefined);
+      const api = new Api(github, repo, old.cache, deps.tunables.githubTimeoutMs, deps.clock.now());
       const refreshed: Record<string, Pull> = {};
       try {
         if (numbers.size) {
-          const scan = await scanOf(api, repo, old, lanes, emit);
+          const scan: RepoScan = { api, repo, old, lanes, emit };
           await mapLimit([...numbers], PULL_CONCURRENCY, async (number) => {
             let count = 0;
             const counted = { ...scan, emit: (id: string, line: string) => { scan.emit(id, line); count += 1; } };

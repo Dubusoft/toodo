@@ -3,8 +3,9 @@ import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 import { LAUNCH_ACTION, ledgerRows } from "../src/autopilot.ts";
-import { claimDone, closeLane, finishClosedTask, type FlowDeps, watchTick } from "../src/done-flow.ts";
+import { claimDone, closeLane, finishClosedTask, watchTick } from "../src/done-flow.ts";
 import { eventClass } from "../src/event-policy.ts";
+import type { GitHubApi } from "../src/github-types.ts";
 import type { Lane } from "../src/registry.ts";
 import { laneNotAdoptedFile, laneReportFile } from "../src/lane-files.ts";
 import { openOperations, plan, settleOperation } from "../src/operations.ts";
@@ -15,6 +16,7 @@ import {
   taskFinisher, type TaskFinisherDeps,
 } from "../src/task-finish.ts";
 import { ToodoWriter } from "../src/toodo-client.ts";
+import { fakeGitHubApi } from "./fake-github.ts";
 import { depsFor, fakeClock, newWorld, withSqliteStore, withState, type World } from "./fakes.ts";
 
 type Criterion = { id: number; text: string; kind: string; state: string; evidence: string | null };
@@ -116,7 +118,7 @@ const followUpPost = (state: OwnerPost["state"], links: readonly string[], next:
  */
 const closeMerged = async (
   subject: Lane, task: Task,
-  options: { readonly run?: (base: FlowDeps["run"]) => FlowDeps["run"]; readonly appendFails?: string; readonly summary?: TaskFinisherDeps["summary"] } = {},
+  options: { readonly github?: (base: GitHubApi) => GitHubApi; readonly appendFails?: string; readonly summary?: TaskFinisherDeps["summary"] } = {},
 ): Promise<{ lines: string[]; calls: ReturnType<typeof fakeToodo>["calls"]; appended: Appended[] }> => {
   const toodo = fakeToodo(task);
   stops.push(toodo.stop);
@@ -129,7 +131,7 @@ const closeMerged = async (
   const { appended, append } = recordingAppend(options.appendFails);
   const finishTask = taskFinisher({ writer, append, language: () => "Korean", ...(options.summary ? { summary: options.summary } : {}) });
   const base = at(T0 + 5 * MIN + 1);
-  return { lines: await watchTick({ ...base, ...(options.run ? { run: options.run(base.run) } : {}), finishTask, blockTask: taskBlocker(writer) }), calls: toodo.calls, appended };
+  return { lines: await watchTick({ ...base, ...(options.github && base.github ? { github: options.github(base.github) } : {}), finishTask, blockTask: taskBlocker(writer) }), calls: toodo.calls, appended };
 };
 
 const MERGED_EVIDENCE = `Merged: ${PR} (read back merged when the lane closed)`;
@@ -243,9 +245,16 @@ test("a merged lane whose task the lead already completed with other refs says t
 });
 
 test("a lane whose PR does not read back merged with a merge SHA wakes the lead and its task is left alone", async () => {
-  const run = (base: FlowDeps["run"]): FlowDeps["run"] => async (argv, opts) =>
-    argv.includes("state,url,baseRefName,mergeCommit") ? { code: 0, out: JSON.stringify({ state: "MERGED", mergeCommit: null }), err: "" } : base(argv, opts);
-  const { lines, calls } = await closeMerged(lane, inProgress([manual(1)]), { run });
+  // The Done check and the cleanup read the PR merged while the lane is open; once its pane is closed, the finish read
+  // gets the PR back MERGED with no merge commit.
+  const github = (base: GitHubApi): GitHubApi => fakeGitHubApi({
+    ...base,
+    pull: async (repo, number, opts) => {
+      const r = await base.pull(repo, number, opts);
+      return r.ok && world.ops.some((e) => e.op === "close") ? { ok: true, value: { ...r.value, mergeCommit: null } } : r;
+    },
+  });
+  const { lines, calls } = await closeMerged(lane, inProgress([manual(1)]), { github });
   expect(lines[0]).toBe(`LANE_CLOSED demo-lane closed seen-claim toodo=unmerged ${PR}`);
   expect(eventClass(lines[0] ?? "")).toBe("lead-urgent");
   expect(lines[1]).toStartWith("TOODO_TASK_NOT_COMPLETED demo-lane #951 no merge read back: acme/app#1 reads MERGED with no merge commit;");

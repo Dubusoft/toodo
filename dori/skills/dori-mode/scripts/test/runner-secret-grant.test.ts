@@ -2,36 +2,37 @@ import { expect, test } from "bun:test";
 import { SecretStoreError } from "../src/secret-store.ts";
 import { maskStoreSecrets, repoFromRemote, secretGranter } from "../src/runner/secret-grant.ts";
 
-test("every value is granted and registered for masking", async () => {
+test("every value but a GitHub token is granted and registered for masking", async () => {
   const values = new Map([["GH_TOKEN", "throwaway"], ["API_KEY", "other"]]);
   const masked: string[] = [];
   const grant = secretGranter({ store: { readAll: async () => values, read: async (name) => values.get(name) as string }, onGranted: (v) => { masked.push(...v); } });
-  expect(await grant("any-lane")).toEqual({ ok: true, values: Object.fromEntries(values) });
-  expect(masked).toEqual([...values.values()]);
+  expect(await grant("any-lane")).toEqual({ ok: true, values: { API_KEY: "other" } });
+  expect(masked).toEqual(["other"]);
   expect(await grant("older-runner", ["API_KEY"])).toEqual({ ok: true, values: { API_KEY: "other" } });
 });
 
-test("in App mode no GitHub token name is granted, read from the store or named, and the rest is granted as before", async () => {
+test("no GitHub token name is granted, read from the store or named, and the rest is granted as before", async () => {
   const values = new Map([["GH_TOKEN", "t1"], ["GITHUB_TOKEN", "t2"], ["GH_ENTERPRISE_TOKEN", "t3"], ["GITHUB_ENTERPRISE_TOKEN", "t4"], ["API_KEY", "other"]]);
   const masked: string[] = [];
   const reads: string[] = [];
   const store = { readAll: async () => values, read: async (name: string) => { reads.push(name); return values.get(name) as string; } };
-  const grant = secretGranter({ store, onGranted: (v) => { masked.push(...v); }, githubApp: true });
+  const grant = secretGranter({ store, onGranted: (v) => { masked.push(...v); } });
   expect(await grant("any-lane")).toEqual({ ok: true, values: { API_KEY: "other" } });
   expect(masked).toEqual(["other"]);
   expect(await grant("older-runner", ["GH_TOKEN", "gh_token", "API_KEY"])).toEqual({ ok: true, values: { API_KEY: "other" } });
   expect(reads).toEqual(["API_KEY"]);
 });
 
-test("App mode defaults to the runner's environment, which the supervisor sets for its local runner", async () => {
+test("DORI_GITHUB_APP in the runner's environment, of any value or absent, never lets a GitHub token through", async () => {
   const values = new Map([["GH_TOKEN", "t1"], ["API_KEY", "other"]]);
   const grant = secretGranter({ store: { readAll: async () => values, read: async (name) => values.get(name) as string } });
   const before = process.env.DORI_GITHUB_APP;
   try {
-    process.env.DORI_GITHUB_APP = "1";
-    expect(await grant("lane")).toEqual({ ok: true, values: { API_KEY: "other" } });
-    delete process.env.DORI_GITHUB_APP;
-    expect(await grant("lane")).toEqual({ ok: true, values: { GH_TOKEN: "t1", API_KEY: "other" } });
+    for (const value of ["1", "0", undefined]) {
+      if (value === undefined) delete process.env.DORI_GITHUB_APP;
+      else process.env.DORI_GITHUB_APP = value;
+      expect(await grant("lane")).toEqual({ ok: true, values: { API_KEY: "other" } });
+    }
   } finally {
     if (before === undefined) delete process.env.DORI_GITHUB_APP;
     else process.env.DORI_GITHUB_APP = before;

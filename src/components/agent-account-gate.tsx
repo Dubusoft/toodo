@@ -21,7 +21,7 @@ function noUsableAccount(row: MachineRow): boolean {
  * lanes cannot start: why, the providers to sign one in right there, and the sign-in that runs, its code or key pasted
  * in place. Nothing otherwise, and nothing while the computers are asked for or could not be.
  *
- * Asking for the computers runs omo, git and gh on each of them, so they are asked for once each time the chat opens
+ * Asking for the computers runs omo and git on each of them, so they are asked for once each time the chat opens
  * (`active`), then again only while the alert shows, more often while a sign-in runs: it hides by itself once an
  * account is signed in.
  */

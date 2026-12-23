@@ -1,6 +1,6 @@
 # Secrets
 
-The secret store is a plain sharing channel from the supervisor host to every lane. It lives on the supervisor host at `~/.toodo/secrets`, and every lane can use every stored value. Only `GH_TOKEN` and `GITHUB_TOKEN` enter a lane's environment when it starts (none in GitHub App mode, see GitHub access in lanes below); every other value reaches a lane process only through `dori secret exec`. Nobody is asked.
+The secret store is a plain sharing channel from the supervisor host to every lane. It lives on the supervisor host at `~/.toodo/secrets`, and every lane can use every stored value. GitHub tokens never reach a lane (see GitHub access in lanes below); every value reaches a lane process only through `dori secret exec`. Nobody is asked.
 
 ## Storage
 
@@ -31,14 +31,14 @@ There's no `get` or `show`, and no host command prints a value.
 
 ## How lanes get values
 
-A lane's pane command exports its `DORI_LANE_*` variables, then runs `eval "$(<dori> secret env)"`, then the agent. `<dori>` is the lane CLI the footer points at: `dori` from PATH on the supervisor host, `~/.toodo/runner/bin/dori` on a remote runner. That call exports only the names in `LAUNCH_ENV_SECRETS`, `GH_TOKEN` and `GITHUB_TOKEN`, because `git push` over HTTPS reads them from the environment; in GitHub App mode it exports neither. It also sets `DORI_SECRET_NAMES` to the names it actually exported. Every other stored secret stays out of the lane's environment and reaches a process only through `dori secret exec -- <command>`, which hands it to that child alone and masks it in the output. A value that isn't in the shell's environment can't be printed by `env`, `printenv`, `echo` or `env | cut -d= -f1` (a multi-line value slips past `cut`), so it can't land in the session transcript.
+A lane's pane command exports its `DORI_LANE_*` variables, then runs `eval "$(<dori> secret env)"`, then the agent. `<dori>` is the lane CLI the footer points at: `dori` from PATH on the supervisor host, `~/.toodo/runner/bin/dori` on a remote runner. That call exports no value, only `DORI_SECRET_NAMES=''`: `git push` over HTTPS gets its token from `dori git-credential` instead. Every other stored secret stays out of the lane's environment and reaches a process only through `dori secret exec -- <command>`, which hands it to that child alone and masks it in the output. A value that isn't in the shell's environment can't be printed by `env`, `printenv`, `echo` or `env | cut -d= -f1` (a multi-line value slips past `cut`), so it can't land in the session transcript.
 
 `dori secret names` prints every stored name, one per line, and never a value. It exits 0; extra arguments are a usage error (exit 2) and it doesn't contact the lane socket.
 
-`dori secret env` works only inside a lane. It asks the runner over the lane socket with the lane's token, and, when `DORI_SECRET_ENV_LOAD=1` is set, prints one line per launch-env value:
+`dori secret env` works only inside a lane. It asks the runner over the lane socket with the lane's token, and, when `DORI_SECRET_ENV_LOAD=1` is set, prints only the empty names line, since GitHub tokens are always withheld and no other value is a launch-env one:
 
 ```sh
-export GH_TOKEN='...'
+export DORI_SECRET_NAMES=''
 ```
 
 Single quotes in a value are written as `'\''`, so multi-line values survive. On a refusal or failure it prints `<code> <detail>` to stderr, nothing on stdout, and exits 1. The lane still starts, just without values, and the error shows in the pane. It is only for `eval "$(...)"`: with stdout on a terminal it asks the runner nothing, prints `SECRET_ENV_TTY_REFUSED <detail>` to stderr and exits 2, so a hand-typed `dori secret env` never puts values in pane scrollback or logs.
@@ -54,14 +54,14 @@ The PowerShell (Windows) launch path gets no secrets.
 
 ## GitHub access in lanes
 
-When the supervisor has GitHub App access, no lane gets a GitHub token (`GH_TOKEN`, `GITHUB_TOKEN` or the enterprise ones): the supervisor withholds them from every grant. `git push` over HTTPS asks the git credential helper `dori git-credential` for a short-lived, single-repository push token each time, and a lane opens and reads its PR with `dori pr create` and `dori pr status`:
+No lane gets a GitHub token (`GH_TOKEN`, `GITHUB_TOKEN` or the enterprise ones): the supervisor withholds them from every grant. `git push` over HTTPS asks the git credential helper `dori git-credential` for a short-lived, single-repository push token each time, and a lane opens and reads its PR with `dori pr create` and `dori pr status`:
 
 ```sh
 dori pr status --repo <owner>/<repo> --head <branch>
 git push https://github.com/<owner>/<repo>.git HEAD:refs/heads/<branch>
 ```
 
-The push names the https URL: an ssh remote doesn't use the helper. Without App access a stored `GH_TOKEN` (`dori secret add GH_TOKEN`) still reaches the lane's environment and `git push` reads it. `~/.npmrc` stays hidden from lanes; a registry token goes in the store as `NPM_TOKEN` instead, and a lane runs npm with it as `dori secret exec -- npm ...`.
+The push names the https URL: an ssh remote doesn't use the helper. `~/.npmrc` stays hidden from lanes; a registry token goes in the store as `NPM_TOKEN` instead, and a lane runs npm with it as `dori secret exec -- npm ...`.
 
 ## Proxy execution
 

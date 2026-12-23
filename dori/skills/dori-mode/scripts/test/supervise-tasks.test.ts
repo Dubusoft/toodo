@@ -6,7 +6,7 @@ import * as quota from "../src/claude-quota.ts";
 import * as memoryCheck from "../src/memory-check.ts";
 import { gatewayStatusPath, readGatewayStatus } from "../src/gateway-status.ts";
 import { Repos } from "../src/repos.ts";
-import type { Ran } from "../src/run.ts";
+import { fakeGitHubApi } from "./fake-github.ts";
 import { defaultRunnerDir } from "../src/runner/fs-safety.ts";
 import { SqliteOperations } from "../src/operations.ts";
 import { SqliteLaneReports } from "../src/lane-report-store.ts";
@@ -45,7 +45,7 @@ const until = (subscribe: (signal: () => void) => () => void, check: () => boole
 /**
  * The real supervise(), where the work of `stalled` hangs until the test ends: the Toodo inbox
  * poll, the delivery task's lead delivery pass, the notice task's report check, the memory sweep (the host guard reads the
- * local runner's sample and runs nothing), or the GitHub poll's gh api call (a wait check
+ * local runner's sample and runs nothing), or the GitHub poll's conditional read (a wait check
  * has its own 10 s budget, so it cannot hold the polling task).
  */
 const setup = (stalled: SupervisorTask, before?: (home: string) => void) => {
@@ -117,7 +117,7 @@ const setup = (stalled: SupervisorTask, before?: (home: string) => void) => {
     changed();
     return pending.call(this);
   });
-  const done = { sweeps: 0, gh: 0 };
+  const done = { sweeps: 0, pulls: 0 };
   // The memory sweep runs in the sweeps task only: it hangs there when that task is stalled.
   const memorySweep = memoryCheck.memorySweep;
   spyOn(memoryCheck, "memorySweep").mockImplementation(async (sweepDeps, sweepHome) => {
@@ -129,16 +129,18 @@ const setup = (stalled: SupervisorTask, before?: (home: string) => void) => {
   });
   const deps = {
     ...base,
-    run: async (argv: readonly string[]): Promise<Ran> => {
-      if (argv[0] === "gh" && argv[1] === "api") return hang({ code: 1, out: "", err: "released at the end of the test" });
-      if (argv[0] === "gh" && argv[1] === "pr" && argv[2] === "view") {
-        const ran = await base.run(argv);
-        done.gh++;
+    github: fakeGitHubApi({
+      conditionalGet: () => hang({ ok: false, code: 1, error: "released at the end of the test" }),
+      pull: async (repo, number) => {
+        done.pulls++;
         changed();
-        return ran;
-      }
-      return base.run(argv);
-    },
+        return { ok: true, value: {
+          number, url: `https://github.com/${repo}/pull/${number}`, title: "Done", body: "", createdAt: "",
+          headRefName: "feat", headRefOid: "a".repeat(40), baseRefName: "dev", state: "MERGED", isDraft: false,
+          isCrossRepository: false, mergeable: "UNKNOWN", mergeStateStatus: "UNKNOWN", mergeCommit: { oid: "abc1234567890" },
+        } };
+      },
+    }),
   };
   // Journaled before the start: an urgent lane report for delivery.
   const seed = new Supervisor(base);
@@ -160,7 +162,7 @@ const setup = (stalled: SupervisorTask, before?: (home: string) => void) => {
     delivery: () => existsSync(log) && readFileSync(log, "utf8").includes(REPORT),
     notices: () => reportTicks > 0,
     sweeps: () => done.sweeps > 0,
-    polling: () => done.gh > 0,
+    polling: () => done.pulls > 0,
     reports: () => reportPasses > 0,
   };
   const subscribe = (signal: () => void) => {
@@ -169,9 +171,11 @@ const setup = (stalled: SupervisorTask, before?: (home: string) => void) => {
     return () => { listeners.delete(signal); watcher.close(); };
   };
   const stop = async () => { controller.abort(); release(); await running; };
-  // Once the five working tasks, the runners, autopilot and status panel tasks (the hub always opens) and the stall check are parked, each takes its next pass.
+  // The four auxiliary loops (runners, autopilot, lead activity and status) and the stall check also park.
+  // A hung inbox request does not stall its loop, which still writes the heartbeat.
+  const parked = SUPERVISOR_TASKS.length + 5 - (stalled === "inbound" ? 0 : 1);
   const next = async () => {
-    await until(subscribe, () => pauses.parked() === (stalled === "inbound" ? 10 : 9), 10_000, "the five working tasks, the runners, autopilot and status panel tasks and the stall check parked");
+    await until(subscribe, () => pauses.parked() === parked, 10_000, "all non-stalled loops parked");
     pauses.tick();
   };
   return { stateDir: state.dir, clock, errors, posts, hung, working, subscribe, stop, next, reportPasses: () => reportPasses };
@@ -203,7 +207,8 @@ const stallTest = (stalled: SupervisorTask, then?: (s: ReturnType<typeof setup>)
       // When the others run beside it, each finishes its work.
       for (const task of others(stalled)) await until(s.subscribe, s.working[task], 10_000, `the ${task} task working while ${stalled} is stalled`);
       // The wait check runs beside the hung GitHub poll in the same polling pass, so only the others show no work.
-      if (stalled !== "polling") expect(s.working[stalled]()).toBe(false);
+      if (stalled === "polling") await until(s.subscribe, s.working.polling, 10_000, "the wait beside the hung poll");
+      else expect(s.working[stalled]()).toBe(false);
       // Then the stalled task is reported by name once its pass has run past the alert budget.
       s.clock.at += TASK_ALERT_MS;
       await s.next();

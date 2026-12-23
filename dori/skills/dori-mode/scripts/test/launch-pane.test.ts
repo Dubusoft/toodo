@@ -1,3 +1,4 @@
+import { fakeGitHubApi } from "./fake-github.ts";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
@@ -502,18 +503,14 @@ test("a lane whose Done names a pr signal opens the PR only for a change to ship
   }
 });
 
-/** A gh that answers the three repo-facts reads: `main` as default, a `dev` branch when `dev`, and an active workflow when `ci`; undefined = gh fails. */
-const ghFor = (opts: { dev: boolean; ci: boolean } | undefined) => async (argv: readonly string[]) => {
-  if (!opts) return { code: 1, out: "", err: "gh: not found" };
-  const url = argv[argv.length - 1]!;
-  const body = url.endsWith("/actions/workflows") ? { workflows: opts.ci ? [{ state: "active" }] : [] }
-    : url.includes("/matching-refs/") ? (opts.dev ? [{ ref: "refs/heads/dev" }] : [])
-      : { default_branch: "main" };
-  return { code: 0, out: JSON.stringify(body), err: "" };
-};
+const factsApi = (opts: { dev: boolean; ci: boolean } | undefined) => opts && fakeGitHubApi({
+  defaultBranch: async () => ({ ok: true, value: "main" }),
+  branchExists: async () => ({ ok: true, value: opts.dev }),
+  hasActiveWorkflow: async () => ({ ok: true, value: opts.ci }),
+});
 
 test("--worktree's default base is origin/<the repo's base>: dev when it has one, else its default branch, else origin/dev", async () => {
-  const base = (facts: Parameters<typeof ghFor>[0], worktree: string) => defaultWorktreeBase({ ...deps(), run: ghFor(facts) }, worktree, "pr acme/app feat/x");
+  const base = (facts: Parameters<typeof factsApi>[0], worktree: string) => defaultWorktreeBase({ ...deps(), github: factsApi(facts) }, worktree, "pr acme/app feat/x");
   expect(await base({ dev: true, ci: true }, "acme/app")).toBe("origin/dev");
   expect(await base({ dev: false, ci: false }, "acme/app")).toBe("origin/main");
   expect(await base({ dev: false, ci: false }, "app")).toBe("origin/main");

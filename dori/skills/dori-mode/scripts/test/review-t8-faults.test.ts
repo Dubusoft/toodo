@@ -7,14 +7,15 @@ import type { OpenPull } from "../src/github-events.ts";
 import type { Lane } from "../src/registry.ts";
 import { type PrInfo, ReviewGate, type ReviewGateIo } from "../src/review-gate.ts";
 import type { ReviewJobRecord } from "../src/review-jobs.ts";
-import type { Ran, Runner } from "../src/run.ts";
-import { depsFor, fakeClock, fakeRunner, newWorld, withState } from "./fakes.ts";
+import type { GitHubPull, GitHubRollupItem } from "../src/github-types.ts";
+import { fakeGitHubApi } from "./fake-github.ts";
+import { depsFor, fakeClock, newWorld, withState } from "./fakes.ts";
 
 /**
  * T8 fault injection for the review gate: supervisor restart mid-review, reviewer runner loss, malformed reviewer
  * results, stale callbacks and duplicate delivery. Every scenario runs the real ReviewGate and CiFollowUp over an
- * isolated temp state dir, a fake GitHub (`gh pr view` / `gh pr merge` through deps.run) and fake launch and close
- * effects, and asserts the stored job and receipt history and that `gh pr merge` never ran where it must not.
+ * isolated temp state dir, a fake GitHub API and fake launch and close
+ * effects, and asserts the stored job and receipt history and that no merge ran where it must not.
  */
 
 const T0 = Date.parse("2026-11-14T12:00:00Z");
@@ -25,9 +26,11 @@ const H7 = sha("a"), H9 = sha("9");
 const cleanups: (() => void)[] = [];
 afterEach(() => { for (const done of cleanups.splice(0)) done(); });
 
-const greenView = (head: string): Record<string, unknown> => ({
-  state: "OPEN", baseRefName: "dev", headRefOid: head, isCrossRepository: false, isDraft: false, mergeable: "MERGEABLE", mergeStateStatus: "CLEAN",
-  statusCheckRollup: [{ __typename: "CheckRun", status: "COMPLETED", conclusion: "SUCCESS" }], mergeCommit: null,
+type View = GitHubPull & { readonly statusCheckRollup: readonly GitHubRollupItem[] };
+const greenView = (n: number, head: string): View => ({
+  url: `https://github.com/${REPO}/pull/${n}`, headRefName: `feat-${n}`, title: `PR ${n}`, body: "", createdAt: "",
+  number: n, state: "OPEN", baseRefName: "dev", headRefOid: head, isCrossRepository: false, isDraft: false, mergeable: "MERGEABLE", mergeStateStatus: "CLEAN",
+  statusCheckRollup: [{ __typename: "CheckRun", name: "ci", workflowName: "ci", startedAt: "", completedAt: "", status: "COMPLETED", conclusion: "SUCCESS" }], mergeCommit: null,
 });
 
 /** How the next review lane launch behaves: started, HOLD, or registered and then thrown (a launch interrupted mid-way). */
@@ -57,23 +60,25 @@ const harness = async () => {
   const clock = fakeClock(T0);
   const world = newWorld();
   const prs = new Map<number, PrInfo>([[7, { state: "OPEN", baseRef: "dev", headSha: H7, title: "Add thing", body: "body" }]]);
-  const views = new Map<number, Record<string, unknown>>([[7, greenView(H7)]]);
+  const views = new Map<number, View>([[7, greenView(7, H7)]]);
   const gh = { baseTip: sha("b"), mergeBase: sha("c"), diff: "diff --git a/src/x.ts b/src/x.ts\n+1\n" };
-  /** Every `gh pr merge` argv the fake GitHub received. */
-  const merges: string[][] = [];
-  const base = fakeRunner(world);
-  const run: Runner = async (argv, opts): Promise<Ran> => {
-    if (argv[0] === "gh" && argv[1] === "pr" && argv[2] === "view") return { code: 0, out: JSON.stringify(views.get(Number(argv[3]))), err: "" };
-    if (argv[0] === "gh" && argv[1] === "pr" && argv[2] === "merge") {
-      merges.push([...argv]);
-      const n = Number(argv[3]);
-      views.set(n, { ...views.get(n), state: "MERGED", mergeCommit: { oid: sha("f") } });
-      prs.set(n, { ...prs.get(n)!, state: "MERGED" });
-      return { code: 0, out: "", err: "" };
-    }
-    return base(argv, opts);
-  };
-  const deps = { ...depsFor(world, clock, dir, { review: { repos: ["acme/app", "Dubusoft/dori-mode"] } }), run };
+  const merges: [string, number, string][] = [];
+  const github = fakeGitHubApi({
+    pull: async (_repo, n) => {
+      const value = views.get(n);
+      return value ? { ok: true, value } : { ok: false, code: 1, status: 404, error: `no PR ${n}` };
+    },
+    mergePull: async (repo, n, head) => {
+      merges.push([repo, n, head]);
+      const view = views.get(n), pr = prs.get(n);
+      if (!view || !pr) throw new Error(`no PR ${n}`);
+      const oid = sha("f");
+      views.set(n, { ...view, state: "MERGED", mergeCommit: { oid } });
+      prs.set(n, { ...pr, state: "MERGED" });
+      return { ok: true, value: { merged: true, sha: oid, message: "merged" } };
+    },
+  });
+  const deps = { ...depsFor(world, clock, dir, { review: { repos: ["acme/app", "Dubusoft/dori-mode"] } }), github };
   const launches: string[] = [];
   const plan: LaunchPlan[] = [];
   /** objectAuthor calls as [lane key, reasons]; like objectDone it puts the lane in not-done with the reasons. */
@@ -200,17 +205,31 @@ const approvalNow = async (h: H, head = H7): Promise<boolean> => {
   return res.approved;
 };
 
-const MERGE_H7 = ["gh", "pr", "merge", "7", "-R", REPO, "--merge", "--match-head-commit", H7];
+const MERGE_H7: [string, number, string] = [REPO, 7, H7];
 
 describe("T8 (a) supervisor restart mid-review", () => {
-  test("a queued (held) job is relaunched by the new gate as the same job: no second job for the snapshot key", async () => {
+  test("without a restart the maintenance tick retries a held launch in the same poll", async () => {
     const h = await harness();
     h.plan.push("held");
     await h.poll();
+    expect(h.jobs()).toHaveLength(1);
+    const running = h.running();
+    if (!running) throw new Error("expected a running review after the retry");
+    expect(running.attempts).toBe(1);
+    expect(h.launches).toEqual([running.job.reviewerLaneKey, running.job.reviewerLaneKey]);
+    expect(h.lines("REVIEW_STARTED")).toHaveLength(1);
+    expect(h.merges).toEqual([]);
+  });
+
+  test("a queued (held) job is relaunched by the new gate as the same job: no second job for the snapshot key", async () => {
+    const h = await harness();
+    h.plan.push("held");
+    await h.sup.ci.tick([h.pull()], h.emit);
     const [queued] = h.jobs();
     expect(queued?.execution).toEqual({ state: "queued", reason: "HOLD review reserve 1 on machine local" });
     await h.restart();
     expect(h.jobs()).toEqual([queued!]);
+    await h.sup.gate.tick(h.emit);
     await h.poll();
     await h.poll();
     expect(h.jobs()).toHaveLength(1);
@@ -223,10 +242,11 @@ describe("T8 (a) supervisor restart mid-review", () => {
   test("a launch interrupted after the reviewer lane registered: the new gate adopts that lane, never launches a second reviewer", async () => {
     const h = await harness();
     h.plan.push("register-then-throw");
-    await h.poll();
+    await h.sup.ci.tick([h.pull()], h.emit);
     const [queued] = h.jobs();
     expect(queued?.execution.state).toBe("queued");
     await h.restart();
+    await h.sup.gate.tick(h.emit);
     await h.poll();
     expect(h.launches).toHaveLength(1);
     expect(h.jobs()).toHaveLength(1);
@@ -403,7 +423,7 @@ describe("T8 (d) stale callbacks", () => {
       const r = await h.start();
       // The author pushes H9 and claims again before the reviewer of H7 finishes.
       h.prs.set(7, { ...h.prs.get(7)!, headSha: H9 });
-      h.views.set(7, greenView(H9));
+      h.views.set(7, greenView(7, H9));
       await h.deps.registry.write(h.author(H9));
       await h.submit(r.job.jobId, { verdict });
       await h.sup.gate.tick(h.emit);
@@ -460,7 +480,7 @@ describe("T8 (d) stale callbacks", () => {
     const h = await harness();
     const r = await h.start();
     h.prs.set(7, { ...h.prs.get(7)!, headSha: H9 });
-    h.views.set(7, greenView(H9));
+    h.views.set(7, greenView(7, H9));
     await h.deps.registry.write(h.author(H9));
     await h.poll(H9);
     expect(h.sup.gate.jobs.get(r.job.jobId)?.execution.state).toBe("stale");
@@ -482,7 +502,7 @@ describe("T8 (d) stale callbacks", () => {
     await h.sup.gate.tick(h.emit);
     expect(h.sup.gate.jobs.get(r.job.jobId)?.execution.state).toBe("completed");
     h.prs.set(7, { ...h.prs.get(7)!, headSha: H9 });
-    h.views.set(7, greenView(H9));
+    h.views.set(7, greenView(7, H9));
     await h.deps.registry.write(h.author(H9));
     await h.poll(H9);
     await h.poll(H9);

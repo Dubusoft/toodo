@@ -13,9 +13,10 @@ import type { OpenPull } from "../src/github-events.ts";
 import { ackLaneMessage, LaneMessageError } from "../src/lane-messages.ts";
 import { type Lane, takeoverReleased } from "../src/registry.ts";
 import type { ReviewReceipt } from "../src/review-receipt.ts";
-import type { Ran, Runner } from "../src/run.ts";
+import type { GitHubPull, GitHubRollupItem } from "../src/github-types.ts";
+import { fakeGitHubApi } from "./fake-github.ts";
 import { SQLITE_FILE, SqliteStore } from "../src/store.ts";
-import { depsFor, fakeClock, fakeRunner, newWorld, sent, withState, type World } from "./fakes.ts";
+import { depsFor, fakeClock, newWorld, sent, withState, type World } from "./fakes.ts";
 import { BUILT_IN } from "../src/tunables.ts";
 
 const T0 = Date.parse("2026-01-01T12:00:00.000Z");
@@ -26,36 +27,38 @@ const claimedLane: Lane = { ...lane, status: "done-claimed", claim: { at: new Da
 const pull = (patch: Partial<OpenPull> = {}): OpenPull => ({ repo: "acme/app", number: 7, sha: SHA, branch: "feat", headRepo: "acme/app", url: "https://github.com/acme/app/pull/7", conflicting: false, checks: "failing", ...patch });
 const idle = { pane_id: "w:p1", workspace_id: "w", agent: "omo", agent_status: "idle" };
 
-type Gh = { view: Record<string, unknown>; viewCode: number; mergeCode: number; merges: string[][]; issue: string; closes: string[][] };
-const greenView = (patch: Record<string, unknown> = {}) => ({
+type View = GitHubPull & { readonly statusCheckRollup: readonly GitHubRollupItem[] };
+type Gh = {
+  view: View; viewCode: number; pulls: [string, number][]; merges: [string, number, string][];
+  issue: "OPEN" | "CLOSED"; closes: [string, number, string][];
+};
+const checkRun = (conclusion: string): GitHubRollupItem => ({
+  __typename: "CheckRun", name: conclusion, workflowName: "ci", startedAt: "", completedAt: "", status: "COMPLETED", conclusion,
+});
+const greenView = (patch: Partial<View> = {}): View => ({
+  number: 7, url: pull().url, headRefName: "feat", title: "Test", body: "", createdAt: "",
   state: "OPEN", baseRefName: "dev", headRefOid: SHA, isCrossRepository: false, isDraft: false, mergeable: "MERGEABLE", mergeStateStatus: "CLEAN",
-  statusCheckRollup: [{ __typename: "CheckRun", status: "COMPLETED", conclusion: "SUCCESS" }], mergeCommit: null, ...patch,
+  statusCheckRollup: [checkRun("SUCCESS")], mergeCommit: null, ...patch,
 });
 
-/** hc and git from fakes.ts; `gh pr view` / `gh pr merge` from a PR whose merge flips it to MERGED. */
-const runner = (w: World, gh: Gh): Runner => {
-  const base = fakeRunner(w);
-  return async (argv, opts): Promise<Ran> => {
-    if (argv[0] === "gh" && argv[1] === "pr" && argv[2] === "view") {
-      w.calls.push([...argv]);
-      return gh.viewCode === 0 ? { code: 0, out: JSON.stringify(gh.view), err: "" } : { code: gh.viewCode, out: "", err: "HTTP 502" };
-    }
-    if (argv[0] === "gh" && argv[1] === "issue" && argv[2] === "view") return { code: 0, out: JSON.stringify({ state: gh.issue }), err: "" };
-    if (argv[0] === "gh" && argv[1] === "issue" && argv[2] === "close") {
-      gh.closes.push([...argv]);
-      gh.issue = "CLOSED";
-      return { code: 0, out: "", err: "" };
-    }
-    if (argv[0] === "gh" && argv[1] === "pr" && argv[2] === "merge") {
-      w.calls.push([...argv]);
-      gh.merges.push([...argv]);
-      if (gh.mergeCode !== 0) return { code: gh.mergeCode, out: "", err: "Pull request is not mergeable" };
-      gh.view = { ...gh.view, state: "MERGED", mergeCommit: { oid: "m3rge5ha" } };
-      return { code: 0, out: "", err: "" };
-    }
-    return base(argv, opts);
-  };
-};
+const api = (gh: Gh) => fakeGitHubApi({
+  pull: async (repo, n) => {
+    gh.pulls.push([repo, n]);
+    if (gh.viewCode) return { ok: false, code: gh.viewCode, status: 502, error: "Bad Gateway" };
+    return { ok: true, value: gh.view };
+  },
+  issueState: async () => ({ ok: true, value: { state: gh.issue } }),
+  closeIssue: async (repo, n, comment) => {
+    gh.closes.push([repo, n, comment]);
+    gh.issue = "CLOSED";
+    return { ok: true, value: { state: gh.issue } };
+  },
+  mergePull: async (repo, n, sha) => {
+    gh.merges.push([repo, n, sha]);
+    gh.view = { ...gh.view, state: "MERGED", mergeCommit: { oid: "m3rge5ha" } };
+    return { ok: true, value: { merged: true, sha: "m3rge5ha", message: "merged" } };
+  },
+});
 
 let state: ReturnType<typeof withState>;
 let world: World;
@@ -90,9 +93,9 @@ beforeEach(async () => {
   new SqliteStore(join(state.dir, SQLITE_FILE), { create: true }).close();
   world = newWorld();
   world.panes = [{ ...idle }];
-  gh = { view: greenView(), viewCode: 0, mergeCode: 0, merges: [], issue: "OPEN", closes: [] };
+  gh = { view: greenView(), viewCode: 0, pulls: [], merges: [], issue: "OPEN", closes: [] };
   clock = fakeClock(T0);
-  deps = { ...depsFor(world, clock, state.dir, {}), run: runner(world, gh) };
+  deps = { ...depsFor(world, clock, state.dir, {}), github: api(gh) };
   await deps.registry.update(lane.key, () => claimedLane);
   events = [];
   launches = [];
@@ -233,9 +236,9 @@ test("a superseded failing-CI message is queued again when the same head fails a
   expect(sent(world)).toHaveLength(1);
 });
 
-test("a green, clean lane PR into dev is merged once with --match-head-commit and no --admin; a second poll and a restart merge nothing", async () => {
+test("a green, clean lane PR into dev is merged once at the claimed head; a second poll and a restart merge nothing", async () => {
   await follow().tick([pull({ checks: "green" })], emit);
-  expect(gh.merges).toEqual([["gh", "pr", "merge", "7", "-R", "acme/app", "--merge", "--match-head-commit", SHA]]);
+  expect(gh.merges).toEqual([["acme/app", 7, SHA]]);
   expect(lines("CI_MERGED")).toEqual(["CI_MERGED acme/app#7 into dev lane=demo-lane head=abcdef1 merge=m3rge5ha https://github.com/acme/app/pull/7"]);
   gh.view = greenView();
   await open[0]?.tick([pull({ checks: "green" })], emit);
@@ -271,7 +274,7 @@ test("a PR whose lane the owner took over is neither merged nor messaged, its op
 
   await deps.registry.patch(lane.key, (current) => takeoverReleased(current, T0));
   await ci.tick([pull({ checks: "green" })], emit);
-  expect(gh.merges).toEqual([["gh", "pr", "merge", "7", "-R", "acme/app", "--merge", "--match-head-commit", SHA]]);
+  expect(gh.merges).toEqual([["acme/app", 7, SHA]]);
 });
 
 test("a green lane PR is merged only at the head its done claim recorded: no claim, an older claimed head or a claim without a head never merge", async () => {
@@ -295,7 +298,7 @@ test("a green lane PR is merged only at the head its done claim recorded: no cla
   // The lane claims again at its current head: merged on the next poll, at exactly that head.
   await deps.registry.update(lane.key, () => claimedLane);
   await ci.tick([green], emit);
-  expect(gh.merges).toEqual([["gh", "pr", "merge", "7", "-R", "acme/app", "--merge", "--match-head-commit", SHA]]);
+  expect(gh.merges).toEqual([["acme/app", 7, SHA]]);
 });
 
 test("a claimed PR the supervisor cannot merge (review BLOCKED, no checks) wakes the lead once as urgent MERGE_STALLED after mergeStallMin; pending CI never does", async () => {
@@ -363,6 +366,7 @@ test("a fork PR named like the lane's PR or branch gets no merge, CI message, me
   expect(gh.closes).toEqual([]);
   expect(ci.messages.list({})).toEqual([]);
   expect(ci.ops.list({})).toEqual([]);
+  expect(gh.pulls).toEqual([]);
   expect(world.calls.filter((c) => c[0] === "gh" || c[2] === "send-text")).toEqual([]);
   expect(events).toEqual([]);
 });
@@ -374,15 +378,15 @@ test("mergeGate never merges a fork head, even for a lane-owned number", async (
 });
 
 test("mergeGate never merges a PR whose checks were all skipped or neutral; one passing check makes it green", async () => {
-  const skipped = { __typename: "CheckRun", status: "COMPLETED", conclusion: "SKIPPED" };
-  const neutral = { __typename: "CheckRun", status: "COMPLETED", conclusion: "NEUTRAL" };
+  const skipped = checkRun("SKIPPED");
+  const neutral = checkRun("NEUTRAL");
   const ci = follow();
   gh.view = greenView({ statusCheckRollup: [skipped, neutral] });
   await ci.tick([pull({ checks: "green" })], emit);
   expect(gh.merges).toEqual([]);
-  gh.view = greenView({ statusCheckRollup: [skipped, neutral, { __typename: "CheckRun", status: "COMPLETED", conclusion: "SUCCESS" }] });
+  gh.view = greenView({ statusCheckRollup: [skipped, neutral, checkRun("SUCCESS")] });
   await ci.tick([pull({ checks: "green" })], emit);
-  expect(gh.merges).toEqual([["gh", "pr", "merge", "7", "-R", "acme/app", "--merge", "--match-head-commit", SHA]]);
+  expect(gh.merges).toEqual([["acme/app", 7, SHA]]);
 });
 
 test("a merge lane refuses a fork head and an option-shaped or invalid branch before any git call", async () => {
@@ -562,32 +566,33 @@ test("a conflicting lane PR gets one merge lane through an operation; when none 
 const mergeTwo = async (unknownReads: number) => {
   const eight: Lane = { ...claimedLane, key: "lane-eight", pane: "w:p8", done: "merged acme/app#8", claim: { ...claimedLane.claim!, pulls: [{ repo: "acme/app", number: 8, sha: SHA }] } };
   await deps.registry.update(eight.key, () => eight);
-  const views: Record<string, Record<string, unknown>> = { 7: greenView(), 8: greenView() };
-  const merges: string[] = [];
+  const views = new Map([[7, greenView()], [8, greenView({ number: 8 })]]);
+  const merges: [string, number, string][] = [];
   const pauses: number[] = [];
   let pending = 0;
   let eightViews = 0;
-  const base = deps.run;
   deps = {
     ...deps,
-    run: async (argv, opts) => {
-      const n = argv[3] ?? "";
-      if (argv[0] === "gh" && argv[1] === "pr" && argv[2] === "view") {
-        if (n === "8") eightViews++;
-        if (n === "8" && pending > 0) {
+    github: fakeGitHubApi({
+      pull: async (_repo, n) => {
+        const value = views.get(n);
+        if (!value) throw new Error(`no PR ${n}`);
+        if (n === 8) eightViews++;
+        if (n === 8 && pending > 0) {
           pending--;
-          return { code: 0, out: JSON.stringify(greenView({ mergeable: "UNKNOWN", mergeStateStatus: "UNKNOWN" })), err: "" };
+          return { ok: true, value: { ...value, mergeable: "UNKNOWN", mergeStateStatus: "UNKNOWN" } };
         }
-        return { code: 0, out: JSON.stringify(views[n]), err: "" };
-      }
-      if (argv[0] === "gh" && argv[1] === "pr" && argv[2] === "merge") {
-        merges.push(n);
-        views[n] = { ...views[n], state: "MERGED", mergeCommit: { oid: `m${n}` } };
-        if (n === "7") pending = unknownReads;
-        return { code: 0, out: "", err: "" };
-      }
-      return base(argv, opts);
-    },
+        return { ok: true, value };
+      },
+      mergePull: async (repo, n, sha) => {
+        const view = views.get(n);
+        if (!view) throw new Error(`no PR ${n}`);
+        merges.push([repo, n, sha]);
+        views.set(n, { ...view, state: "MERGED", mergeCommit: { oid: `m${n}` } });
+        if (n === 7) pending = unknownReads;
+        return { ok: true, value: { merged: true, sha: `m${n}`, message: "merged" } };
+      },
+    }),
   };
   const ci = follow({ pause: async (ms) => { pauses.push(ms); } });
   await ci.tick([pull({ checks: "green" }), pull({ number: 8, url: "https://github.com/acme/app/pull/8", checks: "green" })], emit);
@@ -596,14 +601,14 @@ const mergeTwo = async (unknownReads: number) => {
 
 test("a merge does not leave the next claimed green PR to the next poll while GitHub recomputes its mergeability", async () => {
   const { merges, pauses } = await mergeTwo(2);
-  expect(merges).toEqual(["7", "8"]);
+  expect(merges).toEqual([["acme/app", 7, SHA], ["acme/app", 8, SHA]]);
   expect(pauses).toEqual([MERGEABILITY_PAUSE_MS, MERGEABILITY_PAUSE_MS]);
   expect(lines("CI_MERGED").map((l) => l.split(" ")[1])).toEqual(["acme/app#7", "acme/app#8"]);
 });
 
 test("mergeability GitHub never computes is read MERGEABILITY_READS times, then the PR waits for the next poll", async () => {
   const { merges, pauses, eightViews } = await mergeTwo(99);
-  expect(merges).toEqual(["7"]);
+  expect(merges).toEqual([["acme/app", 7, SHA]]);
   expect(eightViews).toBe(MERGEABILITY_READS);
   expect(pauses).toHaveLength(MERGEABILITY_READS - 1);
 });
@@ -621,7 +626,7 @@ test("an issue-bound lane's issue is closed with one comment once its PR is merg
   await ci.tick([], emit, merged);
   await ci.tick([], emit, merged);
   await follow().tick([], emit, merged);
-  expect(gh.closes).toEqual([["gh", "issue", "close", "5", "-R", "acme/app", "--comment", "Closed by dori: acme/app#7 (lane demo-lane) is merged into dev as m3rge5ha. https://github.com/acme/app/pull/7"]]);
+  expect(gh.closes).toEqual([["acme/app", 5, "Closed by dori: acme/app#7 (lane demo-lane) is merged into dev as m3rge5ha. https://github.com/acme/app/pull/7"]]);
   expect(lines("CI_ISSUE_CLOSED")).toEqual(["CI_ISSUE_CLOSED acme/app#5 lane=demo-lane after acme/app#7 merged into dev merge=m3rge5ha https://github.com/acme/app/pull/7"]);
   expect(eventClass(lines("CI_ISSUE_CLOSED")[0] ?? "", deps.tunables.eventPolicy)).toBe("lead-digest");
 });
@@ -644,7 +649,7 @@ test("an issue is not closed for a PR merged into main, nor commented on when so
 });
 
 const mergedSeven = [{ repo: "acme/app", number: 7, url: "https://github.com/acme/app/pull/7", headRepo: "acme/app" }];
-const views = () => world.calls.filter((c) => c[0] === "gh" && c[2] === "view").length;
+const views = () => gh.pulls.length;
 
 test("a merged PR of an open lane is read back once as engine-only MERGE_VERIFIED with its merge SHA; later polls and a restart read nothing", async () => {
   gh.view = greenView({ state: "MERGED", mergeCommit: { oid: "m3rge5ha" } });
@@ -693,7 +698,7 @@ test("a merged lane PR that cannot be read back wakes the lead once as MERGE_UNV
   await ci.tick([], emit, mergedSeven);
   await ci.tick([], emit, mergedSeven);
   expect(events.filter(([, l]) => l.startsWith("MERGE_")).map(([, l]) => l)).toEqual([
-    expect.stringContaining("MERGE_UNVERIFIED acme/app#7 lane=demo-lane merge could not be read back after 3 tries: gh pr view acme/app#7 exit 1: HTTP 502"),
+    expect.stringContaining("MERGE_UNVERIFIED acme/app#7 lane=demo-lane merge could not be read back after 3 tries: GitHub pull read acme/app#7 HTTP 502: Bad Gateway"),
   ]);
   expect(views()).toBe(3);
   expect(eventClass(lines("MERGE_UNVERIFIED")[0] ?? "", deps.tunables.eventPolicy)).toBe("lead-urgent");
@@ -716,7 +721,7 @@ test("an open lane PR whose follow-up throws CI_FOLLOW_STUCK_POLLS polls in a ro
     await ci.tick([pull({ checks: "green" })], emit);
   });
   expect(events.filter(([, l]) => l.startsWith("CI_FOLLOW_STUCK"))).toEqual([
-    [`ci-follow-stuck:acme/app#7@${SHA}`, expect.stringMatching(/^CI_FOLLOW_STUCK acme\/app#7 lane=demo-lane head=abcdef1 follow-up failed 3 polls in a row: gh pr view acme\/app#7 exit 1: HTTP 502; /)],
+    [`ci-follow-stuck:acme/app#7@${SHA}`, expect.stringMatching(/^CI_FOLLOW_STUCK acme\/app#7 lane=demo-lane head=abcdef1 follow-up failed 3 polls in a row: GitHub pull read acme\/app#7 HTTP 502: Bad Gateway; /)],
   ]);
   expect(eventClass(lines("CI_FOLLOW_STUCK")[0] ?? "", deps.tunables.eventPolicy)).toBe("lead-urgent");
 });

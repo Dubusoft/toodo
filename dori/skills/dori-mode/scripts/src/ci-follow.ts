@@ -3,7 +3,6 @@ import { join } from "node:path";
 
 import { latestChecks, type RollupCheck } from "./check-rollup.ts";
 import type { FlowDeps } from "./done-flow.ts";
-import { ghJson } from "./gh-json.ts";
 import { githubTargets, MERGEABILITY_PAUSE_MS, MERGEABILITY_READS, type OpenPull, sameRepoHead } from "./github-events.ts";
 import { diskGuardPath, sampleHost } from "./host-guard.ts";
 import { launchLane, SandboxRefusal } from "./launch.ts";
@@ -54,8 +53,6 @@ import { parseSignal, splitDone } from "./signals.ts";
  *   repeatedly or stays unresolved for two issue intervals: urgent CI_FOLLOW_STUCK once per head.
  * Each merge and launch is an operation (operations.ts), keyed by PR and head SHA, so a restart never repeats it. The
  * lanes keep waiting on their own CI; nothing here replaces that wait.
- * With FlowDeps.github set, the PR reads, the merge and the issue read and close go through GitHub's REST API with the
- * App's installation tokens; without it they run the gh CLI. Every gate, operation and read-back is the same for both.
  */
 
 export type CiEmit = (id: string, line: string) => void;
@@ -341,17 +338,10 @@ type PrView = {
   readonly isCrossRepository?: boolean;
 };
 
-const PR_FIELDS = "state,baseRefName,headRefOid,isCrossRepository,isDraft,mergeable,mergeStateStatus,statusCheckRollup,mergeCommit";
-
-const viewPull = async (deps: FlowDeps, pull: Pick<OpenPull, "repo" | "number">, fields = PR_FIELDS): Promise<PrView> => {
-  if (deps.github) {
-    // The App path reads the whole PR; the head's checks only when the caller asked for the rollup.
-    const r = await deps.github.pull(pull.repo, pull.number, { checks: fields.split(",").includes("statusCheckRollup") });
-    if (!r.ok) throw new Error(`GitHub pull read ${pull.repo}#${pull.number}${githubFailure(r)}: ${r.error}`);
-    return r.value;
-  }
-  const r = await ghJson<PrView>(deps.run, ["gh", "pr", "view", String(pull.number), "-R", pull.repo, "--json", fields], "object", { timeoutMs: 20_000 });
-  if (!r.ok) throw new Error(`gh pr view ${pull.repo}#${pull.number}${r.code ? ` exit ${r.code}` : ""}: ${r.error}`);
+const viewPull = async (deps: FlowDeps, pull: Pick<OpenPull, "repo" | "number">, checks = true): Promise<PrView> => {
+  if (!deps.github) throw new Error("GitHub unavailable: run the Toodo host");
+  const r = await deps.github.pull(pull.repo, pull.number, { checks });
+  if (!r.ok) throw new Error(`GitHub pull read ${pull.repo}#${pull.number}${githubFailure(r)}: ${r.error}`);
   return r.value;
 };
 
@@ -591,12 +581,13 @@ export class CiFollowUp {
 
   /**
    * Closes the GitHub issue of every planned `close-issue` operation whose PR the last pass saw merged, once a fresh
-   * read of the PR confirms it MERGED into `ciMergeBase`: closed with a comment, read back by the issue's state (the
-   * App's closeIssue and issueState, else `gh issue close --comment` and `gh issue view`). An issue already closed is
-   * verified without a comment; a PR merged elsewhere leaves the row planned.
+   * read of the PR confirms it MERGED into `ciMergeBase`. Read back the issue state after commenting and closing.
+   * An issue already closed is verified without a comment; a PR merged elsewhere leaves the row planned.
    */
   private async closeIssues(merged: readonly MergedPull[], emit: CiEmit): Promise<void> {
     const deps = this.deps;
+    const { github } = deps;
+    if (!github) return;
     const base = deps.config.ciMergeBase;
     const mergedBy = new Map(merged.map((p) => [`${p.repo.toLowerCase()}#${p.number}`, p]));
     const rows = this.ops.list({ states: ["planned", "attempted", "failed"] }).filter((op) => op.action === "close-issue");
@@ -607,9 +598,7 @@ export class CiFollowUp {
       if (!issue || !pull || this.settled.has(row.id)) continue;
       try {
         const readBack: ReadBack = async () => {
-          const r = deps.github
-            ? await deps.github.issueState(issue.repo, issue.number)
-            : await ghJson<{ state?: string }>(deps.run, ["gh", "issue", "view", String(issue.number), "-R", issue.repo, "--json", "state"], "object", { timeoutMs: 20_000 });
+          const r = await github.issueState(issue.repo, issue.number);
           if (!r.ok) return "unknown";
           const state = r.value.state;
           return state === "CLOSED" ? "done" : state === "OPEN" ? "not-done" : "unknown";
@@ -621,7 +610,7 @@ export class CiFollowUp {
           emit(`ci-issue-failed:${op.id}`, `OPERATION_FAILED ${op.id} issue close refused ${op.attempts} times: ${op.detail}; close ${issueRef} by hand`);
           continue;
         }
-        const view = await viewPull(deps, pull, "state,baseRefName,mergeCommit");
+        const view = await viewPull(deps, pull, false);
         if (view.state !== "MERGED") continue;
         if (view.baseRefName !== base) {
           this.settled.add(row.id);
@@ -630,12 +619,8 @@ export class CiFollowUp {
         const sha = view.mergeCommit?.oid ?? "unknown";
         const comment = `Closed by dori: ${pull.repo}#${pull.number} (lane ${row.lane}) is merged into ${base} as ${sha}. ${pull.url}`;
         const done = await perform(this.ops, deps.clock.now, spec, async () => {
-          if (deps.github) {
-            const closed = await deps.github.closeIssue(issue.repo, issue.number, comment);
-            return { ok: closed.ok, detail: closed.ok ? "" : `${githubFailure(closed).trim()} ${closed.error}`.trim() };
-          }
-          const r = await deps.run(["gh", "issue", "close", String(issue.number), "-R", issue.repo, "--comment", comment], { timeoutMs: 30_000 });
-          return { ok: r.code === 0, detail: r.code === 0 ? "" : (r.err || r.out).trim() };
+          const closed = await github.closeIssue(issue.repo, issue.number, comment);
+          return { ok: closed.ok, detail: closed.ok ? "" : `${githubFailure(closed).trim()} ${closed.error}`.trim() };
         }, readBack);
         // An issue someone already closed is verified quietly; only a close this pass made is reported.
         if (done.op.state === "verified" && done.ran) emit(`ci-issue-closed:${done.op.id}`, `CI_ISSUE_CLOSED ${issueRef} lane=${row.lane} after ${pull.repo}#${pull.number} merged into ${base} merge=${sha} ${pull.url}`);
@@ -648,7 +633,7 @@ export class CiFollowUp {
   /**
    * Reads back, once, the merge of every merged PR that belongs to an open lane and was not merged by the supervisor (its
    * own merges are read back as CI_MERGED): MERGE_VERIFIED (engine-only) with the base and merge SHA, or MERGE_UNVERIFIED
-   * (urgent) when GitHub does not call it merged or `gh pr view` fails MERGE_ATTEMPTS passes in a row. The line is
+   * (urgent) when GitHub does not call it merged or the PR read fails MERGE_ATTEMPTS passes in a row. The line is
    * journaled before the row settles: a crash in between re-emits the same id, which the journal dedupes.
    */
   private async verifyMerges(merged: readonly MergedPull[], emit: CiEmit): Promise<void> {
@@ -665,7 +650,7 @@ export class CiFollowUp {
       if (this.ops.list({ lane: lane.key }).some((op) => op.action === "merge" && op.state === "verified" && op.target.toLowerCase().startsWith(prefix))) continue;
       const op = plan(this.ops, deps.clock.now(), spec);
       let view: PrView;
-      try { view = await viewPull(deps, pull, "state,baseRefName,mergeCommit"); } catch (e) {
+      try { view = await viewPull(deps, pull, false); } catch (e) {
         const why = (e instanceof Error ? e.message : String(e)).replace(/\s+/g, " ").slice(0, 200);
         const attempts = op.attempts + 1;
         if (attempts < MERGE_ATTEMPTS) {
@@ -696,6 +681,8 @@ export class CiFollowUp {
 
   private async merge(lane: Lane, pull: OpenPull, emit: CiEmit): Promise<void> {
     const deps = this.deps;
+    const { github } = deps;
+    if (!github) return;
     const base = deps.config.ciMergeBase;
     const target = subjectOf(pull);
     if (this.settled.has(target)) return;
@@ -703,7 +690,7 @@ export class CiFollowUp {
     const spec: OperationSpec = { lane: lane.key, action: "merge", target };
     let merged: PrView | undefined;
     const readBack: ReadBack = async () => {
-      const view = await viewPull(deps, pull, "state,mergeCommit,headRefOid");
+      const view = await viewPull(deps, pull, false);
       if (view.state === "MERGED") merged = view;
       return observedMerge(view);
     };
@@ -768,16 +755,10 @@ export class CiFollowUp {
       // pull.sha is the head the claim recorded (claimGate) and the fresh read saw (mergeGate): GitHub merges no other.
       let headMoved = false;
       ({ op } = await perform(this.ops, deps.clock.now, spec, async () => {
-        if (deps.github) {
-          const r = await deps.github.mergePull(pull.repo, pull.number, pull.sha);
-          if (r.ok) return { ok: r.value.merged, detail: r.value.merged ? "" : r.value.message };
-          // 409: the head is no longer the claimed SHA. 405 and 422 are GitHub refusing the merge, like a failed gh
-          // merge.
-          headMoved = r.status === 409;
-          return { ok: false, detail: `${githubFailure(r).trim()} ${r.error}`.trim() };
-        }
-        const r = await deps.run(["gh", "pr", "merge", String(pull.number), "-R", pull.repo, "--merge", "--match-head-commit", pull.sha], { timeoutMs: 60_000 });
-        return { ok: r.code === 0, detail: r.code === 0 ? "" : (r.err || r.out).trim() };
+        const r = await github.mergePull(pull.repo, pull.number, pull.sha);
+        if (r.ok) return { ok: r.value.merged, detail: r.value.merged ? "" : r.value.message };
+        headMoved = r.status === 409;
+        return { ok: false, detail: `${githubFailure(r).trim()} ${r.error}`.trim() };
       }, readBack));
       if (headMoved && op.state === "failed") {
         // Never retried at this head: the row counts as exhausted, so later passes and a restart only repeat this
@@ -791,7 +772,7 @@ export class CiFollowUp {
         return;
       }
     }
-    const sha = merged?.mergeCommit?.oid ?? (await viewPull(deps, pull, "state,mergeCommit").catch(() => undefined))?.mergeCommit?.oid ?? "unknown";
+    const sha = merged?.mergeCommit?.oid ?? (await viewPull(deps, pull, false).catch(() => undefined))?.mergeCommit?.oid ?? "unknown";
     emit(`ci-merged:${target}`, `CI_MERGED ${pull.repo}#${pull.number} into ${base} lane=${lane.key} head=${short(pull.sha)} merge=${sha} ${pull.url}`);
     await this.io.merged?.(pull, base);
     this.reportedMerges.add(target);

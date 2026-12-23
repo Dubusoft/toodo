@@ -38,7 +38,7 @@ const happyRun: Record<string, Ran> = {
   "systemctl --user show dori-supervisor.service --property=WorkingDirectory --value": ok("/work"),
   "hc --json ls": ok(terminals),
   "hc --json get t1": ok(JSON.stringify({ address: "t1", state: "live" })),
-  "git --version": ok("git version 2.47.1"), "gh --version": ok("gh 2"), "gh auth status": ok(), "jq --version": ok("jq-1.7"), "bun --version": ok("1.4"),
+  "git --version": ok("git version 2.47.1"), "jq --version": ok("jq-1.7"), "bun --version": ok("1.4"),
 };
 type Patch = { run?: Record<string, Ran>; gateway?: "live" | "none" | "stale"; free?: number; deps?: Partial<DoctorDeps> };
 const fixture = (patch: Patch = {}) => {
@@ -578,30 +578,20 @@ test("the Toodo chat is checked: reachable is OK with the owner messages waiting
   expect(find(await runDoctor({ ...f.deps, toodoChat: async () => { throw new Error("connection refused"); } }), "toodo chat").level).toBe("FAIL");
 });
 
-test("App mode: gh missing or unauthenticated is WARN naming what still uses it, and a github app line is added", async () => {
-  const app = { config: { ...fixture().deps.config, githubApp: true } };
-  const missing = await runDoctor(fixture({ deps: app, run: { "gh --version": { code: 127, out: "", err: "" } } }).deps);
-  expect(find(missing, "gh")).toMatchObject({ level: "WARN", fix: expect.stringContaining("gh auth login") });
-  expect(find(missing, "gh").detail).toContain("dori done check");
-  const unauth = await runDoctor(fixture({ deps: app, run: { "gh auth status": no("", 1) } }).deps);
-  expect(find(unauth, "gh")).toMatchObject({ level: "WARN", fix: "gh auth login, to run those checks by hand" });
-  const healthy = await runDoctor(fixture({ deps: app }).deps);
-  expect(find(healthy, "gh")).toMatchObject({ level: "OK", detail: "installed, authenticated (App mode: optional)" });
-  expect(find(healthy, "github app").level).toBe("OK");
-  expect(find(healthy, "github app").detail).toContain("signed in to toodo.dev");
+test("doctor runs no gh, even where gh works, and always names the GitHub App requirement with access not checked", async () => {
+  const f = fixture({ run: { "gh --version": ok("gh 2"), "gh auth status": ok() } });
+  const checks = await runDoctor(f.deps);
+  expect(f.calls.filter((line) => line.split(" ")[0] === "gh")).toEqual([]);
+  expect(checks.some((c) => c.id === "gh")).toBe(false);
+  expect(find(checks, "github app").level).toBe("OK");
+  expect(find(checks, "github app").detail).toContain("access not checked");
+  expect(find(checks, "github app").detail).toContain("signed in to toodo.dev");
 });
 
-test("without App mode the gh check is unchanged and there is no github app line", async () => {
-  const checks = await runDoctor(fixture().deps);
-  expect(find(checks, "gh")).toMatchObject({ level: "OK", detail: "installed, authenticated" });
-  expect(checks.some((c) => c.id === "github app")).toBe(false);
-});
-
-test("tools and disk: missing git, gh auth, jq or bun are FAIL; free space under the guard is WARN", async () => {
-  const f = fixture({ run: { "git --version": { code: 127, out: "", err: "" }, "gh auth status": no("", 1), "jq --version": { code: 127, out: "", err: "" }, "bun --version": { code: 127, out: "", err: "" } } });
+test("tools and disk: missing git, jq or bun are FAIL; free space under the guard is WARN", async () => {
+  const f = fixture({ run: { "git --version": { code: 127, out: "", err: "" }, "jq --version": { code: 127, out: "", err: "" }, "bun --version": { code: 127, out: "", err: "" } } });
   const checks = await runDoctor(f.deps);
   expect(find(checks, "git").level).toBe("FAIL");
-  expect(find(checks, "gh")).toMatchObject({ level: "FAIL", fix: "gh auth login" });
   expect(find(checks, "jq").level).toBe("FAIL");
   expect(find(checks, "bun").level).toBe("FAIL");
   const low = fixture({ free: 5 });

@@ -44,7 +44,7 @@ const socket = (secrets?: LaneSocketLanes["secrets"], secretRun?: LaneSocketLane
   return { connect, published, logs };
 };
 
-test("env exports only GH_TOKEN and GITHUB_TOKEN with POSIX quoting and no names in the request", async () => {
+test("env exports no stored value, GH_TOKEN and GITHUB_TOKEN included, and sends no names in the request", async () => {
   const calls: string[] = [];
   const CANARY = "dori-test-canary-not-exported-456";
   const values = { GH_TOKEN: VALUE, GITHUB_TOKEN: "it's $safe;\nsecond line", API_TOKEN: CANARY };
@@ -52,20 +52,17 @@ test("env exports only GH_TOKEN and GITHUB_TOKEN with POSIX quoting and no names
   const r = io();
   expect(await laneCliMain(["secret", "env"], { env: launch, connect: sock.connect, ...r.deps })).toBe(0);
   expect(calls).toEqual(["lane-a"]);
-  expect(r.out).toEqual([`export GH_TOKEN='${VALUE}'`, "export GITHUB_TOKEN='it'\\''s $safe;\nsecond line'", "export DORI_SECRET_NAMES='GH_TOKEN,GITHUB_TOKEN'"]);
-  expect(r.out.join("\n").includes(CANARY)).toBe(false);
+  expect(r.out).toEqual(["export DORI_SECRET_NAMES=''"]);
   expect(r.err).toEqual([]);
   expect(sock.published).toEqual([]);
   expect(sock.logs).toEqual([]);
-  const child = Bun.spawn(["sh", "-c", r.out.join("\n") + '; printf "%s" "$GITHUB_TOKEN"'], { env: process.env, stdout: "pipe", stderr: "pipe" });
-  expect(await new Response(child.stdout).text()).toBe(values.GITHUB_TOKEN);
-  expect(await child.exited).toBe(0);
-  // The launch line's eval leaves no other value for env in the agent's shell to list (compared as booleans only).
-  const shell = Bun.spawn(["sh", "-c", 'eval "$1"; test -z "${API_TOKEN+x}" || exit 99; env', "sh", r.out.join("\n")], { env: { PATH: process.env.PATH ?? "/bin" }, stdout: "pipe", stderr: "pipe" });
+  // The launch line's eval leaves no value for env in the agent's shell to list (compared as booleans only).
+  const shell = Bun.spawn(["sh", "-c", 'eval "$1"; test -z "${API_TOKEN+x}${GH_TOKEN+x}${GITHUB_TOKEN+x}" || exit 99; env', "sh", r.out.join("\n")], { env: { PATH: process.env.PATH ?? "/bin" }, stdout: "pipe", stderr: "pipe" });
   const listed = await new Response(shell.stdout).text();
   expect(await shell.exited).toBe(0);
   expect(listed.includes(CANARY)).toBe(false);
-  expect(listed.includes(VALUE)).toBe(true);
+  expect(listed.includes(VALUE)).toBe(false);
+  expect(listed.includes(values.GITHUB_TOKEN)).toBe(false);
 });
 
 test("names lists every stored name on stdout and no value", async () => {
@@ -275,24 +272,24 @@ test("env pulls a local store through the granter without publishing values", as
     const sock = socket(secretGranter({ store, onGranted: (values) => { masked.push(...values); } }));
     const r = io();
     expect(await laneCliMain(["secret", "env"], { env: launch, connect: sock.connect, ...r.deps })).toBe(0);
-    expect(r.out).toEqual(["export GH_TOKEN='gh throwaway'", "export DORI_SECRET_NAMES='GH_TOKEN'"]);
-    expect(masked.sort()).toEqual(["gh throwaway", "local throwaway"]);
+    expect(r.out).toEqual(["export DORI_SECRET_NAMES=''"]);
+    expect(masked).toEqual(["local throwaway"]);
     expect(sock.published).toEqual([]);
     expect(sock.logs).toEqual([]);
   } finally { state.done(); }
 });
 
-test("in App mode env exports no GitHub token and names lists none, even from a grant that still holds them", async () => {
+test("with a stale DORI_GITHUB_APP=0 or none, env exports no GitHub token and names lists none, even from a grant that still holds them", async () => {
   const state = withState();
   try {
     const store = new SecretStore({ dir: state.dir + "/secrets" });
     await store.add("LOCAL_TOKEN", "local throwaway");
     await store.add("GH_TOKEN", "gh throwaway");
-    const app = { DORI_GITHUB_APP: "1" };
+    const stale = { DORI_GITHUB_APP: "0" };
     const masked: string[] = [];
-    const local = socket(secretGranter({ store, onGranted: (values) => { masked.push(...values); }, githubApp: true }));
+    const local = socket(secretGranter({ store, onGranted: (values) => { masked.push(...values); } }));
     const r = io();
-    expect(await laneCliMain(["secret", "env"], { env: { ...launch, ...app }, connect: local.connect, ...r.deps })).toBe(0);
+    expect(await laneCliMain(["secret", "env"], { env: { ...launch, ...stale }, connect: local.connect, ...r.deps })).toBe(0);
     expect(r.out).toEqual(["export DORI_SECRET_NAMES=''"]);
     expect(masked).toEqual(["local throwaway"]);
   } finally { state.done(); }
@@ -300,13 +297,13 @@ test("in App mode env exports no GitHub token and names lists none, even from a 
   // A runner that still hands out GitHub tokens (an older one) gets them no further than the lane CLI.
   const older = socket(async () => ({ ok: true, values: { GH_TOKEN: VALUE, GITHUB_TOKEN: VALUE, API_TOKEN: `${VALUE}-2` } }));
   const env2 = io();
-  expect(await laneCliMain(["secret", "env"], { env: { ...launch, DORI_GITHUB_APP: "1" }, connect: older.connect, ...env2.deps })).toBe(0);
+  expect(await laneCliMain(["secret", "env"], { env: launch, connect: older.connect, ...env2.deps })).toBe(0);
   expect(env2.out).toEqual(["export DORI_SECRET_NAMES=''"]);
   const names = io();
-  expect(await laneCliMain(["secret", "names"], { env: { ...env, DORI_GITHUB_APP: "1" }, connect: older.connect, ...names.deps })).toBe(0);
+  expect(await laneCliMain(["secret", "names"], { env, connect: older.connect, ...names.deps })).toBe(0);
   expect(names.out).toEqual(["API_TOKEN"]);
   const withheld = io();
-  expect(await laneCliMain(["secret", "env"], { env: { ...env, DORI_GITHUB_APP: "1" }, connect: older.connect, ...withheld.deps })).toBe(2);
+  expect(await laneCliMain(["secret", "env"], { env, connect: older.connect, ...withheld.deps })).toBe(2);
   expect(withheld.err).toHaveLength(1);
   expect(withheld.err[0]).toStartWith("SECRET_ENV_VALUES_WITHHELD ");
   expect(withheld.err[0]).toEndWith("Stored names: API_TOKEN");

@@ -578,34 +578,18 @@ const memory = (d: DoctorDeps): Check[] => {
   return checks;
 };
 
-/**
- * The gh check. With githubApp the supervisor needs no gh (merges, PR reads, syncs and the review gate go through
- * the toodo.dev GitHub App); only the lead's own CLI checks (dori memory check, dori done check) still use it.
- */
-const ghCheck = (app: boolean, installed: boolean, authenticated: boolean): Check => {
-  if (!app) {
-    return !installed ? fail("gh", "not installed", "install gh: https://cli.github.com")
-      : !authenticated ? fail("gh", "not authenticated", "gh auth login") : ok("gh", "installed, authenticated");
-  }
-  const uses = "only the lead's own CLI checks (dori memory check, dori done check run by hand) still use gh; the supervisor does not";
-  return !installed ? warn("gh", `not installed (App mode: optional; ${uses})`, "install gh: https://cli.github.com, then gh auth login, to run those checks by hand")
-    : !authenticated ? warn("gh", `not authenticated (App mode: optional; ${uses})`, "gh auth login, to run those checks by hand")
-      : ok("gh", "installed, authenticated (App mode: optional)");
-};
-
 const tools = async (d: DoctorDeps): Promise<Check[]> => {
-  const [git, gh, auth, jq, bun, df] = await Promise.all([
-    d.run(["git", "--version"], T), d.run(["gh", "--version"], T), d.run(["gh", "auth", "status"], T), d.run(["jq", "--version"], T), d.run(["bun", "--version"], T),
+  const [git, jq, bun, df] = await Promise.all([
+    d.run(["git", "--version"], T), d.run(["jq", "--version"], T), d.run(["bun", "--version"], T),
     d.run(["df", "-Pk", [d.config.stateDir, d.config.leadCwd].find((p) => d.exists(p)) ?? "/"], T),
   ]);
   const checks: Check[] = [
     git.code === 0 ? ok("git", git.out) : fail("git", "not installed", "install git: xcode-select --install (macOS) or sudo apt install git (Linux)"),
-    ghCheck(d.config.githubApp, gh.code === 0, auth.code === 0),
     jq.code === 0 ? ok("jq", jq.out) : fail("jq", "not installed", "sudo apt install jq"),
     bun.code === 0 ? ok("bun", bun.out) : fail("bun", "not installed", "curl -fsSL https://bun.sh/install | bash"),
   ];
   // No existing toodo.dev sign-in check to reuse, and doctor makes no network calls: the detail names the requirement.
-  if (d.config.githubApp) checks.push(ok("github app", "on: merges and lane PRs use the toodo.dev GitHub App, so this host must be signed in to toodo.dev (sign in from Settings in the Toodo app, or run toodo init)"));
+  checks.push(ok("github app", "access not checked: Dori reaches GitHub only through the toodo.dev GitHub App, so this host must be signed in to toodo.dev (sign in from Settings in the Toodo app, or run toodo init) and the App installed on each repository"));
   const free = Number(df.out.split("\n").at(-1)?.trim().split(/\s+/)[3]) / 1024 / 1024;
   const min = d.config.guard.diskFreeMinGb;
   checks.push(df.code !== 0 || !Number.isFinite(free) ? warn("disk", "cannot read free space", "df -h")

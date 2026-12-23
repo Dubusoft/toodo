@@ -45,7 +45,7 @@ Then open your agent and say "Dori mode".
 - [bun](https://bun.sh) 1.3 or newer, and git
 - hc (herdr-core), the headless terminal runtime the lead and the lanes run in: `curl -fsSL https://releases.herdr.dev/core/install.sh | sh`
 - a coding agent that loads skills (built for [OmO](https://github.com/code-yeongyu/oh-my-openagent); the agent command is configurable)
-- `gh` (the GitHub CLI) for checking merged PRs and closed issues (with the GitHub App, `githubApp`, the supervisor does not use it and it is optional: only checks the lead runs by hand need it); `npm` for published versions
+- the toodo.dev GitHub App installed on your repos: the supervisor in the Toodo host reads and writes GitHub only through it (the `gh` CLI is not used; a standalone `dori supervise` and the lead's own CLI checks skip or refuse GitHub work); `npm` for published versions
 - a running toodo-server on the same host: the owner talks to Dori in its web app
 
 macOS gets the full host guard. On Linux, load and disk work, and memory and swap read as unknown.
@@ -174,7 +174,7 @@ CI runs only the typecheck. Run the tests locally:
 ```sh
 cd skills/dori-mode/scripts
 bun install
-bun test           # behaviour tests against fake hc, git and gh
+bun test           # behaviour tests against fake hc, git and a fake GitHub API
 bunx tsgo --noEmit # typecheck
 ```
 

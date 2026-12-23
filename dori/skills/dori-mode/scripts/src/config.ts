@@ -224,12 +224,6 @@ export type DoriConfig = {
   readonly leadChildWaitMaxMin: number;
   /** The only base branch the supervisor merges lane PRs into; `main` is refused whatever this says. */
   readonly ciMergeBase: string;
-  /**
-   * GitHub App mode (default false): the supervisor merges, closes issues and opens lane PRs through GitHub's REST API
-   * with the toodo.dev App's installation tokens, and lanes get no GitHub token from the secret store. Turn it on once
-   * the App's installation granted pull requests, contents and issues write; while it is off every path uses gh.
-   */
-  readonly githubApp: boolean;
   /** Which machine a launch runs on. */
   readonly placement: PlacementConfig;
   /** Lane drift signals (LANE_DRIFT). */
@@ -335,7 +329,6 @@ export const defaultConfig = (home = homedir(), root: Pick<ToodoRoot, "state" | 
   leadStuckRestartMin: 30,
   leadChildWaitMaxMin: 60,
   ciMergeBase: "dev",
-  githubApp: false,
   displayTimeZone: DEFAULT_DISPLAY_TIME_ZONE,
   placement: { defaultMachine: "local", fallback: [] },
   drift: DEFAULT_DRIFT,
@@ -376,13 +369,6 @@ const reviewConfig = (raw: unknown): ReviewConfig => {
   if (raw.repos == null) return {};
   if (!Array.isArray(raw.repos) || raw.repos.some((repo) => typeof repo !== "string" || !/^[^/\s]+\/[^/\s]+$/.test(repo.trim()))) throw bad;
   return { repos: (raw.repos as string[]).map((repo) => repo.trim()) };
-};
-
-/** The config's `githubApp`; absent is false. Throws TypeError unless it is a boolean. */
-const githubApp = (raw: unknown): boolean => {
-  if (raw == null) return false;
-  if (typeof raw !== "boolean") throw new TypeError(`githubApp must be true or false, not ${JSON.stringify(raw)}`);
-  return raw;
 };
 
 /** The config's `autoReport`, trimmed; absent is `final`. Throws TypeError unless it is one of AUTO_REPORT_SCOPES. */
@@ -580,7 +566,7 @@ const placement = (raw: unknown): PlacementConfig => {
 export const CONFIG_FILE_KEYS = [
   "stateDir", "leadCwd", "worktreeRoot", "agentCommand", "defaultModel", "leadModel", "leadThinking",
   "leadArgs", "githubIssueAuthors", "ownerLanguage", "displayTimeZone", "laneRules", "laneSandbox", "guardMachines",
-  "runners", "secretCommands", "placement", "hooks", "ciMergeBase", "githubApp", "ignorePanes", "autopilot", "review",
+  "runners", "secretCommands", "placement", "hooks", "ciMergeBase", "ignorePanes", "autopilot", "review",
   "memoryLimits", "autoReport", "laneConversation", "laneQuestionAckMs", "laneQuestionAnswerMs",
   "ownerBannedTerms",
 ] as const;
@@ -652,7 +638,6 @@ export const loadConfig = async (path = configPath(), home = homedir()): Promise
     laneRules: laneRules(raw.laneRules),
     review: reviewConfig(raw.review),
     autoReport: autoReport(raw.autoReport),
-    githubApp: githubApp(raw.githubApp),
     laneConversation: laneKeyPatterns("laneConversation", raw.laneConversation),
     ownerBannedTerms: ownerBannedTerms(raw.ownerBannedTerms),
     laneQuestionAckMs: positiveMs("laneQuestionAckMs", raw.laneQuestionAckMs, base.laneQuestionAckMs),

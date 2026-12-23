@@ -8,11 +8,11 @@ For working on the `dori` package itself. Using the CLI needs none of this; see 
 cd skills/dori-mode/scripts
 bun install          # runtime dependencies plus types and tsgo
 bun link             # puts `dori` on your PATH
-bun test             # behavior tests with fake hc/git/gh; nothing real is touched
+bun test             # behavior tests with fake hc/git and a fake GitHub API; nothing real is touched
 bunx tsgo --noEmit   # typecheck
 ```
 
-Needs: bun 1.3+, hc, git, and the GitHub CLI (`gh`) for `merged`/`closed` signals (lanes themselves open and read PRs with `dori pr create|status`) (npm for `published`). The `command`, `file` and `url` signals need nothing extra. The full list of signal kinds is in [sessions.md](sessions.md). The host guard reads `sysctl`, `memory_pressure` and `df` on macOS; on Linux it reads the load average, `/proc/meminfo` (memory and swap) and `df`. Each worker's runner reads the same sources on its own host: `sysctl`, `memory_pressure` and `df` on macOS, `/proc/loadavg`, `/proc/meminfo` and `df` on Linux. On a Windows worker the runner's `runner-sample.ps1` reads CIM: `Win32_Processor`, `Win32_OperatingSystem`, `Win32_PageFileUsage`, plus `DriveInfo` for disk.
+Needs: bun 1.3+, hc and git (npm for `published`). The `merged`/`closed`/`pr` signals are read by the supervisor in the Toodo host through the toodo.dev GitHub App; the CLI and a standalone `dori supervise` have no GitHub access and report them as unchecked. Lanes open and read PRs with `dori pr create|status`. The `command`, `file` and `url` signals need nothing extra. The full list of signal kinds is in [sessions.md](sessions.md). The host guard reads `sysctl`, `memory_pressure` and `df` on macOS; on Linux it reads the load average, `/proc/meminfo` (memory and swap) and `df`. Each worker's runner reads the same sources on its own host: `sysctl`, `memory_pressure` and `df` on macOS, `/proc/loadavg`, `/proc/meminfo` and `df` on Linux. On a Windows worker the runner's `runner-sample.ps1` reads CIM: `Win32_Processor`, `Win32_OperatingSystem`, `Win32_PageFileUsage`, plus `DriveInfo` for disk.
 
 ## Library modules
 

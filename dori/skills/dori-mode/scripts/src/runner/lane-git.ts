@@ -10,7 +10,8 @@ import type { CommandResults, LaneGitOp, LaneInspection, SupervisorCommandBodies
  * worktree's dirty/ahead state, the checkout's toplevel/origin/branch, local and remote branch presence, and the
  * `lane.git` ops (`worktree-remove`, `worktree-prune`, `branch-delete`, `remote-branch-delete`) with their output capped at 4 KiB.
  * Discovery and the unpushed-work reads are copied from done-flow.ts (`discoverWorktrees`, `unpushedWorkIn`).
- * Only git reaches origin (the `ahead` read's refresh fetch, `fetch-branch` and `remote-branch-delete`); `gh` stays on the lead.
+ * Only git reaches origin (the `ahead` read's refresh fetch, `fetch-branch` and `remote-branch-delete`); GitHub's API
+ * stays with the supervisor.
  */
 
 /** `lane.git` output (`out`, `err`) is capped at this many bytes each. */

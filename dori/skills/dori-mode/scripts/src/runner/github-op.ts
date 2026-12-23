@@ -19,7 +19,7 @@ export const GITHUB_OP_TITLE_MAX = 256;
 
 /**
  * The fixed answer when the supervisor has no GitHub App access (no `deps.github`, or no token provider for a push
- * credential): the lane keeps its legacy gh and GH_TOKEN path.
+ * credential): the lane has no other way to GitHub.
  */
 export const GITHUB_OP_UNAVAILABLE = "unavailable";
 /** The refusal codes of a GitHub operation; a GitHub or token failure passes its own text in `detail`. */

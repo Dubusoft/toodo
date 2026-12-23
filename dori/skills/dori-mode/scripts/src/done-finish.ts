@@ -116,7 +116,7 @@ export const laneMerges = async (deps: FlowDeps, lane: Lane): Promise<LaneMergeR
   if (!pulls.size) return { why: "no PR of the lane is recorded (no claimed or supervisor-merged PR)" };
   const merges: LaneMerge[] = [];
   for (const { repo, number } of pulls.values()) {
-    const r = await viewPull(deps, repo, number, "state,url,baseRefName,mergeCommit");
+    const r = await viewPull(deps.github, repo, number, false);
     if (!r.ok) return { why: `${repo}#${number} could not be read: ${r.error}` };
     const view = r.value;
     const sha = view.mergeCommit?.oid;
@@ -204,17 +204,18 @@ export const finishClosedTask = async (deps: FlowDeps, lane: Lane): Promise<Task
  * Why a done-claimed lane's PR counts as merged, or undefined: the supervisor merged it (a verified
  * `merge` operation of the lane, its CI_MERGED), a `merged` Done signal's PR reads MERGED, or GitHub reports a PR merged
  * into `ciMergeBase` from a lane worktree's branch at exactly that worktree's HEAD. A remote lane has only the first
- * two: its worktrees are not read from here (D10), while the operation ledger and `gh` are the lead host's own.
+ * two: its worktrees are not read from here (D10), while the operation ledger and App are the lead host's own.
  */
 export const mergeConfirmed = async (deps: FlowDeps, lane: Lane): Promise<string | undefined> => {
   const op = await withOperations(deps, async (store) => store.list({ lane: lane.key }).find((o) => o.action === "merge" && o.state === "verified"));
   if (op) return `CI_MERGED ${op.target}`;
-  const signalled = (await readBindings(lane.done, deps.run, deps.github)).find((b) => !("error" in b));
+  if (!deps.github) return undefined;
+  const signalled = (await readBindings(lane.done, deps.github)).find((b) => !("error" in b));
   if (signalled) return `${signalled.repo}#${signalled.n} merged`;
   if (lane.machine) return undefined;
   const read = await readLane(deps, lane);
   const cwd = await cwdWorktree(deps, lane, read, false);
-  const { atHead } = await readBranchBindings(deps.run, [...(cwd ? [cwd] : []), ...read.worktrees], deps.config.ciMergeBase, deps.github);
+  const { atHead } = await readBranchBindings([...(cwd ? [cwd] : []), ...read.worktrees], deps.config.ciMergeBase, deps.github);
   const pr = atHead[0];
   return pr ? `${pr.repo}#${pr.n} merged into ${pr.base} at ${pr.sha.slice(0, 10)}` : undefined;
 };

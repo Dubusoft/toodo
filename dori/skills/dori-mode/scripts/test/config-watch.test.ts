@@ -39,14 +39,25 @@ test("a valid edit applies live keys in place and reports restart-only keys with
   expect(f.events[1]?.[1]).toContain("stateDir changed");
 });
 
-test("a githubApp change is reported as restart-needed, names toodo restart, and is not applied live", async () => {
+test("a stateDir change alone is restart-needed and names toodo restart", async () => {
+  const f = await fixture();
+  write(f.path, { ignorePanes: ["100"], stateDir: join(state.dir, "moved") });
+  expect(await f.reload()).toEqual({ state: "applied", live: [], restart: ["stateDir"] });
+  expect(f.events.map(([, line]) => line.split(" ")[0])).toEqual(["CONFIG_RELOAD_RESTART_NEEDED"]);
+  expect(f.events[0]?.[1]).toEndWith("(toodo restart)");
+});
+
+test("a retired githubApp is neither applied nor restart-needed, alone or beside a live edit", async () => {
   const f = await fixture();
   write(f.path, { ignorePanes: ["100"], stateDir: state.dir, githubApp: true });
-  expect(await f.reload()).toEqual({ state: "applied", live: [], restart: ["githubApp"] });
-  expect(f.config.githubApp).toBe(false);
-  expect(f.events.map(([, line]) => line.split(" ")[0])).toEqual(["CONFIG_RELOAD_RESTART_NEEDED"]);
-  expect(f.events[0]?.[1]).toContain("githubApp changed");
-  expect(f.events[0]?.[1]).toEndWith("(toodo restart)");
+  expect(await f.reload()).toEqual({ state: "applied", live: [], restart: [] });
+  expect(f.events).toEqual([]);
+  expect("githubApp" in f.config).toBe(false);
+  write(f.path, { ignorePanes: ["100", "200"], stateDir: state.dir, githubApp: false });
+  expect(await f.reload()).toEqual({ state: "applied", live: ["ignorePanes"], restart: [] });
+  expect(f.config.ignorePanes).toEqual(["100", "200"]);
+  expect("githubApp" in f.config).toBe(false);
+  expect(f.events.map(([, line]) => line.split(" ")[0])).toEqual(["CONFIG_RELOADED"]);
 });
 
 test("an ownerLanguage change applies live and its reload line gives the lead the new language rule", async () => {

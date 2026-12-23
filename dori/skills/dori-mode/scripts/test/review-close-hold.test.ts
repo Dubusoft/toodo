@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 
+import { fakeGitHubApi } from "./fake-github.ts";
 import { claimDone, type FlowDeps, watchTick } from "../src/done-flow.ts";
 import { type Lane, statusOf } from "../src/registry.ts";
 import { depsFor, fakeClock, newWorld, withState, type World, withSqliteStore } from "./fakes.ts";
@@ -22,14 +23,20 @@ let asked: string[];
 const pr = { state: "OPEN" };
 const deps = (ms: number, hold = true): FlowDeps => {
   const base = depsFor(world, fakeClock(ms), state.dir, { review: { repos: ["acme/app", "Dubusoft/dori-mode"] } });
-  const run = async (argv: readonly string[], opts?: { timeoutMs?: number }) => {
-    const fields = argv[argv.indexOf("--json") + 1] ?? "";
-    if (argv[0] === "gh" && argv[2] === "view" && fields.includes("headRefOid")) {
-      return { code: 0, out: JSON.stringify({ number: 1, state: pr.state, headRefOid: HEAD, headRefName: "feat/x", baseRefName: "dev", isCrossRepository: false, isDraft: false, mergeable: "MERGEABLE", mergeStateStatus: "BLOCKED", statusCheckRollup: [{ __typename: "CheckRun", status: "IN_PROGRESS" }] }), err: "" };
-    }
-    return base.run(argv, opts);
-  };
-  return { ...base, run, ...(hold ? { reviewHold: async (l: Lane) => { asked.push(l.key); return held; } } : {}) };
+  const github = fakeGitHubApi({
+    pull: async (repo, number, opts) => {
+      const state = opts?.checks ? pr.state : world.prState;
+      if (state !== "OPEN" && state !== "CLOSED" && state !== "MERGED") throw new Error(`unexpected state ${state}`);
+      return { ok: true, value: {
+        number, url: `https://github.com/${repo}/pull/${number}`, title: "PR", body: "", createdAt: "", state,
+        headRefOid: HEAD, headRefName: "feat/x", baseRefName: "dev", isCrossRepository: false, isDraft: false,
+        mergeable: "MERGEABLE", mergeStateStatus: "BLOCKED", mergeCommit: state === "MERGED" ? { oid: "abc1234567890" } : null,
+        statusCheckRollup: opts?.checks ? [{ __typename: "CheckRun", name: "ci", workflowName: "ci",
+          status: "IN_PROGRESS", conclusion: "", startedAt: "", completedAt: "" }] : undefined,
+      } };
+    },
+  });
+  return { ...base, github, ...(hold ? { reviewHold: async (l: Lane) => { asked.push(l.key); return held; } } : {}) };
 };
 const closedVia = () => world.ops.filter((e) => e.op === "close").map((e) => e.key);
 const removals = () => world.ops.filter((e) => e.op === "git" && (e.args as { op: string }).op === "worktree-remove");

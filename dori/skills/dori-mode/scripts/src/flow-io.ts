@@ -5,7 +5,7 @@ import type { FlowDeps } from "./done-flow.ts";
 import { openOperations, operationId, type OperationState, type OperationStore, perform, type ReadBack } from "./operations.ts";
 import { type Lane, laneCheckout } from "./registry.ts";
 import type { Ran } from "./run.ts";
-import type { Check } from "./signals.ts";
+import { checkSignal, githubSignal, splitDone, type Check } from "./signals.ts";
 
 /** What the lane's runner read of a lane's checkout: its worktrees, Done checks, and where its git ran (design A17, D10). */
 export type LaneRead = {
@@ -34,10 +34,9 @@ export const probeWorktree = async (deps: FlowDeps, lane: Lane, path: string): P
 };
 
 /**
- * Reads a lane through its runner: one `q.lane.inspect` (git facts, and the Done checks when `done`), then each worktree
- * the registry recorded or the runner found by key, read one by one (the runner cannot see the registry). A remote
- * lane's worktrees are never read (D10); its Done checks run on the local runner in leadCwd. Throws LaneOpsError when
- * the runner cannot answer.
+ * The supervisor checks GitHub signals. The runner reads git facts and checks the other signals, then probes
+ * worktrees found by key or recorded in the registry. For a remote lane only the local runner in leadCwd is
+ * consulted, never the remote checkout (D10). Throws LaneOpsError when the runner cannot answer.
  */
 export const readLane = async (deps: FlowDeps, lane: Lane, want: { readonly done?: boolean } = {}): Promise<LaneRead> => {
   // Generated file signals predate collection, so their final collision-free name is only known now.
@@ -46,13 +45,29 @@ export const readLane = async (deps: FlowDeps, lane: Lane, want: { readonly done
   const plain = join(root, name);
   const signal = want.done && (lane.done === `file ${plain}` || lane.done === `file ${JSON.stringify(plain)}`)
     ? `file ${JSON.stringify(installedLaneFile(root, lane.key, name))}` : lane.done;
-  const done = want.done ? { done: signal, doneCwd: deps.config.leadCwd } : {};
-  if (lane.machine) {
-    const checks = want.done ? (await deps.ops.inspect(lane, done)).done?.checks : undefined;
-    return { worktrees: [], ...(checks ? { checks } : {}), cwdGone: false, root: deps.config.leadCwd };
-  }
-  const inspection = await deps.ops.inspect(lane, { git: true, roots: [deps.config.leadCwd], ...done });
+  const parts = want.done ? splitDone(signal) : [];
+  const onHost = parts.map(githubSignal);
+  const runnerParts = parts.filter((_, i) => !onHost[i]);
+  const done = runnerParts.length ? { done: runnerParts.join("; "), doneCwd: deps.config.leadCwd } : {};
+  if (lane.machine && !want.done) return { worktrees: [], cwdGone: false, root: deps.config.leadCwd };
+  // Without a Done payload, inspect normally selects the remote runner. Probe the lead explicitly instead.
+  const inspection = lane.machine
+    ? runnerParts.length ? await deps.ops.inspect(lane, done)
+      : await deps.ops.inspect({ key: lane.key, cwd: deps.config.leadCwd }, {})
+    : await deps.ops.inspect(lane, { git: true, roots: [deps.config.leadCwd], ...done });
   const cwdGone = Boolean(lane.cwd) && !inspection.cwdExists;
+  const cwd = lane.machine || cwdGone ? undefined : laneCheckout(lane);
+  const results = inspection.done?.checks ?? [];
+  let index = 0;
+  const checks = !want.done ? undefined : !parts.length ? [{ signal, ok: false, detail: "empty Done line" }]
+    : await Promise.all(parts.map((part, i) => {
+      if (onHost[i]) return checkSignal(part, deps.run, { github: deps.github, cwd });
+      const result = results[index++];
+      if (results.length === runnerParts.length && result?.signal === part) return result;
+      const detail = "missing or mismatched runner check";
+      return { signal: part, ok: false, detail, error: detail };
+    }));
+  if (lane.machine) return { worktrees: [], ...(checks ? { checks } : {}), cwdGone: false, root: deps.config.leadCwd };
   const listed = (inspection.git?.worktrees ?? []).filter((w) => named(lane.key, baseName(w.path)) || named(lane.key, (w.branch ?? "").split("/").pop() ?? ""));
   const paths = [...new Set([...listed.map((w) => w.path), ...(lane.worktrees ?? []).map((p) => p.replace(/\/+$/, ""))])];
   const present = paths.length ? await deps.ops.exists(undefined, paths) : [];
@@ -61,9 +76,7 @@ export const readLane = async (deps: FlowDeps, lane: Lane, want: { readonly done
     if (!present[i]) { worktrees.push({ path, exists: false }); continue; }
     worktrees.push((await probeWorktree(deps, lane, path)) ?? listed.find((w) => w.path === path) ?? { path, exists: true, error: "git lists no worktree there" });
   }
-  const checks = inspection.done?.checks;
-  const checkout = laneCheckout(lane);
-  return { worktrees, ...(checks ? { checks } : {}), cwdGone, root: checkout && !cwdGone ? checkout : deps.config.leadCwd };
+  return { worktrees, ...(checks ? { checks } : {}), cwdGone, root: cwd ?? deps.config.leadCwd };
 };
 
 export const withOperations = async <T>(deps: FlowDeps, body: (store: OperationStore) => Promise<T>): Promise<T> => {

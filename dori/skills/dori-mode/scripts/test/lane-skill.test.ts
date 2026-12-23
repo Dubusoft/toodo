@@ -53,9 +53,9 @@ const frozenGhWording = (text: string): string => text
   .replace("<milestone|progress|request|blocked>", "<milestone|progress|question|request|blocked>")
   .replace("; request (owner input, see the owner-input rule above)", "; question (with --option choices, see the owner-decision rule above), request (owner input, see the owner-input rule above)")
   .replace("(no monitor, wait, sleep or polling loop on it)", "(no monitor, wait, sleep, polling loop or `gh pr checks --watch` on it)")
-  .replace(/- In GitHub App mode no GitHub token is in the lane environment: [^\n]*? Use every secret only through/, "- Only GH_TOKEN and GITHUB_TOKEN are in the lane environment. Use every other secret only through")
+  .replace(/- No GitHub token is in the lane environment: [^\n]*? Use every secret only through/, "- Only GH_TOKEN and GITHUB_TOKEN are in the lane environment. Use every other secret only through")
   .replace("transcript. Production deploys", "transcript. GitHub access uses GH_TOKEN directly: gh and git push https://... read it. Production deploys")
-  .replace(/backup; ~\/\.npmrc \(in GitHub App mode[^)]*\)[^;]*; /, "backup; gh's hosts.yml login and ~/.npmrc (GitHub and registry tokens arrive in the lane environment at launch); ");
+  .replace(/backup; ~\/\.npmrc \(no GitHub token is in the lane environment[^)]*\)[^;]*; /, "backup; gh's hosts.yml login and ~/.npmrc (GitHub and registry tokens arrive in the lane environment at launch); ");
 
 /**
  * The footer without the no-change lines of a `pr` lane, the remote-effect rule, the input-text rule, the task-name rule

@@ -1,3 +1,5 @@
+import { fakeGitHubApi } from "./fake-github.ts";
+import type { GitHubPull, GitHubRollupItem } from "../src/github-types.ts";
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
@@ -20,7 +22,7 @@ import { type Lane, Registry, statusOf, takeoverReleased, withStatus } from "../
 import { LAUNCH_ACTION, ledgerRows, ledgerState } from "../src/autopilot.ts";
 import { openOperations, plan, settleOperation } from "../src/operations.ts";
 import { type OwnerDecision, updateDecisions } from "../src/decision-store.ts";
-import { depsFor, fakeClock, fakeLaneTaskWriter, newWorld, sent, withState, type World, WT, withSqliteStore } from "./fakes.ts";
+import { depsFor, fakePull, fakeClock, fakeLaneTaskWriter, newWorld, sent, withState, type World, WT, withSqliteStore } from "./fakes.ts";
 
 const T0 = Date.parse("2026-01-01T12:00:00.000Z");
 const MIN = 60_000;
@@ -162,13 +164,13 @@ test("a done claim records the lane's open same-repo PRs at their live head SHA,
   const bound: Lane = { ...lane, done: 'merged acme/app#1; merged acme/app#5; command ["gh","pr","list","-R","acme/app","--head","feat","--json","number"]' };
   await at(T0).registry.write(bound);
   const base = at(T0);
-  const run = async (argv: readonly string[], opts?: { timeoutMs?: number }) => {
-    if (argv[0] === "gh" && argv[2] === "view" && argv[3] === "1") return { code: 0, out: JSON.stringify({ number: 1, state: "OPEN", headRefOid: HEAD, isCrossRepository: false }), err: "" };
-    if (argv[0] === "gh" && argv[2] === "view" && argv[3] === "5") return { code: 1, out: "", err: "HTTP 502" };
-    if (argv[0] === "gh" && argv[2] === "list") return { code: 0, out: JSON.stringify([{ number: 9, state: "OPEN", headRefOid: "b".repeat(40), isCrossRepository: true }, { number: 3, state: "OPEN", headRefOid: "c".repeat(40), isCrossRepository: false }]), err: "" };
-    return base.run(argv, opts);
-  };
-  await claimDone({ ...base, run }, bound, "merged acme/app#1");
+  const github = fakeGitHubApi({
+    pull: async (_repo, number) => number === 1 ? { ok: true, value: fakePull({ number, headRefOid: HEAD }) }
+      : { ok: false, code: 1, error: "HTTP 502" },
+    pullsByHead: async () => ({ ok: true, value: [fakePull({ number: 9, headRefOid: "b".repeat(40), isCrossRepository: true }),
+      fakePull({ number: 3, headRefOid: "c".repeat(40) })] }),
+  });
+  await claimDone({ ...base, github }, bound, "merged acme/app#1");
   expect((await base.registry.read("demo-lane"))?.claim?.pulls).toEqual([{ repo: "acme/app", number: 1, sha: HEAD }, { repo: "acme/app", number: 3, sha: "c".repeat(40) }]);
 });
 
@@ -246,12 +248,12 @@ test("a second done with the same evidence keeps the first claim: one LANE_DONE_
   await claimDone(at(T0), lane, "merged acme/app#1 abc123");
   expect(await watchTick(at(T0))).toEqual(["LANE_DONE_CLAIMED demo-lane w:p1 merged acme/app#1 abc123 | verified: pr=none sig=ok"]);
   const notices = sent(world).length;
-  const ghCalls = world.calls.filter((c) => c[0] === "gh").length;
+  const readCount = world.githubReads.length;
   expect(await claimDone(at(T0 + 2 * MIN), lane, "merged acme/app#1 abc123")).toBe(`LANE_DONE_ALREADY_CLAIMED demo-lane ${new Date(T0).toISOString()} merged acme/app#1 abc123`);
   const after = await at(T0).registry.read("demo-lane");
   expect(after?.claim).toMatchObject({ at: new Date(T0).toISOString(), emitted: true });
   expect(sent(world)).toHaveLength(notices);
-  expect(world.calls.filter((c) => c[0] === "gh")).toHaveLength(ghCalls);
+  expect(world.githubReads).toHaveLength(readCount);
   expect(await watchTick(at(T0 + 3 * MIN))).toEqual([]);
   // New evidence is a new claim, announced again.
   await claimDone(at(T0 + 4 * MIN), lane, "merged acme/app#1 def456");
@@ -385,18 +387,17 @@ test("LANE_CLOSED keeps the PR URL the claim names", async () => {
   expect(lines[0]).toBe(`LANE_CLOSED demo-lane closed seen-claim ${url}`);
 });
 
-test("settling a claim reads each Done signal once, in one inspection by the lane's runner, reusing them in the close", async () => {
+test("settling a claim reads each Done signal once on the host and reuses the checks in the close", async () => {
   livePane();
   await claimDone(at(T0), lane, "merged acme/app#1");
   await watchTick(at(T0));
-  // The Done signal reads (signals.ts), not branch cleanup's own PR read (other --json fields).
-  const reads = (from: number) => world.calls.slice(from).filter((c) => c[0] === "gh" && c[2] === "view" && (c.at(-1) === "state,mergeCommit" || c.at(-1) === "state")).map((c) => c.slice(1, 4).join(" "));
-  const start = world.calls.length;
+  const start = world.githubReads.length;
   const opsStart = world.ops.length;
   expect((await watchTick(at(T0 + 5 * MIN + 1)))[0]).toBe("LANE_CLOSED demo-lane closed seen-claim");
   const doneReads = world.ops.slice(opsStart).filter((e) => e.op === "inspect" && (e.args as { want: { done?: string } }).want.done !== undefined);
-  expect(doneReads.map((e) => (e.args as { want: unknown }).want)).toEqual([{ git: true, roots: ["/repo"], done: lane.done, doneCwd: "/repo" }]);
-  expect(reads(start).sort()).toEqual(["issue view 2", "pr view 1"]);
+  expect(doneReads).toEqual([]);
+  // One PR signal read and one cleanup binding; the issue has no cleanup read.
+  expect(world.githubReads.slice(start).sort()).toEqual(["issue acme/app 2", "pull acme/app 1", "pull acme/app 1"]);
 });
 
 test("a close runs through the lane's runner: inspect, then lane.close, with its worktree queued instead of removed", async () => {
@@ -550,20 +551,20 @@ test("a Done signal that does not read back live becomes the objection", async (
   expect(closedVia()).toHaveLength(0);
 });
 
+const rollup = (checks: { status: string; conclusion?: string; name?: string; startedAt?: string }[]): GitHubRollupItem[] =>
+  checks.map((c, index) => ({ __typename: "CheckRun", name: c.name ?? `ci-${index}`, workflowName: "ci", status: c.status,
+    conclusion: c.conclusion ?? "", startedAt: c.startedAt ?? "", completedAt: "" }));
+
 /** A lane whose Done is one `merged` PR the claim binds at HEAD; its live view follows `pr` (checks, head, state). */
-const mergeOnly = (pr: { state: string; head?: string; checks: { status: string; conclusion?: string }[] }) => {
+const mergeOnly = (pr: { state: GitHubPull["state"]; head?: string; checks: { status: string; conclusion?: string }[] }) => {
   const HEAD = "a".repeat(40);
   const bound: Lane = { ...lane, done: "merged acme/app#1" };
   const deps = (ms: number): FlowDeps => {
     const base = at(ms);
-    const run = async (argv: readonly string[], opts?: { timeoutMs?: number }) => {
-      const fields = argv[argv.indexOf("--json") + 1] ?? "";
-      if (argv[0] === "gh" && argv[2] === "view" && fields.includes("headRefOid") && !fields.includes("headRefName")) {
-        return { code: 0, out: JSON.stringify({ number: 1, state: pr.state, headRefOid: pr.head ?? HEAD, isCrossRepository: false, isDraft: false, mergeable: "MERGEABLE", mergeStateStatus: "BLOCKED", statusCheckRollup: pr.checks.map((c) => ({ __typename: "CheckRun", ...c })) }), err: "" };
-      }
-      return base.run(argv, opts);
-    };
-    return { ...base, run };
+    return { ...base, github: fakeGitHubApi({ pull: async () => ({ ok: true, value: fakePull({
+      number: 1, state: pr.state, headRefOid: pr.head ?? HEAD, mergeStateStatus: "BLOCKED",
+      mergeCommit: pr.state === "MERGED" ? { oid: "abc1234567890" } : null, statusCheckRollup: rollup(pr.checks),
+    }) }) }) };
   };
   return { bound, deps, HEAD };
 };
@@ -571,7 +572,7 @@ const mergeOnly = (pr: { state: string; head?: string; checks: { status: string;
 test("a Done=merged claim whose CI outlasts the window stays claimed, stays mergeable for the supervisor, and closes once the PR merges", async () => {
   livePane();
   world.prState = "OPEN";
-  const pr: { state: string; checks: { status: string; conclusion?: string }[] } = { state: "OPEN", checks: [{ status: "IN_PROGRESS" }] };
+  const pr: { state: GitHubPull["state"]; checks: { status: string; conclusion?: string }[] } = { state: "OPEN", checks: [{ status: "IN_PROGRESS" }] };
   const { bound, deps, HEAD } = mergeOnly(pr);
   await deps(T0).registry.write(bound);
   await claimDone(deps(T0), bound, "PR acme/app#1 pushed");
@@ -595,7 +596,7 @@ test("a Done=merged claim whose CI outlasts the window stays claimed, stays merg
 
 test("a Done=merged claim objects with the reason once a check fails, the head moves, or the merge wait passes mergeWaitMaxMin", async () => {
   world.prState = "OPEN";
-  const pr: { state: string; head?: string; checks: { status: string; conclusion?: string }[] } = { state: "OPEN", checks: [{ status: "QUEUED" }] };
+  const pr: { state: GitHubPull["state"]; head?: string; checks: { status: string; conclusion?: string }[] } = { state: "OPEN", checks: [{ status: "QUEUED" }] };
   const { bound, deps } = mergeOnly(pr);
   const objection = async () => ((await at(T0).registry.read("demo-lane")) ?? bound).objection?.reasons;
   // Each change lands after the claim's announcement, so the settle at the window's end (not the pre-check) objects.
@@ -623,15 +624,16 @@ test("a Done=merged claim objects with the reason once a check fails, the head m
 
 test("a fresh claim is read once before it wakes the lead: a conflict, a failed check, a moved head or unpushed work is objected to instead", async () => {
   world.prState = "OPEN";
-  const view = { mergeable: "MERGEABLE", head: "a".repeat(40), checks: [{ status: "COMPLETED", conclusion: "SUCCESS" }] as { status: string; conclusion?: string; name?: string; startedAt?: string }[] };
+  const view: { mergeable: GitHubPull["mergeable"]; head: string; checks: Parameters<typeof rollup>[0] } = {
+    mergeable: "MERGEABLE", head: "a".repeat(40), checks: [{ status: "COMPLETED", conclusion: "SUCCESS" }],
+  };
   const { bound, deps } = mergeOnly({ state: "OPEN", checks: [] });
   const live = (ms: number): FlowDeps => {
     const base = deps(ms);
-    return { ...base, run: async (argv, opts) => {
-      const r = await base.run(argv, opts);
-      if (argv[0] !== "gh" || argv[2] !== "view" || !argv.includes("state,headRefOid,isDraft,mergeable,mergeStateStatus,statusCheckRollup")) return r;
-      return { ...r, out: JSON.stringify({ ...JSON.parse(r.out), mergeable: view.mergeable, mergeStateStatus: view.mergeable === "CONFLICTING" ? "DIRTY" : "BLOCKED", headRefOid: view.head, statusCheckRollup: view.checks.map((c) => ({ __typename: "CheckRun", ...c })) }) };
-    } };
+    return { ...base, github: fakeGitHubApi({ pull: async (_repo, number, opts) => ({ ok: true,
+      value: fakePull({ number, headRefOid: opts?.checks ? view.head : "a".repeat(40), mergeable: view.mergeable,
+        mergeStateStatus: view.mergeable === "CONFLICTING" ? "DIRTY" : "BLOCKED", statusCheckRollup: rollup(view.checks) }),
+    }) }) };
   };
   const claim = async (ms: number): Promise<string[]> => {
     await deps(ms).registry.write(bound);
@@ -667,34 +669,28 @@ test("a PR GitHub cannot be read for at the claim is UNREAD in the snapshot, nev
   await deps(T0).registry.write(bound);
   await claimDone(deps(T0), bound, "claim");
   const base = deps(T0);
-  const unread: FlowDeps = { ...base, run: async (argv, opts) => argv[0] === "gh" && argv[2] === "view" ? { code: 1, out: "", err: "HTTP 502" } : base.run(argv, opts) };
+  const unread: FlowDeps = { ...base, github: fakeGitHubApi({ pull: async () => ({ ok: false, code: 1, error: "HTTP 502" }) }) };
   expect(await watchTick(unread)).toEqual(["LANE_DONE_CLAIMED demo-lane w:p1 claim | verified: pr=#1 head=aaaaaaa checks=UNREAD conflict=UNREAD sig=0/1"]);
   expect(statusOf((await at(T0).registry.read("demo-lane"))!)).toBe("done-claimed");
 });
 
 /** A lane whose Done is `pr acme/app feat/x`: its green PR #7 (into `base`) reads live while open; the claim binds it at HEAD. */
-const greenPrLane = (pr: { state: string; base: string; mergeable?: string }) => {
+const greenPrLane = (pr: { state: GitHubPull["state"]; base: string; mergeable?: GitHubPull["mergeable"] }) => {
   const HEAD = "c".repeat(40);
   const bound: Lane = { ...lane, done: "pr acme/app feat/x" };
-  const green = [{ __typename: "CheckRun", status: "COMPLETED", conclusion: "SUCCESS" }];
+  const green = rollup([{ status: "COMPLETED", conclusion: "SUCCESS" }]);
   const deps = (ms: number): FlowDeps => {
-    const base = at(ms);
-    // The signal is read through the lane's runner (the fake world); the claim's bindings and the merge wait through `run`.
-    world.prList = [{ number: 7, state: pr.state, isDraft: false, isCrossRepository: false, statusCheckRollup: green, url: "https://github.com/acme/app/pull/7", createdAt: "2026-01-01T11:00:00Z" }];
-    const run = async (argv: readonly string[], opts?: { timeoutMs?: number }) => {
-      const json = (body: unknown) => ({ code: 0, out: JSON.stringify(body), err: "" });
-      if (argv[0] === "gh" && argv[2] === "list" && argv.includes("open")) return json(pr.state === "OPEN" ? [{ number: 7, state: "OPEN", headRefOid: HEAD, isCrossRepository: false }] : []);
-      if (argv[0] === "gh" && argv[2] === "view" && argv[3] === "7") return json({ state: pr.state, baseRefName: pr.base, headRefOid: HEAD, isDraft: false, mergeable: pr.mergeable ?? "MERGEABLE", mergeStateStatus: pr.mergeable === "CONFLICTING" ? "DIRTY" : "CLEAN", statusCheckRollup: green });
-      return base.run(argv, opts);
-    };
-    return { ...base, run };
+    world.prList = [fakePull({ state: pr.state, headRefName: "feat/x", headRefOid: HEAD, baseRefName: pr.base,
+      mergeable: pr.mergeable ?? "MERGEABLE", mergeStateStatus: pr.mergeable === "CONFLICTING" ? "DIRTY" : "CLEAN",
+      statusCheckRollup: green, createdAt: "2026-01-01T11:00:00Z" })];
+    return at(ms);
   };
   return { bound, deps, HEAD };
 };
 
 test("a lane that stops at its green PR into the merge base stays claimed past the window until the supervisor merges it, then closes", async () => {
   livePane();
-  const pr = { state: "OPEN", base: "dev" };
+  const pr: { state: GitHubPull["state"]; base: string } = { state: "OPEN", base: "dev" };
   const { bound, deps, HEAD } = greenPrLane(pr);
   await deps(T0).registry.write(bound);
   await claimDone(deps(T0), bound, "https://github.com/acme/app/pull/7 green");
@@ -713,7 +709,7 @@ test("a lane that stops at its green PR into the merge base stays claimed past t
 
 test("a green PR the supervisor never merges (another base) does not hold the close, nor does one past mergeWaitMaxMin", async () => {
   livePane();
-  const pr = { state: "OPEN", base: "main" };
+  const pr: { state: GitHubPull["state"]; base: string } = { state: "OPEN", base: "main" };
   const { bound, deps } = greenPrLane(pr);
   await deps(T0).registry.write(bound);
   await claimDone(deps(T0), bound, "PR into main green");
@@ -729,7 +725,7 @@ test("a green PR the supervisor never merges (another base) does not hold the cl
 
 test("a claimed PR that conflicts with its base by the settle is objected to, never closed verified-done, whatever its base or the merge wait", async () => {
   livePane();
-  const pr: { state: string; base: string; mergeable?: string } = { state: "OPEN", base: "dev" };
+  const pr: { state: GitHubPull["state"]; base: string; mergeable?: GitHubPull["mergeable"] } = { state: "OPEN", base: "dev" };
   const { bound, deps } = greenPrLane(pr);
   await deps(T0).registry.write(bound);
   await claimDone(deps(T0), bound, "https://github.com/acme/app/pull/7 green");
@@ -1042,10 +1038,9 @@ test("a close whose claim the lead already received is marked seen-claim and wak
   expect(statusOf((await at(T0).registry.read("demo-lane")) ?? lane)).toBe("done-claimed");
   // Its PR then reads merged: the lane closes at once, before the lead got the claim, so this close wakes the lead.
   const base = onDelivery(T0 + 61 * MIN, () => false);
-  const merged = JSON.stringify({ state: "MERGED", headRefName: "demo-lane", headRefOid: "a".repeat(40), baseRefName: "dev", isCrossRepository: false });
-  const run: FlowDeps["run"] = async (argv, opts) =>
-    argv[0] === "gh" && argv[2] === "view" && argv.includes("state,headRefName,headRefOid,baseRefName,isCrossRepository") ? { code: 0, out: merged, err: "" } : base.run(argv, opts);
-  const unseen = (await watchTick({ ...base, run }))[0] ?? "";
+  world.prList = [fakePull({ number: 1, state: "MERGED", headRefName: "demo-lane", headRefOid: "a".repeat(40),
+    baseRefName: "dev", mergeCommit: { oid: "abc1234567890" } })];
+  const unseen = (await watchTick(base))[0] ?? "";
   expect(unseen).toStartWith("LANE_CLOSED demo-lane closed");
   expect(unseen).not.toContain("seen-claim");
   expect(eventClass(unseen)).toBe("lead-urgent");
@@ -1131,7 +1126,7 @@ test("a clean PR claim of an autopilot lane is posted by the supervisor, reaches
   livePane();
   const { posts, post } = recordingPost();
   const never = () => false;
-  const pr = { state: "OPEN", base: "dev" };
+  const pr: { state: GitHubPull["state"]; base: string } = { state: "OPEN", base: "dev" };
   const green = greenPrLane(pr);
   const ap: Lane = { ...green.bound, key: "ap-12-1", task: 12 };
   reserveAutopilot(true);
@@ -1178,7 +1173,7 @@ test("a clean claim of an autopilot lane with no PR and its report.md is not aut
 test("an auto-reported claim whose bound PR is open and green is kept, neither closed nor objected to, until the supervisor merges it", async () => {
   livePane();
   const { post } = recordingPost();
-  const pr = { state: "OPEN", base: "dev" };
+  const pr: { state: GitHubPull["state"]; base: string } = { state: "OPEN", base: "dev" };
   const green = greenPrLane(pr);
   const all = { autoReport: "all" } as const;
   await green.deps(T0).registry.write(green.bound);
@@ -1293,7 +1288,7 @@ const recordingFinish = () => {
   return { finished, finishTask };
 };
 /** Under autoReport `final`, with a task finisher: ap-12-1 bound to green PR #7 (`pr`), claimed with a Korean done text. */
-const finalAp = async (pr: { state: string; base: string }, post: AutoReportPost) => {
+const finalAp = async (pr: { state: GitHubPull["state"]; base: string }, post: AutoReportPost) => {
   const green = greenPrLane(pr);
   const finish = recordingFinish();
   const deps = (ms: number): FlowDeps => ({ ...reporting(green.deps(ms), post, { autoReport: "final" }, () => false), finishTask: finish.finishTask });
@@ -1309,7 +1304,7 @@ const claimOf = async () => (await at(T0).registry.read("ap-12-1"))?.claim;
 test("autoReport final posts nothing at a clean PR claim, hands it to the lead as digest report=final, and the merged close is its one result", async () => {
   livePane();
   const { posts, post } = recordingPost();
-  const pr = { state: "OPEN", base: "dev" };
+  const pr: { state: GitHubPull["state"]; base: string } = { state: "OPEN", base: "dev" };
   const { deps, finished } = await finalAp(pr, post);
   const lines = await watchTick(deps(T0));
   expect(lines).toEqual([FINAL_CLAIM]);
@@ -1525,4 +1520,16 @@ test("a conversation lane's clean claim with no PR is never auto-reported: it wa
   const { posts, post } = recordingPost();
   expect(await claimAp(post, KO_TEXT, { ap: { ...reportedAp, conversation: "c" } })).toEqual([URGENT_CLAIM]);
   expect(posts).toEqual([]);
+});
+
+test("without the host a new GitHub claim, forced close and watch are refused but a duplicate is preserved", async () => {
+  const local = { ...at(T0), github: undefined };
+  expect(await claimDone(local, lane, "ready")).toStartWith("LANE_DONE_NOT_CLAIMED demo-lane: GitHub App unavailable");
+  expect((await local.registry.read(lane.key))?.claim).toBeUndefined();
+  expect((await closeLane(local, lane, "close", { force: true })).lines[0]).toStartWith("REFUSED demo-lane: GitHub App unavailable");
+  expect(await claimDone(at(T0), lane, "ready")).toStartWith("LANE_DONE_CLAIMED ");
+  expect(await claimDone(local, lane, "ready")).toStartWith("LANE_DONE_ALREADY_CLAIMED ");
+  expect((await watchTick(local))[0]).toStartWith("LANE_WATCH_WARN demo-lane GitHub App unavailable");
+  expect((await local.registry.read(lane.key))?.claim?.emitted).toBe(false);
+  expect(closedVia()).toEqual([]);
 });

@@ -136,11 +136,11 @@ test("laneInspect({git:true, done}) returns the worktrees with dirty/ahead and t
   expect(got.git?.worktrees).toEqual([{ path: WT, branch: "demo-lane", exists: true, dirty: true, ahead: 3 }]);
   expect(got.done).toEqual({
     cwd: "/repo", fallback: false,
-    checks: [{ signal: "merged o/r#1", ok: true, detail: "MERGED abc1234567" }, { signal: "closed o/r#2", ok: true, detail: "CLOSED" }],
+    checks: ["merged o/r#1", "closed o/r#2"].map((signal) => ({ signal, ok: false,
+      detail: "GitHub App unavailable; use the Toodo host", error: "GitHub App unavailable; use the Toodo host" })),
   });
-  // git and gh ran on this host, in the lane's directories
   expect(w.calls.some((c) => c.join(" ") === `git -C ${WT} status --porcelain --untracked-files=normal`)).toBe(true);
-  expect(w.calls.some((c) => c[0] === "gh" && c[1] === "pr")).toBe(true);
+  expect(w.calls.some((c) => c[0] === "gh")).toBe(false);
 });
 
 test("laneInspect runs Done checks in doneCwd when the lane cwd is gone (fallback), and with no record reads missing", async () => {

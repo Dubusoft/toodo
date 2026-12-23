@@ -1,5 +1,6 @@
 import { settleLaunchPromises } from "../launch-promise.ts";
 import { realClock } from "../run.ts";
+import { githubSignal } from "../signals.ts";
 import { Waits } from "../waits.ts";
 import { type CliCommand, die, offlineWarn } from "./context.ts";
 
@@ -39,7 +40,7 @@ export const waitCommand: CliCommand = {
       // A registered wait keeps a launch the lead promised the owner (launch-promise.ts).
       settleLaunchPromises(config.stateDir, now);
       console.log(`WAIT_REGISTERED ${wait.key}${target ? ` machine=${target.machine}` : ""}`);
-      if (target?.offline) console.log(offlineWarn(target.machine, "wait"));
+      if (target?.offline && !githubSignal(wait.until)) console.log(offlineWarn(target.machine, "wait"));
     }
   },
 };

@@ -15,9 +15,9 @@ import { parseSignal, splitDone } from "./signals.ts";
  * toodo.dev App's short-lived installation tokens (`deps.github`), and for a push hands out only a `push` token for the
  * lane's own repository. Every operation is allowed only for an open lane of the asking runner whose Done signals hold
  * `pr <repo> <branch>`, for that repo (any case) and that head; a PR's base is always the configured CI merge base
- * (`ciMergeBase`, the base ci-follow.ts merges into). Without App access the answer is the fixed code `unavailable`,
- * and the lane keeps its legacy gh and GH_TOKEN. Logs name runner, lane, op, repo, outcome and PR number, never a
- * title, body or token.
+ * (`ciMergeBase`, the base ci-follow.ts merges into). Without App access the answer is the fixed code `unavailable`;
+ * the lane has no other way to GitHub. Logs name runner, lane, op, repo, outcome and PR number, never a title, body or
+ * token.
  */
 
 export type LanePrDeps = {
@@ -67,13 +67,13 @@ export const laneGitHubOp = (deps: LanePrDeps) => async (label: string, request:
     return { ok: false, code, detail };
   };
   const failed = (r: Extract<GitHubResult<unknown>, { readonly ok: false }>): GitHubOpReply => r.error === TOKEN_UNAVAILABLE
-    ? refuse(GITHUB_OP_UNAVAILABLE, "the supervisor could not get a GitHub App token; use the lane's gh and GH_TOKEN")
+    ? refuse(GITHUB_OP_UNAVAILABLE, "the supervisor could not get a GitHub App token; try again later or ask the lead")
     : refuse(GITHUB_OP_CODES.failed, r.error);
   try {
     const push = request.op === "push-credential";
     const github = deps.github;
     const tokens = deps.tokens;
-    if (push ? !tokens : !github) return refuse(GITHUB_OP_UNAVAILABLE, "the supervisor has no GitHub App access; use the lane's gh and GH_TOKEN");
+    if (push ? !tokens : !github) return refuse(GITHUB_OP_UNAVAILABLE, "the supervisor has no GitHub App access (it runs on the Toodo host, signed in to toodo.dev); ask the lead");
     const lane = (await deps.openLanes()).find((l) => l.key === request.key);
     if (!lane) return refuse(GITHUB_OP_CODES.denied, `${request.key} is not an open lane`);
     if (runnerOf(lane) !== label) {
@@ -95,7 +95,7 @@ export const laneGitHubOp = (deps: LanePrDeps) => async (label: string, request:
       const minted = await (tokens as GitHubTokens)(repo, "push");
       if (!minted.ok) {
         return minted.error === GITHUB_OP_UNAVAILABLE
-          ? refuse(GITHUB_OP_UNAVAILABLE, "the supervisor could not get a GitHub App token; use the lane's gh and GH_TOKEN")
+          ? refuse(GITHUB_OP_UNAVAILABLE, "the supervisor could not get a GitHub App token; try again later or ask the lead")
           : refuse(GITHUB_OP_CODES.failed, `toodo.dev refused a push token: ${minted.error}`);
       }
       deps.log(`LANE_GITHUB_OP ${what} push token expires=${minted.expiresAt}`);

@@ -1,3 +1,4 @@
+import { fakeGitHubApi } from "./fake-github.ts";
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -7,9 +8,9 @@ import type { FlowDeps } from "../src/done-flow.ts";
 import { eventClass } from "../src/event-policy.ts";
 import { checkMemory, itemRefs, MEMORY_CHECK_EVERY_MS, MEMORY_CHECK_GROWTH_BYTES, memorySizeTrigger, memorySweep, needsAction, openItems, renderMemoryReport } from "../src/memory-check.ts";
 import type { Lane } from "../src/registry.ts";
-import { type Ran, run, type RunOptions } from "../src/run.ts";
+import { run } from "../src/run.ts";
 import { runSweeps, supervisorSweeps } from "../src/supervise-sweeps.ts";
-import { depsFor, fakeClock, newWorld, withState } from "./fakes.ts";
+import { fakePull, depsFor, fakeClock, newWorld, withState } from "./fakes.ts";
 
 const T0 = Date.parse("2026-10-22T00:00:00.000Z");
 const MIN = 60_000;
@@ -38,14 +39,6 @@ const lane = (key: string, patch: Partial<Lane> = {}): Lane => ({
   openedAt: new Date(T0).toISOString(), ...patch,
 });
 
-/** gh pr view N -R repo: PRs 7 and 9 merged, the rest open. git runs for real, on the fixture repo. */
-const prRunner = (calls: string[][]) => async (argv: readonly string[], opts?: RunOptions): Promise<Ran> => {
-  if (argv[0] === "git") return run(argv, opts);
-  calls.push([...argv]);
-  if (argv[0] === "gh" && argv[1] === "pr" && argv[2] === "view") return { code: 0, out: JSON.stringify({ state: ["7", "9"].includes(argv[3] ?? "") ? "MERGED" : "OPEN" }), err: "" };
-  return { code: 1, out: "", err: `unexpected ${argv.join(" ")}` };
-};
-
 const git = async (repo: string, ...args: string[]): Promise<void> => {
   const r = await run(["git", "-C", repo, "-c", "user.name=t", "-c", "user.email=t@t", ...args]);
   if (r.code !== 0) throw new Error(`git ${args.join(" ")}: ${r.err}`);
@@ -70,7 +63,13 @@ const setup = async (human = HUMAN, maxKb = 15, limits: Partial<MemoryLimits> = 
   const base = depsFor(newWorld(), fakeClock(T0), join(state.dir, "state"), {
     memoryCheck: { repo: memory }, memoryLimits: { ...DEFAULT_MEMORY_LIMITS, humanMaxKb: maxKb, ...limits },
   });
-  const deps: FlowDeps = { ...base, run: prRunner(calls) };
+  const deps: FlowDeps = { ...base, run: (argv, opts) => {
+    if (argv[0] !== "git") throw new Error(`unexpected ${argv.join(" ")}`);
+    return run(argv, opts);
+  }, github: fakeGitHubApi({ pull: async (repo, number) => {
+    calls.push([repo, String(number)]);
+    return { ok: true, value: fakePull({ number, state: [7, 9].includes(number) ? "MERGED" : "OPEN" }) };
+  } }) };
   await deps.registry.write(lane("dori-ack", { closedAt: new Date(T0).toISOString(), status: "closed" }));
   await deps.registry.write(lane("live-lane"));
   mkdirSync(join(deps.config.stateDir, "lanes-closed"), { recursive: true });
@@ -114,7 +113,7 @@ test("the report names stale Open items by closed lane and merged PR, reads only
   expect(text).toContain(`SYSTEM ~${Math.floor(Buffer.byteLength(HUMAN) / 4)} tokens`);
   expect(text).toContain("STALE #1");
   expect(text.split("\n").at(-1)).toStartWith("MEMORY_CHECK action needed");
-  expect(calls.every((c) => c[0] === "gh" && c[1] === "pr" && c[2] === "view")).toBe(true);
+  expect(calls).toEqual([["acme/app", "7"], ["acme/app", "9"]]);
   expect({ text: readFileSync(file, "utf8"), mtime: statSync(file).mtimeMs, files: readdirSync(memory, { recursive: true }) }).toEqual(before);
 });
 
@@ -376,4 +375,12 @@ test("the supervisor's sweeps include the memory sweep, so its line reaches the 
   expect(sweeps.map(([name]) => name)).toContain("memory");
   await runSweeps(sweeps, async (line) => { queue.push(line); }, deps.clock.now, new Map(), () => {});
   expect(queue.filter((line) => line.startsWith("MEMORY_CHECK "))).toHaveLength(1);
+});
+
+test("without the App each distinct PR is unchecked and closed lanes are still checked", async () => {
+  const { deps, calls } = await setup(HUMAN.replace("PR #9", "acme/app#7 and PR #9"));
+  const report = await checkMemory({ ...deps, github: undefined }, "/home/test");
+  expect(report.unchecked).toEqual([7, 9].map((n) => `PR acme/app#${n}: GitHub App unavailable; use the Toodo host`));
+  expect(report.stale.map((s) => s.refs)).toEqual([["closed lane dori-ack", "closed lane hsj-dead"]]);
+  expect(calls).toEqual([]);
 });

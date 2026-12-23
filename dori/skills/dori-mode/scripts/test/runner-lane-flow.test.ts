@@ -20,7 +20,7 @@ import { commandDispatcher } from "../src/runner/serve.ts";
 import { RunnerState } from "../src/runner/state.ts";
 import type { AnyRunnerEvent, RunnerEventBodies, RunnerEventType } from "../src/runner/protocol.ts";
 import { depsFor, fakeClock, newWorld, withState } from "./fakes.ts";
-import { hcAnswer, launchLines, newHcWorld, sentTo } from "./runner-hc-world.ts";
+import { GITHUB_UNSET, gitCredentialExports, hcAnswer, launchLines, newHcWorld, sentTo } from "./runner-hc-world.ts";
 
 /** A scripted hc whose first terminal is t7 (pane hc:t7). */
 const worldAt7 = () => { const world = newHcWorld(); world.next = 7; return world; };
@@ -96,7 +96,7 @@ test("lane.start on the runner, its lane.started, then a done report make exactl
   });
   await t.deps.registry.patch("lane-a", { fileRun: FILES.run });
   await lanes.start({ cmdId: "c1", key: "lane-a", briefText: "# brief\n", done: "x", thread: "none", cwd: "/repo", agentProfile: "omo", mode: "ulw", model: "m1", sandbox: true, expectedLaneGen: 0, files: FILES });
-  expect(launchLines(calls)[0]).toStartWith(`export DO_NOT_TRACK=1 DORI_LANE_KEY=lane-a DORI_LANE_DAG=${laneDagFile("lane-a")} DORI_LANE_TOKEN_FILE=${lanes.tokenPath("lane-a")} DORI_LANE_OUT=${join(runnerDir, "briefs", "lane-a.out")}; eval "$(DORI_SECRET_ENV_LOAD=1 dori secret env)"; omo --extension ${join(runnerDir, "bin", "omo-dag-bridge.js")} --model m1 `);
+  expect(launchLines(calls)[0]).toStartWith(`unset ${GITHUB_UNSET}; export DO_NOT_TRACK=1 DORI_LANE_KEY=lane-a DORI_LANE_DAG=${laneDagFile("lane-a")} DORI_LANE_TOKEN_FILE=${lanes.tokenPath("lane-a")} DORI_LANE_OUT=${join(runnerDir, "briefs", "lane-a.out")} ${gitCredentialExports()}; eval "$(DORI_SECRET_ENV_LOAD=1 dori secret env)"; omo --extension ${join(runnerDir, "bin", "omo-dag-bridge.js")} --model m1 `);
   expect(lanes.tokenFor("lane-a", "lane-token-1")).toBe(true);
   expect(lanes.tokenFor("lane-a", "other")).toBe(false);
   const [type, started] = published[0] as [RunnerEventType, object];
@@ -341,7 +341,7 @@ printf "export SHARED='%s'\\n" "$PULL_VALUE"
     },
   });
   await lanes.start({ cmdId: "c1", key: "lane-a", briefText: "# brief", done: "x", thread: "none", cwd: "/repo", agentProfile: "omo", mode: "ulw", model: "m1", sandbox: false, expectedLaneGen: 0, files: FILES });
-  expect(command).toStartWith("export DO_NOT_TRACK=1 DORI_LANE_KEY=lane-a ");
+  expect(command).toStartWith(`unset ${GITHUB_UNSET}; export DO_NOT_TRACK=1 DORI_LANE_KEY=lane-a `);
   expect(command).toContain(`eval "$(DORI_SECRET_ENV_LOAD=1 ${remote ? cli : "dori"} secret env)";`);
   if (!remote) expect(command).not.toContain(cli);
   expect(command).not.toContain("launch-test-value");

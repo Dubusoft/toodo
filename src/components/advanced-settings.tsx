@@ -1,7 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { AlertDialog } from "@astryxdesign/core/AlertDialog";
 import { useDoriConnected } from "@/components/dori-config-panel";
-import { GH_LOGIN, GH_SITE, PageLink } from "@/components/machines-panel";
 import { Button } from "@/components/button";
 import { fill, useMessages } from "@/lib/i18n";
 import { forgetRelayHost, relayHost } from "@/web/server";
@@ -61,9 +60,7 @@ function TurnOnDori() {
       <details>
         <summary className="cursor-pointer pointer-coarse:-my-3 pointer-coarse:py-3">{t.turnOnDori}</summary>
         <p className="pt-2">{fill(t.how, { init: <code className="whitespace-nowrap">toodo init</code>, setup: <code className="whitespace-nowrap">dori setup</code>, runner: <code className="whitespace-nowrap">dori runner setup</code> })}</p>
-        <p className="pt-2">
-          {fill(t.setupPrerequisites, { site: <PageLink href={GH_SITE} />, login: <code className="whitespace-nowrap">{GH_LOGIN}</code>, doctor: <code className="whitespace-nowrap">dori doctor</code> })}
-        </p>
+        <p className="pt-2">{fill(t.setupPrerequisites, { doctor: <code className="whitespace-nowrap">dori doctor</code> })}</p>
       </details>
     </Block>
   );

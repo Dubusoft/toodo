@@ -1,9 +1,10 @@
 import { afterEach, expect, test } from "bun:test";
 
 import { GitHubEvents } from "../src/github-events.ts";
-import type { GitHubApi, GitHubConditional, GitHubResult } from "../src/github-types.ts";
+import type { GitHubConditional, GitHubResult } from "../src/github-types.ts";
 import { Repos } from "../src/repos.ts";
-import type { Ran, Runner } from "../src/run.ts";
+import type { Runner } from "../src/run.ts";
+import { fakeGitHubApi } from "./fake-github.ts";
 import { depsFor, fakeClock, newWorld, readGithub, withState } from "./fakes.ts";
 
 const cleanups: (() => void)[] = [];
@@ -16,10 +17,9 @@ const pull = (patch: Record<string, unknown> = {}) => ({
 const LIST = "repos/acme/app/pulls?state=all&sort=updated&direction=desc&per_page=100";
 const ISSUES = "repos/acme/app/issues?state=all&sort=updated&direction=desc&per_page=100";
 
-/** GitHub as both transports see it: each path's current body and etag; a request naming that etag answers 304. */
+/** GitHub resources: each path's current body and etag; a request naming that etag answers 304. */
 type Resource = { body: unknown; etag: string };
 const github = (): Map<string, Resource> => new Map<string, Resource>([
-  ["user", { body: { login: "owner" }, etag: '"u"' }],
   [LIST, { body: [pull()], etag: '"v1"' }],
   ["repos/acme/app/pulls/7", { body: pull(), etag: '"v1"' }],
   ["repos/acme/app/commits/abc/check-runs?per_page=100", { body: { check_runs: [] }, etag: '"v1"' }],
@@ -45,56 +45,33 @@ const change = (resources: Map<string, Resource>): void => {
   });
 };
 
-type Poll = { readonly resources: Map<string, Resource>; readonly tick: () => Promise<{ id: string; line: string }[]>; readonly dir: string };
-
-const setup = (run: (base: Runner) => Runner, api?: GitHubApi): Poll => {
-  const state = withState();
-  cleanups.push(state.done);
-  const base = depsFor(newWorld(), fakeClock(1_800_000_000_000), state.dir, {});
-  const deps = { ...base, run: run(base.run), ...(api ? { github: api } : {}) };
-  new Repos(state.dir).add("acme/app");
-  const poller = new GitHubEvents(state.dir);
-  cleanups.unshift(() => poller.close());
-  return {
-    resources: new Map(), dir: state.dir,
-    tick: async () => {
-      const events: { id: string; line: string }[] = [];
-      await poller.tick(deps, (id, line) => { events.push({ id, line }); });
-      return events;
-    },
-  };
-};
-
-/** The gh path, answering `gh api --include` from `resources`. */
-const ghPoll = (): Poll => {
-  const resources = github();
-  const poll = setup((base) => async (argv, opts): Promise<Ran> => {
-    if (argv[0] !== "gh") return base(argv, opts);
-    const hit = resources.get(argv[5] ?? "");
-    if (!hit) throw new Error(`unexpected API path ${argv[5]}`);
-    if (argv.includes(`If-None-Match: ${hit.etag}`)) return { code: 0, err: "", out: `HTTP/2.0 304 Not Modified\r\nETag: ${hit.etag}` };
-    return { code: 0, err: "", out: `HTTP/2.0 200 OK\r\nETag: ${hit.etag}\r\n\r\n${JSON.stringify(hit.body)}` };
-  });
-  return { ...poll, resources };
-};
-
-/** The App path: a fake GitHubApi over `resources`, and a runner that refuses any gh command. */
 const appPoll = () => {
   const resources = github();
   const requests: { repo: string; path: string; etag?: string }[] = [];
   const conditionalGet = async (repo: string, path: string, etag?: string): Promise<GitHubResult<GitHubConditional>> => {
     requests.push({ repo, path, ...(etag !== undefined ? { etag } : {}) });
     const hit = resources.get(path);
-    if (!hit || path === "user") return { ok: false, error: "Not Found", code: 1, status: 404 };
+    if (!hit) return { ok: false, error: "Not Found", code: 1, status: 404 };
     if (etag === hit.etag) return { ok: true, value: { status: 304 } };
     return { ok: true, value: { status: 200, body: hit.body, etag: hit.etag } };
   };
-  const api = { conditionalGet } as unknown as GitHubApi;
-  const poll = setup((base) => async (argv, opts) => {
-    if (argv[0] === "gh") throw new Error(`gh must not run in App mode: ${argv.join(" ")}`);
-    return base(argv, opts);
-  }, api);
-  return { ...poll, resources, requests };
+  const state = withState();
+  cleanups.push(state.done);
+  const base = depsFor(newWorld(), fakeClock(1_800_000_000_000), state.dir, {});
+  const run: Runner = async (argv, opts) => {
+    if (argv[0] === "gh") throw new Error(`unexpected ${argv.join(" ")}`);
+    return base.run(argv, opts);
+  };
+  const deps = { ...base, run, github: fakeGitHubApi({ conditionalGet }) };
+  new Repos(state.dir).add("acme/app");
+  const poller = new GitHubEvents(state.dir);
+  cleanups.unshift(() => poller.close());
+  const tick = async () => {
+    const events: { id: string; line: string }[] = [];
+    await poller.tick(deps, (id, line) => { events.push({ id, line }); });
+    return events;
+  };
+  return { tick, dir: state.dir, resources, requests, poller, base };
 };
 
 test("an App poll runs no gh, never reads user, and sends the cached etag", async () => {
@@ -118,19 +95,33 @@ test("an App poll answered 304 keeps the cached responses and snapshot", async (
   expect(after.pulls).toEqual(before.pulls);
 });
 
-test("an App poll emits the same events as the gh poll for a PR change", async () => {
-  const gh = ghPoll();
+test("a changed PR emits the outsider comment, check transition and update in order", async () => {
   const app = appPoll();
-  expect(await gh.tick()).toEqual([]);
   expect(await app.tick()).toEqual([]);
-  change(gh.resources);
   change(app.resources);
-  const ghEvents = await gh.tick();
-  const appEvents = await app.tick();
-  expect(appEvents.length).toBeGreaterThan(0);
-  expect(appEvents).toEqual(ghEvents);
-  expect(appEvents.some((e) => e.line.includes(" checks_update "))).toBe(true);
-  expect(appEvents.filter((e) => e.line.includes(" comment ")).map((e) => e.line.split(" ")[3])).toEqual(["by=outsider"]);
+  const url = "https://github.com/acme/app/pull/7";
+  expect(await app.tick()).toEqual([
+    { id: "github:acme/app#7:issues/7/comments:11:2026-10-20T00:00:00Z:", line: `GH_PR acme/app#7 comment by=outsider ${url}` },
+    { id: "github:acme/app#7:abc:failing:900847616062c1a3", line: `GH_PR acme/app#7 checks_update sha=abc ${url}` },
+    { id: "github:acme/app#7:abc:2026-10-20T00:00:00Z", line: `GH_PR acme/app#7 updated sha=abc ${url}` },
+  ]);
+});
+
+test("without the App a direct pass refuses to replace a good snapshot", async () => {
+  const app = appPoll();
+  await app.tick();
+  const before = readGithub(app.dir);
+  const { github: _github, ...deps } = app.base;
+  await expect(app.poller.pass(deps, () => {}, { sync: true, issues: true, named: [], repos: new Set(), issueRepos: new Set() })).rejects.toThrow("GitHub unavailable");
+  expect(readGithub(app.dir)).toEqual(before);
+});
+
+test("an uncached 304 fails the repo rather than baselining an empty list", async () => {
+  const app = appPoll();
+  const github = fakeGitHubApi({ conditionalGet: async () => ({ ok: true, value: { status: 304 } }) });
+  const lines: string[] = [];
+  await app.poller.tick({ ...app.base, github }, (_id, line) => { lines.push(line); });
+  expect(lines).toEqual(["HOST_GITHUB acme/app poll_failed github api HTTP 304 without a cached response"]);
 });
 
 test("an App refusal fails the repo's poll with a one-line message", async () => {

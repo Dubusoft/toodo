@@ -94,7 +94,6 @@ const world = (omo: {
   };
   script("hc", 'if [ "$1" = "--version" ]; then echo "hc 0.1.22"; else echo "hc $*"; fi');
   script("git", 'echo "git version 2.39.5 (Apple Git-154)"');
-  script("gh", 'if [ "$1" = "--version" ]; then echo "gh version 2.63.0 (2024-11-27)"; else exit 0; fi');
   writeFileSync(join(root, "rpc.mjs"), FAKE_RPC);
   script("omo", [
     'case "$1" in',
@@ -254,13 +253,14 @@ test("names a machine without touching its label, refuses a name another machine
   }
 });
 
-test("lists the server host with hc's and omo's versions, the providers omo signs in there and its runner settings", async () => {
+test("lists the server host with hc's, omo's and git's versions, the providers omo signs in there and its runner settings", async () => {
   const { admin } = world();
   const { machines, jobs } = ok(await admin.handle({ op: "list" }));
   expect(jobs).toEqual([]);
   expect(machines).toHaveLength(1);
   expect(machines[0]).toMatchObject({ label: "local", tools: { hc: "0.1.22", omo: "5.1.84" }, toolsError: null, config: true, omo: true });
-  expect(machines[0]?.git).toEqual({ git: "2.39.5", gh: "2.63.0", ghAuth: true });
+  // gh is not asked for: its fields stay null for the readers of the older shape.
+  expect(machines[0]?.git).toEqual({ git: "2.39.5", gh: null, ghAuth: null });
   const none = { configured: false, source: null, envName: null, accounts: null, blocked: null };
   expect(machines[0]?.accounts).toEqual([
     { id: "anthropic-subscription", name: "Anthropic Subscription (Claude Pro/Max)", authType: "oauth", ...none, configured: true, source: "stored", accounts: 1, needsSignIn: [] },

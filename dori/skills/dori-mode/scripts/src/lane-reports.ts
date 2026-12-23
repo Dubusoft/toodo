@@ -278,13 +278,16 @@ export const routeReports = async (
         route = "decision";
       } else if (report.kind === "done") {
         if (lane.fileRun && !report.fileReceipt) throw new LaneFileError("LANE_REPORT_FILES_MISSING", lane.key, "this managed lane's done report has no file snapshot; claim done again through its runner");
-        // A claim refused (a closed lane, or a blocking owner decision still open; claimDone tells the lane why) records
-        // nothing: no claim event and no done status.
-        notClaimed = (await claimDone(deps, lane, oneLine(report.evidence ?? report.text), report.fileReceipt, report.text)).startsWith("LANE_DONE_NOT_CLAIMED ");
+        const result = await claimDone(deps, lane, oneLine(report.evidence ?? report.text), report.fileReceipt, report.text);
+        notClaimed = result.startsWith("LANE_DONE_NOT_CLAIMED ");
+        if (result.startsWith(`LANE_DONE_NOT_CLAIMED ${lane.key}: GitHub App unavailable`)) {
+          eventId = `lane-report-refused:${report.id}`;
+          await enqueue(eventId, result, laneMeta(lane));
+        }
         const claim = notClaimed ? undefined : (await deps.registry.read(report.lane))?.claim;
         // done-flow.ts claimEventId's format, spelled here: test/cli-sync-watch.test.ts mocks done-flow with a fixed export list.
         if (claim) eventId = `done-claim:${report.lane}:${claim.id ?? claim.at}`;
-        route = "claim";
+        route = notClaimed && eventId ? "journal" : "claim";
       } else {
         // A lane that reports work after its done claim is at work again: the claim is withdrawn, never closed on.
         const claim = lane.claim;

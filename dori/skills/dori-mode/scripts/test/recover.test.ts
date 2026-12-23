@@ -792,3 +792,12 @@ test.each([
     expect(toodo.commands.filter((c) => !c.startsWith("mcp:") || /^mcp:(start|create)_task$/.test(c))).toEqual([]);
   } finally { toodo.stop(); }
 });
+
+test("missing GitHub access holds recovery without spending a relaunch attempt", async () => {
+  const { deps, lane, control } = await fixture();
+  control.live(false);
+  const before = await deps.registry.read(lane.key);
+  expect((await recoverLanes({ ...deps, github: undefined }, lane.key))[0]).toStartWith("LANE_RECOVERY_HELD recover-lane GitHub App unavailable");
+  expect(control.next).toBe(0);
+  expect(await deps.registry.read(lane.key)).toEqual(before);
+});

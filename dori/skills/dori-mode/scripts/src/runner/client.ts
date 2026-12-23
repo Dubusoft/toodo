@@ -125,11 +125,6 @@ export type ClientDeps = {
    * answers each with `control("q.result", ...)`; without it a query is ignored and the supervisor times out.
    */
   readonly onQuery?: (frame: AnySupervisorControl) => void;
-  /**
-   * The App mode a current supervisor's `hello.ok` reports: true with `githubApp`, false with `githubOps` alone (no App
-   * access). Not called for an older supervisor's `hello.ok`, which says neither.
-   */
-  readonly onGitHubApp?: (app: boolean) => void;
   /** Enables the signed handshake and frame MACs. */
   readonly auth?: RunnerAuth;
   /** Receives `RUNNER_AUTH_FAILED ...` and `RUNNER_KEY_ROTATED ...` lines. */
@@ -491,7 +486,6 @@ export class RunnerClient {
       case "hello.ok": {
         this.trackAsking = frame.body.trackAsking === true;
         this.githubOps = frame.body.githubOps === true;
-        if (frame.body.githubApp === true || this.githubOps) this.deps.onGitHubApp?.(frame.body.githubApp === true);
         this.activitySender = frame.body.trackActivity === true ? (body) => this.control("lane.activity", body) : undefined;
         this.deps.state.observeEpoch(frame.body.epoch);
         this.cursor = frame.body.eventAck;

@@ -50,7 +50,7 @@ export const USAGE = `dori <command> [options]
                                        lead-only: stop new autopilot reservations and AUTOPILOT_READY wakes until resume (running
                                        lanes go on to claim); kept in <stateDir>/autopilot-pause.json
   merge pause --reason TEXT | merge resume | merge status
-                                       lead-only rollback: the supervisor makes no gh pr merge (exempt PRs and merge lanes too)
+                                       lead-only rollback: the supervisor makes no PR merge (exempt PRs and merge lanes too)
                                        until resume; reviews go on, waiting lanes stay held, status lines show "merge paused: <reason>";
                                        after resume merges pass the full review gate again; kept in <stateDir>/review-merge-pause.json
   review audit [--json]                read-only audit of the stored review history (jobs, exemptions, merges): exit 1 when a violation exists; --json prints it
@@ -123,7 +123,7 @@ export const USAGE = `dori <command> [options]
   secret list [--json]                 stored secret names and backend (cred or plain); values are never printed
   secret delete NAME                   remove a stored secret
   secret names                        inside a lane: prints every stored secret name, one per line, and no value
-  secret env                          inside a lane: lists the stored names; only the launch line (DORI_SECRET_ENV_LOAD=1) gets values, and only GH_TOKEN/GITHUB_TOKEN, as POSIX export lines
+  secret env                          inside a lane: lists the stored names; the launch line (DORI_SECRET_ENV_LOAD=1) gets no value either, only an empty DORI_SECRET_NAMES export
   secret exec -- <command>            inside a lane: dori secret exec -- <command> runs it with fresh secrets in the child environment and redacts its output
   secret run <op> | host <op>          inside a lane: the supervisor host runs config secretCommands.<op> (a worker runs its runner-config hostCommands.<op> itself) and prints its redacted output
   freshness [--loop MIN]               nudge silent idle lanes

@@ -1,6 +1,4 @@
-import { ghJson } from "./gh-json.ts";
 import type { GitHubApi } from "./github-types.ts";
-import type { Runner } from "./run.ts";
 
 /**
  * What a lane's repository actually has, read from GitHub at launch, so a lane's contract and footer name the branch it
@@ -18,34 +16,20 @@ export type RepoFacts = {
   readonly hasCi: boolean;
 };
 
-/** Whether `repo` has an active Actions workflow; undefined when it cannot be read. `github` (the App) replaces gh. */
-export const readRepoHasCi = async (run: Runner, repo: string, github?: GitHubApi): Promise<boolean | undefined> => {
-  if (github) {
-    const r = await github.hasActiveWorkflow(repo);
-    return r.ok ? r.value : undefined;
-  }
-  const r = await ghJson<{ workflows?: { state?: string }[] }>(run, ["gh", "api", `repos/${repo}/actions/workflows`], "object");
-  return r.ok ? (r.value.workflows ?? []).some((w) => w.state === "active") : undefined;
+/** Unknown workflow access must not let an unchecked PR pass. */
+export const readRepoHasCi = async (repo: string, github?: GitHubApi): Promise<boolean | undefined> => {
+  const r = await github?.hasActiveWorkflow(repo);
+  return r?.ok ? r.value : undefined;
 };
 
-/**
- * Reads `repo`'s default branch, whether it has `mergeBase`, and whether it has an active Actions workflow, through gh,
- * or through `github` (the App) when given. Undefined when any read fails (no access, network, an empty repository):
- * callers then keep the configured base.
- */
-export const readRepoFacts = async (run: Runner, repo: string, mergeBase: string, github?: GitHubApi): Promise<RepoFacts | undefined> => {
-  const [defaultBranch, hasMergeBase, hasCi] = await Promise.all(github
-    ? [
-      github.defaultBranch(repo).then((r) => (r.ok ? r.value : undefined)),
-      github.branchExists(repo, mergeBase).then((r) => (r.ok ? r.value : undefined)),
-      readRepoHasCi(run, repo, github),
-    ]
-    : [
-      ghJson<{ default_branch?: string }>(run, ["gh", "api", `repos/${repo}`], "object").then((r) => (r.ok ? r.value.default_branch : undefined)),
-      ghJson<{ ref?: string }[]>(run, ["gh", "api", `repos/${repo}/git/matching-refs/heads/${mergeBase}`], "array")
-        .then((r) => (r.ok ? r.value.some((ref) => ref.ref === `refs/heads/${mergeBase}`) : undefined)),
-      readRepoHasCi(run, repo),
-    ]);
+/** Callers keep their configured base unless all three facts are available. */
+export const readRepoFacts = async (repo: string, mergeBase: string, github?: GitHubApi): Promise<RepoFacts | undefined> => {
+  if (!github) return undefined;
+  const [defaultBranch, hasMergeBase, hasCi] = await Promise.all([
+    github.defaultBranch(repo).then((r) => (r.ok ? r.value : undefined)),
+    github.branchExists(repo, mergeBase).then((r) => (r.ok ? r.value : undefined)),
+    readRepoHasCi(repo, github),
+  ]);
   if (hasMergeBase === undefined || hasCi === undefined || !defaultBranch) return undefined;
   return { repo: repo.toLowerCase(), defaultBranch, mergeBase, hasMergeBase, hasCi };
 };

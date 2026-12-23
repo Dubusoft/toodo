@@ -127,18 +127,20 @@ test("autoReport defaults to final, takes off|autopilot|all|final trimmed, and r
   }
 });
 
-test("githubApp defaults to off, takes a boolean, and refuses anything else", async () => {
+test("a retired githubApp loads with any value, is not read, leaves the file as it is, and other keys still validate", async () => {
   const path = join(state.dir, "github-app.json");
   await Bun.write(path, JSON.stringify({}));
-  expect((await loadConfig(path, "/home/ana")).githubApp).toBe(false);
-  for (const value of [true, false]) {
-    await Bun.write(path, JSON.stringify({ githubApp: value }));
-    expect((await loadConfig(path, "/home/ana")).githubApp).toBe(value);
+  expect("githubApp" in (await loadConfig(path, "/home/ana"))).toBe(false);
+  for (const value of [true, false, null, "true", 1, {}]) {
+    const text = JSON.stringify({ githubApp: value, ciMergeBase: "release" });
+    await Bun.write(path, text);
+    const c = await loadConfig(path, "/home/ana");
+    expect("githubApp" in c).toBe(false);
+    expect(c.ciMergeBase).toBe("release");
+    expect(await Bun.file(path).text()).toBe(text);
   }
-  for (const bad of ["true", 1, {}]) {
-    await Bun.write(path, JSON.stringify({ githubApp: bad }));
-    await expect(loadConfig(path, "/home/ana")).rejects.toThrow("githubApp must be true or false");
-  }
+  await Bun.write(path, JSON.stringify({ githubApp: true, autoReport: "sometimes" }));
+  await expect(loadConfig(path, "/home/ana")).rejects.toThrow("autoReport must be one of off|autopilot|all|final");
 });
 
 test("ownerBannedTerms defaults to the built-in list, a list replaces it, and a bad entry is refused", async () => {
@@ -226,7 +228,7 @@ test("a stray leadModel key in the config file is ignored, and the default model
 test("only user and environment keys are read: unknown, removed and malformed tunable keys load as defaults, named in one CONFIG_KEYS_IGNORED line per process", async () => {
   const path = join(state.dir, "mixed.json");
   await Bun.write(path, JSON.stringify({
-    schemaVersion: 1, defaultModel: "m/lane", store: "sqlite", ciMergeBase: "release",
+    schemaVersion: 1, defaultModel: "m/lane", store: "sqlite", ciMergeBase: "release", githubApp: "yes",
     futureKey: { a: 1 }, operations: false, quotaGate: { pollMin: 5 }, toodo: { url: "x" }, laneFinishNotice: true, nudgeWorking: "off",
     drift: "x", runners: { listen: "8.8.8.8:1", mode: { mini: "shadow" } }, eventPolicy: 7, resolveKinds: "x",
     delivery: { mode: "push", push: { ackSec: 1 } }, guard: { memFreeCritPct: 3 }, heavyKill: "qemu-system", closeAfterMin: 7,
@@ -241,7 +243,7 @@ test("only user and environment keys are read: unknown, removed and malformed tu
     const d = defaultConfig("/home/ana");
     const same = ["drift", "guard", "heavyKill"].filter((k) => JSON.stringify(a[k]) === JSON.stringify(d[k]));
     const tunables = ["closeAfterMin", "eventPolicy", "resolveKinds", "delivery", "sessionsDir", "laneThinking", "toodoEvents"].filter((k) => k in a);
-    console.log(JSON.stringify({ same, model: b.defaultModel, base: a.ciMergeBase, memoryCheck: a.memoryCheck, hooks: a.hooks, sandbox: a.laneSandbox, runners: "runners" in a, future: "futureKey" in a, tunables, diskGuard: "diskGuardPath" in a }));`;
+    console.log(JSON.stringify({ same, model: b.defaultModel, base: a.ciMergeBase, memoryCheck: a.memoryCheck, hooks: a.hooks, sandbox: a.laneSandbox, runners: "runners" in a, future: "futureKey" in a, tunables, diskGuard: "diskGuardPath" in a, githubApp: "githubApp" in a }));`;
   const p = Bun.spawn(["bun", "-e", script], { stdout: "pipe", stderr: "pipe", env: { ...process.env, DORI_STATE_DIR: state.dir } });
   const [out, err, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
   expect(code).toBe(0);
@@ -249,9 +251,9 @@ test("only user and environment keys are read: unknown, removed and malformed tu
     same: ["drift", "guard", "heavyKill"],
     model: "m/lane", base: "release", memoryCheck: { repo: "" }, hooks: { threadReply: ["reply", "{text}"] },
     sandbox: { command: ["lane-sandbox"] }, runners: false, future: false,
-    tunables: [], diskGuard: false,
+    tunables: [], diskGuard: false, githubApp: false,
   });
-  const ignored = "store, futureKey, operations, quotaGate, toodo, laneFinishNotice, nudgeWorking, drift, eventPolicy, resolveKinds, delivery, guard, heavyKill, closeAfterMin, memoryCheck, sessionsDir, diskGuardPath, laneThinking, toodoEvents, hooks.threadDone, laneSandbox.default, placement.workspaces, runners.listen, runners.mode";
+  const ignored = "store, githubApp, futureKey, operations, quotaGate, toodo, laneFinishNotice, nudgeWorking, drift, eventPolicy, resolveKinds, delivery, guard, heavyKill, closeAfterMin, memoryCheck, sessionsDir, diskGuardPath, laneThinking, toodoEvents, hooks.threadDone, laneSandbox.default, placement.workspaces, runners.listen, runners.mode";
   expect(err.split("\n").filter((line) => line.startsWith("CONFIG_"))).toEqual([`CONFIG_KEYS_IGNORED ${ignored} in ${path}: these keys are no longer read from config.json; they can be deleted`]);
 });
 

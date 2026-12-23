@@ -53,7 +53,11 @@ export const deriveLaneState = async (deps: FlowDeps, lane: Lane): Promise<LaneS
     if (cancelledReason(lane) !== undefined) {
       const pulls = await readClaimedPulls(deps, lane);
       const task = await readTaskState(deps, lane);
-      return { state: { stage: "cancelled", task, openPr: pulls.some((p) => p?.state === "OPEN") }, links: claimLinks, shas: claimShas };
+      const openPr = pulls.some((p) => p?.state === "OPEN");
+      if (!openPr && pulls.some((p) => p === undefined)) {
+        return { state: { stage: "unknown", task }, links: claimLinks, shas: claimShas, why: "a claimed PR could not be read from GitHub" };
+      }
+      return { state: { stage: "cancelled", task, openPr }, links: claimLinks, shas: claimShas };
     }
     let attempt;
     try { attempt = await withOperations(deps, async (store) => laneAttempt(store, lane.key)); } catch (e) {
