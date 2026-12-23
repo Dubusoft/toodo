@@ -4,6 +4,7 @@ import { displayFloat } from "../../domain/rust.ts";
 import type { ReviewEntry } from "../../../../src/lib/api.ts";
 import {
   activeSeconds,
+  issueRefs,
   oneLine,
   outcomeLabel,
   pullRequestRefs,
@@ -93,7 +94,7 @@ function row(report: Report, entry: ReviewEntry): Array<string | null> {
     time(milestones.completedAt),
     null,
     pullRequestRefs(task.refs).join(" ") || null,
-    task.issue?.url ?? null,
+    issueRefs(task.refs).join(" ") || null,
     String(entry.commits.length),
     active === null ? null : hours(active),
     waiting === null ? null : hours(waiting),

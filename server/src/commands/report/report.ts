@@ -11,6 +11,7 @@ import {
   formatDuration,
   formatEstimate,
   formatSpan,
+  issueRefs,
   nonEmpty,
   oneLine,
   outcomeLabel,
@@ -162,7 +163,7 @@ export class Report {
     if (task.estimate !== null) details.push(`estimate ${formatEstimate(task.estimate)}`);
     const due = nonEmpty(task.dueDate);
     if (due !== null) details.push(`due ${due}`);
-    if (task.issue !== null) details.push(task.issue.url);
+    details.push(...issueRefs(task.refs));
     details.push(...pullRequestRefs(task.refs));
     if (entry.pullRequest !== null) details.push(pullRequestStats(entry.pullRequest));
     lines.push(`- [${typeName(task.taskType)}] ${task.title} (${details.join(", ")})`);

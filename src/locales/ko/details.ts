@@ -123,8 +123,6 @@ export const details: Partial<Messages["details"]> = {
     openRelated: (label: string) => `관련 태스크 ${label} 열기`,
     removeRelated: (related: number, id: number) => `#${id}에서 관련 태스크 #${related} 제거`,
     estimate: (estimate: string) => `예상 시간 ${estimate}`,
-    issueOf: (id: number) => `#${id} 이슈`,
-    issue: "이슈",
   },
   refKinds: {
     lane: "레인",

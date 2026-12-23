@@ -73,6 +73,12 @@ export function pullRequestRefs(refs: readonly string[]): string[] {
   return found;
 }
 
+/** A task's distinct linked issues in ref order: the values of its `issue:` refs without the prefix, e.g.
+ * `acme/toodo#12`. */
+export function issueRefs(refs: readonly string[]): string[] {
+  return [...new Set(refs.filter((ref) => ref.startsWith("issue:")).map((ref) => ref.slice(6)))];
+}
+
 /** `value` with `digits` decimals, rounding halves up as JavaScript's `toFixed` does for
  * the positive values reports show. */
 export function fixed(value: number, digits: number): string {

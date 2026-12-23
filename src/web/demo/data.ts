@@ -213,7 +213,6 @@ function sampleTask(sample: Sample, now: Timestamp): Task {
     status,
     resolution: status === "done" ? "completed" : null,
     dependsOn: sample.dependsOn ?? [],
-    issue: null,
     estimate: sample.estimateDays === undefined ? null : { unit: "days", amount: sample.estimateDays },
     dueDate: sample.dueInDays === undefined ? null : dayAfter(now, sample.dueInDays),
     labels: [...(sample.labels ?? [])].sort(),

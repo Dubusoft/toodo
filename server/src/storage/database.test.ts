@@ -649,6 +649,47 @@ describe("schema creation and migrations", () => {
     }
   });
 
+  test("version 83 moves the linked issue of a version 82 database into an issue ref and drops the issue columns", () => {
+    const old = new Database(path, { create: true, strict: true });
+    initializeSchema(old, 0, MIGRATIONS.slice(0, 26));
+    expect(schemaVersion(old)).toBe(82);
+    old.run("INSERT INTO workspaces (id, name) VALUES (1, 'Toodo')");
+    old.run(`INSERT INTO tasks (id, workspace_id, type, title, status, issue_number, issue_url) VALUES
+      (1, 1, 'feat', 'GitHub issue', 'planned', 12, 'https://github.com/acme/rocket/issues/12'),
+      (2, 1, 'feat', 'Other tracker', 'planned', 3, 'https://gitlab.com/acme/toodo/-/issues/3'),
+      (3, 1, 'feat', 'With refs', 'in_progress', 7, 'https://github.com/acme/toodo/issues/7'),
+      (4, 1, 'fix', 'Already linked', 'planned', 9, 'https://github.com/acme/toodo/issues/9'),
+      (5, 1, 'fix', 'No issue', 'planned', NULL, NULL),
+      (6, 1, 'fix', 'Extra slash', 'planned', 5, 'https://github.com/acme/toodo/sub/issues/5')`);
+    old.run(`INSERT INTO task_refs (task_id, position, ref) VALUES
+      (3, 0, 'lane:refs'), (3, 1, 'pr:https://github.com/acme/toodo/pull/8'),
+      (4, 0, 'issue:acme/toodo#9'), (5, 0, 'lane:plain')`);
+    old.close();
+
+    const db = openWriter(path);
+    try {
+      expect(schemaVersion(db)).toBe(SCHEMA_VERSION);
+      expect(db.query("SELECT task_id, position, ref FROM task_refs ORDER BY task_id, position").all()).toEqual([
+        { task_id: 1, position: 0, ref: "issue:acme/rocket#12" },
+        { task_id: 2, position: 0, ref: "issue:https://gitlab.com/acme/toodo/-/issues/3" },
+        { task_id: 3, position: 0, ref: "lane:refs" },
+        { task_id: 3, position: 1, ref: "pr:https://github.com/acme/toodo/pull/8" },
+        { task_id: 3, position: 2, ref: "issue:acme/toodo#7" },
+        { task_id: 4, position: 0, ref: "issue:acme/toodo#9" },
+        { task_id: 5, position: 0, ref: "lane:plain" },
+        { task_id: 6, position: 0, ref: "issue:https://github.com/acme/toodo/sub/issues/5" },
+      ]);
+      expect(
+        db.query("SELECT name FROM pragma_table_info('tasks') WHERE name IN ('issue_number', 'issue_url')").all(),
+      ).toEqual([]);
+      expect(db.query("SELECT rowid FROM task_search WHERE task_search MATCH 'rocket'").all()).toEqual([{ rowid: 1 }]);
+      expect(db.query("SELECT rowid FROM task_search WHERE task_search MATCH 'gitlab'").all()).toEqual([{ rowid: 2 }]);
+      expect(integrityCheck(db)).toEqual(["ok"]);
+    } finally {
+      db.close();
+    }
+  });
+
   test("a migration that leaves a dangling reference is rolled back", () => {
     const db = baseline();
     expect(() =>

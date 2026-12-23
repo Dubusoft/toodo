@@ -102,7 +102,6 @@ export function task(t: Task): B.Task {
     status: t.status,
     resolution: t.resolution,
     dependsOn: [...t.dependsOn],
-    issue: t.issue === null ? null : { number: t.issue.number, url: t.issue.url },
     estimate: t.estimate === null ? null : { unit: t.estimate.unit, amount: t.estimate.amount },
     dueDate: t.dueDate === null ? null : t.dueDate.toString(),
     labels: [...t.labels],

@@ -46,7 +46,6 @@ function entry(
       description: "",
       status: "in_progress",
       dependsOn: [],
-      issue: null,
       estimate: null,
       dueDate: null,
       labels: [],

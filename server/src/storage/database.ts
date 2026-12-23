@@ -401,6 +401,31 @@ export const MIGRATIONS: readonly string[] = [
   // actions: the key of the action it chose (decided_key) and the answer it sent (decided_note).
   `ALTER TABLE chat_messages ADD COLUMN decided_key TEXT;
   ALTER TABLE chat_messages ADD COLUMN decided_note TEXT;`,
+  // 83: the issue a task was linked to in the Rust era becomes an `issue:` reference after the task's others:
+  // `issue:owner/repo#N` for a GitHub issue URL, otherwise `issue:` and the URL as stored. A task that already
+  // names that reference keeps its list as is. The issue columns, which nothing writes anymore, go; issue_url
+  // first, because its CHECK names issue_number.
+  `WITH issue AS (
+        SELECT id, issue_number AS number, issue_url AS url, substr(issue_url, 20) AS path
+        FROM tasks WHERE issue_url IS NOT NULL
+    ), owner_cut AS (
+        SELECT *, instr(path, '/') AS cut FROM issue
+    ), repo_cut AS (
+        SELECT *, substr(path, cut + 1) AS rest, instr(substr(path, cut + 1), '/') AS rest_cut FROM owner_cut
+    ), named AS (
+        SELECT id, CASE
+            WHEN substr(url, 1, 19) = 'https://github.com/' AND cut > 1 AND rest_cut > 1
+                AND substr(rest, rest_cut) = '/issues/' || number
+            THEN 'issue:' || substr(path, 1, cut - 1) || '/' || substr(rest, 1, rest_cut - 1) || '#' || number
+            ELSE 'issue:' || url
+        END AS ref FROM repo_cut
+    )
+  INSERT INTO task_refs (task_id, position, ref)
+    SELECT n.id, (SELECT coalesce(max(r.position) + 1, 0) FROM task_refs r WHERE r.task_id = n.id), n.ref
+    FROM named n
+    WHERE NOT EXISTS (SELECT 1 FROM task_refs r WHERE r.task_id = n.id AND r.ref = n.ref);
+  ALTER TABLE tasks DROP COLUMN issue_url;
+  ALTER TABLE tasks DROP COLUMN issue_number;`,
 ];
 
 /** The schema version this server reads and writes. */

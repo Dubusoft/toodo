@@ -29,7 +29,6 @@ function task(id: number, overrides: Partial<Task> = {}): Task {
     description: "",
     status: "planned",
     dependsOn: [],
-    issue: null,
     estimate: null,
     dueDate: null,
     labels: [],

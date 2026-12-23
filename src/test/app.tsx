@@ -134,7 +134,6 @@ export function task(id: number, workspaceId: number, title: string, overrides: 
     description: "",
     status: "planned",
     dependsOn: [],
-    issue: null,
     estimate: null,
     dueDate: null,
     labels: [],

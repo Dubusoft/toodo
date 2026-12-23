@@ -8,7 +8,7 @@ test("writes one CSV row per task with local times, quoted fields, and formulas 
   done.task.milestones.plannedAt = local(2026, 10, 1, 9);
   done.task.title = 'Fix "login", then\nlogout';
   done.task.refs.push("pr:https://github.com/acme/toodo/pull/3");
-  done.task.issue = { number: 12, url: "https://github.com/acme/toodo/issues/12" };
+  done.task.refs.push("issue:acme/toodo#12");
   done.pullRequest = snapshot(3);
   done.task.completionNote = "Cut login time\n  in half, finally";
   done.task.resolution = "not_adopted";
@@ -36,7 +36,7 @@ test("writes one CSV row per task with local times, quoted fields, and formulas 
     "\u{feff}" +
       [
         "Task,Workspace,Type,Title,Outcome,Outcome at,Resolution,Planned,Started,Awaiting completion,Completed,Merged,Pull request,Issue,Commits in period,Active hours,Waiting hours,Estimate,Estimate unit,Due date,Due status,Additions,Deletions,Changed files,Reviews,Completion note",
-        '7,toodo,feat,"Fix ""login"", then\nlogout",Completed,2026-10-13 17:00,Not adopted,2026-10-01 11:00,,,2026-10-13 17:00,,https://github.com/acme/toodo/pull/3,https://github.com/acme/toodo/issues/12,0,3,0,2,hours,2026-10-12,Late,120,30,4,2,"Cut login time in half, finally"',
+        '7,toodo,feat,"Fix ""login"", then\nlogout",Completed,2026-10-13 17:00,Not adopted,2026-10-01 11:00,,,2026-10-13 17:00,,https://github.com/acme/toodo/pull/3,acme/toodo#12,0,3,0,2,hours,2026-10-12,Late,120,30,4,2,"Cut login time in half, finally"',
         "8,workspace 9,feat,Plan café,Planned,2026-10-13 17:00,,,,,,,,,0,0.5,0,,,,,,,,,",
         `9,toodo,feat,"'=HYPERLINK(""https://evil.example"",""Open"")",Planned,2026-10-13 17:00,,,,,,,,,0,,,-1.5,days,,,,,,,'@SUM(1+1)`,
       ].join("\r\n") +
