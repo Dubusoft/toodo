@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Ran, RunOptions } from "../src/run.ts";
@@ -235,11 +235,14 @@ test("the runner hands a lane.send's rpcOnly to its lanes", async () => {
 const WHERE = { question: "Where?", options: ["East", "West"], truncated: false };
 const ANSWER = { questions: ["Where?"], answers: { q1: { selected: ["West"] } } };
 
-/** A lane whose open question call `call-1` asks `questions`, with omo's answer to `respond` scripted. */
-const asking = async (questions: readonly (typeof WHERE)[], response: OmoResponse) => {
+/**
+ * A lane whose open question call `call-1` asks `questions`, with omo's answer to `respond` scripted, and `omo`
+ * answering each `omo thread send`.
+ */
+const asking = async (questions: readonly (typeof WHERE)[], response: OmoResponse, omo: () => Ran = () => ({ code: 0, out: OK, err: "" })) => {
   const responses: { session: string; call: string; answer: OmoAnswer | OmoDismissal }[] = [];
   const logs: string[] = [];
-  const t = await setup(() => ({ code: 0, out: OK, err: "" }), {
+  const t = await setup(omo, {
     respond: async (session, call, answer) => { responses.push({ session, call, answer }); return response; },
     log: (line) => { logs.push(line); },
   });
@@ -279,6 +282,50 @@ test("an answer omo refuses, or one no open call asks, is steered as before", as
     expect((await other.lanes.send("lane-a", "answer", true, { answer: ANSWER })).detail).toBe("sent rpc steered");
     expect([other.responses.length, other.omoCalls.length]).toEqual([0, 1]);
     expect(other.logs).toEqual(["LANE_QUESTION_ANSWER_STEERED lane-a -: no open question call matches"]);
+  }
+});
+
+// The real omo question dialog (test/ask-user.test.ts DIALOG), asking "Where?" with East and West.
+const WHERE_DIALOG = readFileSync(join(import.meta.dir, "fixtures", "omo-ask-user-dialog.txt"), "utf8")
+  .replace("QA442 which target should I deploy to?", "Where?").replace("1. staging", "1. East").replace("2. production", "2. West");
+const HOST_UNAVAILABLE = (): Ran => ({ code: 1, out: JSON.stringify({ kind: "error", error: { code: "host_unavailable", message: "rpc.sock is missing" } }), err: "" });
+const REFUSED_RPC = "RUNNER_LANE_RPC_ONLY lane-a not typed: rpc unavailable: omo host_unavailable; check the lane's omo session and retry over RPC";
+
+/** A lane omo neither answers nor steers, whose screen shows `screen` until a key is pressed, then the idle editor. */
+const unreachable = async (screen: string) => {
+  const t = await asking([WHERE], { ok: false, reason: "unknown_request" }, HOST_UNAVAILABLE);
+  const keys = () => t.calls.filter((a) => a[0] === "hc" && a[2] === "keys").map((a) => a.slice(4));
+  Object.defineProperty(t.world, "screen", { get: () => keys().length ? "❯ \n" : screen });
+  return { ...t, keys };
+};
+
+test("an answer omo neither closes nor steers is keyed into the same question on the lane's screen, and no text is typed", async () => {
+  const t = await unreachable(WHERE_DIALOG);
+  const sent = await t.lanes.send("lane-a", "[dori] Owner answered d1", true, { answer: ANSWER });
+  expect(sent).toEqual({ detail: "answered on screen", result: { delivery: "delivered", answeredOnScreen: true } });
+  expect(t.keys()).toEqual([["2"]]);
+  expect(t.omoCalls).toHaveLength(0);
+  expect(sentTo(t.calls, "hc:t1")).not.toContain("[dori] Owner answered d1");
+  expect(t.logs).toContain("LANE_QUESTION_ANSWERED_ON_SCREEN lane-a: 1 question(s) keyed");
+});
+
+test("no prompt or another question on the lane's screen presses nothing and refuses as before", async () => {
+  for (const screen of ["❯ \n", WHERE_DIALOG.replace("Where?", "Where now?")]) {
+    const t = await unreachable(screen);
+    const sent = await t.lanes.send("lane-a", "[dori] Owner answered d1", true, { answer: ANSWER });
+    expect(sent).toEqual({ detail: "refused rpc-only; rpc unavailable: omo host_unavailable", result: { delivery: "failed", refusal: REFUSED_RPC } });
+    expect(t.keys()).toEqual([]);
+    expect(sentTo(t.calls, "hc:t1")).not.toContain("[dori] Owner answered d1");
+  }
+});
+
+test("an answer without a single label is never keyed, even when its question shows", async () => {
+  for (const answers of [{}, { q1: { selected: ["East", "West"] } }] as OmoAnswer["answers"][]) {
+    const t = await unreachable(WHERE_DIALOG);
+    const sent = await t.lanes.send("lane-a", "[dori] Owner answered d1", true, { answer: { ...ANSWER, answers } });
+    expect(sent.result).toEqual({ delivery: "failed", refusal: REFUSED_RPC });
+    expect(t.keys()).toEqual([]);
+    expect(t.logs).toContain("LANE_QUESTION_SCREEN_SKIPPED lane-a: the answer has no single label for question 1");
   }
 });
 

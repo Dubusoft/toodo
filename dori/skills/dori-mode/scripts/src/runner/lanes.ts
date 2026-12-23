@@ -768,7 +768,9 @@ export class RunnerLanes {
    * Omo lanes use thread RPC only: a missing session or failed RPC returns RUNNER_LANE_RPC_ONLY so queued
    * messages can retry with the same key. Only other agents or `sendRpc` off allow guarded or verified typing.
    * `rpcOnly` forbids even those exceptions. `refuseWhileAsking` blocks both paths during a question. An `answer` first
-   * closes the lane's open question call in omo (answerQuestion); only when that fails does the text go either path.
+   * closes the lane's open question call in omo (answerQuestion), then keys its labels into the lane's on-screen
+   * question when the screen shows that same question (answerOnScreen); only when both fail does the text go either
+   * path.
    */
   async send(key: string, text: string, verify: boolean, opts: LaneSendOptions = {}): Promise<Effect<"lane.send">> {
     return send(this.ctx, key, text, verify, opts);

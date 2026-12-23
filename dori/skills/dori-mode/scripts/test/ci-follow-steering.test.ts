@@ -59,9 +59,10 @@ const memoryState = (): RunnerState => {
 /**
  * The pane as the runner's send sees it: `refuse` throws as runner/lanes.ts does for a pane that did not take the text;
  * `asking` shows a question prompt (runner/lanes.ts refuses a send with refuseWhileAsking and types any other);
- * `unconfirmed` takes the text without the pane confirming it.
+ * `unconfirmed` takes the text without the pane confirming it;
+ * `onScreen` keys the owner's choice into the lane's question prompt instead of typing the text (`answeredOnScreen`).
  */
-type Pane = "refuse" | "take" | "down" | "asking" | "unconfirmed";
+type Pane = "refuse" | "take" | "down" | "asking" | "unconfirmed" | "onScreen";
 
 const setup = async () => {
   const s = withState();
@@ -86,6 +87,10 @@ const setup = async () => {
         if (control.pane === "refuse") throw new Error(`RUNNER_LANE_SEND_FAILED ${lane.key}: ${REFUSAL}`);
         if (control.pane === "asking" && command.body.refuseWhileAsking) {
           return { detail: "refused asking", result: { delivery: "failed", refusal: `RUNNER_LANE_ASKING ${command.body.key} shows a question prompt; not typed` } };
+        }
+        if (control.pane === "onScreen") {
+          if (command.body.answer) answers.push(command.body.answer);
+          return { detail: "answered on screen", result: { delivery: "delivered", answeredOnScreen: true } };
         }
         typed.push(command.body.text);
         if (command.body.answer) answers.push(command.body.answer);
@@ -562,6 +567,27 @@ test("a direct decision answer is typed only into the lane session that asked; a
   await t.pass();
   expect(t.messages.get("decision-d1-r1")).toMatchObject({ state: "superseded", blocked: "lane demo-lane was relaunched, replaced or moved" });
   expect(t.typed).toHaveLength(1);
+});
+
+test("a decision answer the runner keyed into the lane's question prompt ends acked and is never typed", async () => {
+  const t = await setup();
+  t.control.pane = "onScreen";
+  queuedAnswer(t.deps.config.stateDir, decisionTargetOf(lane));
+  t.messages.put({ id: "decision-d1-r1", lane: lane.key, subject: "decision:d1", text: "[dori] Owner answered d1", state: "queued", at: T0, updatedAt: T0 });
+  await t.pass();
+  expect(t.messages.get("decision-d1-r1")).toMatchObject({ state: "acked", ackedAt: T0, deliveredAt: T0 });
+  expect(t.messages.get("decision-d1-r1")?.blocked).toBeUndefined();
+  expect(t.typed).toEqual([]);
+});
+
+test("a decision answer the runner typed stays delivered until the lane acks it", async () => {
+  const t = await setup();
+  t.control.pane = "take";
+  queuedAnswer(t.deps.config.stateDir, decisionTargetOf(lane));
+  t.messages.put({ id: "decision-d1-r1", lane: lane.key, subject: "decision:d1", text: "[dori] Owner answered d1", state: "queued", at: T0, updatedAt: T0 });
+  await t.pass();
+  expect(t.messages.get("decision-d1-r1")).toMatchObject({ state: "delivered", deliveredAt: T0 });
+  expect(t.messages.get("decision-d1-r1")?.ackedAt).toBeUndefined();
 });
 
 /** Routing's owner message "1" to lane decision d1 asked by `lane`, with the immediate attempt wired as the supervisor does. */

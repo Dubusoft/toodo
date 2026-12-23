@@ -97,6 +97,9 @@ export async function send(ctx: LaneSendContext, key: string, text: string, veri
     return { detail: "answered in omo", result: { delivery: "delivered" } };
   }
   await ctx.requirePane(record);
+  if (opts.answer && !opts.answer.cancelled && await answerOnScreen(ctx, record, opts.answer)) {
+    return { detail: "answered on screen", result: { delivery: "delivered", answeredOnScreen: true } };
+  }
   if (opts.rpcOnly || requiresRpc(ctx.deps, record)) {
     const sent = ctx.deps.sendRpc === false ? undefined : await sendRpc(ctx, record, text, opts.messageId, opts.refuseWhileAsking);
     if (sent?.kind === "asking") return asking();
@@ -135,6 +138,50 @@ async function answerQuestion(ctx: LaneSendContext, record: LaneRecord, text: st
   if (result.ok) log(`LANE_QUESTION_ANSWERED ${record.key} ${call}: ${answer.cancelled ? "dismissed" : "closed"} in omo`);
   else log(`LANE_QUESTION_ANSWER_STEERED ${record.key} ${call}: omo answer failed (${result.reason})`);
   return result.ok;
+}
+
+/** Whitespace runs folded to one space and trimmed, as the screen parser cleans what it reads. */
+const normalized = (s: string): string => s.replace(/\s+/g, " ").trim();
+
+/**
+ * Keys the owner's answer into the lane's on-screen question when omo's question call did not take it: each question
+ * in order, by its option's digit through `answer`, only while the screen shows that same question (its text, the
+ * chosen label among its options, and for the first the number of questions pending). The text of the `lane.send`
+ * cannot close a waiting question anyway, and omo refuses to answer a waiting question over its endpoint on every
+ * platform, so the screen is the one path left. Only a single label per question is keyed: an answer in the owner's
+ * own words, several labels or a missing item is never typed on screen. False when nothing was pressed because the
+ * screen does not show the question (logged unless it shows no prompt at all, the usual case of an answer whose
+ * question already closed), or, logged, when it stopped after pressing (a partial answer); the caller then delivers
+ * the text as before.
+ */
+async function answerOnScreen(ctx: LaneSendContext, record: LaneRecord, reply: LaneQuestionAnswer): Promise<boolean> {
+  const log = ctx.deps.log ?? console.log;
+  const skip = (why: string): false => { log(`LANE_QUESTION_SCREEN_SKIPPED ${record.key}: ${why}`); return false; };
+  const labels: string[] = [];
+  for (const [i] of reply.questions.entries()) {
+    const selected = reply.answers[`q${i + 1}`]?.selected;
+    const label = selected?.length === 1 ? selected[0] : undefined;
+    if (label === undefined) return skip(`the answer has no single label for question ${i + 1}`);
+    labels.push(normalized(label));
+  }
+  if (!labels.length) return skip("the answer has no questions");
+  for (const [i, asked] of reply.questions.entries()) {
+    const why = (detail: string): false => i === 0
+      ? skip(detail)
+      : (log(`LANE_QUESTION_SCREEN_PARTIAL ${record.key}: ${detail} after ${i} question(s) keyed`), false);
+    const q = screenQuestion(await readScreen(ctx.deps.run, record.pane, ASK_SCREEN_LINES).catch(() => ""));
+    if (!q) return i === 0 ? false : why("the lane's screen shows no prompt");
+    // A selection list (permission, select, confirm) is no question call, whatever its title says.
+    if (q.selected !== undefined) return why("the lane's screen shows a selection list, no question");
+    const option = q.options.map(normalized).indexOf(labels[i] ?? "");
+    if (normalized(q.question) !== normalized(asked) || option < 0 || (i === 0 && q.pending !== reply.questions.length)) {
+      return why("the lane's screen shows another prompt");
+    }
+    const keyed = await answer(ctx, record.key, { question: questionKey(q), option });
+    if (keyed.result.outcome !== "answered") return why(`question ${i + 1} not keyed: ${keyed.detail}`);
+  }
+  log(`LANE_QUESTION_ANSWERED_ON_SCREEN ${record.key}: ${labels.length} question(s) keyed`);
+  return true;
 }
 
 /** The body of `RunnerLanes.answer` (its doc comment says how a prompt is answered). */

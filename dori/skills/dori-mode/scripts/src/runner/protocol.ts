@@ -329,7 +329,14 @@ export type CommandResults = {
   readonly "lane.resume": { readonly goal: GoalOutcome; readonly execution?: ExecutionOutcome };
   /** `model`: as for lane.start, sent only with a relaunch. */
   readonly "lane.recover": { readonly pane: string; readonly tab: string; readonly relaunched: boolean; readonly resumed: boolean; readonly startup?: StartupVerdict; readonly model?: string };
-  readonly "lane.send": { readonly delivery: "delivered" | "unconfirmed" | "failed" | "sent"; readonly refusal?: string };
+  readonly "lane.send": {
+    readonly delivery: "delivered" | "unconfirmed" | "failed" | "sent"; readonly refusal?: string;
+    /**
+     * The owner's answer was keyed into the lane's on-screen question and the question closed, so the text went
+     * nowhere. Optional: older supervisors ignore it.
+     */
+    readonly answeredOnScreen?: true;
+  };
   /**
    * `answered`: the keys were pressed and the prompt left the screen. `stale`: the screen shows no prompt, or another
    * one than `question` names, so nothing was pressed. `invalid`: the prompt cannot take the answer (an option it does
