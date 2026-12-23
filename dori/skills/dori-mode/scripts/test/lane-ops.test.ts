@@ -567,6 +567,20 @@ describe("laneOps failures", () => {
     ]);
   });
 
+  test("send tells the caller when the runner answered the lane's question on screen, and refuses a malformed flag", async () => {
+    let heard = 0;
+    const onAnsweredOnScreen = () => { heard++; };
+    const send = (result: Record<string, unknown>) =>
+      laneOps(recording({ calls: { "lane.send": verified(result) } }), clock()).send(local, "x", { onAnsweredOnScreen });
+    expect(await send({ delivery: "delivered", answeredOnScreen: true })).toBe("delivered");
+    expect(heard).toBe(1);
+    expect(await send({ delivery: "delivered" })).toBe("delivered");
+    expect(heard).toBe(1);
+    expect(await send({ delivery: "delivered", answeredOnScreen: false })).toBe("failed");
+    expect(await send({ delivery: "delivered", answeredOnScreen: "yes" })).toBe("failed");
+    expect(heard).toBe(1);
+  });
+
   test("send: a failed result is failed, an ambiguous one unconfirmed, a refusal failed", async () => {
     const one = async (answer: () => CallResult<unknown>) => laneOps(recording({ calls: { "lane.send": answer } }), clock()).send(local, "x");
     expect(await one(failed("RUNNER_LANE_PANE_MISSING"))).toBe("failed");

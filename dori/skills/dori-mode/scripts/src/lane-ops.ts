@@ -45,6 +45,12 @@ export type SendOptions = {
    * not announce LANE_QUESTION_DISMISS_FEATURE.
    */
   readonly answer?: DecisionQuestionAnswer;
+  /**
+   * Called when the verified result says the runner keyed the owner's choice into the lane's on-screen question
+   * (`answeredOnScreen`): the lane's question tool already returned that answer and the text was not delivered, so the
+   * caller may treat the answer as confirmed by the lane. The send still returns "delivered".
+   */
+  readonly onAnsweredOnScreen?: () => void;
   /** Hears why a "failed" send failed: the runner's refusal (input line busy, no prompt, ...) or why the runner could not be reached. */
   readonly onFailed?: (detail: string) => void;
 };
@@ -355,7 +361,7 @@ export const RESULT_GUARDS: { readonly [T in DurableCommandType]: (v: unknown) =
   "lane.pause": (v) => isObj(v) && (v.goal === undefined || GOALS(v.goal)) && optBool(v.working) && optBool(v.stopped),
   "lane.resume": (v) => isObj(v) && GOALS(v.goal),
   "lane.recover": (v) => isObj(v) && isStr(v.pane) && isStr(v.tab) && isBool(v.relaunched) && isBool(v.resumed) && (v.startup === undefined || isStartup(v.startup)) && optStr(v.model),
-  "lane.send": (v) => isObj(v) && DELIVERIES(v.delivery) && optStr(v.refusal),
+  "lane.send": (v) => isObj(v) && DELIVERIES(v.delivery) && optStr(v.refusal) && (v.answeredOnScreen === undefined || v.answeredOnScreen === true),
   "lane.answer": (v) => isObj(v) && isStr(v.outcome) && ["answered", "stale", "invalid", "failed"].includes(v.outcome) && optStr(v.detail),
   "lane.notify": (v) => v === undefined || isObj(v),
   "lane.attach": (v) => isObj(v) && isStr(v.dir),
@@ -587,6 +593,7 @@ export const laneOps = (call: RunnerCall, deps: { readonly now: () => number; re
         if (!RESULT_GUARDS["lane.send"](r.result)) return sendFailed(lane.key, label, "malformed cmd.result lane.send", opts.onFailed);
         const sentResult = r.result as CommandResults["lane.send"];
         if (sentResult.delivery === "failed") return sendFailed(lane.key, label, sentResult.refusal ?? "not delivered", opts.onFailed);
+        if (sentResult.answeredOnScreen === true) opts.onAnsweredOnScreen?.();
         return sentResult.delivery;
       } catch (e) {
         // A timeout means the command reached the runner and its result never came back: it may have typed the text,

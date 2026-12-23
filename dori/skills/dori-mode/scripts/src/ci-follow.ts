@@ -284,6 +284,7 @@ const deliver = async (
   const readBack: ReadBack = async () => (messages.get(message.id)?.state === "acked" ? "done" : typedHere);
   let refused: string | undefined;
   let unconfirmed = false;
+  let answeredOnScreen = false;
   const { op } = await perform(ops, deps.clock.now, spec, async () => {
     const lostQuestion = questionRefusal();
     if (lostQuestion) return { ok: false, detail: lostQuestion };
@@ -294,6 +295,7 @@ const deliver = async (
     const answer = decisionQuestionAnswer(deps.config.stateDir, messages, message);
     const delivery = await deps.ops.send(lane, message.text, {
       mode: "verified", inputCheck: true, cmdId: `op:${id}:${ops.get(id)?.attempts ?? 0}`, onFailed: (detail) => { refused = detail; },
+      onAnsweredOnScreen: () => { answeredOnScreen = true; },
       ...(message.refuseWhileAsking ? { refuseWhileAsking: true } : {}), ...(answer ? { answer } : {}),
     });
     if (delivery === "failed") {
@@ -308,6 +310,12 @@ const deliver = async (
   if (current.state === "acked" || (questions && current.state === "superseded")) return current;
   const lostQuestion = questionRefusal();
   if (lostQuestion) return updateLaneMessage(messages, current, { state: "superseded", blocked: lostQuestion }, deps.clock.now());
+  if (op.state === "verified" && answeredOnScreen) {
+    // The lane's question tool took the owner's choice itself, so that is the confirmation: the lead's text, which
+    // tells the lane to run `dori report ack`, was never delivered and no ack will come.
+    const at = deps.clock.now();
+    return updateLaneMessage(messages, current, { state: "acked", ackedAt: at, deliveredAt: at, blocked: undefined }, at);
+  }
   if (op.state === "verified") {
     return updateLaneMessage(messages, current, { state: "delivered", deliveredAt: deps.clock.now(), blocked: undefined, ...(unconfirmed ? { unconfirmed } : {}) }, deps.clock.now());
   }

@@ -190,9 +190,10 @@ export const COMMAND_SCHEMAS = {
    * question tool call, its `questions` the call's question texts in order and `answers` the labels chosen per question
    * id (`q1`, ...; a list, since a field spec has no record). When the lane's open call asks exactly those questions,
    * the runner closes it in omo with `answers` and `text` as the comment; otherwise, or when omo refuses or cannot be
-   * reached, it sends `text` as without `answer`. `cancelled` only to a runner that announced
-   * LANE_QUESTION_DISMISS_FEATURE: the owner closed the question unanswered, so the runner dismisses the call, then
-   * sends `text` as without `answer`.
+   * reached, it first keys the labels into the lane's on-screen question when the screen shows that same question
+   * (`answeredOnScreen` in the result, `text` not sent), and else sends `text` as without `answer`. `cancelled` only
+   * to a runner that announced LANE_QUESTION_DISMISS_FEATURE: the owner closed the question unanswered, so the runner
+   * dismisses the call, then sends `text` as without `answer`.
    */
   "lane.send": cmd({
     key: req("string"), text: req("string"), verify: req("bool"), mode: opt({ enum: ["verified", "guarded"] }), refuseWhileAsking: opt("bool"),
