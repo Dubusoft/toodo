@@ -308,6 +308,17 @@ export async function accountGitHub(store: Store, userId: number, config: GitHub
 }
 
 /**
+ * `GET /api/v1/github/installations`: the account's installations as `GET /api/v1/account/github` lists them, for the
+ * account's server, which has no browser session. It asks the same question of GitHub, so the Toodo app shows the
+ * installations without sending the owner to toodo.dev.
+ */
+export async function serverGitHub(store: Store, request: Request, config: GitHubAppConfig, send: Send, now: number):
+  Promise<Response> {
+  const userId = await accountServer(store, request);
+  return json(await accountGitHub(store, userId, config, send, now));
+}
+
+/**
  * `DELETE /api/v1/account/github/installations/<id>`: unbinds an installation from the account and drops its queued
  * events. The App stays installed on GitHub; its webhooks are dropped until an account binds it again.
  */
