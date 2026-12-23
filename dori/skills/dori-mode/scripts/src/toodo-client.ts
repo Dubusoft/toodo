@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 
+import type { GitHubView } from "../../../../../src/lib/remote-access.ts";
 import { isRecord } from "./guards.ts";
 import { OWNER_REF_INVALID, ownerMessageWhy, type OwnerRefMessage, ownerRefTarget, type ToodoTask } from "./autopilot.ts";
 
@@ -21,6 +22,8 @@ export const TOODO_FILE_TIMEOUT_MS = 120_000;
 /** Kept small: the autopilot executor reads under the launch lock, so every retry holds it longer. */
 export const TOODO_READ_ATTEMPTS = 2;
 export const TOODO_RETRY_DELAY_MS = 500;
+/** The GitHub App check of `dori repos add` waits this long for the server. */
+export const GITHUB_VIEW_TIMEOUT_MS = 5_000;
 /** list_tasks takes at most this many ids per call. */
 export const TOODO_MAX_IDS = 500;
 /** list_tasks returns at most this many tasks per page (its `limit`, highest ids first). */
@@ -48,6 +51,40 @@ export const readToken = (tokenFile: string, fail: (message: string) => Error): 
   }
   if (!token) throw fail(`the token file ${tokenFile} is empty`);
   return token;
+};
+
+/**
+ * The account's GitHub App state as the Toodo server reports it (`GET <url>/api/github`), read once with a short
+ * timeout and no retry: a caller that only advises (`dori repos add`) must not wait on it. Every failure (token file,
+ * request, a status other than 200, a reply that is not a GitHubView) throws ToodoUnreadable; a server without the
+ * route answers 404, which the error carries as its status.
+ */
+export const readGitHubView = async (
+  config: ToodoClientConfig,
+  deps: { readonly fetch?: ToodoFetch; readonly timeoutMs?: number } = {},
+): Promise<GitHubView> => {
+  const token = readToken(config.tokenFile, (message) => new ToodoUnreadable(message));
+  const url = `${config.url.replace(/\/+$/, "")}/api/github`;
+  let response: Response;
+  let text: string;
+  try {
+    response = await (deps.fetch ?? ((u, init) => fetch(u, init)))(url, {
+      headers: { authorization: `Bearer ${token}` },
+      signal: AbortSignal.timeout(deps.timeoutMs ?? GITHUB_VIEW_TIMEOUT_MS),
+    });
+    text = await response.text();
+  } catch (e) {
+    throw new ToodoUnreadable(`toodo-server GET ${url} failed: ${e instanceof Error ? e.message : String(e)}`);
+  }
+  if (response.status !== 200) throw new ToodoUnreadable(`toodo-server GET ${url} answered HTTP ${response.status}`, response.status);
+  let reply: unknown;
+  try { reply = JSON.parse(text); } catch { throw new ToodoUnreadable(`toodo-server GET ${url} answered non-JSON`); }
+  if (isRecord(reply) && reply.state === "signed-out") return { state: "signed-out" };
+  if (!isRecord(reply) || reply.state !== "connected" || !Array.isArray(reply.installations)
+    || !(reply.installUrl === null || typeof reply.installUrl === "string")) {
+    throw new ToodoUnreadable(`toodo-server GET ${url} answered an unreadable GitHub state`);
+  }
+  return reply as GitHubView;
 };
 
 const isId = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) >= 0;
