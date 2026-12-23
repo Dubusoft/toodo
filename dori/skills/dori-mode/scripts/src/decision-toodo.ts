@@ -106,6 +106,7 @@ export const postToodoCard = (
     title: scrubForThread(`[${d.options.length ? "결정" : "인터뷰"}] ${formTitle(d, title)}`, home),
     items: d.form.items.map((i) => ({ ...i, question: scrubForThread(i.question, home),
       options: i.options.map((o) => scrubForThread(o, home)),
+      ...(i.optionDescriptions ? { optionDescriptions: i.optionDescriptions.map((d) => (d === null ? null : scrubForThread(d, home))) } : {}),
       details: i.details.map((detail) => ({ ...detail, text: scrubForThread(detail.text, home) })),
     })),
     // The server keeps effect keys forever, and a fresh state dir numbers decisions from d1 again.

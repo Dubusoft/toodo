@@ -586,6 +586,9 @@ export type ChatFormItem = {
 	details: ChatFormDetail[],
 	/**  1 to 9 options. */
 	options: string[],
+	/**  The description shown under each option, entry i for option i, or `null` for an option without one:
+	 * as long as `options` when given, and omitted when no option has a description. */
+	optionDescriptions?: (string | null)[],
 	/**  The suggested option, 1-based. */
 	recommend: number | null,
 	/**  Whether a free-text answer is taken in place of an option. */

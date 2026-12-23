@@ -13,7 +13,7 @@ import {
 import { isRecord } from "../guards.ts";
 import { oneLine } from "../line-text.ts";
 import { redactSecrets } from "../redact.ts";
-import { DECISION_OPTION_MAX, DECISION_OPTIONS_MAX, DECISION_QUESTION_MAX } from "./decision-text.ts";
+import { DECISION_OPTION_DESCRIPTION_MAX, DECISION_OPTION_MAX, DECISION_OPTIONS_MAX, DECISION_QUESTION_MAX } from "./decision-text.ts";
 import { activityStep, laneLineText, toolDoing } from "../lead-activity.ts";
 import { textOf, titleOf } from "./omo-read.ts";
 import { realTimers, type Timers } from "./call.ts";
@@ -98,10 +98,15 @@ type Snapshot = {
  */
 export type Handoff = { readonly seq: number; readonly text: string; readonly thought?: number };
 
-/** Only the fields a decision can carry leave the observer, never descriptions or raw arguments. */
+/**
+ * Only the fields a decision can carry leave the observer, never raw arguments: the question, its option labels and
+ * the description each option carries (`optionDescriptions`, entry i for option i or null for none; absent when no
+ * kept option has one), each masked and clipped.
+ */
 export type OmoQuestion = {
   readonly question: string;
   readonly options: readonly string[];
+  readonly optionDescriptions?: readonly (string | null)[];
   readonly truncated: boolean;
 };
 
@@ -117,13 +122,16 @@ const questionsOf = (args: unknown): OmoQuestion[] => {
     const header = typeof item.header === "string" ? item.header.trim() : "";
     const question = questionText(header ? `[${header}] ${item.question}` : item.question, DECISION_QUESTION_MAX);
     const options: string[] = [];
+    const descriptions: (string | null)[] = [];
     let truncated = false;
     for (const option of Array.isArray(item.options) ? item.options : []) {
       if (!isRecord(option) || typeof option.label !== "string" || !option.label.trim()) continue;
       if (options.length === DECISION_OPTIONS_MAX) { truncated = true; break; }
       options.push(questionText(option.label, DECISION_OPTION_MAX));
+      const description = typeof option.description === "string" ? questionText(option.description, DECISION_OPTION_DESCRIPTION_MAX) : "";
+      descriptions.push(description || null);
     }
-    questions.push({ question, options, truncated });
+    questions.push({ question, options, ...(descriptions.some((d) => d !== null) ? { optionDescriptions: descriptions } : {}), truncated });
   }
   return questions;
 };

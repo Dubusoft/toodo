@@ -79,10 +79,11 @@ function OptionLabel({ item, choice }: { item: ChatFormItem; choice: number }) {
 }
 
 /**
- * One item of the form: its question, the details that explain it, and its options with the suggested one marked,
- * then, when the item takes one, a text in the person's own words. Choosing an option clears the text and writing a
- * text clears the option, so an item has one answer. Read-only, it shows the text field only for a text answer. Dori's
- * decision card asks its one question with it too (`DecisionPanel`), the card's text in the question's place.
+ * One item of the form: its question, the details that explain it, and its options with the suggested one marked and
+ * each one's description, when it has one, under it, then, when the item takes one, a text in the person's own words.
+ * Choosing an option clears the text and writing a text clears the option, so an item has one answer. Read-only, it
+ * shows the text field only for a text answer. Dori's decision card asks its one question with it too
+ * (`DecisionPanel`), the card's text in the question's place.
  */
 export function ItemPanel({
   item,
@@ -125,16 +126,25 @@ export function ItemPanel({
         isDisabled={readOnly}
         onChange={(value) => onAnswer({ item: item.id, choice: Number(value), text: null })}
       >
-        {item.options.map((_, index) => (
-          <RadioListItem
-            key={index}
-            value={String(index + 1)}
-            label={<OptionLabel item={item} choice={index + 1} />}
-            align="first-line"
-            // Under a finger each option row is 44px tall, as the form's tabs and review rows are.
-            className="pointer-coarse:py-3"
-          />
-        ))}
+        {item.options.map((_, index) => {
+          const description = item.optionDescriptions?.[index] ?? null;
+          return (
+            <RadioListItem
+              key={index}
+              value={String(index + 1)}
+              label={<OptionLabel item={item} choice={index + 1} />}
+              // The row's muted second line, which also describes the option's radio to a screen reader.
+              description={
+                description === null ? undefined : (
+                  <span className="whitespace-pre-wrap break-words-keep">{breakAtHyphens(description)}</span>
+                )
+              }
+              align="first-line"
+              // Under a finger each option row is 44px tall, as the form's tabs and review rows are.
+              className="pointer-coarse:py-3"
+            />
+          );
+        })}
       </RadioList>
       {item.allowText && (!readOnly || text !== "") && (
         <TextArea

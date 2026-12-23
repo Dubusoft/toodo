@@ -1983,6 +1983,20 @@
               },
               "type": "array"
             },
+            "option_descriptions": {
+              "default": null,
+              "description": "A description shown under each option: one entry per option, in the order of `options`, each up to 500 characters or null for an option without one. Omit it when no option has a description.",
+              "items": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
             "question": {
               "description": "Up to 300 characters.",
               "type": "string"

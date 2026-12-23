@@ -76,6 +76,9 @@ export type ChatFormItem = {
   readonly question: string;
   readonly details: readonly ChatFormDetail[];
   readonly options: readonly string[];
+  /** The description of each option, or `null` for one without; as long as `options`, and absent when no
+   * option has one. */
+  readonly optionDescriptions?: readonly (string | null)[];
   readonly recommend: number | null;
   readonly allowText: boolean;
 };

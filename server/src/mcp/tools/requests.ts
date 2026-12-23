@@ -69,6 +69,7 @@ const taskIds: Decoder<number[]> = untagged<number[]>(
 
 const list = <T>(item: Decoder<T>) => defaulted(vec(item), () => [] as T[]);
 const flag = defaulted(bool, () => false);
+const nullable = <T>(decode: Decoder<T>): Decoder<T | null> => (value) => (value === null ? null : decode(value));
 
 const chatFormDetail = struct("ChatFormDetail", { label: required(string), text: required(string) });
 
@@ -77,14 +78,19 @@ const chatFormItemFields = struct("ChatFormItem", {
   question: required(string),
   details: list(chatFormDetail),
   options: required(vec(string)),
+  option_descriptions: optional(vec(nullable(string))),
   recommend: optional(i64),
   allow_text: flag,
 });
 
-/** A form item as `reply_in_chat` takes it, with `allow_text` in snake case. */
+/** A form item as `reply_in_chat` takes it, with `option_descriptions` and `allow_text` in snake case. */
 const chatFormItem: Decoder<B.ChatFormItem> = (value) => {
-  const { allow_text, ...item } = chatFormItemFields(value);
-  return { ...item, allowText: allow_text };
+  const { option_descriptions, allow_text, ...item } = chatFormItemFields(value);
+  return {
+    ...item,
+    ...(option_descriptions === null ? {} : { optionDescriptions: option_descriptions }),
+    allowText: allow_text,
+  };
 };
 
 const chatForm = struct("ChatForm", { title: required(string), items: required(vec(chatFormItem)) });

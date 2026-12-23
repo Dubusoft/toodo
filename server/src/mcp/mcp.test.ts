@@ -465,6 +465,40 @@ test("The agent asks a form, receives its answers, and closes it", async () => {
   expect(closed.form.submitted.answerId).toBe(taken[0].id);
 });
 
+test("A form keeps the description under each option, given one per option", async () => {
+  const storage = memoryStorage();
+  const { served } = endpoint(storage);
+  const item = { id: "D1", question: "Which?", options: ["A", "B", "C"] };
+  const asked = await value(served, "reply_in_chat", {
+    body: "Questions",
+    form: {
+      title: "Plan",
+      items: [
+        { ...item, option_descriptions: [" Fast but risky. ", null, "Slow.\nSafe."] },
+        { ...item, id: "D2", option_descriptions: [null, null, null] },
+        { ...item, id: "D3" },
+      ],
+    },
+  });
+  const [described, allNull, plain] = asked.form.form.items;
+  expect(described.optionDescriptions).toEqual(["Fast but risky.", null, "Slow.\nSafe."]);
+  expect("optionDescriptions" in allNull).toBe(false);
+  expect("optionDescriptions" in plain).toBe(false);
+  // Read back from the database.
+  const closed = await value(served, "close_chat_actions", { id: asked.id });
+  expect(closed.form.form.items).toEqual(asked.form.form.items);
+
+  for (const option_descriptions of [["Only one"], ["A", "B", "C", "D"], ["", null, null], ["x".repeat(501), null, null]]) {
+    const refused = await call(served, "reply_in_chat", { body: "Bad", form: { title: "Plan", items: [{ ...item, option_descriptions }] } });
+    expect(refused.isError).toBe(true);
+  }
+  const mismatch = await call(served, "reply_in_chat", {
+    body: "Bad",
+    form: { title: "Plan", items: [{ ...item, option_descriptions: ["Only one"] }] },
+  });
+  expect(JSON.stringify(mismatch)).toContain("give one description per option, or null for an option without one");
+});
+
 test("The agent peeks and takes the messages people deleted", async () => {
   const storage = memoryStorage();
   const general = { kind: "channel", id: FIRST_CHANNEL } as const;
