@@ -1,7 +1,8 @@
 # UI/UX Review (October 2026)
 
-> **Note:** The Windows desktop app was removed after this document was written. Toodo now
-> has one client, the web app (PWA) served by `toodo-server`; see [server.md](../server.md).
+> **Note:** The Windows desktop app was removed after this document was written. Toodo is now
+> used through the web app (PWA) served by `toodo-server`, which the desktop and mobile
+> shells also load; see [server.md](../server.md) and [desktop.md](../desktop.md).
 > This record is kept as it was.
 
 A review of the Toodo frontend as of `dev` at 0.5.1 (`11c7d9b`), on 2026-10-16. It

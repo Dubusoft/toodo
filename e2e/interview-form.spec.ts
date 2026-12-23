@@ -4,8 +4,11 @@ import type { Page } from "@playwright/test";
 import { expect, test } from "./fixtures";
 import type { ScratchServer } from "./server";
 
-/** Where screenshots go when `TOODO_E2E_SHOTS` is set; a normal run writes no files. */
-const shotsDir = process.env.TOODO_E2E_SHOTS_DIR ?? "/tmp/ap-2622/shots";
+/**
+ * Where screenshots go when `TOODO_E2E_SHOTS` is set, by default each test's output directory;
+ * a normal run writes no files.
+ */
+const shotsDir = process.env.TOODO_E2E_SHOTS_DIR;
 const shots = Boolean(process.env.TOODO_E2E_SHOTS);
 
 const title = "Pick the storage plan";
@@ -185,10 +188,11 @@ for (const { width, height } of [
   { width: 390, height: 844 },
 ]) {
   for (const scheme of ["light", "dark"] as const) {
-    test(`captures the interview form at ${width}px in ${scheme}`, async ({ app, server }) => {
+    test(`captures the interview form at ${width}px in ${scheme}`, async ({ app, server }, testInfo) => {
       test.skip(!shots, "set TOODO_E2E_SHOTS to capture screenshots");
-      mkdirSync(shotsDir, { recursive: true });
-      const shot = (n: number) => app.screenshot({ path: path.join(shotsDir, `${width}-${scheme}-${n}.png`) });
+      const outputDir = shotsDir ?? testInfo.outputPath("shots");
+      mkdirSync(outputDir, { recursive: true });
+      const shot = (n: number) => app.screenshot({ path: path.join(outputDir, `${width}-${scheme}-${n}.png`) });
       await app.setViewportSize({ width, height });
       // The app follows the system's color scheme until a theme is chosen in Settings.
       await app.emulateMedia({ colorScheme: scheme });
