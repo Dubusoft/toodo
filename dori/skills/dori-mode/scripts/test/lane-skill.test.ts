@@ -59,11 +59,12 @@ const frozenGhWording = (text: string): string => text
 
 /**
  * The footer without the no-change lines of a `pr` lane, the remote-effect rule, the input-text rule, the task-name rule
- * and the summary rule, which the frozen legacy footer predates, without the owner-decision rule (reworded since, so
- * both sides drop it), and with its first-progress and gh wording turned back into the frozen one.
+ * and the summary rule, which the frozen legacy footer predates, without the owner-decision, owner-input and login
+ * rules (reworded since, so both sides drop them), and with its first-progress and gh wording turned back into the
+ * frozen one.
  */
-const DECISION_RULE_START = /^- Owner decisions go (?:only )?through (?:the dori report question|omo's question tool)/;
-const withoutNoChange = (text: string): string => text.split("\n").filter((l) => !l.includes("Open the PR only when there is a change to ship.") && !l.startsWith("- The PR rules above apply only when the work changes the repo") && !l.startsWith("- Remote effects outlive your session only as receipts") && l !== INPUT_TEXT_RULE && l !== TASK_NAME_RULE && l !== `  ${SUMMARY_RULE.slice(2)}` && !DECISION_RULE_START.test(l)).join("\n").replace("as soon as you have read your task and set the goal", "as soon as the brief is read and the goal set").replace(/^[^]*$/, frozenGhWording);
+const REWORDED_RULE_START = /^- Owner decisions go (?:only )?through (?:the dori report question|omo's question tool)|^- Owner input \(|^- Logins \(web consoles/;
+const withoutNoChange = (text: string): string => text.split("\n").filter((l) => !l.includes("Open the PR only when there is a change to ship.") && !l.startsWith("- The PR rules above apply only when the work changes the repo") && !l.startsWith("- Remote effects outlive your session only as receipts") && l !== INPUT_TEXT_RULE && l !== TASK_NAME_RULE && l !== `  ${SUMMARY_RULE.slice(2)}` && !REWORDED_RULE_START.test(l)).join("\n").replace("as soon as you have read your task and set the goal", "as soon as the brief is read and the goal set").replace(/^[^]*$/, frozenGhWording);
 
 test("a legacy lane's footer is byte for byte the footer before the lane skill, for every variant and option", () => {
   const options: [string?, string[]?, string?, RepoFacts[]?, { here?: boolean; machines: string[] }?][] = [

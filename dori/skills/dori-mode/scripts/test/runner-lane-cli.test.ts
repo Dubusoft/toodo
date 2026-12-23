@@ -189,8 +189,8 @@ test("--help prints each lane command's usage with exit 0 and sends nothing; aft
   }
   const report = io();
   await laneCliMain(["report", "--help"], { env, connect: sock.connect, ...report.deps });
-  for (const flag of ["--reason", "--waiting", "--nonblocking", "--secret", "--doc"]) expect(report.out[0]).toContain(flag);
-  for (const flag of ["--option", "--recommend"]) expect(report.out[0]).not.toContain(flag);
+  for (const flag of ["--reason", "--waiting", "--nonblocking", "--file", "--doc"]) expect(report.out[0]).toContain(flag);
+  for (const flag of ["--option", "--recommend", "--secret"]) expect(report.out[0]).not.toContain(flag);
   expect(sock.requests).toEqual([]);
   let ran: readonly string[] = [];
   const heavy = io();
@@ -516,7 +516,7 @@ test("an interview rejects malformed items and invalid answers but accepts a doc
   expect(parseInterviewText(String(sock.requests[0]?.text))?.form.items.map((item) => item.id)).toEqual(["D1"]);
 });
 
-test("a request is sent as a question in the fixed REQUEST v1 text; a long-lived secret goes only with --secret NAME", async () => {
+test("a request is sent as a question in the fixed REQUEST v1 text; a long-lived secret and --secret are refused", async () => {
   const sock = laneSocket();
   const ok = io();
   const args = ["report", "lane-a", "request", "--text", "Login code for the staging console", "--reason", "Sign in to deploy"];
@@ -526,28 +526,25 @@ test("a request is sent as a question in the fixed REQUEST v1 text; a long-lived
   expect(parseRequestText(String(sock.requests[0]?.text))).toEqual({ need: "Login code for the staging console", reason: "Sign in to deploy", waiting: "레인 lane-a 진행", blocking: true });
   const refused = io();
   expect(await laneCliMain(["report", "lane-a", "request", "--text", "The deploy API key", "--reason", "Deploy"], { env, connect: sock.connect, ...refused.deps })).toBe(2);
-  expect(refused.err[0]).toMatch(/^REPORT_REFUSED request .*long-lived secret .*--secret NAME so the owner enters it in Toodo Settings > Dori > Details > Work secret keys\)$/);
+  expect(refused.err[0]).toMatch(/^REPORT_REFUSED request .*long-lived secret .*never requested from the owner: use the stored ones \(listed by dori secret names\) through dori secret exec -- <command>; when the one you need is not stored, report blocked to the lead naming it\)$/);
   const filed = io();
   expect(await laneCliMain(["report", "lane-a", "request", "--text", "The deploy API key", "--reason", "Deploy", "--file", "~/.secrets/deploy-key"], { env, connect: sock.connect, ...filed.deps })).toBe(2);
-  expect(filed.err[0]).toMatch(/--secret NAME/);
+  expect(filed.err[0]).toMatch(/never requested from the owner/);
   expect(filed.err[0]).not.toContain("chmod");
-  const both = io();
-  expect(await laneCliMain(["report", "lane-a", "request", "--text", "The deploy API key", "--reason", "Deploy", "--secret", "DEPLOY_KEY", "--file", "~/.secrets/deploy-key"], { env, connect: sock.connect, ...both.deps })).toBe(2);
-  expect(both.err[0]).toMatch(/--secret and --file cannot go together/);
-  const badName = io();
-  expect(await laneCliMain(["report", "lane-a", "request", "--text", "The deploy API key", "--reason", "Deploy", "--secret", "deploy-key"], { env, connect: sock.connect, ...badName.deps })).toBe(2);
-  expect(badName.err[0]).toMatch(/--secret must be a secret name/);
-  const notRequest = io();
-  expect(await laneCliMain(["report", "lane-a", "progress", "--text", "x", "--secret", "DEPLOY_KEY"], { env, connect: sock.connect, ...notRequest.deps })).toBe(2);
-  expect(notRequest.err).toEqual(["usage: --secret goes only with the request kind"]);
-  const named = io();
-  expect(await laneCliMain(["report", "lane-a", "request", "--text", "The deploy API key", "--reason", "Deploy", "--secret", "DEPLOY_KEY"], { env, connect: sock.connect, ...named.deps })).toBe(0);
-  expect(String(sock.requests[1]?.text).split("\n")[3]).toBe("SEND: secret DEPLOY_KEY");
-  expect(parseRequestText(String(sock.requests[1]?.text))?.secret).toBe("DEPLOY_KEY");
+  const secretRemoved = /^REPORT_REFUSED --secret was removed: a secret is never requested from the owner; .*dori report lane-a blocked --text/;
+  for (const args of [
+    ["request", "--text", "The deploy API key", "--reason", "Deploy", "--secret", "DEPLOY_KEY"],
+    ["request", "--text", "The deploy API key", "--reason", "Deploy", "--secret", "DEPLOY_KEY", "--file", "~/.secrets/deploy-key"],
+    ["progress", "--text", "x", "--secret", "DEPLOY_KEY"],
+  ]) {
+    const r = io();
+    expect(await laneCliMain(["report", "lane-a", ...args], { env, connect: sock.connect, ...r.deps })).toBe(2);
+    expect(r.err[0]).toMatch(secretRemoved);
+  }
   const nonSecretFile = io();
   expect(await laneCliMain(["report", "lane-a", "request", "--text", "The signed keystore", "--reason", "Release", "--file", "~/.config/release.jks"], { env, connect: sock.connect, ...nonSecretFile.deps })).toBe(0);
-  expect(parseRequestText(String(sock.requests[2]?.text))?.file).toBe("~/.config/release.jks");
-  expect(sock.requests).toHaveLength(3);
+  expect(parseRequestText(String(sock.requests[1]?.text))?.file).toBe("~/.config/release.jks");
+  expect(sock.requests).toHaveLength(2);
 });
 
 

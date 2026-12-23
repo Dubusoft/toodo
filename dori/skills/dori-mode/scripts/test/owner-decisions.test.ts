@@ -25,6 +25,7 @@ import {
   interviewChoices,
   parseDecisionText,
   parseRequestText,
+  retiredSecretRequestName,
   serializeDecisionText,
   serializeRequestText,
   type DecisionChoices,
@@ -184,25 +185,23 @@ test("a question with a doc travels as DECISION v2 and shows its source on the c
   expect(readDecisions(dir).decisions[1]?.doc).toBeUndefined();
 });
 
-test("request text round-trips with SEND: secret, and a long-lived secret is refused unless a secret name is given", () => {
+test("request text round-trips with SEND: thread or file, SEND: secret no longer parses, and a long-lived secret is refused", () => {
   const code = { need: "Device code for gh auth login", reason: "To push the branch", waiting: "Push of the PR", blocking: true };
   expect(parseRequestText(serializeRequestText(code))).toEqual(code);
   const file = { ...code, need: "The signed release keystore", file: "~/.config/dori/release.jks" };
   expect(parseRequestText(serializeRequestText(file))).toEqual(file);
-  const secret = { ...code, need: "The npm API token", secret: "NPM_TOKEN" };
-  const secretText = serializeRequestText(secret);
-  expect(secretText.split("\n")[3]).toBe("SEND: secret NPM_TOKEN");
-  expect(parseRequestText(secretText)).toEqual(secret);
-  expect(parseRequestText(secretText.replace("SEND: secret NPM_TOKEN", "SEND: secret npm-token"))).toBeUndefined();
+  // An older runner's secret request, with a device-code need so only the SEND line decides.
+  const olderSecretText = serializeRequestText(code).replace("SEND: thread", "SEND: secret NPM_TOKEN");
+  expect(parseRequestText(olderSecretText)).toBeUndefined();
+  expect(retiredSecretRequestName(olderSecretText)).toBe("NPM_TOKEN");
+  expect(retiredSecretRequestName(serializeRequestText(code))).toBeUndefined();
+  expect(retiredSecretRequestName(serializeRequestText(file))).toBeUndefined();
   expect(parseDecisionText(serializeRequestText(code))).toBeUndefined();
   expect(parseRequestText(serializeDecisionText(choices))).toBeUndefined();
-  const secretNeeded = "a long-lived secret (password, API key, token) is never asked for in chat: name it with --secret NAME so the owner enters it in Toodo Settings > Dori > Details > Work secret keys";
-  expect(inputRequestProblem({ ...code, need: "The npm API token" })).toBe(secretNeeded);
-  expect(inputRequestProblem({ ...code, need: "스토어 계정 비밀번호" })).toBe(secretNeeded);
-  expect(inputRequestProblem({ ...code, need: "The npm API token", file: "~/.config/dori/npm-token" })).toBe(secretNeeded);
-  expect(inputRequestProblem({ ...code, need: "The npm API token", secret: "NPM_TOKEN" })).toBeUndefined();
-  expect(inputRequestProblem({ ...code, need: "The npm API token", secret: "9TOKEN" })).toMatch(/^--secret must be a secret name/);
-  expect(inputRequestProblem({ ...code, secret: "NPM_TOKEN", file: "~/x" })).toMatch(/^--secret and --file cannot go together/);
+  const secretRefused = "a long-lived secret (password, API key, token) is never requested from the owner: use the stored ones (listed by dori secret names) through dori secret exec -- <command>; when the one you need is not stored, report blocked to the lead naming it";
+  expect(inputRequestProblem({ ...code, need: "The npm API token" })).toBe(secretRefused);
+  expect(inputRequestProblem({ ...code, need: "스토어 계정 비밀번호" })).toBe(secretRefused);
+  expect(inputRequestProblem({ ...code, need: "The npm API token", file: "~/.config/dori/npm-token" })).toBe(secretRefused);
   expect(inputRequestProblem({ ...code, file: "relative/path" })).toMatch(/^--file must be an absolute/);
 });
 
@@ -379,11 +378,11 @@ test("a close in a shared task thread covers the first answer and only acknowled
     "DECISION_ANSWER_LEFT toodo:thread/1 52: acked, not covered by the close; cover it with dori handled toodo:thread/1 52 --reply|--lane KEY");
 });
 
-test("a request for a secret tells the owner to add it under its name in Toodo Settings and not to paste it, and its answer names the Dori secret", async () => {
+test("a secret request opened before secret requests were removed tells the owner to add it under its name in Toodo Settings, and its answer names the Dori secret", async () => {
   const dir = stateDir();
   const fake = fakeChat();
-  const text = serializeRequestText({ need: "The npm API token", reason: "Publish", secret: "NPM_TOKEN", waiting: "Publish", blocking: true });
-  await openLaneDecision(context(dir, fake.chat), { key: "lane-x", thread: "none" }, { id: "row-1", text });
+  const spec = requestSpec({ need: "The npm API token", reason: "Publish", waiting: "Publish", blocking: true });
+  await openOwnerDecision(context(dir, fake.chat), { ...spec, secret: "NPM_TOKEN", source: "lane", sourceRef: "row-1", lane: "lane-x" });
   const start = fake.posts[0]?.body ?? "";
    expect(start.split("\n\n")).toContain("보내는 곳: Toodo 설정 > Dori > 자세히 > 작업용 비밀 키에서 이름 'NPM_TOKEN'으로 값을 추가해 주세요(같은 이름이 있으면 교체). 값은 여기에 붙여넣지 마시고, 넣은 뒤 이 대화에 \"완료\"라고만 답해 주세요.");
   expect(start).not.toContain("chmod");

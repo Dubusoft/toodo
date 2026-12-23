@@ -125,7 +125,7 @@ export class LeadQuestions {
         : only && !only.truncated && only.options.length >= DECISION_OPTIONS_MIN ? toolQuestionChoices(only, "lead") : undefined;
       if (!spec) {
         const delivered = await this.steer(
-          "[dori] Not sent to the owner: a question needs 2-9 options. Ask again with options, or use dori decision open.",
+          "[dori] Not sent to the owner: a question needs 2-9 options. Ask again with 2-9 options.",
           `lead-question:${sourceRef}`, (id) => id === session && id === this.session && this.calls.has(call),
         );
         if (delivered) this.decisions.set(call, null);

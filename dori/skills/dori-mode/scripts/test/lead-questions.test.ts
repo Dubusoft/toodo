@@ -162,7 +162,7 @@ test("too few options steer a refusal once without creating a thread or decision
   expect(w.created).toEqual([]);
   expect(w.cards()).toEqual([]);
   expect(w.steers.map((s) => s.text)).toEqual([
-    "[dori] Not sent to the owner: a question needs 2-9 options. Ask again with options, or use dori decision open.",
+    "[dori] Not sent to the owner: a question needs 2-9 options. Ask again with 2-9 options.",
   ]);
 });
 

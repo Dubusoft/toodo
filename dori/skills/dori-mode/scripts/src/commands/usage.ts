@@ -173,38 +173,39 @@ export const USAGE = `dori <command> [options]
                                        WAIT_*, DEAD_PANE; config resolveKinds); without it urgent UNRESOLVED <eventId> after resolveTimeoutMin;
                                        inbox take marks such lines [resolve]; a known event that opens none prints
                                        RESOLVED_NOT_NEEDED and records nothing
-  decision open --question TEXT --option TEXT --option TEXT [...] --recommend N --reason TEXT --waiting TEXT
-                --kind 2fa|cost|product|secret|irreversible [--task N] [--lane KEY | --relay-to KEY] [--thread REF | --no-origin]
-                [--nonblocking [--follow-up]] [--from-event EVENT_ID]
-                                       lead-only: ask the owner one question with 2-9 numbered options, a recommendation and its
-                                       reason as a Toodo form in the task's thread (else the asking Toodo thread, --thread or
-                                       --lane's, else the Toodo chat's default room); with no task and neither --thread nor --lane
-                                       it is refused (DECISION_REFUSED no origin) unless --no-origin says the question came from
-                                       no thread;
-                                       --task defaults to the lane's recorded task (the ap-<task>-<n> key number for older
-                                       lanes); --nonblocking: work goes ahead on the recommendation; --follow-up (with
-                                       --nonblocking): the exception: nothing goes ahead and no task is created until the
+  decision open --nonblocking [--follow-up] --question TEXT --option TEXT --option TEXT [...] --recommend N --reason TEXT
+                --waiting TEXT --kind 2fa|cost|product|irreversible [--task N] [--thread REF | --no-origin]
+                [--remind-at WHEN] [--from-event EVENT_ID]
+                                       lead-only: a nonblocking Toodo form with 2-9 numbered options, a recommendation and its
+                                       reason in the task's thread (else the asking Toodo thread or --thread, else the Toodo
+                                       chat's default room); work goes ahead on the recommendation; with no task and no
+                                       --thread it is refused (DECISION_REFUSED no origin) unless --no-origin says the question
+                                       came from no thread; a question the work waits on goes to the owner through omo's
+                                       question tool ask_user_question (waitForAnswer true, 2-9 options, one decision per
+                                       question), so one without --nonblocking exits 2 DECISION_REFUSED; a running lane asks
+                                       its own question with that tool (tell it to with dori lane send), and --lane, --relay-to
+                                       and --secret exit 2 DECISION_REFUSED;
+                                       --follow-up: the exception: nothing goes ahead and no task is created until the
                                        owner answers; the supervisor never closes the form as stale (its task or lane
-                                       ending); --from-event resolves that
+                                       ending); --remind-at: no owner reminder before WHEN; --from-event resolves that
                                        decision event (DECISION_SOURCE_RESOLVED);
-                                       --relay-to KEY: --lane KEY, and the close types --text into that lane;
                                        --kind is required; another kind, or a question asking the owner to log in (except 2fa),
                                        retry, run QA or change an account or console setting exits 2 DECISION_REFUSED;
                                        a bad or missing field exits 2 DECISION_REFUSED
   decision open --request --question "<what is needed>" --reason TEXT --waiting TEXT
-                --kind 2fa|cost|product|secret|irreversible [--secret NAME | --file PATH] [...]
-                                       lead-only: ask the owner for input only they can give (a one-time code, a file or value) as a
-                                       [요청] card, answered and closed like a decision; a long-lived secret (password, API key,
-                                       token) needs --secret NAME, which the owner enters in Toodo Settings > Dori > Details >
-                                       Work secret keys and lanes use only through dori secret exec, never a chat reply or a
-                                       file; --file PATH is only for a non-secret file and cannot go with --secret
+                --kind 2fa|cost|product|irreversible [--file PATH] [...]
+                                       lead-only: ask the owner for input only they can give (a one-time 2FA, login or device code,
+                                       or with --file PATH a non-secret file) as a [요청] card, answered and closed like a
+                                       decision; a request naming a long-lived secret (password, API key, token) exits 2
+                                       DECISION_REFUSED: lanes use only secrets the owner stored (Toodo Settings > Dori >
+                                       Details > Work secret keys, or dori secret add) through dori secret exec
   decision close <id> --text TEXT [--choice N] [--from REF/MESSAGE] [--cancel] [--tasks N] [--owner-text TEXT]
                                        lead-only, the first call on the owner's answer: ack the answer messages, post the outcome
                                        where the decision was posted (the reply; no separate dori send there), resolve its
                                        OWNER_DECISION_ANSWERED event and record each answer handled (DECISION_CLOSED);
                                        --tasks N: the answer asks for N tasks; --from names an answer given elsewhere;
                                        a closed one exits 2 DECISION_ALREADY_CLOSED; a lane's own question or request, or a
-                                       --relay-to decision, gets --text typed into the lane (DECISION_RELAYED,
+                                       decision opened earlier with --relay-to, gets --text typed into the lane (DECISION_RELAYED,
                                        DECISION_RELAY_SKIPPED, or DECISION_RELAY_RETRYING: the supervisor retries; hand it over
                                        yourself only on DECISION_RELAY_FAILED); pass an owner's text on stdin, never in
                                        shell quotes: --text - <<'EOF' then the text, then EOF alone on a line (backticks,

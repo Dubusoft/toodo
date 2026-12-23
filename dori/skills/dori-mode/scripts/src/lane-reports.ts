@@ -8,7 +8,7 @@ import type { EventMeta } from "./supervise-journal.ts";
 import { REPORT_KINDS, type ReportKind } from "./runner/report-kinds.ts";
 import { LaneFileError } from "./lane-file-contract.ts";
 import { type OpenResult, openedLine } from "./owner-decisions.ts";
-import { LANE_QUESTION_TOOL_DOC, parseDecisionText, parseRequestText } from "./runner/decision-text.ts";
+import { LANE_QUESTION_TOOL_DOC, parseDecisionText, parseRequestText, retiredSecretRequestName } from "./runner/decision-text.ts";
 import { type LaneReport, type LaneReportStore, laneGeneration, reportOrder, type ReportRoute, UNFENCED_GENERATION } from "./lane-report-store.ts";
 import { oneLine } from "./line-text.ts";
 import { type LaneStatusKind, recordLaneMilestone, setPublicStatus } from "./lane-toodo.ts";
@@ -251,7 +251,10 @@ export const routeReports = async (
       // `dori report <key> question`): it is not posted to the owner, the lane asks again with its question tool.
       const decision = !late && !request && report.kind === "question" ? parseDecisionText(report.text) : undefined;
       const legacy = decision && decision.doc !== LANE_QUESTION_TOOL_DOC ? decision : undefined;
-      const opened = !late && !deferred && !legacy && report.kind === "question" && openDecision ? await openDecision(lane, report) : undefined;
+      // A secret request from an older runner (`SEND: secret <NAME>`): no owner request asks for a secret, so only
+      // the lead hears it.
+      const secretAsked = !late && !request && report.kind === "question" ? retiredSecretRequestName(report.text) : undefined;
+      const opened = !late && !deferred && !legacy && !secretAsked && report.kind === "question" && openDecision ? await openDecision(lane, report) : undefined;
       if (late || !lane) {
         eventId = `lane-report-late:${report.id}`;
         const line = reportLine(report, saveReportBody(deps.config.stateDir, report), "LANE_REPORT_LATE");
@@ -259,11 +262,15 @@ export const routeReports = async (
         route = "late";
       } else if (deferred) {
         eventId = `lane-request:${report.id}`;
-        await enqueue(eventId, `LANE_REQUEST_NONBLOCKING ${lane.key} ${summary(deferred.need)} (why: ${summary(deferred.reason)}; going ahead: ${summary(deferred.waiting)}${deferred.secret ? `; secret ${deferred.secret}` : deferred.file ? `; file ${deferred.file}` : ""}): not posted to the owner; ask the owner yourself with dori decision open --request only when it is really needed`, laneMeta(lane));
+        await enqueue(eventId, `LANE_REQUEST_NONBLOCKING ${lane.key} ${summary(deferred.need)} (why: ${summary(deferred.reason)}; going ahead: ${summary(deferred.waiting)}${deferred.file ? `; file ${deferred.file}` : ""}): not posted to the owner; ask the owner yourself with dori decision open --request only when it is really needed`, laneMeta(lane));
         route = "journal";
       } else if (legacy) {
         eventId = `lane-question-not-posted:${report.id}`;
         await enqueue(eventId, `LANE_QUESTION_NOT_POSTED ${lane.key} ${summary(legacy.question)}: not posted to the owner; it came from a dori older than the question tool path (dori report question). Next: update the runner of machine ${lane.runner ?? "local"} with dori runner upgrade, then tell the lane with dori lane send ${lane.key} to ask again with ask_user_question; if that lane cannot use the question tool, ask the owner yourself with ask_user_question`, laneMeta(lane));
+        route = "journal";
+      } else if (secretAsked) {
+        eventId = `lane-request-not-posted:${report.id}`;
+        await enqueue(eventId, `LANE_REQUEST_NOT_POSTED ${lane.key} secret ${secretAsked}: not posted to the owner; it came from a dori older than the removal of secret requests, and no secret is ever requested from the owner. Next: update the runner of machine ${lane.runner ?? "local"} with dori runner upgrade; if the owner already stored ${secretAsked} (dori secret names), tell the lane with dori lane send ${lane.key} to use it through dori secret exec, else tell the owner it is missing so he stores it himself in Toodo Settings > Dori > Details > Work secret keys`, laneMeta(lane));
         route = "journal";
       } else if (opened) {
         eventId = `owner-decision-opened:${opened.decision.id}`;

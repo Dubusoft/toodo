@@ -187,7 +187,7 @@ const SECRET_EXEC_USAGE = "usage: dori secret exec -- <command> [<arg> ...]";
 
 const TOODO_USAGE = "usage: dori toodo get [<task id>] | dori toodo search <query> | dori toodo guidelines (read-only: Toodo writes go through dori report)";
 
-const REPORT_USAGE = "usage: dori report <key> <progress|blocked|milestone|done> --text \"...\" [--evidence \"...\"] | dori report <key> reply --to <message id> --token <token> --text \"<answer>\" | dori report <key> blocked --to <message id> --token <token> --text \"<why the lead should answer>\" | dori report <key> request --text \"<what you need from the owner>\" --reason \"<why>\" [--secret NAME | --file <path>] [--waiting \"<what is paused>\"] [--nonblocking] | dori report <key> interview --doc <path> [--answer dN=@TOKEN]";
+const REPORT_USAGE = "usage: dori report <key> <progress|blocked|milestone|done> --text \"...\" [--evidence \"...\"] | dori report <key> reply --to <message id> --token <token> --text \"<answer>\" | dori report <key> blocked --to <message id> --token <token> --text \"<why the lead should answer>\" | dori report <key> request --text \"<what you need from the owner>\" --reason \"<why>\" [--file <path>] [--waiting \"<what is paused>\"] [--nonblocking] | dori report <key> interview --doc <path> [--answer dN=@TOKEN]";
 const PR_USAGE = "usage: dori pr create --repo <owner/repo> --head <branch> [--base <base>] --title \"<title>\" [--body-file <path>] | dori pr status --repo <owner/repo> --head <branch>";
 const CLAIM_DONE_USAGE = "usage: dori claim-done <key> --evidence \"<merge SHA, ...>\"";
 
@@ -198,6 +198,13 @@ const CLAIM_DONE_USAGE = "usage: dori claim-done <key> --evidence \"<merge SHA, 
 const questionRemoved = (key: string): string =>
   `REPORT_REFUSED the question kind was removed: ask the owner with omo's question tool ask_user_question (waitForAnswer true, 2-9 options, one decision per question); a lane without that tool asks the lead with: dori report ${key} blocked --text "<what you need decided>"`;
 
+/**
+ * Why `--secret` is refused: no request asks the owner for a secret. Lanes use only the secrets the owner stored
+ * himself (Toodo Settings > Dori > Details > Work secret keys, or `dori secret add`), through `dori secret exec`.
+ */
+const secretRemoved = (key: string): string =>
+  `REPORT_REFUSED --secret was removed: a secret is never requested from the owner; use the stored ones (listed by dori secret names) through dori secret exec -- <command>; when the one you need is not stored, report it to the lead with: dori report ${key} blocked --text "secret <NAME> is not stored"`;
+
 /** What `--help` (or `-h`) prints for each lane command. */
 const LANE_HELP: Record<(typeof LANE_CLI_COMMANDS)[number], string> = {
   report: [
@@ -205,10 +212,9 @@ const LANE_HELP: Record<(typeof LANE_CLI_COMMANDS)[number], string> = {
     "  An owner decision is asked with omo's question tool ask_user_question, not with a report; a lane without it asks",
     "  the lead with: blocked --text ...",
     "  request asks the owner for input only they can give (a one-time code such as 2FA, login or device codes, a file or a value)",
-    "  in its own thread; the owner replies there. A long-lived secret (password, API key, token) is never asked for in the chat",
-    "  or a file: --secret NAME names it, the owner enters it in Toodo Settings > Dori > Details > Work secret keys under NAME,",
-    "  and the lane uses it only through dori secret exec -- <command>; a request naming one without --secret is refused.",
-    "  --file <path> is only for a non-secret file the owner gives, and cannot go with --secret",
+    "  in its own thread; the owner replies there. A long-lived secret (password, API key, token) is never requested: use",
+    "  the stored ones (dori secret names) through dori secret exec -- <command>, and when the one you need is not stored,",
+    "  report blocked naming it; a request naming one is refused. --file <path> is only for a non-secret file the owner gives",
     "  interview asks the owner a document's decisions (one or more items in its decision section: a heading",
     "  naming 결정, then per item a heading `### D1. <question>` with numbered options, `추천: N`, `근거: ...` and optional",
     "  `배경:`, `영향:`, `의존: D1`). It opens one form for all undecided items, even just one.",
@@ -549,10 +555,9 @@ export const laneCliMain = async (args: readonly string[], deps: LaneCliDeps): P
   const text = parsed.values.text ?? (kind === "done" ? parsed.values.evidence ?? "" : "");
   if (!text) { deps.err("--text is required"); return 2; }
   const { reason, waiting, nonblocking, file, doc } = parsed.values;
-  const secret = parsed.values.secret?.trim();
   let sentText = text;
+  if (parsed.values.secret !== undefined) { deps.err(secretRemoved(key)); return 2; }
   if (file !== undefined && !isRequest) { deps.err("usage: --file goes only with the request kind"); return 2; }
-  if (secret !== undefined && !isRequest) { deps.err("usage: --secret goes only with the request kind"); return 2; }
   if (doc !== undefined) { deps.err("usage: --doc goes only with the interview kind"); return 2; }
   if (parsed.values.answer !== undefined) { deps.err("usage: --answer goes only with the interview kind"); return 2; }
   // A reply answers one owner message: --to names it and --token is the question's token from the steering message. A
@@ -567,7 +572,7 @@ export const laneCliMain = async (args: readonly string[], deps: LaneCliDeps): P
   }
   const answering = replyTo && replyToken ? { replyTo, replyToken } : {};
   if (isRequest) {
-    const asked = { need: text, reason, waiting: waiting ?? `레인 ${key} 진행`, ...(file !== undefined ? { file } : {}), ...(secret !== undefined ? { secret } : {}) };
+    const asked = { need: text, reason, waiting: waiting ?? `레인 ${key} 진행`, ...(file !== undefined ? { file } : {}) };
     const problem = inputRequestProblem(asked);
     if (problem) {
       deps.err(`REPORT_REFUSED request needs --text (what is needed) and --reason; not sent (${problem})`);

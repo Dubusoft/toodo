@@ -52,10 +52,10 @@ describe("ownerDecisionKindProblem", () => {
     }
   });
 
-  test("still accepts a cost, secret and 2fa question about accounts", () => {
+  test("still accepts a cost and 2fa question about accounts, and refuses the removed secret kind", () => {
     expect(ownerDecisionKindProblem({ kind: "cost", question: "Is the subscription upgrade to the Team plan worth the monthly cost?" })).toBeUndefined();
     expect(ownerDecisionKindProblem({ kind: "2fa", question: "Send the 2FA code that reaches your phone" })).toBeUndefined();
-    expect(ownerDecisionKindProblem({ kind: "secret", question: "Provide the NPM API token for publishing" })).toBeUndefined();
+    expect(ownerDecisionKindProblem({ kind: "secret", question: "Provide the NPM API token for publishing" })).toStartWith("unknown kind \"secret\": needs --kind 2fa|cost|product|irreversible");
   });
 
   test("still accepts a product question about permissions or settings", () => {

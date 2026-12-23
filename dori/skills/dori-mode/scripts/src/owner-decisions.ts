@@ -311,6 +311,7 @@ export const answeredLine = (d: OwnerDecision): string => {
   if (form) return `OWNER_DECISION_ANSWERED ${d.lane ?? "-"} ${d.id} ${d.blocking ? "blocking" : "nonblocking"} ${decisionRef(d)}: ${subject(d)}\n${interviewRecordingText(d, form, "lead")}`;
   const answer = d.answers?.findLast((a) => a.submitted) ?? d.answers?.[0];
   const choice = answer?.choice;
+  // The d.secret branch serves secret requests opened before secret requests were removed.
   const value = d.kind === "request"
     ? `; ${d.secret ? `the owner says the value is stored as Dori secret ${d.secret}, used only through dori secret exec` : d.file ? `the owner says the value is in ${d.file}` : `the owner's reply is message ${answer?.channel ?? "?"}/${answer?.message ?? "?"}`} (never into a report, the repo or another thread)`
     : "";
@@ -471,10 +472,10 @@ export const closeStaleDecisions = async (deps: StaleCloseDeps): Promise<void> =
 
 /** A request as a decision spec: what is needed as its question, no options. */
 export const requestSpec = (request: {
-  readonly need: string; readonly reason: string; readonly file?: string; readonly secret?: string; readonly waiting: string; readonly blocking: boolean;
-}): DecisionChoices & Pick<DecisionSpec, "kind" | "file" | "secret"> => ({
+  readonly need: string; readonly reason: string; readonly file?: string; readonly waiting: string; readonly blocking: boolean;
+}): DecisionChoices & Pick<DecisionSpec, "kind" | "file"> => ({
   kind: "request", question: request.need, options: [], recommend: 0, reason: request.reason, waiting: request.waiting, blocking: request.blocking,
-  ...(request.file ? { file: request.file } : {}), ...(request.secret ? { secret: request.secret } : {}),
+  ...(request.file ? { file: request.file } : {}),
 });
 
 /**

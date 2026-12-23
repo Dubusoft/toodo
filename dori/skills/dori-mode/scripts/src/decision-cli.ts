@@ -29,7 +29,7 @@ export const decisionMain = async (rest: string[], { flow: deps, die }: Decision
     taskInfo: (task) => new ToodoClient(deps.tunables.toodoEvents).task(task),
   };
   if (sub === "open") {
-    const usage = "usage: dori decision open --question TEXT --option TEXT --option TEXT [...] --recommend N --reason TEXT --waiting TEXT --kind 2fa|cost|product|secret|irreversible [--doc \"<document and item>\"] [--task N] [--lane KEY | --relay-to KEY] [--thread REF | --no-origin] [--nonblocking [--follow-up]] [--remind-at WHEN] [--from-event EVENT_ID]\n       dori decision open --request --question \"<what is needed>\" --reason TEXT --waiting TEXT --kind 2fa|cost|product|secret|irreversible [--secret NAME | --file PATH] [--task N] [--lane KEY | --relay-to KEY] [--thread REF | --no-origin] [--nonblocking] [--remind-at WHEN] [--from-event EVENT_ID]\n       --remind-at: no owner reminder before WHEN, an ISO-8601 date or date and time in displayTimeZone (2026-12-20, 2026-12-20T10:00) or with an offset (2026-12-20T10:00+09:00)";
+    const usage = "usage: dori decision open --nonblocking [--follow-up] --question TEXT --option TEXT --option TEXT [...] --recommend N --reason TEXT --waiting TEXT --kind 2fa|cost|product|irreversible [--doc \"<document and item>\"] [--task N] [--thread REF | --no-origin] [--remind-at WHEN] [--from-event EVENT_ID]\n       dori decision open --request --question \"<what is needed>\" --reason TEXT --waiting TEXT --kind 2fa|cost|product|irreversible [--file PATH] [--task N] [--thread REF | --no-origin] [--nonblocking] [--remind-at WHEN] [--from-event EVENT_ID]\n       a blocking question goes to the owner through omo's question tool ask_user_question, not dori decision open\n       --remind-at: no owner reminder before WHEN, an ISO-8601 date or date and time in displayTimeZone (2026-12-20, 2026-12-20T10:00) or with an offset (2026-12-20T10:00+09:00)";
     const refuse = (reason: string): never => {
       console.error(`DECISION_REFUSED ${reason}`);
       return die(usage, 2);
@@ -52,15 +52,17 @@ export const decisionMain = async (rest: string[], { flow: deps, die }: Decision
     })();
     const v = parsed.values;
     const request = v.request === true;
+    // The removed flags stay parsed so their use gets a refusal that says what to do instead.
+    if (v.secret !== undefined) refuse(`--secret was removed: no form or request asks the owner for a secret; use one the owner stored himself (Toodo Settings > Dori > Details > Work secret keys, or dori secret add) through dori secret exec, and if it is not stored (dori secret names) tell the owner which name is missing`);
+    if (v.lane !== undefined || v["relay-to"] !== undefined) refuse(`--lane and --relay-to were removed: a running lane asks the owner itself with omo's question tool ask_user_question; tell it to with dori lane send <key>; a lane that cannot use the tool reports blocked, and you ask with your own question tool and hand the answer over with dori lane send <key>`);
     if (request && (v.option !== undefined || v.recommend !== undefined)) refuse("a --request takes no --option or --recommend");
     if (!request && v.file !== undefined) refuse("--file goes only with --request");
-    if (!request && v.secret !== undefined) refuse("--secret goes only with --request");
     if (request && v.doc !== undefined) refuse("--doc goes only with a decision (--option), not with --request");
     if (v["follow-up"] === true && request) refuse("--follow-up goes only with a decision (--option), not with --request");
     if (v["follow-up"] === true && v.nonblocking !== true) refuse("a --follow-up form is nonblocking: add --nonblocking");
-    const secret = v.secret?.trim();
+    if (!request && v.nonblocking !== true) refuse("a blocking question was removed from dori decision open: ask the owner with omo's question tool ask_user_question (waitForAnswer true, 2-9 options, one decision per question); dori decision open --nonblocking stays for a form the work goes ahead without");
     const problem = request
-      ? inputRequestProblem({ need: v.question, reason: v.reason, waiting: v.waiting, ...(v.file !== undefined ? { file: v.file } : {}), ...(secret !== undefined ? { secret } : {}) })
+      ? inputRequestProblem({ need: v.question, reason: v.reason, waiting: v.waiting, ...(v.file !== undefined ? { file: v.file } : {}) })
       : decisionChoicesProblem({ question: v.question, options: v.option, recommend: v.recommend, reason: v.reason, waiting: v.waiting, ...(v.doc !== undefined ? { doc: v.doc } : {}) });
     if (problem) refuse(problem);
     const kindProblem = ownerDecisionKindProblem({ kind: v.kind?.trim(), question: v.question });
@@ -76,31 +78,22 @@ export const decisionMain = async (rest: string[], { flow: deps, die }: Decision
       if (!/^[1-9]\d*$/.test(v.task.trim())) refuse(`--task must be a positive integer, got "${v.task}"`);
       task = Number(v.task.trim());
     }
-    // --relay-to names the lane as --lane does and also types the close text into it (decision-relay.ts).
-    const relayTo = v["relay-to"]?.trim() || undefined;
-    if (v["relay-to"] !== undefined && !relayTo) refuse("--relay-to needs a lane key");
-    if (relayTo && v.lane?.trim() && v.lane.trim() !== relayTo) refuse(`--lane ${v.lane.trim()} and --relay-to ${relayTo} name different lanes`);
-    const laneKey = relayTo ?? (v.lane?.trim() || undefined);
-    const found = laneKey === undefined ? undefined : await deps.registry.read(laneKey);
-    if (laneKey !== undefined && !found) refuse(`unknown ${relayTo ? "--relay-to" : "--lane"} ${laneKey}: no registered lane has this key`);
-    task ??= found?.task ?? found?.parentTask;
     const thread = v.thread?.trim();
-    // A Toodo thread origin puts the card in that thread unless a lane takes it to its task's (decision-toodo.ts inTaskThread).
+    // A Toodo thread origin puts the card in that thread (decision-toodo.ts inTaskThread).
     if (thread !== undefined && !TOODO_THREAD_REF.test(thread)) refuse(`--thread ${thread} is not a thread ref such as toodo:thread/<id>`);
-    const laneThread = found?.thread && TOODO_THREAD_REF.test(found.thread) ? found.thread : undefined;
     const noOrigin = v["no-origin"] === true;
     if (noOrigin && thread !== undefined) refuse("--no-origin cannot go with --thread");
-    const origin = noOrigin ? undefined : thread ?? laneThread;
+    const origin = noOrigin ? undefined : thread;
     const fromEvent = v["from-event"]?.trim();
     const { recordResolved, validEventId } = await import("./decision-obligations.ts");
     if (fromEvent !== undefined && !validEventId(fromEvent)) refuse(`--from-event ${fromEvent} is not an event id`);
     const asked = request
-      ? od.requestSpec({ need: oneLine(v.question ?? ""), reason: oneLine(v.reason ?? ""), waiting: oneLine(v.waiting ?? ""), blocking: v.nonblocking !== true, ...(v.file !== undefined ? { file: oneLine(v.file) } : {}), ...(secret !== undefined ? { secret } : {}) })
+      ? od.requestSpec({ need: oneLine(v.question ?? ""), reason: oneLine(v.reason ?? ""), waiting: oneLine(v.waiting ?? ""), blocking: v.nonblocking !== true, ...(v.file !== undefined ? { file: oneLine(v.file) } : {}) })
       : { question: oneLine(v.question ?? ""), options: (v.option ?? []).map((text) => oneLine(text)), recommend: Number((v.recommend ?? "").trim()),
         reason: oneLine(v.reason ?? ""), waiting: oneLine(v.waiting ?? ""), blocking: v.nonblocking !== true, ...(v.doc !== undefined ? { doc: oneLine(v.doc) } : {}) };
     const opened = await od.openOwnerDecision(context, {
       ...asked, source: "lead",
-      ...(task !== undefined ? { task } : {}), ...(laneKey ? { lane: laneKey } : {}), ...(relayTo ? { relayTo } : {}), ...(origin ? { origin } : {}),
+      ...(task !== undefined ? { task } : {}), ...(origin ? { origin } : {}),
       ...(remindAt !== undefined ? { remindAt } : {}), ...(v["follow-up"] === true ? { followUp: true as const } : {}),
     }).catch((e: unknown) => {
       if (e instanceof ds.OwnerDecisionError) die(e.message, 1);
