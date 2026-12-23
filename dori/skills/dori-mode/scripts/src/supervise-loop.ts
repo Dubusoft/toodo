@@ -841,7 +841,7 @@ export const supervise = async (
     petting = setInterval(() => { void watchdog.pet(); }, WATCHDOG_PET_MS);
     const halted = AbortSignal.any([signal, stop.signal]);
     const task = taskRunner(probe, watchdog, wait, halted);
-    // The lead's questions are seen and answered on the same watch.
+    // The lead-activity pass below follows the lead's session through this watch.
     const leadWatch = new OmoWatch();
     tasks = Promise.all([
       // A long-lived stream, not a pass: it reconnects on its own and is not tracked by the watchdog.

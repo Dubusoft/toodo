@@ -4,7 +4,6 @@ import { join } from "node:path";
 import { acquireStateLock } from "./state-lock.ts";
 import { replaceFileDurable, syncDir } from "./durable-write.ts";
 import type { LaneFileRun } from "./runner/protocol.ts";
-export { LOCK_WAIT_MS, StateLockError as RegistryLockError } from "./state-lock.ts";
 
 export const LANE_KEY = /^[a-z0-9][a-z0-9._-]{1,60}$/;
 

@@ -522,9 +522,6 @@ export type Frame = RunnerFrame | SupervisorFrame;
 /** Who sent a frame: decoding checks the type belongs to that side. */
 export type Sender = "runner" | "supervisor";
 
-export const isRunnerEvent = (frame: Frame): frame is AnyRunnerEvent => "seq" in frame;
-export const isSupervisorCommand = (frame: Frame): frame is AnySupervisorCommand => "cmdSeq" in frame;
-
 // ---------------------------------------------------------------------------------------------------------------
 // Validation
 // ---------------------------------------------------------------------------------------------------------------
@@ -920,8 +917,7 @@ const SUPERVISOR_CONTROL_SCHEMAS = {
 
 const has = <T extends object>(table: T, key: string): key is Extract<keyof T, string> => Object.hasOwn(table, key);
 
-/** The type names each side may send, in a stable order (documentation and tests). */
-export const RUNNER_EVENT_TYPES = Object.keys(EVENT_SCHEMAS) as RunnerEventType[];
+/** The supervisor command and control type names, in a stable order (documentation and tests). */
 export const SUPERVISOR_COMMAND_TYPES = Object.keys(COMMAND_SCHEMAS) as SupervisorCommandType[];
 export const RUNNER_CONTROL_TYPES = Object.keys(RUNNER_CONTROL_SCHEMAS) as RunnerControlType[];
 export const SUPERVISOR_CONTROL_TYPES = Object.keys(SUPERVISOR_CONTROL_SCHEMAS) as SupervisorControlType[];
@@ -1066,14 +1062,6 @@ export const supervisorControl = <T extends SupervisorControlType>(head: FrameHe
 
 /** The supervisor journal id of a runner event: `runner:<label>:<seq>`. */
 export const journalId = (label: string, seq: number): string => `runner:${label}:${seq}`;
-
-/** The label and seq of a runner journal id, or undefined for any other id. */
-export const parseJournalId = (id: string): { readonly label: string; readonly seq: number } | undefined => {
-  const m = /^runner:([^:\s]+):(\d+)$/.exec(id);
-  if (!m || !LABEL_PATTERN.test(m[1] ?? "")) return undefined;
-  const seq = Number(m[2]);
-  return Number.isSafeInteger(seq) && seq > 0 ? { label: m[1] as string, seq } : undefined;
-};
 
 export type ProtoCheck =
   | { readonly ok: true }

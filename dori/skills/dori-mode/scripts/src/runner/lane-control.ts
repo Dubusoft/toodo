@@ -1,4 +1,4 @@
-import { listPanes, readScreen, sendGuarded, statusLookup } from "../panes.ts";
+import { readScreen, sendGuarded, statusLookup } from "../panes.ts";
 import { RUN_KILL_GRACE_MS, RUN_TIMEOUT_CODE, type Clock, type Runner } from "../run.ts";
 import { sessionRuntime } from "../runtime/index.ts";
 import type { CommandResults, ExecutionOutcome, GoalOutcome, PauseStep, StartupVerdict } from "./protocol.ts";
@@ -219,11 +219,6 @@ export const startupPoll = async (
     : processAlive && !sawWorking && status === "idle" ? "no working status for the start prompt (idle)"
     : error ? `status lookup failed: ${error}` : `no ready agent status (${status ?? "none"})`;
   return { verdict: "unconfirmed", detail: `${why}; last lines: ${lastLines(screen)}` };
-};
-
-/** Whether `pane` is in hc's pane list of this host (a list that cannot be read answers false). */
-export const paneListed = async (run: Runner, pane: string): Promise<boolean> => {
-  try { return (await listPanes(run)).some((p) => p.pane_id === pane); } catch { return false; }
 };
 
 // ---------------------------------------------------------------------------------------------------------------

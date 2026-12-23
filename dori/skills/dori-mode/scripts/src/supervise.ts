@@ -11,11 +11,11 @@ import { LaunchPromiseTracking } from "./launch-promise.ts";
 import { DecisionTracking } from "./decision-obligations.ts";
 
 export {
-  type EventMeta, type Journal, type JournalEvent, type OutboxItem, type Restart, RETAIN_EVERY_MS,
+  type EventMeta, type Journal, type JournalEvent, type OutboxItem, type Restart,
   SuperviseError, TransientSuperviseError,
 } from "./supervise-journal.ts";
 export {
-  OUTBOX_ATTEMPTS, OUTBOX_RETRY_MS, type SupervisorHooks,
+  type SupervisorHooks,
 } from "./supervise-owner-tracking.ts";
 export {
   LEAD_SKILL,
