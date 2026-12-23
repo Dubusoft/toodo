@@ -24,8 +24,8 @@ export const GITHUB_FILE = "github-events.json";
 /** github-events.json after its import into the store, kept read-only for audit. */
 export const PRE_SQLITE_GITHUB_FILE = "github-events.json.pre-sqlite";
 /**
- * PRs of one repo inspected at once in a poll. Each open PR costs about six `gh api` calls; read one after another, a
- * repo with a dozen open PRs overran the poll's time budget (githubTimeoutMs) and the poll ended `exit=124`.
+ * PRs of one repo inspected at once in a read. Each open PR costs about six `gh api` calls; read one after another,
+ * a repo with a dozen open PRs overran the read's time budget (githubTimeoutMs) and the read ended `exit=124`.
  */
 const PULL_CONCURRENCY = 4;
 /** GitHub computes mergeability lazily after a base move. Bound both the refresh and the final merge check. */
@@ -35,7 +35,7 @@ export const MERGEABILITY_PAUSE_MS = 3_000;
 const CACHE_TOUCH_MS = 24 * 60 * 60_000;
 
 type Json = Readonly<Record<string, unknown>>;
-/** `usedAt`: the last poll that read it; a response no poll used for RETENTION.statusHistoryMs is dropped. */
+/** `usedAt`: the last read that used it; a response no read used for RETENTION.statusHistoryMs is dropped. */
 type Cached = { readonly etag?: string; readonly body: unknown; readonly next?: string; readonly usedAt?: number };
 type Pull = {
   readonly number: number;
@@ -71,7 +71,7 @@ type RepoState = {
 type State = {
   readonly repos: Readonly<Record<string, RepoState>>;
   readonly failures: Readonly<Record<string, number>>;
-  /** When the last poll tick finished, for dori status. */
+  /** When the last issue poll or standalone snapshot finished, for dori status. */
   readonly polledAt?: number;
 };
 type Targets = { numbers: Set<number>; branches: Set<string> };
@@ -79,7 +79,9 @@ type Targets = { numbers: Set<number>; branches: Set<string> };
 export type GitHubTargets = Map<string, Targets>;
 const EMPTY: State = { repos: {}, failures: {} };
 
-/** The response fields the poll reads. The cache keeps only these: a cached PR is a few hundred bytes, not tens of KB. */
+/**
+ * The response fields the reads use. The cache keeps only these: a cached PR is a few hundred bytes, not tens of KB.
+ */
 const READ_FIELDS = new Set([
   "number", "state", "updated_at", "merged_at", "head", "sha", "ref", "repo", "full_name", "html_url", "mergeable", "mergeable_state", "check_runs",
   "conclusion", "status", "statuses", "id", "user", "login", "type", "submitted_at", "created_at", "pull_request", "base",
@@ -157,7 +159,7 @@ type Fresh = { readonly etag?: string | undefined; readonly body: unknown; reado
 
 /**
  * Conditional REST cache is staged until all events have reached the durable queue. With `github` (Dori's `githubApp`
- * setting) the reads go to GitHub's REST API with the App's installation token for the polled repo; without it, through
+ * setting) the reads go to GitHub's REST API with the App's installation token for the repo; without it, through
  * `gh api`.
  */
 class Api {
@@ -240,8 +242,8 @@ const checkState = (runs: readonly unknown[], statuses: Json): Pull["checks"] =>
 
 /**
  * GitHub status history (RETENTION.statusHistoryMs): a closed or merged PR quiet that long keeps its baseline but not its
- * activity ids (a later reply is still new: the poll's closed-history rule never replays older ones), and a cached
- * response no poll used that long is dropped (the next request is simply unconditional). Closed PR detail and
+ * activity ids (a later reply is still new: the read's closed-history rule never replays older ones), and a cached
+ * response no read used that long is dropped (the next request is simply unconditional). Closed PR detail and
  * activity responses are discarded immediately, as are commit responses not used by an open PR.
  */
 const retainHistory = (pulls: Record<string, Pull>, cache: Readonly<Record<string, Cached>>, now: number): Record<string, Cached> => {
@@ -280,7 +282,7 @@ const scanOf = async (api: Api, repo: string, old: RepoState | undefined, lanes:
 };
 
 /**
- * One PR as the poll records it, emitting what changed against the committed snapshot. Without `listed` the PR is
+ * One PR as a read records it, emitting what changed against the committed snapshot. Without `listed` the PR is
  * inspected: its detail, checks, reviews and comments are read. With `listed` (its row of the pull list) closed
  * history is baselined from that row alone and keeps its recorded activity.
  */
@@ -354,7 +356,7 @@ const inspectPull = async (scan: RepoScan, number: number, listed?: Json, pause?
   return current;
 };
 
-/** Events whose number is a PR's even when the snapshot does not know it yet (a PR opened since the last poll). */
+/** Events whose number is a PR's even when the snapshot does not know it yet (a PR opened since the last read). */
 const PULL_EVENT = /^(?:pull_request|check_run$|check_suite$|workflow_run$)/;
 
 /**
@@ -371,10 +373,10 @@ export const signalPulls = (signal: GitHubSignal, pulls: Readonly<Record<string,
 };
 
 /**
- * A repo poll cut short (its time budget spent or a request failed): the responses read so far, the snapshot it built,
- * and the PRs it finished (their events already emitted). The next tick resumes from it, so a repo too slow for one
- * budget still converges instead of repeating the same requests every tick. Kept in memory only: after a restart the
- * poll starts over from the durable snapshot, and a re-emitted event carries the same id.
+ * A full repo read cut short (its time budget spent or a request failed): the responses read so far, the snapshot it
+ * built, and the PRs it finished (their events already emitted). The next pass resumes from it, so a repo too slow for
+ * one budget still converges instead of repeating the same requests every pass. Kept in memory only: after a restart
+ * the read starts over from the durable snapshot, and a re-emitted event carries the same id.
  */
 type RepoProgress = { readonly cache: Readonly<Record<string, Cached>>; readonly pulls: Readonly<Record<string, Pull>>; readonly done: ReadonlySet<number> };
 
@@ -386,7 +388,7 @@ export class GitHubEvents {
   private readonly path: string;
   private state: State;
   private readonly partial = new Map<string, RepoProgress>();
-  /** The store holding the poll state (its `gh_*` tables). */
+  /** The store holding the PR and issue snapshots (its `gh_*` tables). */
   private readonly store: SqliteStore;
 
   constructor(private readonly stateDir: string, now: () => number = Date.now) {
@@ -409,7 +411,7 @@ export class GitHubEvents {
 
   close(): void { this.store.close(); }
 
-  /** Include finished PR observations from a cut-short poll without advancing the durable repo cursor. */
+  /** Include finished PR observations from a cut-short read without advancing the durable repo cursor. */
   openPulls(): readonly OpenPull[] {
     const repos = new Set([...Object.keys(this.state.repos), ...this.partial.keys()]);
     return [...repos].flatMap((repo) => Object.values(this.partial.get(repo)?.pulls ?? this.state.repos[repo]?.pulls ?? {})
@@ -417,7 +419,7 @@ export class GitHubEvents {
       .map((p) => ({ repo, number: p.number, sha: p.sha, branch: p.branch, ...headOf(p), url: p.url, conflicting: p.conflicting, checks: p.checks })));
   }
 
-  /** The merged PRs the polls have seen, per repo (ci-follow.ts closes a lane's issue once its PR is among them). */
+  /** The merged PRs the reads have seen, per repo (ci-follow.ts closes a lane's issue once its PR is among them). */
   mergedPulls(): readonly { readonly repo: string; readonly number: number; readonly url: string; readonly branch: string; readonly headRepo?: string }[] {
     return Object.entries(this.state.repos).flatMap(([repo, state]) => Object.values(state.pulls)
       .filter((p) => p.state === "merged")
@@ -431,10 +433,10 @@ export class GitHubEvents {
     saveGithub(this.store.database, prev, next);
   }
 
-  /** The repos the poll follows: those the lanes' PRs and branches name, and every machine repo. */
+  /** The repos the passes follow: those the lanes' PRs and branches name, and every machine repo. */
   async targets(deps: FlowDeps): Promise<GitHubTargets> {
     const targets = await githubTargets(await deps.registry.open(), deps.ops);
-    // Re-read on every tick: machine repos can change without restarting supervise.
+    // Re-read on every pass: machine repos can change without restarting supervise.
     for (const repo of new Repos(this.stateDir).list()) if (!targets.has(repo)) targets.set(repo, { numbers: new Set(), branches: new Set() });
     return targets;
   }
@@ -546,7 +548,7 @@ export class GitHubEvents {
         });
         const issues = scope.pullsOnly ? old?.issues : await this.issues(api, repo, old?.issues, deps.config.githubIssueAuthors, emit);
         // Only commit source progress after every durable enqueue has succeeded.
-        // A successful poll also clears this repo's earlier failure marker in the same commit.
+        // A successful read also clears this repo's earlier failure marker in the same commit.
         const { [repo]: _recovered, ...failures } = next.failures;
         const cache = retainHistory(pulls, api.cache, deps.clock.now());
         next = { ...next, failures, repos: { ...next.repos, [repo]: { cache, pulls, issues } } };
@@ -562,13 +564,13 @@ export class GitHubEvents {
   }
 
   /**
-   * Re-reads only what `signals` name: per target repo with a baseline (the full poll records it), the PRs a signal
-   * names by number, else the open PRs at its head commit, else those on its branch, each inspected as the full poll
+   * Re-reads only what `signals` name: per target repo with a baseline (the full read records it), the PRs a signal
+   * names by number, else the open PRs at its head commit, else those on its branch, each inspected as the full read
    * inspects a changed PR, so the same events come out with the same ids. An issue signal naming no known PR re-reads
    * the repo's issue list. A signal is only a hint of what changed: everything emitted is what GitHub answers now, so
    * a forged signal costs a few reads. Untargeted repos and repos without a baseline are ignored; a failing repo is
-   * reported as the full poll reports it and leaves the others alone. The poll time is not advanced. Each re-read PR
-   * is logged with its result, changed or not.
+   * reported as the full read reports it and leaves the others alone. The poll's `polledAt` timestamp is not advanced.
+   * Each re-read PR is logged with its result, changed or not.
    */
   async refresh(deps: FlowDeps, emit: Emit, signals: readonly GitHubSignal[], targets?: GitHubTargets,
     changed?: Set<string>, pollingIssues = false): Promise<void> {
@@ -626,7 +628,7 @@ export class GitHubEvents {
         next = { ...next, repos: { ...next.repos, [repo]: { cache, pulls, ...(issues ? { issues } : {}) } } };
         for (const number of numbers) changed?.add(`${repo}#${number}`);
         if (numbers.size) this.refreshFailures.delete(repo);
-        // A cut-short full poll resumes from its own snapshot: it gets these PRs and responses too, or it would put
+        // A cut-short full read resumes from its own snapshot: it gets these PRs and responses too, or it would put
         // back what this refresh replaced.
         if (carried) {
           const cache = { ...carried.cache };
@@ -642,7 +644,7 @@ export class GitHubEvents {
     if (next !== this.state) this.commit(next);
   }
 
-  /** A repo's poll failed: reported at most every 15 minutes, its marker set in the state committed next. */
+  /** A repo's read failed: reported at most every 15 minutes, its marker set in the state committed next. */
   private failed(deps: FlowDeps, emit: Emit, repo: string, e: Error, next: State): State {
     const now = deps.clock.now();
     const last = this.state.failures[repo];
@@ -651,7 +653,7 @@ export class GitHubEvents {
       emit(`github-error:${repo}:${now}`, `HOST_GITHUB ${repo} poll_failed ${e instanceof GitHubError ? e.message : e.name}`);
       return { ...next, failures: { ...next.failures, [repo]: now } };
     } catch (failed) {
-      // One repo's failure line that cannot be queued must not fail the other repos' poll; it is retried next tick.
+      // One repo's failure line that cannot be queued must not fail the other repos' reads; it is retried next pass.
       if (!(failed instanceof Error)) throw failed;
       console.error(`GITHUB_ERROR ${repo} cannot queue its poll failure: ${failed.message}`);
       return next;
@@ -667,7 +669,7 @@ export class GitHubEvents {
     const issues: Record<string, Issue> = { ...old };
     for (const row of await api.pages(`repos/${repo}/issues?state=all&sort=updated&direction=desc&per_page=100`)) {
       const item = object(row);
-      // The issues API lists pull requests too; those are followed by the PR poll.
+      // The issues API lists pull requests too; those are followed by the PR reads.
       if (item.pull_request !== undefined) continue;
       const number = item.number;
       if (typeof number !== "number" || !Number.isInteger(number)) throw new GitHubError("invalid issue number");
@@ -690,7 +692,7 @@ export class GitHubEvents {
   }
 }
 
-/** Read-only view of the poll state; unlike GitHubEvents it never creates the state directory. */
+/** Read-only view of the snapshot state; unlike GitHubEvents it never creates the state directory. */
 export const githubSummary = (stateDir: string): {
   readonly polledAt?: number;
   readonly failures: Readonly<Record<string, number>>;
@@ -714,7 +716,9 @@ export const githubSummary = (stateDir: string): {
 type Row = Record<string, string | number | null>;
 const POLLED_AT = "github_polled_at";
 
-/** The poll state from the store's gh_* tables; without `full` only repos, failures and the poll time (dori status). */
+/**
+ * The snapshot state from the store's gh_* tables; without `full` only repos, failures and the poll time (dori status).
+ */
 export const loadGithub = (db: Database, full = true): State => {
   const repos: Record<string, { cache: Record<string, Cached>; pulls: Record<string, Pull>; issues?: Record<string, Issue> }> = {};
   const failures: Record<string, number> = {};
@@ -756,7 +760,7 @@ const samePull = (a: Pull | undefined, b: Pull): boolean => a !== undefined && a
   a.updated === b.updated && a.url === b.url && a.conflicting === b.conflicting && a.checks === b.checks &&
   a.activity.length === b.activity.length && a.activity.every((id, i) => id === b.activity[i]);
 
-/** Writes only what differs between two poll states, in one transaction: a 304 tick writes almost nothing. */
+/** Writes only what differs between two snapshot states, in one transaction: a 304 pass writes almost nothing. */
 const saveGithub = (db: Database, prev: State, next: State): void => {
   const repoRow = db.prepare(`INSERT INTO gh_repos (repo, polled, issues) VALUES (?, 1, ?)
     ON CONFLICT (repo) DO UPDATE SET polled = 1, issues = excluded.issues`);

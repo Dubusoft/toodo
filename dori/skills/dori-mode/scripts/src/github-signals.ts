@@ -7,8 +7,8 @@ import type { GitHubSignal } from "../../../../../host/src/protocol.ts";
 export const QUEUE_LIVE_MS = 5 * 60_000;
 
 /**
- * The GitHub signals the host relays from toodo.dev's event queue, waiting for the polling task. A signal only says
- * what to read again: nothing acts on its contents without reading GitHub.
+ * The GitHub signals the host relays from toodo.dev's event queue, waiting for the supervisor's next GitHub pass. A
+ * signal only says what to read again: nothing acts on its contents without reading GitHub.
  */
 export class GitHubSignals {
   private pending: GitHubSignal[] = [];

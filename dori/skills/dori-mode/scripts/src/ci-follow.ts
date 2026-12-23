@@ -110,7 +110,7 @@ export const rebaseMessageId = (pull: OpenPull): string => `rebase-${repoName(pu
 export const rebaseText = (pull: OpenPull, base: string, id: string): string =>
   `[LEAD] ${pull.repo}#${pull.number} conflicts with ${base} at ${short(pull.sha)} (${pull.url}). Your lane is live, so no merge lane is started: rebase your branch onto origin/${base} yourself, resolve every conflict keeping the intent of both sides, run the tests, push (--force-with-lease, your own branch only) and keep your own CI wait. Confirm you got this message: dori report ack ${id}`;
 
-/** A merged PR from the last poll (GitHubEvents.mergedPulls), for closing the issue its lane was bound to. */
+/** A merged PR from the last pass (GitHubEvents.mergedPulls), for closing the issue its lane was bound to. */
 export type MergedPull = Pick<OpenPull, "repo" | "number" | "url" | "headRepo"> & { readonly branch?: string };
 
 export const MERGE_VERIFY = "merge-verify";
@@ -422,11 +422,11 @@ const observedMerge = (view: PrView): Observed => (view.state === "MERGED" ? "do
 export class CiFollowUp {
   readonly ops: OperationStore;
   readonly messages: LaneMessageStore;
-  /** Targets a fresh read refused for a reason no later poll changes at the same SHA (wrong base): not re-read. */
+  /** Targets a fresh read refused for a reason no later pass changes at the same SHA (wrong base): not re-read. */
   private readonly settled = new Set<string>();
-  /** Subjects of this poll's conflicting PRs whose live lane was asked to rebase; any other rebase message is stale. */
+  /** Subjects of this pass's conflicting PRs whose live lane was asked to rebase; any other rebase message is stale. */
   private rebasing = new Set<string>();
-  /** Subjects (PR at a head) this process saw stalled, with when it first saw it; dropped once a poll finds it moving. */
+  /** Subjects (PR at a head) this process saw stalled, with when it first saw it; dropped once a pass sees it move. */
   private readonly stalls = new Map<string, { readonly since: number; alerted: boolean; why: string; hint: string }>();
   private stalledNow = new Set<string>();
   /** Failed attempts and the age of the first failure, so a quiet PR can still reach the lead. */
@@ -434,7 +434,7 @@ export class CiFollowUp {
   private readonly decisions = new Map<string, { readonly version: string; readonly paused: boolean }>();
   private readonly waitingForTurn = new Set<string>();
   private readonly reportedMerges = new Set<string>();
-  /** The delivery pass in progress: the GitHub poll's and the supervisor's own pass never run at once. */
+  /** The delivery pass in progress: a GitHub pass and the supervisor's own pass never run at once. */
   private delivering: Promise<void> = Promise.resolve();
 
   constructor(
@@ -496,7 +496,7 @@ export class CiFollowUp {
 
   private async follow(pulls: readonly OpenPull[], emit: CiEmit, refreshed?: ReadonlySet<string>): Promise<void> {
     const deps = this.deps;
-    // Lanes whose runner could not answer this poll: their PRs may be missing from `owner`, so their messages stay open.
+    // Lanes whose runner could not answer this pass may have PRs missing from `owner`, so their messages stay open.
     const unresolved = new Set<string>();
     const owner = await this.owners(pulls, unresolved);
     const failing = new Set<string>();
@@ -510,7 +510,7 @@ export class CiFollowUp {
       const lane = owner.get(`${pull.repo.toLowerCase()}#${pull.number}`);
       if (!lane) continue;
       // A lane its owner took over is left as it is (no CI message, rebase, merge lane or merge) until the owner releases
-      // it; its open messages stay as they are, like those of a lane this poll could not resolve.
+      // it; its open messages stay as they are, like those of a lane this pass could not resolve.
       if (lane.ownerTakeover) {
         unresolved.add(lane.key);
         continue;
@@ -558,7 +558,7 @@ export class CiFollowUp {
     for (const subject of this.stalls.keys()) if (!this.stalledNow.has(subject)) this.stalls.delete(subject);
     // A failing message whose PR moved on (new head, checks no longer failing, merged or closed) is no longer true.
     for (const message of this.messages.list({ states: OPEN_MESSAGE_STATES })) {
-      // Supersede only on a positive observation: a lane the poll could not resolve proves nothing about its PR.
+      // Supersede only on a positive observation: a lane the pass could not resolve proves nothing about its PR.
       if (unresolved.has(message.lane)) continue;
       if (message.id.startsWith("ci-") && !failing.has(message.subject)) updateLaneMessage(this.messages, message, { state: "superseded", blocked: "CI no longer failing at this head" }, deps.clock.now());
       // A rebase request whose PR moved on, stopped conflicting, or went to a merge lane (its lane went down) is stale.
@@ -590,7 +590,7 @@ export class CiFollowUp {
   }
 
   /**
-   * Closes the GitHub issue of every planned `close-issue` operation whose PR the last poll saw merged, once a fresh
+   * Closes the GitHub issue of every planned `close-issue` operation whose PR the last pass saw merged, once a fresh
    * read of the PR confirms it MERGED into `ciMergeBase`: closed with a comment, read back by the issue's state (the
    * App's closeIssue and issueState, else `gh issue close --comment` and `gh issue view`). An issue already closed is
    * verified without a comment; a PR merged elsewhere leaves the row planned.
@@ -648,7 +648,7 @@ export class CiFollowUp {
   /**
    * Reads back, once, the merge of every merged PR that belongs to an open lane and was not merged by the supervisor (its
    * own merges are read back as CI_MERGED): MERGE_VERIFIED (engine-only) with the base and merge SHA, or MERGE_UNVERIFIED
-   * (urgent) when GitHub does not call it merged or `gh pr view` fails MERGE_ATTEMPTS polls in a row. The line is
+   * (urgent) when GitHub does not call it merged or `gh pr view` fails MERGE_ATTEMPTS passes in a row. The line is
    * journaled before the row settles: a crash in between re-emits the same id, which the journal dedupes.
    */
   private async verifyMerges(merged: readonly MergedPull[], emit: CiEmit): Promise<void> {
@@ -720,10 +720,10 @@ export class CiFollowUp {
     }
     if (op?.state !== "verified") {
       let view = await viewPull(deps, pull);
-      // Merged only once the lane says it is done with this head; read fresh so a claim made since the poll counts.
+      // Merged only once the lane says it is done with this head; read fresh so a claim made since the pass counts.
       const fresh = (await deps.registry.read(lane.key)) ?? lane;
       const { lane: claimed, claim } = await this.claimant(fresh, pull);
-      // Nothing merges while the owner has taken over the lane the merge rests on; a later poll merges after the release.
+      // Nothing merges while the owner has taken over the lane the merge rests on; a later pass merges after release.
       if (fresh.ownerTakeover || claimed.ownerTakeover) return;
       if (claim.ok) view = await this.computedView(pull, view);
       const gate = mergeGate(view, pull.sha, base);
@@ -749,8 +749,8 @@ export class CiFollowUp {
           return;
         }
         // Final base re-read: a base tip that only moved on keeps the approval (the reviewed diff is the same; GitHub's
-        // clean state above covers conflicts). A merge base that changed since the approval makes it stale; a later poll
-        // reviews the new snapshot. An exemption is classified again by that poll instead of starting a review now (T6).
+        // clean state above covers conflicts). A merge base that changed since the approval makes it stale; a later
+        // pass reviews the new snapshot and classifies an exemption again instead of starting a review now (T6).
         const now = await this.review.observeSnapshot(pull, fresh);
         if (now.snapshot.mergeBaseSha !== ("exempt" in approval ? approval.exempt.mergeBaseSha : approval.receipt.mergeBaseSha)) {
           if (!("exempt" in approval)) await this.review.ensureJob(claimed, pull, now, emit);
@@ -758,7 +758,7 @@ export class CiFollowUp {
         }
       }
       // The rollback switch (merge-pause.ts), read fresh each pass: the gate above ran (review jobs and receipts go on),
-      // but nothing merges while it is on. After resume a later poll merges only through this whole gate again.
+      // but nothing merges while it is on. After resume a later pass merges only through this whole gate again.
       const paused = readMergePause(deps.config.stateDir);
       if (paused) {
         emit(`merge-paused:${paused.since}:${target}`, `MERGE_PAUSED ${pull.repo}#${pull.number} lane=${claimed.key} head=${short(pull.sha)} ${mergePausedText(paused)}; ${reviewed ? "approved" : "mergeable"} but not merged until dori merge resume ${pull.url}`);
@@ -780,7 +780,7 @@ export class CiFollowUp {
         return { ok: r.code === 0, detail: r.code === 0 ? "" : (r.err || r.out).trim() };
       }, readBack));
       if (headMoved && op.state === "failed") {
-        // Never retried at this head: the row counts as exhausted, so later polls and a restart only repeat this
+        // Never retried at this head: the row counts as exhausted, so later passes and a restart only repeat this
         // line's id.
         op = { ...op, attempts: Math.max(op.attempts, MERGE_ATTEMPTS) };
         this.ops.put(op);
@@ -829,8 +829,8 @@ export class CiFollowUp {
   }
 
   /**
-   * Records this poll's stall of `pull`; once it has lasted `mergeStallMin` the lead hears MERGE_STALLED, once per PR head
-   * in this process (the journal dedupes the same id after a restart).
+   * Records this pass's stall of `pull`; once it has lasted `mergeStallMin` the lead hears MERGE_STALLED, once per PR
+   * head in this process (the journal dedupes the same id after a restart).
    */
   private stall(lane: Lane, pull: OpenPull, why: string, hint: string, emit: CiEmit): void {
     const subject = subjectOf(pull);
