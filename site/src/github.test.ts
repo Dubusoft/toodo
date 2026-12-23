@@ -238,7 +238,7 @@ const appKey = await crypto.subtle.generateKey(
   true, ["sign", "verify"]) as CryptoKeyPair;
 const appPem = `-----BEGIN PRIVATE KEY-----\n${
   Buffer.from(await crypto.subtle.exportKey("pkcs8", appKey.privateKey)).toString("base64")}\n-----END PRIVATE KEY-----\n`;
-const installUrl = "https://github.com/apps/toodo-by-dubusoft/installations/new";
+const installUrl = "https://github.com/apps/toodo-connector-for-github/installations/new";
 
 /**
  * Acts as the App toward a fake GitHub that knows these installations: each answers its account and repository
