@@ -21,11 +21,14 @@ import { npmPrefixOf } from "./update.ts";
  * its channel (the `dev` channel for a prerelease, else `latest`)
  * and records a newer one as `@dubusoft/toodo@<version>`, once per version (`tried`), so a failed update waits for the
  * next version instead of failing every check. The supervisor's auto-update sweep (AutoUpdate.tick) starts the update
- * on its next pass, whatever lanes are open: nothing the update restarts stops a lane (the lanes run in hc, apart from
- * the supervisor and the runners; lane CLI calls retry the lane socket through a restart and runner events replay from
- * the runner's outbox), so it does not wait for them. Only a runner restart that lands on a lane.start orphans the
- * lane, so before it installs each worker runner the update holds autopilot launches and waits until no lane.start
- * sent to that runner is in flight (runner/upgrade.ts).
+ * on its next pass once no lane is running, local or on a runner (AutoUpdateDeps.running): the update restarts the
+ * supervisor and the runners, which would cut a working agent off mid-turn. While lanes run, the sweep holds autopilot
+ * launches (AutoUpdateDeps.hold, renewed every pass for AUTO_UPDATE_HOLD_MS) so new launches cannot keep it waiting
+ * for ever, and the hold stays through the run until its result is reported. A done-claimed or paused lane does not
+ * count: its agent is idle, and a done-claimed lane's merge is what queues the update (an older wait that counted
+ * those lanes never deployed, because some lane was nearly always open). The owner's manual start waits for nothing.
+ * Before the update installs each worker runner it also holds autopilot launches and waits until no lane.start sent
+ * to that runner is in flight (runner/upgrade.ts), since a runner restart that lands on a lane.start orphans the lane.
  * The update restarts the supervisor, so it never runs inline: it runs outside the supervisor's service, as the
  * transient user unit dori-auto-update (`systemd-run --user`) on Linux, as the one-shot launchd job of that label on
  * macOS, and as the one-shot scheduled task \toodo\toodo-update on Windows (which deletes itself once it ran), and
@@ -58,6 +61,11 @@ export const RELEASE_CHECK_MS = 5 * 60_000;
  * published within this time of the last update waits, and one update then installs the newest of them.
  */
 export const RELEASE_UPDATE_INTERVAL_MS = 60 * 60_000;
+/**
+ * How long one hold of autopilot launches lasts while an update waits for the running lanes to finish. Every pass renews
+ * it, so a supervisor that dies while holding never blocks autopilot for longer than this.
+ */
+export const AUTO_UPDATE_HOLD_MS = 15 * 60_000;
 /** The environment the unit gets from the supervisor (systemd's user manager has its own, which may lack these). */
 const AUTO_UPDATE_ENV = ["PATH", "HOME", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", "TOODO_HOME", "DORI_HOME", "DORI_CONFIG", "DORI_STATE_DIR"] as const;
 const UNIT_RUNNING = new Set(["active", "activating", "deactivating", "reloading"]);
@@ -169,6 +177,15 @@ export type AutoUpdateDeps = {
   readonly release?: ReleaseUpdates;
   /** Also told each `AUTO_UPDATE_FAILED` line the lead gets, for the owner's own channel. */
   readonly alert?: (line: string) => void;
+  /**
+   * Keys of the lanes running now, local or on a runner. Only lanes whose agent is working count (registry status
+   * working or not-done): a paused or done-claimed lane's agent is idle, so the update need not wait for it.
+   */
+  readonly running: () => Promise<readonly string[]>;
+  /** Holds autopilot launches until the epoch ms `until`, replacing any earlier hold of this update. */
+  readonly hold: (until: number) => void;
+  /** Lifts the hold, so autopilot launches again. */
+  readonly releaseHold: () => void;
 };
 
 /** How the update runs outside the supervisor: whether it still runs, how to start it, what starts it, and where its log is. */
@@ -403,6 +420,10 @@ export class AutoUpdate {
   private readonly launcher: Launcher;
   private readonly hints: Hints;
   private lastCheck = -Infinity;
+  /** Whether this process holds autopilot launches for the update, so it lifts only a hold it placed. */
+  private held = false;
+  /** The lanes the last AUTO_UPDATE_WAITING line named, so a wait is logged once and again only when they change. */
+  private waitingOn: string | undefined;
   /** The sweep's pass and a manual start run one at a time, so the two never start two runs. */
   private queue: Promise<unknown> = Promise.resolve();
 
@@ -427,6 +448,12 @@ export class AutoUpdate {
     return next;
   }
 
+  /** Lifts the hold on autopilot launches. */
+  private lift(): void {
+    this.held = false;
+    this.d.releaseHold();
+  }
+
   /** Keeps a finished run for the app until the next one ends. */
   private keep(last: LastUpdate): void {
     writeJson(join(this.d.stateDir, AUTO_UPDATE_LAST), last);
@@ -449,6 +476,7 @@ export class AutoUpdate {
     this.keep({ ...result, startedAt: state.running?.at ?? null, trigger });
     const next = this.save(idle);
     rmSync(this.resultPath, { force: true });
+    this.lift();
     return next;
   }
 
@@ -491,11 +519,16 @@ export class AutoUpdate {
         await emit(`AUTO_UPDATE_FAILED after ${afterOf(merges, trigger)}: ${this.launcher.name} ended without a result; log: ${this.hints.log}; run ${this.hints.hand} by hand`, `auto-update-lost:${at}`);
         this.keep({ at: d.now(), code: -1, lines: ["ended without a result"], startedAt: at, trigger });
         state = this.save(idle);
+        this.lift();
       }
     }
     state = await this.checkRelease(state);
     const merges = state.pending ?? [];
-    if (!merges.length) return;
+    if (!merges.length) {
+      this.waitingOn = undefined;
+      if (this.held) this.lift();
+      return;
+    }
     // A release run installs the newest version it covers; it tracks the dev channel when that version is a prerelease.
     const target = merges.map(releaseVersionOf).filter((v): v is string => v !== undefined).at(-1);
     const tried = target === undefined ? {} : { tried: target };
@@ -505,6 +538,17 @@ export class AutoUpdate {
       return;
     }
     if (target !== undefined && state.lastRelease !== undefined && d.now() - state.lastRelease < RELEASE_UPDATE_INTERVAL_MS) return;
+    const busy = await d.running();
+    if (busy.length) {
+      // Renewed every pass: a supervisor that dies here lets the hold lapse by itself.
+      d.hold(d.now() + AUTO_UPDATE_HOLD_MS);
+      this.held = true;
+      const keys = busy.join(",");
+      if (keys !== this.waitingOn) d.log(`AUTO_UPDATE_WAITING lanes running: ${keys}`);
+      this.waitingOn = keys;
+      return;
+    }
+    this.waitingOn = undefined;
     const at = d.now();
     const started = await this.launch(target !== undefined && channelOf(target) === "dev");
     if (started.code !== 0) {
@@ -512,6 +556,7 @@ export class AutoUpdate {
       await emit(oneLine(`AUTO_UPDATE_FAILED after ${merges.join(", ")}: ${why}; run ${this.hints.hand} by hand`, 300), `auto-update-start:${at}`);
       this.keep({ at: d.now(), code: started.code, lines: [why], startedAt: at, trigger: "auto" });
       this.save((s) => ({ ...idle(s), pending: rest(s, merges), ...tried }));
+      this.lift();
       return;
     }
     this.save((s) => ({ ...idle(s), pending: rest(s, merges), running: { at, merges, trigger: "auto" }, ...tried, ...(target === undefined ? {} : { lastRelease: at }) }));
