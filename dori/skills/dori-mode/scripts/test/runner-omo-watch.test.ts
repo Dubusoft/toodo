@@ -286,6 +286,84 @@ test("a question asked without waiting stays exposed past its end and the turn u
   expect(calls.size).toBe(0);
 });
 
+test("a question omo waits on that the watch never saw start is adopted from the session's history", async () => {
+  const peers: FakePeer[] = [];
+  let arrived = Promise.withResolvers<void>();
+  const watch = new OmoWatch({
+    agentDir: "/fake", list: async (dir) => dir.endsWith("/tui") ? ["t.sock"] : [],
+    timers: { set: (fn) => fn, clear: () => {} }, read: async () => Buffer.alloc(32),
+    connect: () => {
+      const peer = new FakePeer();
+      peers.push(peer);
+      queueMicrotask(() => {
+        peer.emit("connect");
+        const done = arrived;
+        arrived = Promise.withResolvers<void>();
+        done.resolve();
+      });
+      return peer;
+    },
+  });
+  const peerAt = async (at: number): Promise<FakePeer> => {
+    while (peers.length <= at) await arrived.promise;
+    return peers[at] as FakePeer;
+  };
+  const settled = () => new Promise<void>((resolve) => setImmediate(resolve));
+  const requestOf = (peer: FakePeer) => JSON.parse(String(peer.writes[1]));
+  const waitingOn = async (at: number, ...ids: string[]) => {
+    const peer = await peerAt(at);
+    expect(requestOf(peer)).toMatchObject({ type: "get_state" });
+    peer.reply("st", { sessionId: id, lifecycle: { state: "waiting_human", waitingOn: {
+      children: 0, background: [], human: ids.map((requestId) => ({ kind: "question", requestId })),
+    } } });
+    await settled();
+  };
+  /** Answers connection `at`, which must be a history read, with the assistant message holding `content`. */
+  const history = async (at: number, ...content: object[]) => {
+    const peer = await peerAt(at);
+    expect(requestOf(peer)).toEqual({ id: "m", type: "get_messages", sessionId: id });
+    peer.reply("m", { messages: [{ role: "user", content: "go" }, { role: "assistant", content }] });
+    await settled();
+  };
+  cleanups.push(async () => watch.close());
+  watch.activity(id);
+  const calls = watch.questions(id);
+  const peer = await peerAt(0);
+  peer.reply("p", { mode: "tui", capabilities: ["tui_observer"] });
+  peer.reply("l", { sessions: [{ sessionId: id }] });
+  peer.reply("s", { snapshot: [{ sessionId: id }] });
+  const emit = (row: object) => peer.emit("data", JSON.stringify({ sessionId: id, ...row }) + "\n");
+  const question = { header: "Build", question: "Which build ships?",
+    options: [{ label: "962", description: "private" }, { label: "password=5678" }] };
+  // Both calls were asked before the watch subscribed: the first status read names them, and the history holds them.
+  await waitingOn(1, "early", "blocking");
+  expect(calls.size).toBe(0);
+  await history(2, { type: "text", text: "Asking." },
+    { type: "toolCall", id: "early", name: "ask_user_question", arguments: { waitForAnswer: false, questions: [question] } },
+    { type: "toolCall", id: "blocking", name: "ask_user_question", arguments: { questions: [question] } });
+  const sanitized = [{
+    question: "[Build] Which build ships?", options: ["962", "password=[REDACTED]"],
+    optionDescriptions: ["private", null], truncated: false,
+  }];
+  expect([...calls.keys()]).toEqual(["early", "blocking"]);
+  expect(calls.get("early")).toEqual(sanitized);
+  // A waited call goes when its call ends, as one seen starting does.
+  emit({ type: "tool_execution_end", toolCallId: "blocking", isError: false, result: { content: [] } });
+  expect([...calls.keys()]).toEqual(["early"]);
+  // A call the history does not hold is looked up once, and not again while omo still waits on it.
+  emit({ type: "turn_end" });
+  await waitingOn(3, "early", "ghost");
+  await history(4, { type: "toolCall", id: "ghost", name: "read", arguments: { questions: [question] } });
+  expect([...calls.keys()]).toEqual(["early"]);
+  // The next read no longer names the call asked without waiting: it was answered, and goes.
+  emit({ type: "turn_end" });
+  await waitingOn(5, "ghost");
+  expect(calls.size).toBe(0);
+  emit({ type: "turn_end" });
+  await waitingOn(6, "ghost");
+  expect(calls.size).toBe(0);
+});
+
 test("messages authenticate a separate read on the subscribed path and handle large replies, refusal and timeout", async () => {
   const secret = Buffer.alloc(32, 0xff);
   const alarms = new Map<unknown, number>();

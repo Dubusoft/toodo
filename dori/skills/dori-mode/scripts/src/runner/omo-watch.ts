@@ -28,8 +28,9 @@ import { LineSplitter } from "./protocol.ts";
  * Only a change counter, the text deltas of the message being written, the ids of the tool calls whose result was an
  * error, the output each running call has written so far (its newest LANE_CONVERSATION_OUTPUT_MAX characters), when
  * the assistant started thinking while it thinks now and how long the message it works on thought so far, and the
- * text deltas of the newest message that ended until a read holds it (`Handoff`), and open questions are kept.
- * Mirrored records and
+ * text deltas of the newest message that ended until a read holds it (`Handoff`), and open questions are kept. A
+ * question omo waits on that the watch never saw start, such as one asked before it subscribed, is read once from the
+ * session's history (`get_messages`), so a restarted supervisor still offers it. Mirrored records and
  * the secret never leave this module. Raw messages go to omo-read.ts for sanitization; call ids leave the runner
  * only as the `failed` marks and `progress` of the entries they answer.
  * While it is subscribed it also reads the session's status line (`sessionStatusOf`) with a read-only `get_state` on a
@@ -288,14 +289,30 @@ class Session {
   private readonly asked = new Map<string, readonly OmoQuestion[]>();
   /**
    * Question calls omo waits on (its `waitingOn.human` names the call id), until the call or the agent ends; a call
-   * asked without waiting stays while omo still waits on it (`unwaited`).
+   * asked without waiting stays while omo still waits on it (`unwaited`). A call omo waits on that this watch never saw
+   * start is adopted from the session's history (`recover`).
    */
   readonly questions = new Map<string, readonly OmoQuestion[]>();
+  /**
+   * Question calls omo waits on whose history held no question call of that id, kept until omo no longer waits on them
+   * so the history is not fetched again for them on every status read.
+   */
+  private readonly missed = new Set<string>();
+  /**
+   * Question calls seen ending, or dropped with their agent, by the count of status reads issued then: a read issued
+   * no later may still list them, and must not adopt them again from the history. Gone once a later read does not.
+   */
+  private readonly gone = new Map<string, number>();
+  /** Whether the session's history is being fetched for unseen question calls; one fetch at a time. */
+  private recovering = false;
+  /** Agent boundaries seen so far, which tells a waited call adopted across one from a call still waited on. */
+  private resets = 0;
   /**
    * Question calls asked with `waitForAnswer` false, by call id: omo ends such a call at once ("Question accepted") and
    * keeps its question open past the turn, so the call stays in `asked` or `questions` across its end and agent
    * boundaries until a status read issued after its end shows omo no longer waiting on it. The value is the count of
-   * status reads issued when the call ended, undefined while it runs.
+   * status reads issued when the call ended, undefined while it runs; for a call adopted from the history, which has
+   * ended long ago, the read that saw omo waiting on it.
    */
   private readonly unwaited = new Map<string, number | undefined>();
   /** Status reads issued so far, which tells a read issued after a call's end from one in flight before it. */
@@ -375,8 +392,13 @@ class Session {
     this.laneStep = undefined;
     this.line = "";
     this.running.clear();
+    this.resets++;
     for (const calls of [this.asked, this.questions]) {
-      for (const call of calls.keys()) if (this.unwaited.get(call) === undefined) calls.delete(call);
+      for (const call of calls.keys()) {
+        if (this.unwaited.get(call) !== undefined) continue;
+        calls.delete(call);
+        this.gone.set(call, this.reads);
+      }
     }
     for (const [call, ended] of this.unwaited) if (ended === undefined) this.unwaited.delete(call);
     this.text = "";
@@ -516,23 +538,34 @@ class Session {
 
   /**
    * Moves each asked call that the `get_state` answer `data` to status read `read` shows omo waiting on into
-   * `questions`, and drops each ended unwaited call that a read issued after its end no longer shows.
+   * `questions`, drops each ended unwaited call that a read issued after its end no longer shows, and looks up in the
+   * session's history each call it shows that this watch never saw start (`recover`). Every read is checked, even
+   * with nothing asked, as a question may have been asked before the watch subscribed.
    */
   private confirmQuestions(data: Record<string, unknown>, read: number): void {
-    if (!this.asked.size && !this.unwaited.size) return;
     const lifecycle = isRecord(data.lifecycle) ? data.lifecycle : {};
     const waitingOn = isRecord(lifecycle.waitingOn) ? lifecycle.waitingOn : {};
     const waiting = new Set<string>();
+    const unseen: string[] = [];
     for (const entry of Array.isArray(waitingOn.human) ? waitingOn.human : []) {
       if (!isRecord(entry) || entry.kind !== "question" || typeof entry.requestId !== "string") continue;
-      waiting.add(entry.requestId);
-      const questions = this.asked.get(entry.requestId);
-      if (!questions) continue;
-      this.asked.delete(entry.requestId);
-      this.questions.set(entry.requestId, questions);
+      const call = entry.requestId;
+      waiting.add(call);
+      const questions = this.asked.get(call);
+      if (!questions) {
+        const gone = this.gone.get(call);
+        if (call && !this.questions.has(call) && !this.missed.has(call) && (gone === undefined || read > gone)) {
+          unseen.push(call);
+        }
+        continue;
+      }
+      this.asked.delete(call);
+      this.questions.set(call, questions);
       this.version++;
       this.notify();
     }
+    for (const call of this.missed) if (!waiting.has(call)) this.missed.delete(call);
+    for (const [call, at] of this.gone) if (read > at && !waiting.has(call)) this.gone.delete(call);
     for (const [call, ended] of this.unwaited) {
       if (ended === undefined || read <= ended || waiting.has(call)) continue;
       this.unwaited.delete(call);
@@ -541,6 +574,52 @@ class Session {
       this.version++;
       this.notify();
     }
+    if (unseen.length) this.recover(unseen, read);
+  }
+
+  /**
+   * Adopts the question calls `calls` that status read `read` showed omo waiting on but that this watch never saw
+   * start, from the `ask_user_question` tool call blocks of the session's history, sanitized as a live call is. One
+   * fetch at a time: calls a read shows meanwhile are looked up by a later read. A call the history does not hold is
+   * not looked up again while omo waits on it (`missed`). A call asked with `waitForAnswer` false is kept as an ended
+   * unwaited call, dropped once a later read no longer shows it; a waited one goes when its call or agent ends, and is
+   * not adopted when an agent boundary passed during the fetch. A fetch that outlives its subscription is ignored.
+   */
+  private recover(calls: readonly string[], read: number): void {
+    if (this.recovering) return;
+    this.recovering = true;
+    const path = this.path;
+    const resets = this.resets;
+    void this.messages().then((messages) => {
+      this.recovering = false;
+      if (this.stopped || this.path !== path || messages === undefined) return;
+      const found = new Map<string, unknown>();
+      for (const message of messages) {
+        if (!isRecord(message) || message.role !== "assistant" || !Array.isArray(message.content)) continue;
+        for (const block of message.content) {
+          if (isRecord(block) && block.type === "toolCall" && block.name === "ask_user_question"
+            && typeof block.id === "string" && calls.includes(block.id)) found.set(block.id, block.arguments);
+        }
+      }
+      let changed = false;
+      for (const call of calls) {
+        if (this.asked.has(call) || this.questions.has(call) || this.gone.has(call)) continue;
+        const args = found.get(call);
+        const questions = questionsOf(args);
+        if (!questions.length) {
+          this.missed.add(call);
+          continue;
+        }
+        const unwaited = isRecord(args) && args.waitForAnswer === false;
+        if (!unwaited && resets !== this.resets) continue;
+        this.questions.set(call, questions);
+        if (unwaited) this.unwaited.set(call, read);
+        changed = true;
+      }
+      if (!changed) return;
+      this.version++;
+      this.notify();
+    });
   }
 
   private record(row: Record<string, unknown>): void {
@@ -632,8 +711,10 @@ class Session {
           this.readStatus();
         } else {
           this.unwaited.delete(row.toolCallId);
-          this.asked.delete(row.toolCallId);
-          this.questions.delete(row.toolCallId);
+          const known = this.asked.delete(row.toolCallId);
+          if (this.questions.delete(row.toolCallId) || known || row.toolName === "ask_user_question") {
+            this.gone.set(row.toolCallId, this.reads);
+          }
         }
         if (row.toolName === "todo" && row.isError === false) {
           // Only the marked line of the final list matters here, not the full phase tree the lane tab renders.
@@ -703,6 +784,8 @@ class Session {
     this.asked.clear();
     this.questions.clear();
     this.unwaited.clear();
+    this.missed.clear();
+    this.gone.clear();
     this.timers.clear(this.idle);
     this.timers.clear(this.retry);
     this.timers.clear(this.statusTimer);
