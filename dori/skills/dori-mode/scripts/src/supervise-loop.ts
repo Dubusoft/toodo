@@ -65,7 +65,7 @@ import type { AutoUpdate } from "./auto-update.ts";
 import { watchSecretStore } from "./supervise-secrets.ts";
 import { decisionDeliveryTick, reconcileDecisionsAtStart } from "./decision-delivery.ts";
 import { closeStaleDecisions, type DecisionContext, openLaneDecision, ownerDecisionTick } from "./owner-decisions.ts";
-import { relayLine, retryDecisionRelays } from "./decision-relay.ts";
+import { closeDismissedDecisions, relayLine, retryDecisionRelays } from "./decision-relay.ts";
 
 export { RUNNER_HUB_RETRY_MS } from "./supervise-runners.ts";
 
@@ -553,6 +553,11 @@ const ownerNotices = (p: NoticeParts): (() => Promise<void>) => {
     // A close text its lane did not take is tried again before the tick raises DECISION_RELAY_FAILED for it.
     await isolate("DECISION_RELAY_RETRY_ERROR", async () => {
       for (const d of await retryDecisionRelays(deps)) { const line = relayLine(d); if (line) console.error(line); }
+    });
+    // A lane question the owner closed without answering closes, and its close dismisses the question in the lane.
+    await isolate("DECISION_DISMISS_ERROR", async () => {
+      const log = (line: string): void => { console.error(line); };
+      for (const d of await closeDismissedDecisions(deps, decisions, log)) { const line = relayLine(d); if (line) log(line); }
     });
     // Decisions nobody will answer any more (their lane closed or their task is done) close before the card tick below
     // locks their buttons and clears their thread's waiting mark in this same round.

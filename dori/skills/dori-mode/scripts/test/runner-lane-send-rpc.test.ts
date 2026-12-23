@@ -8,7 +8,7 @@ import { laneSendRpc, RunnerLanes, type RunnerLanesDeps } from "../src/runner/la
 import { runnerEffects } from "../src/runner/main.ts";
 import { omoSendKey, sendMessageId } from "../src/runner/omo-send.ts";
 import { sessionDirFor } from "../src/session-id.ts";
-import type { OmoAnswer, OmoResponse } from "../src/runner/omo-watch.ts";
+import type { OmoAnswer, OmoDismissal, OmoResponse } from "../src/runner/omo-watch.ts";
 import { fakeClock } from "./fakes.ts";
 import { hcAnswer, newHcWorld, sentTo } from "./runner-hc-world.ts";
 
@@ -237,7 +237,7 @@ const ANSWER = { questions: ["Where?"], answers: { q1: { selected: ["West"] } } 
 
 /** A lane whose open question call `call-1` asks `questions`, with omo's answer to `respond` scripted. */
 const asking = async (questions: readonly (typeof WHERE)[], response: OmoResponse) => {
-  const responses: { session: string; call: string; answer: OmoAnswer }[] = [];
+  const responses: { session: string; call: string; answer: OmoAnswer | OmoDismissal }[] = [];
   const logs: string[] = [];
   const t = await setup(() => ({ code: 0, out: OK, err: "" }), {
     respond: async (session, call, answer) => { responses.push({ session, call, answer }); return response; },
@@ -256,6 +256,16 @@ test("an answer to the lane's open question call closes it in omo, with the text
   expect(t.responses).toEqual([{ session: SESSION, call: "call-1", answer: { answers: ANSWER.answers, comment: "[dori] Owner answered d1" } }]);
   expect(t.omoCalls).toHaveLength(0);
   expect(t.logs).toEqual(["LANE_QUESTION_ANSWERED lane-a call-1: closed in omo"]);
+});
+
+test("the owner's dismissal dismisses the lane's open question call in omo, and the text still follows it", async () => {
+  for (const response of [{ ok: true } as const, { ok: false, reason: "unknown_request" } as const]) {
+    const t = await asking([WHERE], response);
+    const sent = await t.lanes.send("lane-a", "[LEAD] Your question d1 was cancelled.", true, { answer: { ...ANSWER, answers: {}, cancelled: true } });
+    expect(sent).toEqual({ detail: "sent rpc steered", result: { delivery: "delivered" } });
+    expect(t.responses).toEqual([{ session: SESSION, call: "call-1", answer: { cancelled: true } }]);
+    expect(t.omoCalls).toHaveLength(1);
+  }
 });
 
 test("an answer omo refuses, or one no open call asks, is steered as before", async () => {
@@ -279,7 +289,9 @@ test("the runner hands a lane.send's answer to its lanes as labels per question 
   const answer = { questions: ["Where?", "When?"], answers: [{ id: "q1", selected: ["West"] }, { id: "q2", selected: ["Now"] }] };
   await effects!["lane.send"]!({ type: "lane.send", body: { cmdId: "c", key: "lane-a", text: "hi", verify: true, answer } } as never);
   await effects!["lane.send"]!({ type: "lane.send", body: { cmdId: "c", key: "lane-a", text: "hi", verify: true } } as never);
-  expect(seen).toEqual([{ questions: ["Where?", "When?"], answers: { q1: { selected: ["West"] }, q2: { selected: ["Now"] } } }, undefined]);
+  await effects!["lane.send"]!({ type: "lane.send", body: { cmdId: "c", key: "lane-a", text: "hi", verify: true, answer: { questions: ["Where?"], answers: [], cancelled: true } } } as never);
+  expect(seen).toEqual([{ questions: ["Where?", "When?"], answers: { q1: { selected: ["West"] }, q2: { selected: ["Now"] } } }, undefined,
+    { questions: ["Where?"], answers: {}, cancelled: true }]);
 });
 
 test("every attempt of one lane message carries the same idempotency key", async () => {

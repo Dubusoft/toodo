@@ -99,6 +99,48 @@ export type OwnerDecision = DecisionChoices & {
   /** When the owner was last reminded of the open card, and how many reminders it got so far. */
   readonly remindedAt?: number;
   readonly reminders?: number;
+  /**
+   * The owner closed the card's form without answering (the person's message `message` in `channel`): the supervisor
+   * closes the decision as cancelled and relays the close to its lane (decision-relay.ts closeDismissedDecisions).
+   */
+  readonly dismissed?: { readonly channel: string; readonly message: string; readonly at: number };
+  /**
+   * When the lane's question tool call that opened this decision closed in omo (dismissed with Esc, or answered there)
+   * while the decision still waited on the owner (markClosedInLane); closeStaleDecisions then closes it, unrelayed.
+   */
+  readonly closedInLane?: number;
+};
+
+/**
+ * The question texts the lane's question tool call that opened `d` asked, in order, as the decision holds them: its
+ * question for one with options, else each item of its form.
+ */
+export const decisionQuestions = (d: Pick<OwnerDecision, "options" | "question" | "form">): string[] =>
+  d.options.length ? [d.question] : (d.form?.items ?? []).map((item) => item.question);
+
+/**
+ * Marks `closedInLane` on lane `lane`'s own questions that its question tool call asking `questions` (its question
+ * texts, in order) opened, once that call closed in omo: each decision from the lane question tool (doc `toolDoc`)
+ * that still waits on the owner (open, no direct answer on its way) and was asked by the lane's current session. A
+ * call reported question by question marks each one. Returns the ids it marked.
+ */
+export const markClosedInLane = (
+  stateDir: string, lane: TargetLane, questions: readonly string[], toolDoc: string, at: number,
+): string[] => {
+  const target = decisionTargetOf(lane);
+  const asked = (d: OwnerDecision): boolean => {
+    const own = decisionQuestions(d);
+    return own.length === questions.length ? own.every((q, i) => q === questions[i])
+      : own.length === 1 && questions.includes(own[0] ?? "");
+  };
+  const marks = (d: OwnerDecision): boolean => d.source === "lane" && d.lane === lane.key && d.doc === toolDoc
+    && d.state === "open" && directAnswer(d) === undefined && d.closedInLane === undefined
+    && d.target !== undefined && sameTarget(d.target, target) && asked(d);
+  return updateDecisions(stateDir, (file) => {
+    const ids = file.decisions.filter(marks).map((d) => d.id);
+    if (!ids.length) return { result: ids };
+    return { file: { ...file, decisions: file.decisions.map((d) => (ids.includes(d.id) ? { ...d, closedInLane: at } : d)) }, result: ids };
+  });
 };
 
 /**

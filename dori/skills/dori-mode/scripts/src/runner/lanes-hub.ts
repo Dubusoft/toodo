@@ -3,7 +3,9 @@ import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { askingLine, REPORTED_QUESTION } from "../ask-user.ts";
+import { markClosedInLane } from "../decision-store.ts";
 import { ackLaneMessage, LaneMessageError, type LaneMessageStore } from "../lane-messages.ts";
+import { LANE_QUESTION_TOOL_DOC } from "./decision-text.ts";
 import { laneGeneration, type LaneReportStore } from "../lane-report-store.ts";
 import type { RecoveryLane } from "../recover.ts";
 import { type Observation, settleAttempted, type SupervisorReadback } from "./durability.ts";
@@ -384,6 +386,9 @@ export const acceptLaneEvent = async (deps: LaneHubDeps, label: string, frame: A
       if (frame.body.askingCleared && "tracked" in frame.body && frame.body.tracked === true) {
         await setAsking(deps, label, key, undefined);
       }
+      // The lane's question tool call closed in omo: its forms still waiting on the owner close in the next decision
+      // round (owner-decisions.ts closeStaleDecisions), which also clears the thread's waiting mark.
+      if (frame.body.questionClosed?.length) markClosedInLane(deps.stateDir, lane, frame.body.questionClosed, LANE_QUESTION_TOOL_DOC, deps.now());
       return;
     case "lane.ack": return onAck(deps, label, frame, key);
     case "lane.report": return onReport(deps, label, frame, lane, key);

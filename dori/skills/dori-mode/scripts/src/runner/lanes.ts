@@ -19,7 +19,7 @@ import { checkCwd, effectiveWorktreeRoot, laneCwd, laneRoot, rejectionText, reso
 import { infoOf, sessionRuntime } from "../runtime/index.ts";
 import { procTable, type Proc as PsProc } from "../session-id.ts";
 import { laneTree, REAP_GRACE_MS, reapLaneTree } from "./lane-reap.ts";
-import type { OmoAnswer, OmoResponse } from "./omo-watch.ts";
+import type { OmoAnswer, OmoDismissal, OmoResponse } from "./omo-watch.ts";
 import { SESSION_RESOLUTION_TIMEOUT_MS } from "./queries.ts";
 import { askTick, sampleQuestions, toolAsking, type AskTickContext, type QuestionSample } from "./lane-question-report.ts";
 import {
@@ -161,7 +161,7 @@ export type RunnerLanesDeps = {
    * Answers open question call `call` of omo session `session` (the OmoWatch the activity pass samples); without it a
    * `send` with an answer steers the text.
    */
-  readonly respond?: (session: string, call: string, answer: OmoAnswer) => Promise<OmoResponse>;
+  readonly respond?: (session: string, call: string, answer: OmoAnswer | OmoDismissal) => Promise<OmoResponse>;
   /** Where `send` logs how it delivered an answer (default `console.log`). */
   readonly log?: (line: string) => void;
 };

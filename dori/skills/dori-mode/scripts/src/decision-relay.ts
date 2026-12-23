@@ -4,7 +4,7 @@ import { DECISION_RELAY_ATTEMPTS, DECISION_RELAY_RETRY_MS, type DecisionRelay, h
 import type { FlowDeps } from "./done-flow.ts";
 import { type LaneMessageStore, openLaneMessages, updateLaneMessage } from "./lane-messages.ts";
 import { openOperations } from "./operations.ts";
-import { relayFailedLine, relaysToLane, short } from "./owner-decisions.ts";
+import { closeOwnerDecision, type DecisionContext, relayFailedLine, relaysToLane, short } from "./owner-decisions.ts";
 import { statusOf } from "./registry.ts";
 import { errLine } from "./line-text.ts";
 
@@ -69,6 +69,36 @@ export const retryDecisionRelays = async (deps: FlowDeps): Promise<OwnerDecision
     && d.relay.reportedAt === undefined && (d.relay.attempts ?? 1) < DECISION_RELAY_ATTEMPTS && now - d.relay.at >= DECISION_RELAY_RETRY_MS);
   const done: OwnerDecision[] = [];
   for (const d of due) done.push(await attemptRelay(deps, d, (d.relay?.attempts ?? 1) + 1));
+  return done;
+};
+
+/** The close text a dismissed lane question relays to its lane, and the line the owner's thread gets. */
+export const DISMISSED_LANE_TEXT = "The owner closed it without answering; go on with your own judgment.";
+const DISMISSED_OWNER_TEXT = "오너가 답하지 않고 질문을 닫았습니다.";
+
+/**
+ * Settles each lane question the owner closed without answering (`dismissed`, decision-inbound.ts): closes it as
+ * cancelled, then relays the close to its lane, whose delivery dismisses the lane's open question call in omo, as Esc
+ * does there (decisionQuestionAnswer), and steers the text when omo refuses that. A close that failed is retried next
+ * round, and so is a relay a crash left unsent; a relay that failed is retried by retryDecisionRelays. Returns the
+ * decisions as recorded after their relay.
+ */
+export const closeDismissedDecisions = async (deps: FlowDeps, ctx: DecisionContext, log: (line: string) => void): Promise<OwnerDecision[]> => {
+  const done: OwnerDecision[] = [];
+  for (const d of readDecisions(deps.config.stateDir).decisions) {
+    if (!d.dismissed || (d.state === "closed" && (d.relay || !relaysToLane(d)))) continue;
+    let closed = d;
+    if (d.state !== "closed") {
+      try {
+        closed = (await closeOwnerDecision(ctx, d.id, { text: DISMISSED_LANE_TEXT, ownerText: DISMISSED_OWNER_TEXT, cancel: true })).decision;
+        log(`DECISION_CLOSED_DISMISSED ${d.id} lane=${d.lane ?? "-"}`);
+      } catch (e) {
+        log(`DECISION_DISMISS_CLOSE_FAILED ${d.id}: ${errLine(e)}; retried next round`);
+        continue;
+      }
+    }
+    done.push(await relayDecisionClose(deps, closed));
+  }
   return done;
 };
 

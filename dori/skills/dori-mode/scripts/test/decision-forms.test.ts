@@ -6,7 +6,7 @@ import { SqliteLaneMessages } from "../src/lane-messages.ts";
 import type { ToodoChat } from "../src/messenger/toodo-chat.ts";
 import { closeOwnerDecision, type DecisionContext, openLaneDecision, openOwnerDecision } from "../src/owner-decisions.ts";
 import { applyInterviewAnswer, interviewForm, parseDecisionDoc, parseInterviewAnswer } from "../src/runner/decision-doc.ts";
-import { serializeDecisionText, serializeInterviewText } from "../src/runner/decision-text.ts";
+import { LANE_QUESTION_TOOL_DOC, serializeDecisionText, serializeInterviewText } from "../src/runner/decision-text.ts";
 import type { FormAnswer } from "../src/runner/interview-form.ts";
 
 const cleanup: (() => void)[] = [];
@@ -76,6 +76,21 @@ test("one lane question posts a form and delivers the same revisions as numbered
     expect(await routeOwnerMessage(w.routing, lane.thread, { id: content, content, attachments: [] })).toBe("direct");
   }
   expect(w.decision()?.revisions?.map((r) => r.choice ?? r.text)).toEqual([2, "Try both", 1, "Something else"]);
+});
+
+test("closing a lane question's form without answering marks it dismissed once; closing a lead's form goes to the lead", async () => {
+  const w = setup();
+  await openLaneDecision(w.ctx, lane, { id: "row", text: serializeDecisionText({ ...choices, doc: LANE_QUESTION_TOOL_DOC }) });
+  const dismiss = (id: string) => routeFormSubmission(w.routing, lane.thread, { id, content: "Closed", attachments: [] }, { messageId: 1, answers: [] });
+  expect(await dismiss("60")).toEqual({ side: "direct" });
+  expect(await dismiss("60")).toEqual({ side: "direct" });
+  expect(w.decision()).toMatchObject({ state: "open", dismissed: { channel: lane.thread, message: "60", at: 1000 } });
+  expect(w.decision()?.revisions).toBeUndefined();
+
+  const lead = setup();
+  await openOwnerDecision(lead.ctx, { ...choices, source: "lead", origin: lane.thread });
+  expect((await routeFormSubmission(lead.routing, lane.thread, { id: "61", content: "Closed", attachments: [] }, { messageId: 1, answers: [] })).side).toBe("lead");
+  expect(lead.decision()?.dismissed).toBeUndefined();
 });
 
 test("a single document item posts a form and keeps its recording token", async () => {

@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 
 import {
   type AnswerDelivery, type AnswerRevision, DECISION_TEXT_MAX, type DecisionAnswerValue, type DecisionTarget,
-  type DecisionsFile, decisionTargetOf, type DeliveryState, hasAnswer, type OwnerDecision,
+  type DecisionsFile, decisionQuestions, decisionTargetOf, type DeliveryState, hasAnswer, type OwnerDecision,
   OwnerDecisionError, readDecisions, sameTarget, type TargetLane, updateDecisions, updateDecisionsIn,
 } from "./decision-store.ts";
 import { type LaneMessage, type LaneMessageStore, queueLaneMessage, updateLaneMessage } from "./lane-messages.ts";
@@ -24,10 +24,12 @@ import { errLine } from "./line-text.ts";
 /**
  * The structured answer to a lane's open question tool call (runner/omo-watch.ts OmoAnswer less its comment): the
  * call's question texts in order, as the decision holds them, and the chosen option label per question id `q1`, `q2`...
+ * With `cancelled`, the owner closed the question without answering: the call is dismissed instead.
  */
 export type DecisionQuestionAnswer = {
   readonly questions: readonly string[];
   readonly answers: Readonly<Record<string, { readonly selected: readonly string[] }>>;
+  readonly cancelled?: true;
 };
 
 /** The lane message id of revision `rev` of decision `id`: `decision-d17-r1`. */
@@ -264,6 +266,8 @@ export const reconcileDecisionsAtStart = async (
 };
 
 const DECISION_MESSAGE_ID = /^decision-(d\d+)-r(\d+)$/;
+/** The lane message that relays a decision's close (decision-relay.ts relayMessageId). */
+const DECISION_CLOSE_MESSAGE_ID = /^decision-close-(d\d+)$/;
 
 /**
  * Why decision answer `message` must not be typed into `lane` now (the check right before each delivery attempt), or
@@ -287,11 +291,18 @@ export const decisionDeliveryRefusal = (stateDir: string, message: Pick<LaneMess
  * decision from the lane's own question tool whose newest revision is the message's, has an answer, and replaces no
  * earlier revision that may have reached the lane (a correction or a withdrawal is steered as text). An answer in the
  * owner's own words selects nothing; the message text, sent as the comment, carries the words. A choice is 1-based into
- * the decision's options, or into each form item's options for a call with several questions.
+ * the decision's options, or into each form item's options for a call with several questions. The relayed close of a
+ * decision the owner dismissed (`dismissed`, closed as cancelled) carries the dismissal of the call.
  */
 export const decisionQuestionAnswer = (
   stateDir: string, store: Pick<LaneMessageStore, "get">, message: Pick<LaneMessage, "id">,
 ): DecisionQuestionAnswer | undefined => {
+  const closing = DECISION_CLOSE_MESSAGE_ID.exec(message.id);
+  if (closing) {
+    const d = readDecisions(stateDir).decisions.find((x) => x.id === closing[1]);
+    return d && d.doc === LANE_QUESTION_TOOL_DOC && d.state === "closed" && d.cancelled && d.dismissed
+      ? { questions: decisionQuestions(d), answers: {}, cancelled: true } : undefined;
+  }
   const m = DECISION_MESSAGE_ID.exec(message.id);
   if (!m) return undefined;
   const d = readDecisions(stateDir).decisions.find((x) => x.id === m[1]);
@@ -308,10 +319,10 @@ export const decisionQuestionAnswer = (
       const label = choice === undefined ? undefined : item.options[choice - 1];
       if (label !== undefined) answers[`q${i + 1}`] = { selected: [label] };
     });
-    return { questions: items.map((item) => item.question), answers };
+    return { questions: decisionQuestions(d), answers };
   }
   const label = r.choice === undefined ? undefined : d.options[r.choice - 1];
-  return { questions: [d.question], answers: label !== undefined ? { q1: { selected: [label] } } : {} };
+  return { questions: decisionQuestions(d), answers: label !== undefined ? { q1: { selected: [label] } } : {} };
 };
 
 /** The lead's digest line once the lane acked a direct answer and its decision closes. */

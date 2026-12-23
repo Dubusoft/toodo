@@ -140,7 +140,8 @@ export type RunnerCallsDeps = {
     "status" | "laneAnswerSupported" | "laneConversationSupported" | "laneConversationStreamSupported" | "laneConversationToolStatusSupported"
     | "laneConversationToolTitleSupported" | "laneConversationToolProgressSupported" | "laneConversationEntryTimeSupported"
     | "laneConversationThinkingTimeSupported" | "laneConversationStatusSupported" | "laneConversationLiveThoughtSupported"
-    | "laneConversationOlderSupported" | "lanePromptAnswerSupported" | "laneQuestionResponseSupported" | "laneDirSupported">>;
+    | "laneConversationOlderSupported" | "lanePromptAnswerSupported" | "laneQuestionResponseSupported" | "laneQuestionDismissSupported"
+    | "laneDirSupported">>;
   readonly attempts?: AttemptLog;
   /** The proto the label said hello with (hub row), undefined when unknown. */
   readonly proto: (label: string) => number | undefined;
@@ -275,7 +276,9 @@ export class RunnerCalls implements RunnerCall {
     }
     // An older runner refuses a lane.send with `answer`; without it the runner steers the text, the fallback anyway.
     const send = body as Omit<SupervisorCommandBodies["lane.send"], "cmdId">;
-    if (type === "lane.send" && send.answer !== undefined && !(this.deps.accept.laneQuestionResponseSupported?.(label) ?? false)) {
+    // A dismissal is dropped for a runner that cannot dismiss: its steered text then settles the question.
+    const takes = send.answer?.cancelled === true ? this.deps.accept.laneQuestionDismissSupported : this.deps.accept.laneQuestionResponseSupported;
+    if (type === "lane.send" && send.answer !== undefined && !(takes?.(label) ?? false)) {
       const { answer: _dropped, ...rest } = send;
       body = rest as unknown as typeof body;
     }

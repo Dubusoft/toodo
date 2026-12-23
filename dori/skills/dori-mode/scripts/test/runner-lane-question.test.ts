@@ -21,6 +21,7 @@ const setup = async () => {
   const world = newHcWorld();
   world.panes = [{ pane_id: "hc:t1", agent: "omo", agent_status: "idle", cwd: "/repo" }];
   const calls = new Map<string, readonly OmoQuestion[]>();
+  const closed = new Map<string, readonly OmoQuestion[]>();
   const events: [string, unknown][] = [];
   const commands: string[][] = [];
   const make = () => {
@@ -41,7 +42,10 @@ const setup = async () => {
         sampleQuestions: lanes.sampleQuestions.bind(lanes),
       },
       client: { connected: true, activity: undefined }, now: clock.now, signal: new AbortController().signal,
-      watch: { activity: () => undefined, questions: () => calls, release: () => {} },
+      watch: {
+        activity: () => undefined, questions: () => calls, release: () => {},
+        takeClosed: () => { const taken = new Map(closed); closed.clear(); return taken; },
+      },
     });
     return { lanes, pass };
   };
@@ -50,8 +54,21 @@ const setup = async () => {
   clock.at += STARTUP_GRACE_MS + 1;
   events.length = 0;
   await runner.pass();
-  return { ...runner, make, world, events, calls, commands };
+  return { ...runner, make, world, events, calls, closed, commands };
 };
+
+test("a reported call that closes in omo is published once as closed, and an unreported one is not", async () => {
+  const t = await setup();
+  t.calls.set("call", [question]);
+  await t.pass();
+  t.calls.delete("call");
+  t.closed.set("call", [question]);
+  t.closed.set("other", [{ question: "Never reported?", options: ["A", "B"], truncated: false }]);
+  t.events.length = 0;
+  await t.pass();
+  await t.pass();
+  expect(t.events).toEqual([["lane.progress", { key, questionClosed: [question.question] }]]);
+});
 
 test("without an activity subscriber each item is queued once, including across a restart", async () => {
   const t = await setup();

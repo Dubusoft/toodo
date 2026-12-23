@@ -30,7 +30,7 @@ const callReport = (questions: readonly OmoQuestion[]): string | undefined => {
 
 /** Pin working sessions for questions even without an activity subscriber. Only sending lines needs hub opt-in. */
 export const laneActivityPass = (deps: {
-  readonly watch: Pick<OmoWatch, "activity" | "release" | "questions">;
+  readonly watch: Pick<OmoWatch, "activity" | "release" | "questions" | "takeClosed">;
   readonly client: Pick<RunnerClient, "activity" | "connected">;
   readonly lanes: Pick<RunnerLanes, "records" | "activitySessions" | "sampleQuestions">;
   readonly now: () => number;
@@ -49,7 +49,7 @@ export const laneActivityPass = (deps: {
   };
   const sample = (record: LaneRecord, id: string) => {
     const item = deps.watch.activity(id);
-    deps.lanes.sampleQuestions(record.key, { id, record, calls: deps.watch.questions(id) });
+    deps.lanes.sampleQuestions(record.key, { id, record, calls: deps.watch.questions(id), closed: deps.watch.takeClosed(id) });
     return item;
   };
   return async () => {
@@ -100,6 +100,8 @@ export type QuestionSample = {
   readonly id: string;
   readonly record: LaneRecord;
   readonly calls: ReturnType<OmoWatch["questions"]>;
+  /** The question calls that closed since the last sample of this session (`OmoWatch.takeClosed`). */
+  readonly closed?: ReturnType<OmoWatch["takeClosed"]>;
 };
 
 /**
@@ -129,8 +131,15 @@ export function sampleQuestions(ctx: LaneQuestionContext, key: string, sample?: 
   }
   ctx.samples.set(key, sample);
   const { record, calls, id } = sample;
-  if (!calls.size || record.webManual) return;
   const reported = new Set(record.reportedQuestions);
+  // A reported call that closed in omo (Esc, an answer in the terminal or over RPC) closes the owner's form too; the
+  // supervisor leaves a form alone once the owner answered it.
+  for (const [call, questions] of sample.closed ?? []) {
+    if (questions.some((_, index) => reported.has(ctx.hash(JSON.stringify([id, call, index]))))) {
+      ctx.deps.publish("lane.progress", { key, questionClosed: questions.map((q) => q.question) });
+    }
+  }
+  if (!calls.size || record.webManual) return;
   const publish = (text: string, fingerprints: readonly string[]) => {
     ctx.deps.publish("lane.report", { key, kind: "question", text });
     for (const fingerprint of fingerprints) reported.add(fingerprint);

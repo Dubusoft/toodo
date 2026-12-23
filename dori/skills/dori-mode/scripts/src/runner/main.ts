@@ -128,6 +128,7 @@ export const runnerEffects = (deps: {
       answer: {
         questions: command.body.answer.questions,
         answers: Object.fromEntries(command.body.answer.answers.map(({ id, selected }) => [id, { selected }])),
+        ...(command.body.answer.cancelled ? { cancelled: true as const } : {}),
       },
     } : {}),
     messageId: sendMessageId(command.body.cmdId),
