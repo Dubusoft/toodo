@@ -210,11 +210,17 @@ export const handed = (f: ReturnType<typeof fixture>): string => {
   return [...taken(f), ...takeCarriedReminders(f.state.dir)].join("\n");
 };
 
-/** An omo session-lifecycle entry: the lead waits on `children` child tasks and `background` sources since `since`. */
-export const lifecycle = (children: number, since: number, background: { source: string; activeCount: number }[] = []): string =>
+/**
+ * An omo session-lifecycle entry: the lead waits on `children` child tasks, `background` sources and the owner's answer
+ * to the question calls `questions` since `since`.
+ */
+export const lifecycle = (children: number, since: number, background: { source: string; activeCount: number }[] = [], questions: string[] = []): string =>
   JSON.stringify({
     type: "custom", customType: "session-lifecycle", timestamp: new Date(since).toISOString(),
-    data: { state: children ? "waiting_children" : "done", since: new Date(since).toISOString(), waitingOn: { children, background, human: [] } },
+    data: {
+      state: children ? "waiting_children" : questions.length ? "waiting_human" : "done", since: new Date(since).toISOString(),
+      waitingOn: { children, background, human: questions.map((requestId) => ({ kind: "question", requestId })) },
+    },
   }) + "\n";
 
 export const restarted = (f: ReturnType<typeof fixture>): string[][] => f.calls.filter((call) => isLaunch(call) || call[0] === "kill");

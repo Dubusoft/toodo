@@ -750,6 +750,25 @@ test("an omo error on the RPC falls back to typing the pointer exactly once", as
   expect(lines.some((line) => /^LEAD_PUSH \w+ 1 WAIT_DONE delivered attempt=1$/.test(line))).toBe(true);
 });
 
+test.each([["an empty", ""], ["our pointer in the", pointerText(1, true, ["WAIT_DONE"], 200)]])(
+  "with %s input box, an omo error on the RPC types and presses nothing while omo waits on a lead question", async (_, input) => {
+    const f = fixture({ delivery: delivery() });
+    f.onRpc({ code: 1, out: JSON.stringify({ kind: "error", error: { code: "host_unavailable" } }), err: "" });
+    f.world.screen = omo(input);
+    // The watch never saw the call; omo's own session state still waits on the owner's answer.
+    const since = new Date(f.clock.now()).toISOString();
+    writeFileSync(f.file, `${JSON.stringify({ type: "custom", customType: "session-lifecycle", timestamp: since,
+      data: { state: "waiting_human", since, waitingOn: { children: 0, background: [], human: [{ kind: "question", requestId: "toolu_asked" }] } } })}\n`);
+    utimesSync(f.file, f.clock.now() / 1000, f.clock.now() / 1000);
+    const supervisor = new Supervisor(f.deps);
+    supervisor.enqueue("wait:1", "WAIT_DONE ci green");
+    const lines = await flush(supervisor);
+    expect(f.rpcCalls()).toHaveLength(1);
+    expect(f.texts()).toEqual([]);
+    expect(f.enters()).toBe(0);
+    expect(lines.some((line) => /^LEAD_PUSH_QUESTION_OPEN hc:t1 \w+: /.test(line))).toBe(true);
+  });
+
 test("the owner's text in the input box does not block an RPC delivery, and nothing is typed", async () => {
   const f = fixture({ delivery: delivery() });
   f.onRpc(RPC_OK);

@@ -203,6 +203,10 @@ export class PushDelivery {
     const screen = asking ? "" : await readScreen(run, config.leadPane);
     if (this.questions.asking !== asking) return false;
     const input = inputState(screen);
+    // omo binds text typed into an empty input box to a question the lead asked the owner, and Enter sends it as that
+    // question's answer: while omo waits on one (its session file says so, whether or not the watch saw the call),
+    // nothing is typed or pressed.
+    const owner = asking || Boolean((await this.lead.childWorkOf(pane.cwd ?? config.leadCwd))?.questions);
     const total = untaken.length + owed.length + open.length;
     const pressing = urgent.length || owed.length || open.length;
     const kinds = pressing
@@ -213,7 +217,7 @@ export class PushDelivery {
       ...owed.map((outcome) => outcome.lane)];
     const pointer = pointerText(total, urgent.length > 0 || owed.length > 0 || open.length > 0, kinds, delivery.push.maxChars, lanes);
     const next: InboxPush = { at: now, upto, attempts: attempts + 1, batch, first, ...(this.journal.inbox?.push?.untakenLogged ? { untakenLogged: true as const } : {}) };
-    if (!asking && input === "ours") {
+    if (!owner && input === "ours") {
       // Our own pointer still sits unsubmitted: one Enter submits it, nothing is typed again.
       this.savePush(next);
       await sessionRuntime(run).key(config.leadPane, "enter");
@@ -243,6 +247,10 @@ export class PushDelivery {
     }
     this.once("rpc", `LEAD_PUSH_RPC_UNAVAILABLE ${batch} ${rpc.reason}`);
     if (asking || this.questions.asking) return false;
+    if (owner) {
+      this.once("question", `LEAD_PUSH_QUESTION_OPEN ${config.leadPane} ${batch}: omo waits on the owner's answer to a lead question; not typing`);
+      return false;
+    }
     if (input === "busy") {
       // Not typed into (it may be the owner's text); the escalation clock still starts.
       this.once("busy", `LEAD_PUSH_INPUT_BUSY ${config.leadPane} ${batch}: its input line holds other text; not typing`);

@@ -94,7 +94,7 @@ test("a lead's own child work is read from its newest session-lifecycle entry; m
   writeFileSync(f.file, lifecycle(0, at, [{ source: "terminal-monitors", activeCount: 1 }, { source: "delivery:senpi-task.send-outcome", activeCount: 2 }]));
   expect(childWork(f.file)).toBeUndefined();
   appendFileSync(f.file, lifecycle(2, at, [{ source: "senpi-codemode", activeCount: 1 }, { source: "terminal-monitors", activeCount: 1 }]));
-  expect(childWork(f.file)).toEqual({ children: 2, background: 1, since: at });
+  expect(childWork(f.file)).toEqual({ children: 2, background: 1, questions: 0, since: at });
   appendFileSync(f.file, JSON.stringify({ type: "message", message: { role: "assistant", content: [] } }) + "\n");
   expect(childWork(f.file)?.children).toBe(2);
   appendFileSync(f.file, lifecycle(0, at + 1));
