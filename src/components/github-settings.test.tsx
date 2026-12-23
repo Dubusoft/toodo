@@ -143,6 +143,32 @@ describe("GitHubSettings", () => {
     expect(screen.getByRole("button", { name: "Add another GitHub account" })).toBeInTheDocument();
   });
 
+  it("drops the note once an existing account's repositories change on GitHub", async () => {
+    vi.mocked(openUrl).mockResolvedValue();
+    const before: GitHubView = { state: "connected", installUrl: INSTALL_URL, installations: [installation(11, "dubu")] };
+    const after: GitHubView = {
+      ...before,
+      installations: [installation(11, "dubu", { repositories: ["dubu/toodo", "dubu/herdr"], repositoryCount: 2 })],
+    };
+    answer(before, before, after);
+    const { client } = renderPanel();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Add another GitHub account" }));
+    const note = (await screen.findByText(FINISH_NOTE)).closest<HTMLElement>('[role="status"]');
+    expect(note).not.toBeNull();
+
+    // The same account with the same repositories: the note stays.
+    fireEvent.click(within(note!).getByRole("button", { name: "Check again" }));
+    await waitFor(() => expect(client.isFetching()).toBe(0));
+    expect(serverFetch).toHaveBeenCalledTimes(2);
+    expect(screen.getByText(FINISH_NOTE)).toBeInTheDocument();
+
+    fireEvent.click(within(note!).getByRole("button", { name: "Check again" }));
+    expect(await screen.findByText("2 repositories: dubu/toodo, dubu/herdr")).toBeInTheDocument();
+    expect(serverFetch).toHaveBeenCalledTimes(3);
+    expect(screen.queryByText(FINISH_NOTE)).toBeNull();
+  });
+
   it("says why the install page did not open and shows no note to finish there", async () => {
     vi.mocked(openUrl).mockRejectedValue(new Error("No browser to open."));
     answer({ state: "connected", installUrl: INSTALL_URL, installations: [] });
