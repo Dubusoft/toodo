@@ -285,6 +285,22 @@ test("terminal reads count UTF-8 bytes within the newest window and always keep 
   expect(omo.calls).toEqual([]);
 });
 
+test("terminal reads leave image data out of the budget, so screenshot results do not shrink the window", async () => {
+  const image = { type: "image", data: "A".repeat(600_000), mimeType: "image/png" };
+  const messages: unknown[] = [{ role: "user", content: "brief" }];
+  for (let i = 1; i <= 4; i++) {
+    messages.push({ role: "assistant", content: [text(`step ${i}`), call("screenshot", `shot-${i}`)] });
+    messages.push({ role: "toolResult", toolCallId: `shot-${i}`, content: [text(`captured ${i}`), image] });
+  }
+  const read = await omoThreadRead(fakeOmo().run, { session: SESSION, cwd: "/repo", messages: async () => messages });
+  expect(read.more).toBe(false);
+  expect(said(read)).toEqual([
+    "user:brief", ...[1, 2, 3, 4].flatMap((i) => [`assistant:step ${i}`, "tool:screenshot"]),
+  ]);
+  expect(read.entries.filter((e) => e.kind === "tool").map((e) => e.output))
+    .toEqual([1, 2, 3, 4].map((i) => `captured ${i}`));
+});
+
 test("an unavailable or throwing terminal falls back to the CLI including its state", async () => {
   for (const messages of [async () => undefined, () => { throw new Error("disconnected"); }]) {
     const omo = fakeOmo(ok([user("fallback")]));
