@@ -111,11 +111,11 @@ test("an npm install's release check reads npm's dist-tag of its channel, any ot
   expect(seen).toEqual(["npm prefix -g", "npm view @dubusoft/toodo@dev version", "npm prefix -g"]);
 });
 
-test("the supervisor's GitHub tokens reach the update unit by name, never by value", async () => {
+test("the supervisor's GitHub tokens never reach the update unit", async () => {
   noteDevMerge(dir, "Dubusoft/dori-mode#7");
   await auto({ PATH: "/usr/bin", HOME: "/home/u", GH_TOKEN: "gho_secret", GITHUB_TOKEN: "" }).tick(emit);
   expect(starts()).toEqual([[
-    "systemd-run", "--user", "--unit", AUTO_UPDATE_UNIT, "--collect", "--quiet", ...logProperties(), "--setenv=PATH=/usr/bin", "--setenv=HOME=/home/u", "--setenv=GH_TOKEN",
+    "systemd-run", "--user", "--unit", AUTO_UPDATE_UNIT, "--collect", "--quiet", ...logProperties(), "--setenv=PATH=/usr/bin", "--setenv=HOME=/home/u",
     "--", "/bin/bun", "/dori/src/cli.ts", "update", "--dev", "--result", join(dir, AUTO_UPDATE_RESULT),
   ]]);
 });
