@@ -646,6 +646,58 @@ describe("LaneConversation", () => {
     expect(within(closed).queryByRole("button", { name: t.openTerminal })).toBeNull();
   });
 
+  it("takes the offset of earlier entries from a later window when the first gave none, and pages back in order", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const view = watchIntersections();
+    // The first window's byte budget went to an image result: nothing shown, more before it, and no offset.
+    const reads = servePaged(
+      () => ({ ok: true, conversation: { entries: [brief, plan], more: false, state: null } }),
+      { ok: true, conversation: { entries: [], more: true, state: "running" } },
+      { ok: true, conversation: { entries: [search, build], more: true, older: 8192, state: "running" } },
+    );
+    const { queryClient } = renderConversation();
+    const conversation = await screen.findByRole("region", { name: "Conversation of ap-7-1" });
+    expect(await within(conversation).findByText(`${t.earlierUnavailable} ${t.earlierInTerminal}`)).toBeVisible();
+
+    await act(() => queryClient.refetchQueries());
+    expect(await within(conversation).findByText("bash")).toBeInTheDocument();
+    expect(within(conversation).queryByText(`${t.earlierUnavailable} ${t.earlierInTerminal}`)).toBeNull();
+    act(() => view.see());
+    expect(await within(conversation).findByText(brief.text)).toBeVisible();
+    expect(reads.filter((path) => path.includes("?before="))).toEqual([`${PATH}?before=8192`]);
+    expect(conversation).toHaveTextContent(/Add the Conversation tab\..*Reading lane-view\.tsx first\..*grep.*bash/);
+  });
+
+  it("restarts at a newer window that shares no entry with those shown, and pages back through the gap in order", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const view = watchIntersections();
+    const reads = servePaged(
+      (before): LaneConversationReply =>
+        before === 8192
+          ? { ok: true, conversation: { entries: [plan, search], more: true, older: 2048, state: null } }
+          : { ok: true, conversation: { entries: [brief], more: false, state: null } },
+      { ok: true, conversation: { entries: [brief, plan], more: true, older: 2048, state: "running" } },
+      { ok: true, conversation: { entries: [build], more: true, older: 8192, state: "running" } },
+    );
+    const { queryClient } = renderConversation();
+    const conversation = await screen.findByRole("region", { name: "Conversation of ap-7-1" });
+    expect(await within(conversation).findByText(brief.text)).toBeVisible();
+
+    await act(() => queryClient.refetchQueries());
+    expect(await within(conversation).findByText("bash")).toBeInTheDocument();
+    act(() => view.see());
+    expect(await within(conversation).findByText("grep")).toBeVisible();
+    // The page continues from the window's offset, not the old one, so the entries between show with no gap.
+    expect(reads.filter((path) => path.includes("?before="))).toEqual([`${PATH}?before=8192`]);
+    expect(conversation).toHaveTextContent(/Reading lane-view\.tsx first\..*grep.*bash/);
+    expect(within(conversation).queryByText(brief.text)).toBeNull();
+
+    act(() => view.see());
+    expect(await within(conversation).findByText(brief.text)).toBeVisible();
+    expect(reads.filter((path) => path.includes("?before="))).toEqual([`${PATH}?before=8192`, `${PATH}?before=2048`]);
+    expect(conversation).toHaveTextContent(/Add the Conversation tab\..*Reading lane-view\.tsx first\..*grep.*bash/);
+  });
+
   it("reads earlier pages by itself, one at a time, while the entries do not fill the view, though no more is said", async () => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
     // A view 400px high, and 100px for each entry it shows: four fit without scrolling.
