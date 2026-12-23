@@ -163,6 +163,25 @@ test("a warm lead over the context cap waiting on its own child restarts only on
   expect(after.some((line) => line.startsWith("LEAD_RESTART_TRIGGER context-cap context 260000 tokens"))).toBe(true);
 });
 
+test("a stale lead whose question to the owner is open takes delivery in place until omo no longer waits on it", async () => {
+  const f = fixture();
+  writeFileSync(f.file, lifecycle(0, f.clock.now(), [], ["toolu_asked"]));
+  f.cold();
+  const supervisor = new Supervisor(f.deps);
+  const lines = await quiet(async () => {
+    supervisor.enqueue("asked", "INBOUND asked");
+    await supervisor.flush();
+  });
+  expect(restarted(f)).toEqual([]);
+  expect(lines.some((line) => line.startsWith("LEAD_RESTART_DEFERRED stale") && line.includes("1 open owner question(s)"))).toBe(true);
+  appendFileSync(f.file, lifecycle(0, f.clock.now()));
+  await quiet(async () => {
+    supervisor.enqueue("answered", "INBOUND answered");
+    await supervisor.flush();
+  });
+  expect(restartStarts(f)).toHaveLength(1);
+});
+
 test("a warm lead under a raised context cap takes delivery in place at any usage below it", async () => {
   const f = fixture({ leadContextCapTokens: 1_000_000 });
   writeFileSync(f.file, JSON.stringify({ message: { usage: { totalTokens: 600_000 } } }) + "\n");

@@ -85,11 +85,16 @@ export const sessionTail = (file: string): string | undefined => {
  */
 const CHILD_SOURCES: ReadonlySet<string> = new Set(["senpi-task", "senpi-codemode"]);
 
-/** Work the lead's omo session waits on: running children, own background work, and since when it has been waiting. */
-export type ChildWork = { readonly children: number; readonly background: number; readonly since: number };
+/**
+ * Work the lead's omo session waits on: running children, own background work, the questions it asked the owner that
+ * omo still waits on (`waitingOn.human`; closing the session would cancel them, and typed text would answer them), and
+ * since when it has been waiting.
+ */
+export type ChildWork = { readonly children: number; readonly background: number; readonly questions: number; readonly since: number };
 
 export const childWorkText = (work: ChildWork): string =>
-  [work.children ? `${work.children} child task(s)` : "", work.background ? `${work.background} background job(s)` : ""].filter(Boolean).join(" and ");
+  [work.children ? `${work.children} child task(s)` : "", work.background ? `${work.background} background job(s)` : "",
+    work.questions ? `${work.questions} open owner question(s)` : ""].filter(Boolean).join(" and ");
 
 /**
  * What the lead's session still waits on, from its newest session-lifecycle entry (omo writes one on every state
@@ -104,15 +109,17 @@ export const childWork = (file: string): ChildWork | undefined => {
     try { entry = JSON.parse(line); }
     catch (e) { if (e instanceof SyntaxError) continue; throw e; }
     if (typeof entry !== "object" || entry === null || !("customType" in entry) || entry.customType !== "session-lifecycle" || !("data" in entry)) continue;
-    const data = entry.data as { since?: unknown; waitingOn?: { children?: unknown; background?: unknown } };
+    const data = entry.data as { since?: unknown; waitingOn?: { children?: unknown; background?: unknown; human?: unknown } };
     const children = typeof data.waitingOn?.children === "number" && data.waitingOn.children > 0 ? data.waitingOn.children : 0;
     const background = (Array.isArray(data.waitingOn?.background) ? data.waitingOn.background as { source?: unknown; activeCount?: unknown }[] : [])
       .filter((item) => typeof item.source === "string" && CHILD_SOURCES.has(item.source))
       .reduce((sum, item) => sum + (typeof item.activeCount === "number" && item.activeCount > 0 ? item.activeCount : 0), 0);
-    if (!children && !background) return undefined;
+    const questions = (Array.isArray(data.waitingOn?.human) ? data.waitingOn.human as { kind?: unknown }[] : [])
+      .filter((item) => typeof item === "object" && item !== null && item.kind === "question").length;
+    if (!children && !background && !questions) return undefined;
     const stamp = "timestamp" in entry && typeof entry.timestamp === "string" ? Date.parse(entry.timestamp) : NaN;
     const since = typeof data.since === "string" ? Date.parse(data.since) : NaN;
-    return { children, background, since: Number.isFinite(since) ? since : Number.isFinite(stamp) ? stamp : 0 };
+    return { children, background, questions, since: Number.isFinite(since) ? since : Number.isFinite(stamp) ? stamp : 0 };
   }
   return undefined;
 };
@@ -361,7 +368,8 @@ export class LeadLifecycle {
 
   /**
    * A restart that may wait (a lead-restart request, a cold or context-cap start) waits while the idle lead's session
-   * still waits on its own children: stopping the lead would kill them and lose their results. It waits at most
+   * still waits on its own children or on the owner's answer to a question it asked: stopping the lead would kill the
+   * children and lose their results, and omo cancels a question when its session closes. It waits at most
    * leadChildWaitMaxMin from when the lead began waiting, so a hung child cannot hold the lead forever. Each wait is
    * logged once per trigger kind; its expiry every time it lets a restart through.
    */
