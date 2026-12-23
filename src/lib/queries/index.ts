@@ -66,9 +66,7 @@ export {
   useDeleteGuideline,
 } from "./workspaces";
 export {
-  finishedTasksPage,
   listTasks,
-  loadedTasks,
   cachedTasks,
   useOlderTasksWhileShown,
   useRecentlyCompleted,
@@ -97,7 +95,7 @@ export {
   useRemoveRelation,
   useCreateTask,
 } from "./tasks";
-export type { TasksPage, TaskStartVariables, TaskStart } from "./tasks";
+export type { TaskStartVariables, TaskStart } from "./tasks";
 export {
   useReview,
   useReviewTimeZone,

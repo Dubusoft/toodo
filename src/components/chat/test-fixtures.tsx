@@ -81,7 +81,7 @@ export function serve(messages: ChatMessage[], channels = [channel(1, "general")
   mocked.listChatThreads.mockResolvedValue({ status: "ok", data: threads });
 }
 
-export function OpenableChat({ onShowTask }: { onShowTask: (id: number) => void }) {
+function OpenableChat({ onShowTask }: { onShowTask: (id: number) => void }) {
   const [open, setOpen] = useState(false);
   return <Chat open={open} onOpenChange={setOpen} onShowTask={onShowTask} />;
 }

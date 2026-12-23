@@ -179,7 +179,7 @@ function ScheduleFields({
 }
 
 /** A last result the supervisor recorded (`schedule.ts`) in words; a value this build does not know stays as recorded. */
-export function resultText(raw: string, t: Messages["settings"]["schedules"]): string {
+function resultText(raw: string, t: Messages["settings"]["schedules"]): string {
   const skipped = /^skipped (\d+) missed$/.exec(raw);
   if (skipped) return t.results.skipped(Number(skipped[1]));
   if (raw === "ok" || raw === "ok (read back)") return t.results.ok;

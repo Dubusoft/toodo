@@ -66,7 +66,7 @@ export function Markdown(props: ComponentProps<typeof LazyMarkdown>) {
   return Loaded ? <Loaded {...props} /> : <LazyMarkdown {...props} />;
 }
 
-export const taskTypes: TaskType[] = ["feat", "fix", "modify", "refactor", "docs", "test", "chore", "rnd"];
+const taskTypes: TaskType[] = ["feat", "fix", "modify", "refactor", "docs", "test", "chore", "rnd"];
 
 export function taskTypeOptions(m: Messages) {
   return taskTypes.map((value) => ({ value, label: m.tasks.types[value] }));

@@ -77,7 +77,7 @@ export function weekdayName(day: number, locale: Locale): string {
   return messagesFor(locale).settings.schedules.weekdayNames[day] ?? String(day);
 }
 
-export function clockTime(hour: number, minute: number, locale: Locale): string {
+function clockTime(hour: number, minute: number, locale: Locale): string {
   const t = messagesFor(locale).settings.schedules;
   return t.clock(hour % 12 || 12, String(minute).padStart(2, "0"), hour < 12 ? t.am : t.pm);
 }

@@ -197,7 +197,7 @@ export const laneDirPath = (key: string, path: string): string =>
   `/api/supervisor/lanes/${encodeURIComponent(key)}/dir?path=${encodeURIComponent(path)}`;
 
 /** The longest folder path a listing may name, in characters. */
-export const LANE_DIR_PATH_MAX = 1_000;
+const LANE_DIR_PATH_MAX = 1_000;
 /** The most entries one listing carries; a folder with more sets `more`. */
 export const LANE_DIR_MAX_ENTRIES = 500;
 

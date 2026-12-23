@@ -36,7 +36,7 @@ export const PROVIDER_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
  * page without the code to enter there (`device-code-hidden`), or the sign-in returns only to
  * a browser on that machine and offers no field to paste its address into (`browser-only`).
  */
-export const SIGN_IN_BLOCKS = ["device-code-hidden", "browser-only"] as const;
+const SIGN_IN_BLOCKS = ["device-code-hidden", "browser-only"] as const;
 export type SignInBlock = (typeof SIGN_IN_BLOCKS)[number];
 
 /** The provider account a sign-in is for: omo's provider id, its name, and how it signs in. */
@@ -239,7 +239,7 @@ const shellQuote = (value: string): string => `'${value.replace(/'/g, `'\\''`)}'
 const psQuote = (value: string): string => `'${value.replace(/'/g, "''")}'`;
 
 /** Where toodo.dev serves the bootstrap that enrolls through the relay (site/public/runner-enroll.sh and .ps1). */
-export const PUBLIC_ENROLL_ORIGIN = "https://toodo.dev";
+const PUBLIC_ENROLL_ORIGIN = "https://toodo.dev";
 
 /**
  * Where the new computer reaches the server: through the relay at the server's host id, from toodo.dev's bootstrap,

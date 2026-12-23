@@ -6,7 +6,7 @@ import { closeReadChatNotifications } from "@/web/chat-notifications";
 export const SECURE_KEY_PREFIX = "toodo-secure:";
 
 /** Calls `cb` when the page becomes visible (`visible`) or hidden. */
-export function onVisibility(visible: boolean, cb: () => void): Unsubscribe {
+function onVisibility(visible: boolean, cb: () => void): Unsubscribe {
   const listener = () => {
     if ((document.visibilityState === "visible") === visible) cb();
   };

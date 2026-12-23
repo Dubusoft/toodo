@@ -37,13 +37,13 @@ const SERVER_RUNNER = HOST_MACHINE;
  * The icon of the machine `label`: the server's host is a server, or a laptop when this page was
  * opened on it (named Local), and every other machine a monitor.
  */
-export function MachineIcon({ label, className }: { label: string; className?: string }) {
+function MachineIcon({ label, className }: { label: string; className?: string }) {
   const Icon = label !== SERVER_RUNNER ? Monitor : onServerHost(location.hostname) ? Laptop : Server;
   return <Icon aria-hidden className={cn("size-4 shrink-0 text-muted-foreground", className)} />;
 }
 
 /** One machine with its lanes, grouped by the workspace of each lane's task. */
-export type MachineNode = {
+type MachineNode = {
   readonly label: string;
   /**
    * `null` for a machine only a lane or a workspace names, which Dori has no runner for, and
@@ -57,7 +57,7 @@ export type MachineNode = {
 };
 
 /** The machines with their workspaces, and the workspaces of no machine. */
-export type MachineTreeData = {
+type MachineTreeData = {
   readonly machines: readonly MachineNode[];
   /** The workspaces with no machine set that no lane works in, in the workspace list's order. */
   readonly unassigned: readonly Workspace[];
@@ -103,7 +103,7 @@ export function machineTree(
 }
 
 /** How many of `lanes` are working. */
-export const workingCount = (lanes: readonly SupervisorLane[]): number =>
+const workingCount = (lanes: readonly SupervisorLane[]): number =>
   lanes.filter((lane) => laneStatus(lane) === "working").length;
 
 /** What the app is showing: a lane's live screen, or a task's details (which a lane with that task opens). */

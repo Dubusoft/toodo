@@ -4,7 +4,7 @@ import { toodoTheme } from "@/lib/astryx-theme";
 
 export type ThemePreference = "light" | "dark" | "system";
 
-export const themePreferences: ThemePreference[] = ["light", "dark", "system"];
+const themePreferences: ThemePreference[] = ["light", "dark", "system"];
 
 const storageKey = "toodo-theme";
 const darkQuery = "(prefers-color-scheme: dark)";
