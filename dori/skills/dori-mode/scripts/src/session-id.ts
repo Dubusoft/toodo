@@ -11,6 +11,8 @@ export type SessionHit = {
 };
 
 const AGENT = /senpi\/dist\/bundle\/cli\.js|(^|\/)omo(\s|$)/;
+/** AGENT as a Windows command line spells it: `\` or `/` separators, an optional `.exe`, a quoted executable path. */
+const WIN32_AGENT = /senpi[\\/]dist[\\/]bundle[\\/]cli\.js|(?:^"?|[\\/])omo(?:\.exe)?"?(?:\s|$)/i;
 const ENV_ID = /(?:^|\s)PI_SESSION_ID=([0-9a-f-]{36})(?:\s|$)/;
 const ENV_FILE = /(?:^|\s)PI_SESSION_FILE=(\S+)/;
 const SESSION_FILE = /^(\d{4}-\d\d-\d\dT\d\d)-(\d\d)-(\d\d)-(\d{3})Z_([0-9a-f-]{36})\.jsonl$/;
@@ -118,7 +120,13 @@ export const findSessionFile = (
   return best && { id: best.id, file: best.file };
 };
 
-export type SessionDeps = { readonly run: Runner; readonly sessionsDir: string; readonly listDir?: (dir: string) => readonly string[] };
+/**
+ * What `resolveSession` reads through. `platform` is the host OS of the process table; only win32 changes anything (a
+ * Windows command line, and no `ps`), and callers that do not pass it are resolved as on POSIX.
+ */
+export type SessionDeps = {
+  readonly run: Runner; readonly sessionsDir: string; readonly listDir?: (dir: string) => readonly string[]; readonly platform?: string;
+};
 
 export const resolveSession = async (pane: string, cwd: string, table: readonly Proc[], deps: SessionDeps, lane: Pick<Lane, "machine"> = {}): Promise<SessionHit> => {
   const info = infoOf(await sessionRuntime(deps.run).processInfo(pane));
@@ -132,13 +140,17 @@ export const resolveSession = async (pane: string, cwd: string, table: readonly 
     }
     return { id: "", via: "none" };
   }
+  const windows = deps.platform === "win32";
+  const agentCmd = windows ? WIN32_AGENT : AGENT;
   const shellPid = info?.shell_pid ?? 0;
-  const agent = shellPid ? descendants(table, shellPid).find((p) => AGENT.test(p.cmd) && !/\bmcp\b/.test(p.cmd)) : undefined;
+  const agent = shellPid ? descendants(table, shellPid).find((p) => agentCmd.test(p.cmd) && !/\bmcp\b/.test(p.cmd)) : undefined;
   if (!agent) return { id: "", via: "none" };
   const argv = agent.cmd.split(/\s+/);
   const flagDir = sessionDirFlag(argv);
   const fromFlag = sessionFlag(argv);
   if (fromFlag) return { id: fromFlag, via: "argv", pid: agent.pid, ...flagDir };
+  // Windows has no `ps` for a child's environment or the agent's start time; supervisor launches carry --session-id.
+  if (windows) return { id: "", via: "none", pid: agent.pid, ...flagDir };
   const children = descendants(table, agent.pid).slice(0, 40);
   if (children.length > 0) {
     // One ps for every child; exited pids make ps exit nonzero but the rest still print.
@@ -175,7 +187,7 @@ export const resolveSession = async (pane: string, cwd: string, table: readonly 
  * file is looked for without a cwd.
  */
 export const resolvePaneSession = async (
-  pane: string, cwd: string, table: readonly Proc[], deps: SessionDeps & { readonly platform?: string }, since?: number,
+  pane: string, cwd: string, table: readonly Proc[], deps: SessionDeps, since?: number,
 ): Promise<SessionHit> => {
   const hit = await resolveSession(pane, cwd, table, deps);
   if (hit.id || (deps.platform ?? process.platform) !== "win32" || !cwd) return hit;
