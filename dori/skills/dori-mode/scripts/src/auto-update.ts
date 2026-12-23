@@ -60,13 +60,6 @@ export const RELEASE_CHECK_MS = 5 * 60_000;
 export const RELEASE_UPDATE_INTERVAL_MS = 60 * 60_000;
 /** The environment the unit gets from the supervisor (systemd's user manager has its own, which may lack these). */
 const AUTO_UPDATE_ENV = ["PATH", "HOME", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", "TOODO_HOME", "DORI_HOME", "DORI_CONFIG", "DORI_STATE_DIR"] as const;
-/**
- * The GitHub tokens the update's `git fetch` of the private repo authenticates with (through gh's credential helper),
- * when the supervisor has them. They go to systemd-run by name only, so it copies each value from its own environment
- * and no token appears in its argv. The macOS job gets none: a launchd job takes its environment from a file, and the
- * release update it runs there fetches nothing private.
- */
-const AUTO_UPDATE_TOKEN_ENV = ["GH_TOKEN", "GITHUB_TOKEN"] as const;
 const UNIT_RUNNING = new Set(["active", "activating", "deactivating", "reloading"]);
 
 type AutoUpdateEmit = (line: string, id: string, meta?: EventMeta) => Promise<void>;
@@ -195,7 +188,6 @@ const systemdLauncher = (d: AutoUpdateDeps): Launcher => ({
     "systemd-run", "--user", "--unit", AUTO_UPDATE_UNIT, "--collect", "--quiet",
     `--property=StandardOutput=append:${join(d.stateDir, AUTO_UPDATE_LOG)}`, `--property=StandardError=append:${join(d.stateDir, AUTO_UPDATE_LOG)}`,
     ...AUTO_UPDATE_ENV.flatMap((name) => d.env[name] !== undefined ? [`--setenv=${name}=${d.env[name]}`] : []),
-    ...AUTO_UPDATE_TOKEN_ENV.flatMap((name) => d.env[name] ? [`--setenv=${name}`] : []),
     "--", ...argv,
   ], { timeoutMs: 30_000 }),
   starter: "systemd-run",
