@@ -132,6 +132,11 @@ export type CloseOptions = {
   readonly text: string;
   /** The owner's line in the thread confirmation, in place of `text` (or of the automatic line when `text` goes to the lane). */
   readonly ownerText?: string;
+  /**
+   * The close posts no confirmation in the card's place: used when the owner answered directly and the lane received
+   * it, so the owner is not told about their own answer.
+   */
+  readonly quiet?: boolean;
   readonly choice?: number;
   /** `<channel>/<message>` of an answer the owner gave outside the decision thread. */
   readonly from?: string;

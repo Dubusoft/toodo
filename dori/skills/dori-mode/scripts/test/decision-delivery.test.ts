@@ -264,7 +264,7 @@ const tickOf = (dir: string, chat: ReturnType<typeof fakeChat>["chat"]) => {
   return { events, deps: { ...context(dir, chat), enqueue: (id: string, line: string) => { events.push([id, line]); }, log: () => {} } };
 };
 
-test("a queued direct answer stays open and the lane acknowledgement closes it once in the chat", async () => {
+test("a queued direct answer stays open and the lane acknowledgement closes it once, without a chat post", async () => {
   const dir = stateDir();
   const store = new SqliteLaneMessages(storePath(dir));
   const fake = fakeChat();
@@ -279,14 +279,14 @@ test("a queued direct answer stays open and the lane acknowledgement closes it o
   ackLaneMessage(store, "ap-957-1", "decision-d1-r1", 20);
   await decisionDeliveryTick(deps, store, lanes);
   await decisionDeliveryTick(deps, store, lanes);
-  expect(readDecisions(dir).decisions[0]).toMatchObject({ state: "closed", choice: 2, revisions: [{ delivery: { state: "acked" } }] });
-  expect(fake.posts.slice(1)).toEqual([{
-    place: { kind: "thread", id: 1 }, body: "d1 결정 반영: 2번(Build a replacement). 레인 ap-957-1이 2번을 받았습니다.", buttons: [],
-  }]);
+  expect(readDecisions(dir).decisions[0]).toMatchObject({
+    state: "closed", choice: 2, closeText: "레인 ap-957-1이 2번을 받았습니다", revisions: [{ delivery: { state: "acked" } }],
+  });
+  expect(fake.posts.slice(1)).toEqual([]);
   expect(events.map(([id]) => id)).toEqual(["decision-acked:d1:r1"]);
 });
 
-test("the lane's acknowledgement of an answer in the owner's own words closes the decision with the own-words close line", async () => {
+test("the lane's acknowledgement of an answer in the owner's own words closes the decision with the own-words close text", async () => {
   const dir = stateDir();
   const store = new SqliteLaneMessages(storePath(dir));
   const fake = fakeChat();
@@ -300,13 +300,11 @@ test("the lane's acknowledgement of an answer in the owner's own words closes th
   await decisionDeliveryTick(deps, store, lanes);
   expect(readDecisions(dir).decisions[0]).toMatchObject({ state: "closed", closeText: "레인 ap-957-1이 직접 쓴 답을 받았습니다" });
   expect(readDecisions(dir).decisions[0]?.choice).toBeUndefined();
-  expect(fake.posts.slice(1).map((p) => p.body)).toEqual([
-    'd1 결정 반영: 직접 쓴 답("Use the existing SQLite store"). 레인 ap-957-1이 직접 쓴 답을 받았습니다.',
-  ]);
+  expect(fake.posts.slice(1)).toEqual([]);
   expect(events).toEqual([["decision-acked:d1:r1", 'DECISION_ANSWER_ACKED ap-957-1 d1 r1 text "Use the existing SQLite store" decision-d1-r1: the lane confirmed it received the answer; the decision closes, nothing to do']]);
 });
 
-test("an acked answer whose close failed is closed by the next round, under the same lead event id", async () => {
+test("an acked answer closes on the first round even while the chat is down: its quiet close posts nothing", async () => {
   const dir = stateDir();
   const store = new SqliteLaneMessages(storePath(dir));
   const fake = fakeChat();
@@ -322,12 +320,12 @@ test("an acked answer whose close failed is closed by the next round, under the 
   queueDecisionAnswer(dir, store, id, 11);
   ackLaneMessage(store, "ap-957-1", "decision-d1-r1", 12);
   await decisionDeliveryTick(deps, store, lanes);
-  expect(readDecisions(dir).decisions[0]?.state).toBe("open");
+  expect(readDecisions(dir).decisions[0]).toMatchObject({ state: "closed", choice: 1 });
   expect(readDecisions(dir).decisions[0]?.revisions?.[0]?.delivery.state).toBe("acked");
   down = false;
   await decisionDeliveryTick(deps, store, lanes);
-  expect(readDecisions(dir).decisions[0]).toMatchObject({ state: "closed", choice: 1 });
-  expect(events.map(([eventId]) => eventId)).toEqual(["decision-acked:d1:r1", "decision-acked:d1:r1"]);
+  expect(fake.posts).toHaveLength(1);
+  expect(events.map(([eventId]) => eventId)).toEqual(["decision-acked:d1:r1"]);
 });
 
 test("an answer whose lane was relaunched is never delivered: the lead is woken once", async () => {
