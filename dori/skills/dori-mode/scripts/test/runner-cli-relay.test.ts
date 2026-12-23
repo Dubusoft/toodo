@@ -4,7 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { QueryFailed, RunnerUnavailable } from "../src/runner/call.ts";
 import type { RunnerCall, Timers } from "../src/runner/call.ts";
-import { CLI_SOCKET, cliRunnerCall, cliSocketPath, serveCliRelay } from "../src/runner/cli-relay.ts";
+import { CLI_SOCKET, cliGitHub, cliRunnerCall, cliSocketPath, serveCliRelay } from "../src/runner/cli-relay.ts";
+import type { GitHubApi } from "../src/github-types.ts";
 import { laneOps, type LaneRef } from "../src/lane-ops.ts";
 import { memoryNetwork } from "./support/memory-transport.ts";
 import type { Connector, Listener, Transport } from "../src/runner/transport.ts";
@@ -145,7 +146,7 @@ describe("CLI relay over an in-memory listener/connector", () => {
     const ops = laneOps(cliRunnerCall("unused", { connect: net.connect }), { now: () => 1_000_000 });
     const lane: LaneRef = { key: "far", machine: "box", runner: "box", pane: "w9:p2", tab: "w9:t2", remoteCwd: "/srv/far", mode: "ulw", model: "m" };
     expect<unknown>(await ops.conversation(lane)).toEqual(conversation);
-    expect(calls.seen).toEqual([{ label: "box", type: "q.lane.conversation", body: { key: "far", toolTitle: true } }]);
+    expect(calls.seen).toEqual([{ label: "box", type: "q.lane.conversation", body: { key: "far", toolTitle: true, entryTime: true, thinkingTime: true } }]);
     stop();
   });
 
@@ -190,6 +191,53 @@ describe("CLI relay over an in-memory listener/connector", () => {
     await Promise.resolve();
     fired[0]!();
     expect((await p).why).toBe("timeout");
+  });
+});
+
+describe("GitHub over the CLI relay", () => {
+  test("a GitHub call is relayed with its method and args and the supervisor's result comes back unchanged", async () => {
+    const net = autoNetwork();
+    const seen: unknown[] = [];
+    const answer = { ok: false, code: 1, status: 404, error: "Not Found" } as const;
+    const github = {
+      pull: async (...args: unknown[]) => { seen.push(["pull", ...args]); return { ok: true, value: { number: 7, state: "OPEN" } }; },
+      conditionalGet: async (...args: unknown[]) => { seen.push(["conditionalGet", ...args]); return answer; },
+    } as unknown as GitHubApi;
+    const stop = serveCliRelay(net.listener, fakeCalls(), () => {}, github);
+    const client = await cliGitHub("unused", { connect: net.connect });
+    expect(client).toBeDefined();
+    expect<unknown>(await client!.pull("o/r", 7, { checks: true })).toEqual({ ok: true, value: { number: 7, state: "OPEN" } });
+    expect<unknown>(await client!.conditionalGet("o/r", "repos/o/r/pulls")).toEqual(answer);
+    expect(seen).toEqual([["pull", "o/r", 7, { checks: true }], ["conditionalGet", "o/r", "repos/o/r/pulls"]]);
+    stop();
+  });
+
+  test("without a supervisor GitHubApi cliGitHub is undefined and a github request answers unavailable", async () => {
+    const net = autoNetwork();
+    const stop = serveCliRelay(net.listener, fakeCalls(), () => {});
+    expect(await cliGitHub("unused", { connect: net.connect })).toBeUndefined();
+    const t = await net.connect();
+    const got = new Promise<string>((resolve) => t.onLine(resolve));
+    t.send(`${JSON.stringify({ id: "g1", op: "github", method: "defaultBranch", args: ["o/r"] })}\n`);
+    expect(JSON.parse(await got)).toEqual({ id: "g1", ok: true, value: { ok: false, code: 1, error: "GitHub App unavailable; use the Toodo host" } });
+    stop();
+  });
+
+  test("an unknown GitHub method is refused as malformed", async () => {
+    const net = autoNetwork();
+    const called: string[] = [];
+    const github = new Proxy({}, { get: (_t, name) => async () => { called.push(String(name)); return { ok: true, value: 1 }; } }) as GitHubApi;
+    const stop = serveCliRelay(net.listener, fakeCalls(), () => {}, github);
+    const t = await net.connect();
+    const got = new Promise<string>((resolve) => t.onLine(resolve));
+    t.send(`${JSON.stringify({ id: "g2", op: "github", method: "deleteRepo", args: ["o/r"] })}\n`);
+    expect(JSON.parse(await got)).toMatchObject({ id: "g2", ok: false, code: "LANE_OP_FAILED", detail: "malformed relay request" });
+    expect(called).toEqual([]);
+    stop();
+  });
+
+  test("cliGitHub is undefined when the relay socket cannot be connected", async () => {
+    expect(await cliGitHub("unused", { connect: async () => { throw new Error("ENOENT"); } })).toBeUndefined();
   });
 });
 

@@ -262,9 +262,10 @@ export class SupervisorRunners {
       // A launch the previous run left waiting on its lane.start died with it: its reservation goes to the runner's
       // answer. Read before any frame arrives and queued ahead of every hello and lane event.
       inOrder("orphaned launches", releaseOrphanedLaunches(hub, readRunnerRows(deps.config.stateDir).map((row) => row.label), laneDeps));
-      // The lead's `dori` CLI reaches the runners through this process: <runnerDir>/sock/cli next to the control socket.
+      // The lead's `dori` CLI reaches the runners, and GitHub, through this process: <runnerDir>/sock/cli next to the
+      // control socket.
       this.relayListener = listenUnix(cliSocketPath(runnerDir));
-      this.stopRelay = serveCliRelay(this.relayListener, hub.calls, (line) => { console.error(line); });
+      this.stopRelay = serveCliRelay(this.relayListener, hub.calls, (line) => { console.error(line); }, deps.github);
       // The local runner: `dori runner serve` as this process's child, restarted with backoff, stopped with it. It
       // gets none of the env file's entries this process loaded for the lead and no GitHub token, so its lanes never
       // inherit them.

@@ -15,6 +15,7 @@ import { Registry } from "./registry.ts";
 import { ReposError } from "./repos.ts";
 import { setDefaultRunTimeout } from "./run.ts";
 import { RunnerUnavailable } from "./runner/call.ts";
+import { cliGitHub, cliSocketPath } from "./runner/cli-relay.ts";
 import { defaultRunnerDir } from "./runner/fs-safety.ts";
 import { laneCliMain } from "./runner/lane-cli.ts";
 import { resolveLaneContext } from "./runner/lane-identity.ts";
@@ -85,8 +86,10 @@ if (loopFlag !== undefined && (typeof loopFlag !== "string" || !/^\d+(\.\d+)?$/.
   die(`usage: dori ${command} [--loop MIN]: --loop takes a number of minutes (0 runs once), got ${typeof loopFlag === "string" ? JSON.stringify(loopFlag) : "no value"}`, 2);
 }
 
+// GitHub goes through the supervisor, which alone holds the App tokens; undefined when it is down or has none.
+const github = await cliGitHub(cliSocketPath(defaultRunnerDir()));
 try {
-  await found.run(leadContext(config, new Registry(config.stateDir), command, rest, flags));
+  await found.run(leadContext(config, new Registry(config.stateDir), command, rest, flags, github));
 } catch (e) {
   // The supervisor (and with it every runner) is unreachable, or a runner answered RUNNER_UNAVAILABLE: fail closed (D7).
   if (e instanceof RunnerUnavailable || (e instanceof LaneOpsError && e.code === "RUNNER_UNAVAILABLE")) die(e.message, 2);
