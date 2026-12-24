@@ -58,7 +58,7 @@ export const chat = {
     answered: (count: number, total: number) => `${count} of ${total} answered`,
     questions: "Questions",
     /** An item's name in the form's tabs and review, by its place in the form rather than the id the agent gave it. */
-    itemLabel: (position: number) => `Q${position}`,
+    itemLabel: (position: number, total: number) => `${position}/${total}`,
     review: "Review",
     answeredMark: "Answered",
     notAnswered: "Not answered",

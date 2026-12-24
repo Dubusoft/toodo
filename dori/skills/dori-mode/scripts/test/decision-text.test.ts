@@ -83,6 +83,24 @@ describe("question tool calls", () => {
     expect(parseDecisionText(text)).toBeUndefined();
   });
 
+  test("items are named by the numbers the questions start with when every question has a distinct one", () => {
+    const asked = (question: string) => ({ question, options: ["A", "B"], truncated: false });
+    const ids = (questions: string[]) => toolQuestionItems(questions.map(asked))?.map((i) => i.id);
+    // The second call of seven decisions asked as 4 + 3.
+    expect(ids(["Q5. Which port?", "Q6: Which host?", "Q7 - Which user?"])).toEqual(["Q5", "Q6", "Q7"]);
+    // A header reaches the question as "[<header>] <question>", and markdown or brackets may wrap the number.
+    expect(ids(["[Q3] Which port?", "**q04** Which host?", "(Q12) Which user?"])).toEqual(["Q3", "Q4", "Q12"]);
+  });
+
+  test("items are named by their place in the call when a question has no number or numbers repeat", () => {
+    const asked = (question: string) => ({ question, options: ["A", "B"], truncated: false });
+    const ids = (questions: string[]) => toolQuestionItems(questions.map(asked))?.map((i) => i.id);
+    expect(ids(["Q5. Which port?", "Which host?"])).toEqual(["Q1", "Q2"]);
+    expect(ids(["Q5. Which port?", "Q5. Which host?", "Q6. Which user?"])).toEqual(["Q1", "Q2", "Q3"]);
+    expect(ids(["Q005. Which port?", "Q6. Which host?"])).toEqual(["Q1", "Q2"]);
+    expect(ids(["Q1x Which port?", "Q2. Which host?"])).toEqual(["Q1", "Q2"]);
+  });
+
   test("a call that cannot be one form has no items", () => {
     expect(toolQuestionItems([where])).toBeUndefined();
     expect(toolQuestionItems([])).toBeUndefined();

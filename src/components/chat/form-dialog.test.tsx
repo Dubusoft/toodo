@@ -164,7 +164,7 @@ describe("a form on the agent's message", () => {
     serve([formMessage()]);
     renderChat();
     const card = await showForm();
-    expect(within(card).getByRole("tab", { name: /^Q1/ })).toHaveAttribute("aria-selected", "true");
+    expect(within(card).getByRole("tab", { name: /^1\/\d/ })).toHaveAttribute("aria-selected", "true");
     expect(within(card).getByText("Tasks are stored on the owner's machine.")).toBeInTheDocument();
 
     vi.useFakeTimers();
@@ -179,7 +179,7 @@ describe("a form on the agent's message", () => {
     } finally {
       vi.useRealTimers();
     }
-    expect(within(card).getByRole("tab", { name: /^Q1/ })).toHaveAccessibleName(/Answered/);
+    expect(within(card).getByRole("tab", { name: /^1\/\d/ })).toHaveAccessibleName(/Answered/);
 
     // A right-click on the form opens no message menu.
     const question = within(card).getByRole("heading", { name: "Which database should the server use?" });
@@ -201,7 +201,7 @@ describe("a form on the agent's message", () => {
     renderChat();
     const card = await showForm();
     // It opens with the draft, at the first item the draft leaves unanswered.
-    expect(within(card).getByRole("tab", { name: /^Q2/ })).toHaveAttribute("aria-selected", "true");
+    expect(within(card).getByRole("tab", { name: /^2\/\d/ })).toHaveAttribute("aria-selected", "true");
     fireEvent.click(within(card).getByRole("tab", { name: "Review" }));
 
     expect(reviewRows(card)).toEqual([
@@ -226,10 +226,10 @@ describe("a form on the agent's message", () => {
 
     // A row opens its item.
     fireEvent.click(within(within(card).getByRole("list", { name: "Review" })).getAllByRole("button")[2]);
-    expect(within(card).getByRole("tab", { name: /^Q3/ })).toHaveAttribute("aria-selected", "true");
+    expect(within(card).getByRole("tab", { name: /^3\/\d/ })).toHaveAttribute("aria-selected", "true");
   });
 
-  it("names each item by its place in the form, Q1 to Q3, in the tabs, the panel and the review", async () => {
+  it("names each item by its place in the form, 1/3 to 3/3, in the tabs, the panel and the review", async () => {
     serve([formMessage()]);
     renderChat();
     const card = await showForm();
@@ -237,18 +237,18 @@ describe("a form on the agent's message", () => {
     // An item's tab is named by its place, then by the mark that says whether it is answered.
     const tabs = within(card).getAllByRole("tab");
     expect(tabs).toHaveLength(4);
-    expect(tabs[0]).toHaveAccessibleName(/^Q1\D/);
-    expect(tabs[1]).toHaveAccessibleName(/^Q2\D/);
-    expect(tabs[2]).toHaveAccessibleName(/^Q3\D/);
+    expect(tabs[0]).toHaveAccessibleName(/^1\/3\D/);
+    expect(tabs[1]).toHaveAccessibleName(/^2\/3\D/);
+    expect(tabs[2]).toHaveAccessibleName(/^3\/3\D/);
     expect(tabs[3]).toHaveAccessibleName("Review");
-    expect(within(card).getByRole("tabpanel", { name: "Q1" })).toHaveTextContent(
+    expect(within(card).getByRole("tabpanel", { name: "1/3" })).toHaveTextContent(
       "Which database should the server use?",
     );
     fireEvent.click(within(card).getByRole("tab", { name: "Review" }));
     expect(reviewRows(card)).toEqual([
-      expect.stringMatching(/^Q1Which database/),
-      expect.stringMatching(/^Q2Which port/),
-      expect.stringMatching(/^Q3When should/),
+      expect.stringMatching(/^1\/3Which database/),
+      expect.stringMatching(/^2\/3Which port/),
+      expect.stringMatching(/^3\/3When should/),
     ]);
     // The agent's ids name the items only in what is sent.
     expect(card).not.toHaveTextContent(/D[1-3]/);
@@ -332,7 +332,7 @@ describe("a form on the agent's message", () => {
     expect(note.querySelector("time")).toHaveAttribute("datetime", new Date(1700000050 * 1000).toISOString());
     expect(within(card).getByRole("button", { name: "Submitted" })).toHaveAttribute("aria-disabled", "true");
 
-    fireEvent.click(within(card).getByRole("tab", { name: /^Q3/ }));
+    fireEvent.click(within(card).getByRole("tab", { name: /^3\/\d/ }));
     fireEvent.click(within(card).getByRole("radio", { name: /Next month/ }));
     fireEvent.click(within(card).getByRole("tab", { name: "Review" }));
     fireEvent.click(within(card).getByRole("button", { name: "Submit changes" }));
@@ -352,7 +352,7 @@ describe("a form on the agent's message", () => {
       /^Submitted .+\. The form closes once the agent takes the answers; until then,/,
     );
 
-    fireEvent.click(within(card).getByRole("tab", { name: /^Q3/ }));
+    fireEvent.click(within(card).getByRole("tab", { name: /^3\/\d/ }));
     fireEvent.click(within(card).getByRole("radio", { name: /Next month/ }));
     fireEvent.click(within(card).getByRole("tab", { name: "Review" }));
     expect(within(card).getByRole("button", { name: "Submit changes" })).not.toHaveAttribute("aria-disabled", "true");
@@ -442,7 +442,7 @@ describe("a form on the agent's message", () => {
     // Submitted without a note, it shows no note field.
     expect(within(card).queryByRole("textbox", { name: "Add a note" })).not.toBeInTheDocument();
 
-    fireEvent.click(within(card).getByRole("tab", { name: /^Q1/ }));
+    fireEvent.click(within(card).getByRole("tab", { name: /^1\/\d/ }));
     const radios = within(card).getAllByRole("radio");
     expect(radios).toHaveLength(2);
     for (const radio of radios) expect(radio).toBeDisabled();
@@ -450,7 +450,7 @@ describe("a form on the agent's message", () => {
     // An option answered, the text field is left out.
     expect(within(card).queryByRole("textbox")).not.toBeInTheDocument();
 
-    fireEvent.click(within(card).getByRole("tab", { name: /^Q3/ }));
+    fireEvent.click(within(card).getByRole("tab", { name: /^3\/\d/ }));
     expect(within(card).getByRole("textbox", { name: "Write your own" })).toHaveAttribute("readonly");
     expect(within(card).getByRole("textbox", { name: "Write your own" })).toHaveValue("After the release");
 
@@ -481,11 +481,11 @@ describe("a form on the agent's message", () => {
     renderChat();
     const card = await showForm();
     const close = () => within(card).getByRole("button", { name: "Close without answering" });
-    // It opens at Q2, the first item not answered; the review and every other item offer it too.
+    // It opens at 2/3, the first item not answered; the review and every other item offer it too.
     expect(close()).toBeInTheDocument();
     fireEvent.click(within(card).getByRole("tab", { name: "Review" }));
     expect(close()).toBeInTheDocument();
-    fireEvent.click(within(card).getByRole("tab", { name: /^Q1/ }));
+    fireEvent.click(within(card).getByRole("tab", { name: /^1\/\d/ }));
 
     mocked.dismissChatForm.mockResolvedValueOnce({
       status: "error",
@@ -555,7 +555,7 @@ describe("a form on the agent's message", () => {
     renderChat();
     const open = await showForm();
     const closed = row(2);
-    fireEvent.click(within(closed).getByRole("tab", { name: /^Q1/ }));
+    fireEvent.click(within(closed).getByRole("tab", { name: /^1\/\d/ }));
 
     for (const card of [open, closed]) {
       expect(within(card).getByText(sqliteNote)).toBeInTheDocument();
