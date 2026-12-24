@@ -507,7 +507,8 @@ test("on Darwin the script installs the seatbelt lane-sandbox and a starter poli
   });
   expect(loadPolicy(join(host.home, ".toodo/runner"))).toMatchObject({ sandbox: "required", sandboxCheck: [wrapperPath, "--check"] });
   expect(readFileSync(wrapperPath, "utf8")).toBe(readFileSync(LANE_SANDBOX_MACOS_TEMPLATE, "utf8"));
-  expect(readFileSync(wrapperPath, "utf8")).toContain('o "$R/briefs/$key.files"');
+  // The lane's input directory needs no rule of its own: the runner dir is readable but for its credentials.
+  expect(readFileSync(wrapperPath, "utf8")).not.toContain('"$R/briefs/$key.files"');
   expect(readFileSync(wrapperPath, "utf8")).toContain('w "$R/briefs/$key.out"');
   expect(readFileSync(wrapperPath, "utf8")).toContain('echo "DORI_LANE_FILES=1"');
   expect(statSync(wrapperPath).mode & 0o777).toBe(0o700);
@@ -527,7 +528,7 @@ test("a Linux reinstall over a complete sandbox policy prints no missing-key lin
   expect((await runScript(host, linuxScript())).code).toBe(0);
   const wrapper = readFileSync(join(host.home, ".toodo/runner/bin/lane-sandbox"), "utf8");
   expect(wrapper).toContain('keep "$input_bind" "$R/briefs/$key.files"');
-  expect(wrapper).toContain('keep --bind "$R/briefs/$key.out"');
+  expect(wrapper).toContain('keep "$output_bind" "$R/briefs/$key.out"');
   expect(wrapper).toContain('echo "DORI_LANE_FILES=1"');
   const again = await runScript(host, linuxScript());
   expect(again).toEqual({ code: 0, err: "", out: "DORI_HC enabled\n" });

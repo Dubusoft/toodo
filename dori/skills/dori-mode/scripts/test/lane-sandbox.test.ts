@@ -5,6 +5,7 @@ import { basename, dirname, join } from "node:path";
 
 import { SENSITIVE } from "../src/doctor.ts";
 import { CREDENTIAL_DENY, installedLaneSandbox, LANE_SANDBOX_MACOS_TEMPLATE, LANE_SANDBOX_TEMPLATE, laneSandboxScript, refreshLaneSandbox, ROOT_DENY, RUNNER_DENY } from "../src/lane-sandbox-install.ts";
+import { LINUX_TEMPLATE_BASH } from "./linux-template-bash.ts";
 
 const dirs: string[] = [];
 afterEach(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
@@ -23,6 +24,9 @@ const LINUX_WRAPPER = join(wrapperDir, "lane-sandbox");
 const GUARD_FILE = join(wrapperDir, "lane-landlock.ts");
 copyFileSync(LANE_SANDBOX_TEMPLATE, LINUX_WRAPPER);
 afterAll(() => rmSync(wrapperDir, { recursive: true, force: true }));
+/** The bash the Linux wrapper runs under, and the tests that need one able to run it all the way. */
+const LINUX_BASH = LINUX_TEMPLATE_BASH ?? Bun.which("bash") ?? "bash";
+const linuxTest = test.skipIf(LINUX_TEMPLATE_BASH === undefined);
 
 const guardWarning = "lane-sandbox: warning: deletion guard is off (requires Bun and Landlock ABI 2 or later)\n";
 
@@ -48,7 +52,7 @@ const sandboxArgv = async (home: string, env: Record<string, string>, work = joi
   writeFileSync(join(bin, "bwrap"), `#!/bin/sh\nprintf '%s\\n' "$@" > "${out}"\n`);
   chmodSync(join(bin, "bwrap"), 0o755);
   mkdirSync(work, { recursive: true });
-  const child = Bun.spawn(["bash", LINUX_WRAPPER, "true"], { cwd: work, env: { PATH: `${bin}:${process.env.PATH ?? ""}`, HOME: home, ...env }, stdout: "pipe", stderr: "pipe" });
+  const child = Bun.spawn([LINUX_BASH, LINUX_WRAPPER, "true"], { cwd: work, env: { PATH: `${bin}:${process.env.PATH ?? ""}`, HOME: home, ...env }, stdout: "pipe", stderr: "pipe" });
   expect({ code: await child.exited, err: await new Response(child.stderr).text() }).toEqual({ code: 0, err: err + guardWarning });
   return readFileSync(out, "utf8").split("\n");
 };
@@ -74,7 +78,7 @@ test("the real BrowserSkill home is bound read-only, including an explicit BSK_H
   expect(lastReadWrite(customArgv, customBskHome)).toBe(-1);
 });
 
-test("a sandboxed lane reads the runner dir read-only, its own token and the lane socket included, but not the runner's keys, state, outbox, other sockets or any other lane's token, nor the env file", async () => {
+linuxTest("a sandboxed lane reads the runner dir read-only, its own token and the lane socket included, but not the runner's keys, state, outbox, other sockets or any other lane's token, nor the env file", async () => {
   const home = join(tempDir(), "home");
   const runner = join(home, ".dori", "runner");
   for (const d of ["briefs", "sock", "bin", "keys", "relay", "bodies", "logs", "lanes/lane-b"]) mkdirSync(join(runner, d), { recursive: true });
@@ -127,7 +131,7 @@ test("the install wrapper's optional input binds the missing input and output di
   // Like real bwrap, refuse a strict bind (--bind, --ro-bind) whose source is missing; the -try forms skip it.
   const bin = fakeBwrap(home, `printf '%s\\n' "$@" > "${argvFile}"; while [ "$#" -gt 0 ]; do case "$1" in --bind | --ro-bind) [ -e "$2" ] || exit 9 ;; esac; shift; done`);
   const run = async (input: string) => {
-    const child = Bun.spawn(["bash", LINUX_WRAPPER, "true"], {
+    const child = Bun.spawn([LINUX_BASH, LINUX_WRAPPER, "true"], {
       cwd: work, env: { ...process.env, HOME: home, PATH: `${bin}:${process.env.PATH}`, DORI_LANE_KEY: "lane-a", LANE_SANDBOX_INPUT: input }, stdin: "ignore", stdout: "pipe", stderr: "pipe",
     });
     return { code: await child.exited, err: await new Response(child.stderr).text() };
@@ -158,7 +162,7 @@ test("the D-Bus session bus and the systemd user manager's sockets are covered, 
   }
 });
 
-test("herdr-core's (hc) runtime and state dirs and each socket HC_SOCKET or its config names are hidden after every read-write bind, its config is read-only and the hc variables are unset", async () => {
+linuxTest("herdr-core's (hc) runtime and state dirs and each socket HC_SOCKET or its config names are hidden after every read-write bind, its config is read-only and the hc variables are unset", async () => {
   const root = tempDir();
   const home = join(root, "home");
   const run = join(root, "run-user"), other = join(root, "other");
@@ -186,7 +190,7 @@ test("herdr-core's (hc) runtime and state dirs and each socket HC_SOCKET or its 
     expect(argv.findIndex((a, i) => a === "--ro-bind" && argv[i + 1] === join(config, "herdr-core"))).toBeGreaterThan(argv.findIndex((a, i) => a === "--bind" && argv[i + 1] === config));
     for (const v of ["HC_SOCKET", "HC_SESSION", "HC_TERMINAL_SOCKET", "HC_TERMINAL_ID", "HC_SCOPE"]) expect(argv.findIndex((a, i) => a === "--unsetenv" && argv[i + 1] === v)).toBeGreaterThan(-1);
 
-    const child = Bun.spawn(["bash", LINUX_WRAPPER, "--explain"], { cwd: join(home, "work"), env: { PATH: process.env.PATH ?? "", HOME: home, ...env }, stdout: "pipe", stderr: "pipe" });
+    const child = Bun.spawn([LINUX_BASH, LINUX_WRAPPER, "--explain"], { cwd: join(home, "work"), env: { PATH: process.env.PATH ?? "", HOME: home, ...env }, stdout: "pipe", stderr: "pipe" });
     const [code, out, err] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
     expect({ code, err }).toEqual({ code: 0, err: "" });
     for (const p of [state, join(run, "herdr-core"), ...named]) expect(explainRows(out)).toContain(`hide ${p}`);
@@ -250,7 +254,7 @@ test("no ssh private key is bound, even when the ssh agent holds no identities",
   expect(argv.findIndex((a, i) => a === "--ro-bind-try" && argv[i + 1] === pub && argv[i + 2] === pub)).toBeGreaterThan(-1);
 });
 
-test("each existing path in ~/.dori/lane-sandbox-hide is covered after every bind, a cwd or LANE_SANDBOX_RW under it included", async () => {
+linuxTest("each existing path in ~/.dori/lane-sandbox-hide is covered after every bind, a cwd or LANE_SANDBOX_RW under it included", async () => {
   const root = realpathSync(tempDir());
   const home = join(root, "home");
   const backup = join(root, "backup"), copy = join(root, "env-copy");
@@ -290,7 +294,7 @@ test("~/.dori/secrets is hidden after every read-write bind, even with no ~/.dor
   expect(argv.filter((a) => a === secrets || a.startsWith(`${secrets}/`))).toEqual([secrets, secrets]);
 });
 
-test("~/.dori is the host's, read-only, with the state dir hidden; every read-write mount in the runner dir has its mount point created before that tmpfs turns read-only", async () => {
+linuxTest("~/.dori is the host's, read-only, with the state dir hidden; every read-write mount in the runner dir has its mount point created before that tmpfs turns read-only", async () => {
   const home = join(realpathSync(tempDir()), "home");
   const dori = join(home, ".dori"), runner = join(dori, "runner");
   mkdirSync(join(dori, "state"), { recursive: true });
@@ -335,7 +339,7 @@ test("a cwd-less lane's cwd under the runner dir is bound read-write into that d
   expect(argv.findIndex((a, i) => a === "--bind" && argv[i + 1] === cwd)).toBeGreaterThan(runnerRo);
 });
 
-test("a hidden path under ~/.dori is hidden too; inside a hidden subtree only a path under an entry bound back gets its own cover", async () => {
+linuxTest("a hidden path under ~/.dori is hidden too; inside a hidden subtree only a path under an entry bound back gets its own cover", async () => {
   const root = realpathSync(tempDir());
   const home = join(root, "home");
   const research = join(home, ".dori", "research", "lane-x"), gh = join(home, ".config", "gh"), gcloud = join(home, ".config", "gcloud");
@@ -360,7 +364,7 @@ test("a hidden path under ~/.dori is hidden too; inside a hidden subtree only a 
   expect(review).not.toContain(gh);
 });
 
-test("a glob in the hide list or the shared credential list hides each existing match, dotfiles and ~/.dori entries included, and --explain lists each", async () => {
+linuxTest("a glob in the hide list or the shared credential list hides each existing match, dotfiles and ~/.dori entries included, and --explain lists each", async () => {
   const root = realpathSync(tempDir());
   const home = join(root, "home");
   const keys = join(root, "keys"), research = join(home, ".dori", "research");
@@ -377,7 +381,7 @@ test("a glob in the hide list or the shared credential list hides each existing 
   for (const p of [keys, root, home, join(keys, "c.txt"), join(keys, "sub", "d.pem"), join(research, "ap-1-1", "report.md")]) expect({ p, hidden: hides.includes(p) }).toEqual({ p, hidden: false });
   expect(argv.some((a) => a.includes("*"))).toBe(false);
 
-  const child = Bun.spawn(["bash", LINUX_WRAPPER, "--explain"], { cwd: join(home, "work"), env: { PATH: `${join(home, "fake-bin")}:${process.env.PATH ?? ""}`, HOME: home, ...env }, stdout: "pipe", stderr: "pipe" });
+  const child = Bun.spawn([LINUX_BASH, LINUX_WRAPPER, "--explain"], { cwd: join(home, "work"), env: { PATH: `${join(home, "fake-bin")}:${process.env.PATH ?? ""}`, HOME: home, ...env }, stdout: "pipe", stderr: "pipe" });
   const [code, out, err] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
   expect({ code, err }).toEqual({ code: 0, err: "" });
   for (const p of [join(keys, "a.pem"), join(keys, ".b.pem"), join(research, "secret-x"), join(home, ".zsh_history"), join(home, ".node_repl_history")]) expect(explainRows(out)).toContain(`hide ${p}`);
@@ -470,7 +474,7 @@ const check = async (bin: string) => {
   for (const tool of ["readlink", "mv", "rm"]) {
     if (!existsSync(join(tools, tool))) symlinkSync(Bun.which(tool) ?? `/bin/${tool}`, join(tools, tool));
   }
-  const child = Bun.spawn([Bun.which("bash") ?? "bash", LINUX_WRAPPER, "--check"], { env: { PATH: `${bin}:${tools}`, HOME: bin }, stdout: "pipe", stderr: "pipe" });
+  const child = Bun.spawn([LINUX_BASH, LINUX_WRAPPER, "--check"], { env: { PATH: `${bin}:${tools}`, HOME: bin }, stdout: "pipe", stderr: "pipe" });
   return { code: await child.exited, out: await new Response(child.stdout).text(), err: await new Response(child.stderr).text() };
 };
 const fakeBwrap = (dir: string, body: string): string => {
@@ -500,7 +504,7 @@ test("--check exits 0 when bwrap --ro-bind / / true succeeds, even without DORI_
 test("without DORI_LANE_KEY a command is refused, never run unsandboxed", async () => {
   const dir = tempDir();
   const bin = fakeBwrap(dir, "exit 99");
-  const child = Bun.spawn([Bun.which("bash") ?? "bash", LINUX_WRAPPER, "echo", "plain"], { cwd: dir, env: { PATH: `${bin}:${process.env.PATH ?? ""}`, HOME: dir }, stdout: "pipe", stderr: "pipe" });
+  const child = Bun.spawn([LINUX_BASH, LINUX_WRAPPER, "echo", "plain"], { cwd: dir, env: { PATH: `${bin}:${process.env.PATH ?? ""}`, HOME: dir }, stdout: "pipe", stderr: "pipe" });
   const [code, out, err] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
   expect({ code, out, err }).toEqual({ code: 2, out: "", err: "lane-sandbox: DORI_LANE_KEY is not set; refusing to run echo unsandboxed (set DORI_LANE_KEY=<key>, or use --explain or --check)\n" });
 });
@@ -814,7 +818,7 @@ test("macOS: the credential stores under $HOME (cloud, kube, gpg, docker and git
   }
 });
 
-test("both templates carry the shared credential list as rendered, the same set doctor probes, and Linux hides each listed store", async () => {
+linuxTest("both templates carry the shared credential list as rendered, the same set doctor probes, and Linux hides each listed store", async () => {
   const credentials = (template: string) => new Set(/^CREDENTIALS="([^"]*)"/m.exec(readFileSync(template, "utf8"))?.[1]?.split(/\s+/).filter(Boolean));
   const doctorDeny = new Set(SENSITIVE);
   const listed = (name: string, template: string) => new RegExp(`^${name}="([^"]*)"`, "m").exec(readFileSync(template, "utf8"))?.[1]?.split(/\s+/).filter(Boolean);
@@ -951,7 +955,7 @@ test("Linux non-try input binding refuses a missing managed source", async () =>
   mkdirSync(work);
   const bin = fakeBwrap(home, 'while [ "$#" -gt 0 ]; do case "$1" in --ro-bind) case "$2" in *.files) [ -d "$2" ] || exit 9 ;; esac ;; esac; shift; done');
   fakeBun(bin, false);
-  const child = Bun.spawn(["bash", LINUX_WRAPPER, "true"], {
+  const child = Bun.spawn([LINUX_BASH, LINUX_WRAPPER, "true"], {
     cwd: work, env: { ...process.env, HOME: home, PATH: `${bin}:${process.env.PATH}`, DORI_LANE_KEY: "lane-a" }, stdin: "ignore", stdout: "pipe", stderr: "pipe",
   });
   expect(await child.exited).toBe(9);
@@ -1108,7 +1112,7 @@ const mountTable = (argv: string[]): string[] => {
   return rows;
 };
 
-test("--explain prints the mount table bwrap gets, grants, repos, hide list and the hidden sockets included", async () => {
+linuxTest("--explain prints the mount table bwrap gets, grants, repos, hide list and the hidden sockets included", async () => {
   const root = realpathSync(tempDir());
   const home = join(root, "home");
   const hidden = join(root, "private"), runs = join(root, "runs"), notes = join(root, "notes"), underHidden = join(hidden, "granted");
@@ -1122,7 +1126,7 @@ test("--explain prints the mount table bwrap gets, grants, repos, hide list and 
   const env = { DORI_LANE_KEY: "lane-a", DORI_LANE_TOKEN_FILE: token, LANE_SANDBOX_RW: `${runs}:${underHidden}`, LANE_SANDBOX_RO: notes, LANE_SANDBOX_REPOS: repos, LANE_SANDBOX_WORKTREES: worktrees };
 
   const argv = await sandboxArgv(home, env);
-  const child = Bun.spawn(["bash", LINUX_WRAPPER, "--explain"], { cwd: join(home, "work"), env: { PATH: `${join(home, "fake-bin")}:${process.env.PATH ?? ""}`, HOME: home, ...env }, stdout: "pipe", stderr: "pipe" });
+  const child = Bun.spawn([LINUX_BASH, LINUX_WRAPPER, "--explain"], { cwd: join(home, "work"), env: { PATH: `${join(home, "fake-bin")}:${process.env.PATH ?? ""}`, HOME: home, ...env }, stdout: "pipe", stderr: "pipe" });
   const [code, out, err] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
   expect({ code, err }).toEqual({ code: 0, err: "" });
 
@@ -1146,7 +1150,7 @@ const outsideTmp = (): string => {
   return fixture;
 };
 
-test("Linux runs the Landlock guard file beside the wrapper, bound read-only at its own path, with exactly the deletion grants, and distinguishes w from rw", () => {
+linuxTest("Linux runs the Landlock guard file beside the wrapper, bound read-only at its own path, with exactly the deletion grants, and distinguishes w from rw", () => {
   const base = outsideTmp(), home = join(base, "home"), cwd = join(home, "projects", "my app");
   const repos = join(base, "repos"), worktrees = join(base, "worktrees"), grant = join(base, "write grant");
   const root = join(home, ".toodo"), out = join(root, "runner", "briefs", "lane-a.out");
@@ -1162,7 +1166,7 @@ test("Linux runs the Landlock guard file beside the wrapper, bound read-only at 
   const env = { PATH: `${bin}:${process.env.PATH}`, HOME: home, DORI_LANE_KEY: "lane-a",
     LANE_SANDBOX_RW: `${grant}:${join(base, "missing")}`, LANE_SANDBOX_REPOS: repos, LANE_SANDBOX_WORKTREES: worktrees };
   const run = (...args: string[]) => {
-    const child = Bun.spawnSync(["bash", LINUX_WRAPPER, ...args], { cwd, env });
+    const child = Bun.spawnSync([LINUX_BASH, LINUX_WRAPPER, ...args], { cwd, env });
     expect([child.exitCode, child.stderr.toString()]).toEqual([0, ""]);
     return child.stdout.toString().trimEnd().split("\n");
   };
@@ -1246,7 +1250,7 @@ test("Linux without Landlock warns once, runs the command directly and reports e
   mkdirSync(join(home, "notes"));
   const argv = await sandboxArgv(home, { DORI_LANE_KEY: "lane-a" });
   expect(argv.slice(argv.indexOf("--") + 1)).toEqual(["true", ""]);
-  const child = Bun.spawnSync(["bash", LINUX_WRAPPER, "--explain"], {
+  const child = Bun.spawnSync([LINUX_BASH, LINUX_WRAPPER, "--explain"], {
     cwd, env: { PATH: `${bin}:${process.env.PATH}`, HOME: home, DORI_LANE_KEY: "lane-a" },
   });
   expect([child.exitCode, child.stderr.toString()]).toEqual([0, ""]);
@@ -1256,7 +1260,7 @@ test("Linux without Landlock warns once, runs the command directly and reports e
   expect(explainRows(text)).toContain(`rw ${join(home, "notes")}`);
 });
 
-test("--explain regression: every credential store, ssh key and other lane's token is hidden, and the writable set is exactly the expected one", async () => {
+linuxTest("--explain regression: every credential store, ssh key and other lane's token is hidden, and the writable set is exactly the expected one", async () => {
   const fixture = outsideTmp();
   const home = join(fixture, "home");
   const root = join(home, ".dori");
@@ -1289,7 +1293,7 @@ test("--explain regression: every credential store, ssh key and other lane's tok
   const env = { DORI_LANE_KEY: "lane-a", DORI_LANE_TOKEN_FILE: token, LANE_SANDBOX_RW: runs, LANE_SANDBOX_REPOS: repos, LANE_SANDBOX_WORKTREES: worktrees };
 
   const argv = await sandboxArgv(home, env);
-  const child = Bun.spawn(["bash", LINUX_WRAPPER, "--explain"], { cwd: join(home, "work"), env: { PATH: `${join(home, "fake-bin")}:${process.env.PATH ?? ""}`, HOME: home, ...env }, stdout: "pipe", stderr: "pipe" });
+  const child = Bun.spawn([LINUX_BASH, LINUX_WRAPPER, "--explain"], { cwd: join(home, "work"), env: { PATH: `${join(home, "fake-bin")}:${process.env.PATH ?? ""}`, HOME: home, ...env }, stdout: "pipe", stderr: "pipe" });
   const [code, out, err] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
   expect({ code, err }).toEqual({ code: 0, err: "" });
   const rows = explainRows(out);
@@ -1320,7 +1324,7 @@ test("--explain regression: every credential store, ssh key and other lane's tok
   if (existsSync("/data")) expect(verdict("/data")).toBe("ro");
 });
 
-test("the gh login file is hidden under the kept gh config bind, and --explain says so; config.yml is not", async () => {
+linuxTest("the gh login file is hidden under the kept gh config bind, and --explain says so; config.yml is not", async () => {
   const home = realpathSync(tempDir());
   const gh = join(home, ".config", "gh");
   mkdirSync(gh, { recursive: true });
@@ -1333,7 +1337,7 @@ test("the gh login file is hidden under the kept gh config bind, and --explain s
   expect(over(join(gh, "hosts.yml"))).toBeGreaterThan(lastReadWrite(argv, home));
   expect(argv).not.toContain(join(gh, "config.yml"));
 
-  const child = Bun.spawn(["bash", LINUX_WRAPPER, "--explain"], { cwd: join(home, "work"), env: { PATH: `${join(home, "fake-bin")}:${process.env.PATH ?? ""}`, HOME: home, ...env }, stdout: "pipe", stderr: "pipe" });
+  const child = Bun.spawn([LINUX_BASH, LINUX_WRAPPER, "--explain"], { cwd: join(home, "work"), env: { PATH: `${join(home, "fake-bin")}:${process.env.PATH ?? ""}`, HOME: home, ...env }, stdout: "pipe", stderr: "pipe" });
   const [code, out, err] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
   expect({ code, err }).toEqual({ code: 0, err: "" });
   const rows = explainRows(out);
@@ -1431,7 +1435,7 @@ const plantRoot = (root: string): void => {
 
 /** The access a lane of the Linux template's --explain table has at each of `paths` under `root`, the last row at or above it winning. */
 const linuxVerdicts = async (home: string, cwd: string, env: Record<string, string>, root: string, paths: readonly string[]) => {
-  const child = Bun.spawn(["bash", LINUX_WRAPPER, "--explain"], { cwd, env: { PATH: process.env.PATH ?? "", HOME: home, ...env }, stdout: "pipe", stderr: "pipe" });
+  const child = Bun.spawn([LINUX_BASH, LINUX_WRAPPER, "--explain"], { cwd, env: { PATH: process.env.PATH ?? "", HOME: home, ...env }, stdout: "pipe", stderr: "pipe" });
   const [code, out, err] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
   expect({ code, err }).toEqual({ code: 0, err: "" });
   const table = explainRows(out).map((l) => ({ mode: l.slice(0, l.indexOf(" ")), path: l.slice(l.indexOf(" ") + 1) }));
@@ -1452,7 +1456,7 @@ const ROOT_VERDICTS = {
   "research/x": "rw", "heavy/x": "rw", "runner/briefs/lane-a.out": "rw", "runner/lanes/lane-a/x": "rw",
 } as const;
 
-test("the Toodo root is read-only but for its work dirs and the lane's own runner entries, and its stores are hidden, with TOODO_HOME outside $HOME", async () => {
+linuxTest("the Toodo root is read-only but for its work dirs and the lane's own runner entries, and its stores are hidden, with TOODO_HOME outside $HOME", async () => {
   const base = realpathSync(tempDir());
   const home = join(base, "home"), root = join(base, "srv", "toodo");
   plantRoot(root);
@@ -1469,7 +1473,7 @@ test("the Toodo root is read-only but for its work dirs and the lane's own runne
   expect(review).toEqual({ ...ROOT_VERDICTS, "research/x": "ro", "heavy/x": "ro", "runner/lanes/lane-a/x": "ro" });
 });
 
-test("after the move (~/.dori a link to ~/.toodo) a cwd-less lane started through the link writes its own runner dir, and every root rule holds at the root's real path", async () => {
+linuxTest("after the move (~/.dori a link to ~/.toodo) a cwd-less lane started through the link writes its own runner dir, and every root rule holds at the root's real path", async () => {
   const home = join(realpathSync(tempDir()), "home");
   const root = join(home, ".toodo");
   plantRoot(root);
@@ -1483,7 +1487,7 @@ test("after the move (~/.dori a link to ~/.toodo) a cwd-less lane started throug
   expect(argv[argv.indexOf("--chdir") + 1]).toBe(join(root, "runner", "lanes", "lane-a"));
 });
 
-test("a root under a read-write top-level entry of $HOME (TOODO_HOME=~/work/toodo) is read-only again, and the rest of that entry stays writable", async () => {
+linuxTest("a root under a read-write top-level entry of $HOME (TOODO_HOME=~/work/toodo) is read-only again, and the rest of that entry stays writable", async () => {
   const home = join(realpathSync(tempDir()), "home");
   const root = join(home, "work", "toodo");
   plantRoot(root);
@@ -1498,7 +1502,7 @@ const git = (...args: string[]): void => {
   expect(Bun.spawnSync(["git", "-c", "user.name=t", "-c", "user.email=t@t", ...args], { stdout: "ignore", stderr: "pipe" }).exitCode).toBe(0);
 };
 
-test("a cwd's git dir in the Toodo root is bound read-write only when it is a clone's .git under repos/; one elsewhere in the root stays read-only with a warning", async () => {
+linuxTest("a cwd's git dir in the Toodo root is bound read-write only when it is a clone's .git under repos/; one elsewhere in the root stays read-only with a warning", async () => {
   const home = join(realpathSync(tempDir()), "home");
   const root = join(home, ".toodo");
   plantRoot(root);

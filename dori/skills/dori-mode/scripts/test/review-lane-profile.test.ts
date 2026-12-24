@@ -8,6 +8,7 @@ import { LANE_SANDBOX_MACOS_TEMPLATE, LANE_SANDBOX_TEMPLATE } from "../src/lane-
 import { RunnerLanes } from "../src/runner/lanes.ts";
 import { localPolicy } from "../src/runner/local-policy.ts";
 import { fakeClock } from "./fakes.ts";
+import { LINUX_TEMPLATE_BASH } from "./linux-template-bash.ts";
 import { hcAnswer, newHcWorld, sentTo } from "./runner-hc-world.ts";
 
 // The review lane profile (LANE_SANDBOX_PROFILE=review): the snapshot worktree, its git common dir, the worktree root
@@ -21,6 +22,8 @@ const wrapperDir = realpathSync(mkdtempSync(join(tmpdir(), "lane-sandbox-wrapper
 const linuxWrapper = join(wrapperDir, "lane-sandbox");
 copyFileSync(LANE_SANDBOX_TEMPLATE, linuxWrapper);
 afterAll(() => rmSync(wrapperDir, { recursive: true, force: true }));
+/** The Linux template's profile tests need a bash able to run it (see LINUX_TEMPLATE_BASH). */
+const linuxTest = test.skipIf(LINUX_TEMPLATE_BASH === undefined);
 
 const scratch = (): string => {
   const d = realpathSync(mkdtempSync(join(tmpdir(), "review-lane-")));
@@ -63,7 +66,7 @@ const runLinux = async (home: string, cwd: string, args: string[], env: Record<s
   writeFileSync(join(bin, "bwrap"), `#!/bin/sh\nprintf '%s\\n' "$@" > "${out}"\n`);
   chmodSync(join(bin, "bwrap"), 0o755);
   rmSync(out, { force: true });
-  const child = Bun.spawn(["bash", linuxWrapper, ...args], { cwd, env: { PATH: `${bin}:${process.env.PATH ?? ""}`, HOME: home, ...env }, stdout: "pipe", stderr: "pipe" });
+  const child = Bun.spawn([LINUX_TEMPLATE_BASH ?? "bash", linuxWrapper, ...args], { cwd, env: { PATH: `${bin}:${process.env.PATH ?? ""}`, HOME: home, ...env }, stdout: "pipe", stderr: "pipe" });
   const [code, stdout, err] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
   let argv: string[] = [];
   try { argv = readFileSync(out, "utf8").split("\n"); } catch { /* bwrap never ran */ }
@@ -81,7 +84,7 @@ const rwTargets = (argv: string[]): string[] => argv.flatMap((a, i) => {
 const pairs = (argv: string[], flag: string): string[] => argv.flatMap((a, i) => (a === flag ? [`${argv[i + 1]}=${argv[i + 2]}`] : []));
 const singles = (argv: string[], flag: string): string[] => argv.flatMap((a, i) => (a === flag ? [argv[i + 1] ?? ""] : []));
 
-test("review profile: only briefs/<key>.out, ~/.omo, ~/.cache and the private TMPDIR are writable; the snapshot, its .git, the worktree root, repo .git dirs and RW grants are not", async () => {
+linuxTest("review profile: only briefs/<key>.out, ~/.omo, ~/.cache and the private TMPDIR are writable; the snapshot, its .git, the worktree root, repo .git dirs and RW grants are not", async () => {
   const f = fixture();
   const r = await runLinux(f.home, f.snap, ["true"], { ...f.env, LANE_SANDBOX_PROFILE: "review" });
   expect({ code: r.code, err: r.err }).toEqual({ code: 0, err: "" });
@@ -105,7 +108,7 @@ test("review profile: only briefs/<key>.out, ~/.omo, ~/.cache and the private TM
   expect(singles(r.argv, "--tmpfs")).toContain("/tmp");
 });
 
-test("default profile still binds the snapshot, its .git, the worktree root and RW grants read-write, with credentials", async () => {
+linuxTest("default profile still binds the snapshot, its .git, the worktree root and RW grants read-write, with credentials", async () => {
   const f = fixture();
   const r = await runLinux(f.home, f.snap, ["true"], f.env);
   expect({ code: r.code, err: r.err }).toEqual({ code: 0, err: "" });
@@ -115,7 +118,7 @@ test("default profile still binds the snapshot, its .git, the worktree root and 
   expect(pairs(r.argv, "--setenv")).not.toContain("GIT_CONFIG_GLOBAL=/dev/null");
 });
 
-test("lane-sandbox --explain comparison: default lists the snapshot, its .git and the worktree root rw; review lists them ro only", async () => {
+linuxTest("lane-sandbox --explain comparison: default lists the snapshot, its .git and the worktree root rw; review lists them ro only", async () => {
   const f = fixture();
   const def = await runLinux(f.home, f.snap, ["--explain"], f.env);
   const rev = await runLinux(f.home, f.snap, ["--explain"], { ...f.env, LANE_SANDBOX_PROFILE: "review" });
