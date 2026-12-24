@@ -165,6 +165,8 @@ export class RunnerClient {
   private trackAsking = false;
   /** Whether this connection's `hello.ok` said `questionClosed` (LANE_QUESTION_CLOSED_FEATURE): only then is it sent. */
   private questionClosed = false;
+  /** Whether this connection's `hello.ok` said `laneSession` (LANE_SESSION_FEATURE): only then is `omoSession` sent. */
+  private laneSession = false;
   /** Whether this connection's `hello.ok` said `githubOps` (GITHUB_OP_FEATURE): only then is `github.op` sent. */
   private githubOps = false;
   private activitySender?: (body: RunnerControlBodies["lane.activity"]) => boolean;
@@ -192,6 +194,11 @@ export class RunnerClient {
     }
     if (!this.questionClosed && frame.type === "lane.progress" && frame.body.questionClosed !== undefined) {
       const { questionClosed: _, ...body } = frame.body;
+      frame = { ...frame, body };
+    }
+    // The stripped frame still goes out: it holds a journaled seq the supervisor acknowledges in order.
+    if (!this.laneSession && frame.type === "lane.progress" && frame.body.omoSession !== undefined) {
+      const { omoSession: _, ...body } = frame.body;
       frame = { ...frame, body };
     }
     const line = encodeFrame(this.session ? this.session.seal(frame) : frame);
@@ -492,6 +499,7 @@ export class RunnerClient {
       case "hello.ok": {
         this.trackAsking = frame.body.trackAsking === true;
         this.questionClosed = frame.body.questionClosed === true;
+        this.laneSession = frame.body.laneSession === true;
         this.githubOps = frame.body.githubOps === true;
         this.activitySender = frame.body.trackActivity === true ? (body) => this.control("lane.activity", body) : undefined;
         this.deps.state.observeEpoch(frame.body.epoch);

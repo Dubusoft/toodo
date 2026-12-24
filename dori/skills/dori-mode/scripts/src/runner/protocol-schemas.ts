@@ -103,10 +103,12 @@ export const EVENT_SCHEMAS = {
   /**
    * No runner sends `reportHash` any more (a pane is never read for a report); kept so an older runner's frame still
    * validates. `questionClosed`, only to a supervisor whose `hello.ok` said `questionClosed`: the question texts of a
-   * question tool call the lane reported that closed in omo (dismissed, or answered there).
+   * question tool call the lane reported that closed in omo (dismissed, or answered there). `omoSession`, only to a
+   * supervisor whose `hello.ok` said `laneSession`: the omo session id the runner newly saw the lane's agent run.
    */
   "lane.progress": {
     key: req("string"), reportHash: opt("string"), text: opt("string"), askingCleared: opt("bool"), questionClosed: opt("string[]"),
+    omoSession: opt("string"),
   },
   /** The lane confirmed the supervisor's lane message `id` (`dori report ack <id>`, since proto 3). */
   "lane.ack": { key: req("string"), id: req("string") },
@@ -375,11 +377,12 @@ export const SUPERVISOR_CONTROL_SCHEMAS = {
    * serves `github.op`; `githubApp` is kept for runners from before the GitHub App became the only integration, which
    * read it to withhold GitHub tokens from their lanes. A current runner ignores `githubApp` and always withholds them.
    * `questionClosed` goes only to a runner announcing LANE_QUESTION_CLOSED_FEATURE: the supervisor takes
-   * `lane.progress` `questionClosed`.
+   * `lane.progress` `questionClosed`. `laneSession` goes only to a runner announcing LANE_SESSION_FEATURE: the
+   * supervisor takes `lane.progress` `omoSession`.
    */
   "hello.ok": {
     proto: req("int"), epoch: req("int"), eventAck: req("int"), trackAsking: opt("bool"), trackActivity: opt("bool"),
-    githubOps: opt("bool"), githubApp: opt("bool"), questionClosed: opt("bool"),
+    githubOps: opt("bool"), githubApp: opt("bool"), questionClosed: opt("bool"), laneSession: opt("bool"),
   },
   "hello.reject": {
     code: req({ enum: ["RUNNER_PROTO_MISMATCH", "RUNNER_CONFLICT", "RUNNER_REVOKED", "RUNNER_AUTH_FAILED", "RUNNER_ENROLL_REFUSED"] }),

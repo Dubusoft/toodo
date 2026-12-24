@@ -117,6 +117,8 @@ export type StatusLane = {
   readonly webManual?: true;
   /** The owner took the lane over in its web terminal (Lane.ownerTakeover): no automatic input reaches it. Absent otherwise. */
   readonly takeover?: true;
+  /** The omo session id the lane's runner saw its agent run (Lane.omoSession); absent until the runner reported one. */
+  readonly omoSession?: string;
 };
 
 /** One runner's working lanes as `dori status` groups them. `state` is absent for a machine no runner row names. */
@@ -432,6 +434,7 @@ export const collectStatus = async (d: StatusDeps): Promise<Status> => {
     ...(l.webManual ? { webManual: true as const } : {}),
     ...(l.ownerTakeover ? { takeover: true as const } : {}),
     ...(l.asking ? { asking: true as const } : {}),
+    ...(l.omoSession ? { omoSession: l.omoSession } : {}),
     // The same owner rule as runnerLaneCount: the owning runner, else the unowned lane's machine, else local.
     machine: l.runner ?? (l.machine || LOCAL_RUNNER),
   });

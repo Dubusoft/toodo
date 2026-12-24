@@ -548,7 +548,7 @@ const serveMain = async (values: { label?: string; enroll?: boolean; "enroll-onl
     });
     const stopConfigWatch = watchConfigFiles(remote ? [join(runnerDir, POLICY_FILE)] : [join(runnerDir, POLICY_FILE), configPath()], reloadPolicy, { log });
     const activity = laneActivityPass({
-      watch: omoWatch, client, lanes: runnerLanes, now: realClock.now, signal: controller.signal,
+      watch: omoWatch, client, lanes: runnerLanes, publish, now: realClock.now, signal: controller.signal,
     });
     const stopActivity = realEvery(2_000, () => {
       void activity().catch((e: unknown) => { log(`RUNNER_ACTIVITY_FAILED ${e instanceof Error ? e.message : String(e)}`); });

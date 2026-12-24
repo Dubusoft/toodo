@@ -250,6 +250,7 @@ export const collectPanel = async (
       ...(lane.repo?.includes("/") && lane.pr !== undefined ? { prUrl: `https://github.com/${lane.repo}/pull/${lane.pr}` } : {}),
       ...(lane.webManual ? { webManual: true as const } : {}),
       ...(lane.takeover ? { takeover: true as const } : {}),
+      ...(lane.omoSession ? { omoSession: lane.omoSession } : {}),
       screen,
       ...(asking ? { asking: true as const } : {}),
       // The prompt itself, as the runner's ask-user sweep reads it: a question, a permission or approval selection list.
@@ -265,6 +266,7 @@ export const collectPanel = async (
     return [{
       key: lane.key, status: "closed", task: lane.task ?? null, machine: lane.machine ?? "local", model: lane.model ?? null,
       ageMin: lane.ageMin, closedAt, progress: null, ...publicReport(lane, deps.language?.()), screen: null,
+      ...(lane.omoSession ? { omoSession: lane.omoSession } : {}),
     }];
   });
   return {

@@ -222,6 +222,19 @@ test("a result public status is sent with the stage and checks of its post", asy
   expect(snapshot.lanes[0]!.report).toEqual({ kind: "result", text: "public words", at: AT - 5_000, state });
 });
 
+test("a lane's omo session is sent on its row, open or closed, and left out when unknown", async () => {
+  const closedAt = new Date(AT - 600_000).toISOString();
+  const snapshot = await collectPanel(deps({
+    status: async () => ({
+      ...status, lanes: [{ ...status.lanes[0]!, omoSession: "session-1" }, status.lanes[1]!],
+      recentClosed: [{ key: "ap-5-1", ageMin: 80, machine: "local", omoSession: "session-5", closedAt }],
+    }),
+  }), false);
+  expect(snapshot.lanes.map((lane) => [lane.key, lane.omoSession])).toEqual([["ap-1-1", "session-1"], ["ap-2-1", undefined]]);
+  expect("omoSession" in snapshot.lanes[1]!).toBe(false);
+  expect(snapshot.recentClosed?.[0]?.omoSession).toBe("session-5");
+});
+
 test("only a lane the owner took over is sent with takeover", async () => {
   const snapshot = await collectPanel(deps({
     status: async () => ({ ...status, lanes: [{ ...status.lanes[0]!, takeover: true as const }, status.lanes[1]!] }),

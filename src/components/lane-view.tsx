@@ -934,6 +934,7 @@ function LaneFacts({
                 </Fact>
               )}
               <Fact label={t.key}>{breakAtHyphens(lane.key)}</Fact>
+              {lane.omoSession !== undefined && <Fact label={t.omoSession}>{breakAtHyphens(lane.omoSession)}</Fact>}
               {multipleMachines && (
                 <Fact label={t.machine}>
                   {breakAtHyphens(machineName(lane.machine, machine))}

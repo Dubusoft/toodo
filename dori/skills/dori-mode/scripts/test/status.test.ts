@@ -509,6 +509,15 @@ test("item 6: lanes pending or exhausted on recovery are a status problem and ma
   expect(text).toContain("\n- [복구 대기] held (");
 });
 
+test("a lane's omo session from its runner is carried in the status, and absent on a lane without one", async () => {
+  const f = await fixture();
+  await f.registry.write(lane("seen", { omoSession: "session-1" }));
+  await f.registry.write(lane("unseen"));
+  const s = await collectStatus(f.deps);
+  expect(s.lanes.map((l) => [l.key, l.omoSession])).toEqual(expect.arrayContaining([["seen", "session-1"], ["unseen", undefined]]));
+  expect("omoSession" in s.lanes.find((l) => l.key === "unseen")!).toBe(false);
+});
+
 test("a lane the owner took over in the web terminal is marked takeover in the status and its lane line", async () => {
   const f = await fixture();
   await f.registry.write(lane("owned", { ownerTakeover: { since: "2026-01-01T00:00:00.000Z", lease: "lease-1" } }));
