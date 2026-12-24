@@ -62,7 +62,11 @@ export type TaskFinisherDeps = {
   readonly writer: Pick<ToodoWriter, "read" | "checkCriterion" | "completeTask" | "concludeNotAdopted">;
   /** Posts `post`, the follow-up of `lane`'s outcome, into its task thread as the fact `anchor` names (lane-toodo.ts publishOwnerPost). */
   readonly append: (lane: Lane, post: OwnerPost, anchor: string) => Promise<AppendOutcome>;
-  /** Attaches the lane's report to its task and says whether the task now has it (lane-toodo.ts attachLaneOutput). */
+  /**
+   * Attaches the lane's outputs (its report, not-adopted.md and review media) to its task and says whether the task now
+   * has report.md (lane-toodo.ts attachLaneOutput). Called on every close that finishes a task: a merge, a report, a
+   * not-adopted conclusion; a file the task has already is not attached again.
+   */
   readonly attachReport?: (lane: Lane) => Promise<boolean>;
   /** The owner's language (config ownerLanguage), read at each finish so a config reload applies. */
   readonly language?: () => string | undefined;
@@ -439,6 +443,7 @@ const notAdoptedPost = (deps: TaskFinisherDeps, lane: Lane): OwnerPost =>
 const notAdoptedFinish = async (deps: TaskFinisherDeps, lane: Lane, task: number, file: string): Promise<TaskFinish> => {
   const head = `TOODO_TASK_NOT_ADOPTED ${lane.key} #${task} conclusion=${file}`;
   const post = notAdoptedPost(deps, lane);
+  await deps.attachReport?.(lane).catch(() => false);
   try {
     const record = await readForFinish(deps, lane, task);
     if ("tag" in record) return record;
@@ -474,6 +479,7 @@ export const taskFinisher = (base: TaskFinisherDeps): TaskFinisher => async (lan
   if ("why" in read) return unmergedFinish(deps, lane, task, read.why);
   const { merges } = read;
   const post = mergePost(deps, lane, merges, "done");
+  await deps.attachReport?.(lane).catch(() => false);
   try {
     const record = await readForFinish(deps, lane, task);
     if ("tag" in record) return record;

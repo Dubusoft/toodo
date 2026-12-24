@@ -121,7 +121,10 @@ const followUpPost = (state: OwnerPost["state"], links: readonly string[], next:
  */
 const closeMerged = async (
   subject: Lane, task: Task,
-  options: { readonly github?: (base: GitHubApi) => GitHubApi; readonly appendFails?: string; readonly summary?: TaskFinisherDeps["summary"] } = {},
+  options: {
+    readonly github?: (base: GitHubApi) => GitHubApi; readonly appendFails?: string; readonly summary?: TaskFinisherDeps["summary"];
+    readonly attachReport?: TaskFinisherDeps["attachReport"];
+  } = {},
 ): Promise<{ lines: string[]; calls: ReturnType<typeof fakeToodo>["calls"]; appended: Appended[] }> => {
   const toodo = fakeToodo(task);
   stops.push(toodo.stop);
@@ -132,7 +135,10 @@ const closeMerged = async (
   await watchTick(at(T0));
   const writer = new ToodoWriter({ url: toodo.url, tokenFile: join(state.dir, "mcp-token") });
   const { appended, append } = recordingAppend(options.appendFails);
-  const finishTask = taskFinisher({ writer, append, language: () => "Korean", ...(options.summary ? { summary: options.summary } : {}) });
+  const finishTask = taskFinisher({
+    writer, append, language: () => "Korean", ...(options.summary ? { summary: options.summary } : {}),
+    ...(options.attachReport ? { attachReport: options.attachReport } : {}),
+  });
   const base = at(T0 + 5 * MIN + 1);
   return { lines: await watchTick({ ...base, ...(options.github && base.github ? { github: options.github(base.github) } : {}), finishTask, blockTask: taskBlocker(writer) }), calls: toodo.calls, appended };
 };
@@ -532,7 +538,7 @@ test("a repo-less lane whose installed review file says VERDICT: PASS is complet
  * it when one of those files confirms it, else five minutes later. `announced` is the claim's announcement, `lines` the
  * settle's lines.
  */
-const settleNoPr = async (task: Task, conclusion?: string, report?: string, manual?: Lane) => {
+const settleNoPr = async (task: Task, conclusion?: string, report?: string, manual?: Lane, attachReport?: TaskFinisherDeps["attachReport"]) => {
   if (!manual) reserveAutopilot();
   const subject: Lane = manual ?? { ...apLane, task: 951, done: "pr acme/app autopilot/951" };
   // The research dir beside the state dir is shared by this file's tests: start from no installed files.
@@ -551,7 +557,7 @@ const settleNoPr = async (task: Task, conclusion?: string, report?: string, manu
   await claimDone(at(T0), subject, "investigated: nothing to change");
   const writer = new ToodoWriter({ url: toodo.url, tokenFile: join(state.dir, "mcp-token") });
   const { appended, append } = recordingAppend();
-  const finishTask = taskFinisher({ writer, append, language: () => "Korean" });
+  const finishTask = taskFinisher({ writer, append, language: () => "Korean", ...(attachReport ? { attachReport } : {}) });
   const finishing = (time: number) => ({ ...at(time), finishTask, blockTask: taskBlocker(writer) });
   const [claimed, ...settled] = await watchTick(finishing(T0));
   const announced = claimed === undefined ? [] : [claimed];
@@ -604,6 +610,17 @@ test("an autopilot lane that finished its work with no PR closes on its report a
   expect(closed?.receipt).toMatchObject({ reported: { report } });
   expect(appended).toEqual([{ lane: "ap-951-1", post: reportPost, anchor: "report" }]);
   expect(attemptData()).toMatchObject({ outcome: "done", toodo: "done" });
+});
+
+test("a not-adopted lane has its outputs attached to its task, and a failed attach still concludes the task", async () => {
+  const attachedTo: string[] = [];
+  const task = inProgress([manual(1)]);
+  await settleNoPr(task, "# Not adopted\nnothing to change\n", undefined, undefined, async (l) => { attachedTo.push(l.key); return false; });
+  expect(attachedTo).toEqual(["ap-951-1"]);
+  expect(task.resolution).toBe("not_adopted");
+  const failing = inProgress([manual(1)]);
+  await settleNoPr(failing, "# Not adopted\nnothing to change\n", undefined, { ...taskLane, key: "man-951-2" }, async () => { throw new Error("toodo down"); });
+  expect(failing.resolution).toBe("not_adopted");
 });
 
 test("a lane that installed both not-adopted.md and report.md is concluded not_adopted", async () => {
@@ -755,6 +772,17 @@ test("a merge leaves a real-device criterion unchecked, checks the others, does 
   expect(notCompleted).toStartWith('TOODO_TASK_NOT_COMPLETED demo-lane #951 the merge does not show the real-device criteria #2 "Verified on a real device"; check them with check_criterion and real-device evidence, then complete the task;');
   expect(lines.some((l) => l.startsWith("MERGE_FACT demo-lane "))).toBe(true);
   expect(appended.map((a) => a.post.state)).toEqual([{ stage: "merged", task: "unknown" }]);
+});
+
+test("a merged lane has its outputs attached to its task, and a failed attach still completes the task", async () => {
+  const attachedTo: string[] = [];
+  const task = inProgress([manual(1)]);
+  await closeMerged(lane, task, { attachReport: async (l) => { attachedTo.push(l.key); return true; } });
+  expect(attachedTo).toEqual(["demo-lane"]);
+  expect(task.status).toBe("done");
+  const failing = inProgress([manual(1)]);
+  await closeMerged({ ...lane, key: "demo-lane-2" }, failing, { attachReport: async () => { throw new Error("toodo down"); } });
+  expect(failing.status).toBe("done");
 });
 
 test("needsRealDevice matches criteria asking for a real device or screen and nothing else", () => {
