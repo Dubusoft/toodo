@@ -381,7 +381,7 @@ test("failed attempts exhaust the persisted recovery budget", async () => {
   const second = await recoverLanes(deps);
   const third = await recoverLanes(deps);
   expect(first[0]?.startsWith("LANE_RECOVERY_ERROR recover-lane ")).toBe(true);
-  expect(second).toEqual([`LANE_RECOVERY_EXHAUSTED recover-lane old:p1 missing-pane after ${RECOVERY_LIMIT} recovery attempts; lane is not relaunched or nudged again, inspect it or dori close recover-lane`]);
+  expect(second).toEqual([`LANE_RECOVERY_EXHAUSTED recover-lane old:p1 missing-pane after ${RECOVERY_LIMIT} recovery attempts; lane is not relaunched again, inspect it or dori close recover-lane`]);
   expect(third).toEqual([]);
   expect((await deps.registry.read("recover-lane")) as RecoveryLane | null).toMatchObject({ recoveryPending: true, recoveryExhausted: true });
   expect(control.next).toBe(1);
@@ -449,7 +449,7 @@ test("a pause during process inspection prevents recovery admission", async () =
   expect(opsOf(world, "recover", "start", "close")).toEqual([]);
 });
 
-test("a capped wrong-model pane is never fed a freshness nudge", async () => {
+test("a capped wrong-model pane gets nothing from the freshness sweep", async () => {
   const { deps, lane, control, world } = await fixture();
   control.live(true);
   control.argv = ["omo"];

@@ -96,7 +96,7 @@ Protocol 3 adds, all optional on existing frames:
 | `lane.adopt {key, pane, cwd?, mode, model}` | new command: take an existing pane as lane `key` |
 | `lane.pause` | `step` (`goal`, `stop` or `both`, default `both`) |
 | `lane.recover` | `session` (resume that agent session when relaunching) |
-| `lane.send` | `mode` (`verified` or `guarded`), `refuseWhileAsking`; `rpcOnly` since protocol 16 |
+| `lane.send` | `mode` (`verified` or `guarded`), `refuseWhileAsking`; `rpcOnly` (protocol 16) is ignored |
 | `lane.answer {key, question?, option?, text?}` | new command, only to a runner that announces `lane-prompt-answer-v1`: answer the prompt lane `key`'s screen shows with exactly one of `option` (0-based) or `text` (its own answer), only while the prompt there has the key `question` (ask-user.ts `questionKey`; absent: whatever prompt shows) |
 | `lane.notify {key, status, objection?: {at, reasons}, claim?: {at, evidence}}` | new command: the lane's status as the supervisor holds it |
 | `lane.git {key, op, root, path?, branch?, remote?}` | new command: `worktree-remove`, `branch-delete` or `remote-branch-delete` in `root`; later `fetch-branch`, `worktree-add`, `leftover-remove`, and `worktree-prune` (`git worktree prune` in `root`, after the closed-lane cleanup removed a worktree; a runner that predates it refuses the op and the sweep only warns). After a successful `worktree-add` the runner names the repo's omo memory in the new worktree: unless the repository tracks `.omo/omo.jsonc` (or the file is already there), it lists `/.omo/omo.jsonc` and `/.omo/omo.jsonc.bak.*` in the repository's shared `info/exclude` and writes `.omo/omo.jsonc` with `memory.agent` = `<owner>-<repo>` of `origin`, lowercased, adding `OMO_MEMORY_NAME <name> <path>` to `out`. No origin URL writes nothing; a repository whose `.gitignore` re-includes the file (`!.omo/omo.jsonc`, which beats `info/exclude`) gets no file either, since it would leave the worktree dirty; that and any other failure add `OMO_MEMORY_NAME_FAILED <path>: <why>` to `err` and the op still succeeds. The file is ignored, so the worktree stays clean for the closed-lane cleanup |
@@ -110,7 +110,7 @@ with `LANE_ATTACH_UNMANAGED`.
 A verified `cmd.result` carries `result` per command type: `lane.start` and `lane.recover` `{pane, tab, startup?:
 {verdict, detail}}` (plus `relaunched`, `resumed` for recover), `lane.adopt` `{pane, tab, tokenFile}`, `lane.stop` and
 `lane.close` `{closed: pane|none, gone}`, `lane.pause` `{goal?, working?, stopped?}`, `lane.resume` `{goal, execution?}` (`/goal resume`, then `/resume` when the pane shows omo's Esc-paused footer, then the turn read back: `running` or `held`),
-`lane.send` `{delivery, refusal?}` (omo lanes use `omo thread send --mode auto` in the lane's cwd, unchanged byte for byte and keyed by `cmdId` less its `:<attempt>` for retries. Acceptance means `delivered`; a missing session, error or timeout returns `{delivery: failed, refusal: "RUNNER_LANE_RPC_ONLY <key> not typed: <reason>"}`. Only a known non-omo command or `DORI_LANE_SEND_RPC=off` permits pane delivery; `rpcOnly` forbids even those exceptions), `lane.notify` `{}`, `lane.attach` `{dir}`, `lane.git` `{code, out, err}` (each capped at 4 KiB),
+`lane.send` `{delivery, refusal?}` (omo lanes use `omo thread send --mode auto` in the lane's cwd, unchanged byte for byte and keyed by `cmdId` less its `:<attempt>` for retries. Acceptance means `delivered`; a missing session, error or timeout returns `{delivery: failed, refusal: "RUNNER_LANE_RPC_ONLY <key> not typed: <reason>"}`. Only a known non-omo command or `DORI_LANE_SEND_RPC=off` permits pane delivery), `lane.notify` `{}`, `lane.attach` `{dir}`, `lane.git` `{code, out, err}` (each capped at 4 KiB),
 `lane.answer` `{outcome, detail?}` (`answered`: the prompt's keys were pressed and it left the screen; `stale`: no prompt, or another one, shows, so nothing was pressed; `invalid`: the prompt cannot take the answer, or the lane is web-manual; `failed`: the pane refused the keys, or the prompt still shows after them),
 `lane.observe` `{status}`, `guard.kill` `{killed [{pid, lane?, comm, rssKb}]}`. A runner effect that only returns a
 detail sends no `result`.
@@ -921,10 +921,8 @@ must handle its absence. On disk, new hub columns are added with `ALTER TABLE` a
 
 The current protocol is 16, so a supervisor accepts runners at 16 and 15 (`checkProto`). Any other runner is refused at
 hello with `RUNNER_PROTO_MISMATCH`: one at 14 or below as too old (`dori runner update` upgrades it), one at 17 or
-above as newer than the supervisor. Protocol 16 adds `rpcOnly` to `lane.send`: the text goes over omo's thread RPC or
-not at all, never typed into the pane (a working lane's freshness nudge). A protocol 15 runner would drop the field and
-type the text, so the supervisor never sends it one (`RUNNER_OUTDATED` from the call, see `NUDGE_RPC_PROTO`) and its
-working lanes get no nudge until it is upgraded. Protocol 15 added the `reply` report kind and the optional `replyTo` and `token` of
+above as newer than the supervisor. Protocol 16 added `rpcOnly` to `lane.send` for the removed freshness
+nudge: the supervisor no longer sends it, and a runner still accepts and ignores it. Protocol 15 added the `reply` report kind and the optional `replyTo` and `token` of
 `lane.report` (a lane's linked answer to an owner question), the hello's optional `features`, and `conversation` on
 `lane.start` and `lane.recover`. A runner announces `lane-answer-v1` in `features`; the supervisor reads it from the live
 connection only, and gives a lane the conversation mode of `references/messaging.md` (Lane conversation) only while its

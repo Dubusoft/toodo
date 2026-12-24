@@ -33,7 +33,7 @@ import { readRunnerRows } from "./runner/hub.ts";
 import { readRunnerEndpoints } from "./runner/endpoints.ts";
 import { RESTART_CIRCUIT_MAX, RESTART_CIRCUIT_WINDOW_MS } from "./runner/liveness.ts";
 import { OUTBOX_LARGE_AGE_MS, OUTBOX_LARGE_ROWS } from "./runner/outbox.ts";
-import { LABEL_PATTERN, MIN_PROTO, NUDGE_RPC_PROTO, PROTO } from "./runner/protocol.ts";
+import { LABEL_PATTERN, MIN_PROTO, PROTO } from "./runner/protocol.ts";
 import { CREDENTIAL_DENY, installedLaneSandbox, LANE_SANDBOX_MACOS_TEMPLATE, LANE_SANDBOX_TEMPLATE, laneSandboxScript, ROOT_DENY, RUNNER_DENY } from "./lane-sandbox-install.ts";
 import { isWindowsOs, unsandboxedReason } from "./runner-sandbox.ts";
 import { SecretStore, SecretStoreError, secretsDir, type SecretEntry } from "./secret-store.ts";
@@ -608,15 +608,10 @@ const recovery = async (d: DoctorDeps): Promise<Check[]> => {
   const exhausted = lanes.filter((l) => l.recoveryExhausted);
   const pending = lanes.filter((l) => !l.recoveryExhausted);
   return [
-    ...(exhausted.length ? [fail("lane recovery", `exhausted, not relaunched or nudged: ${exhausted.map((l) => `${l.key} (${l.recoveryAttempts ?? 0} attempts)`).join(", ")}`, "inspect each lane's pane, then relaunch it by hand or dori close <key>")] : []),
-    ...(pending.length ? [warn("lane recovery", `pending, not nudged: ${pending.map((l) => l.key).join(", ")}`, "the supervisor's recover sweep retries; dori recover <key> runs it now")] : []),
+    ...(exhausted.length ? [fail("lane recovery", `exhausted, not relaunched: ${exhausted.map((l) => `${l.key} (${l.recoveryAttempts ?? 0} attempts)`).join(", ")}`, "inspect each lane's pane, then relaunch it by hand or dori close <key>")] : []),
+    ...(pending.length ? [warn("lane recovery", `pending: ${pending.map((l) => l.key).join(", ")}`, "the supervisor's recover sweep retries; dori recover <key> runs it now")] : []),
   ];
 };
-
-/** The runner features newer than MIN_PROTO may lack: the proto that brings each and what a runner below it cannot do. */
-const RUNNER_PROTO_FEATURES: readonly { readonly proto: number; readonly what: string }[] = [
-  { proto: NUDGE_RPC_PROTO, what: "nudge its working lanes over omo's thread RPC" },
-];
 
 /** Read-only: every probe is a status query or a GET. */
 /**
@@ -658,13 +653,6 @@ export const runnerChecks = (d: Pick<DoctorDeps, "config" | "clock" | "home" | "
     const id = `runner ${row.label}`;
     const problems: string[] = [];
     if (row.proto !== undefined && row.proto !== PROTO && row.proto !== MIN_PROTO) problems.push(`proto ${row.proto} is not ${PROTO} or ${MIN_PROTO}`);
-    // An admitted proto below a feature's still runs everything else: proto 14 adds `q.lane.dag` (the lanes' workflow
-    // graphs), proto 15 the `reply` report kind (a lane answering the owner in its task thread).
-    else if (row.proto !== undefined) {
-      const proto = row.proto;
-      const missing = RUNNER_PROTO_FEATURES.filter((f) => proto < f.proto);
-      if (missing.length) problems.push(`proto ${proto} ${missing.map((f) => `cannot ${f.what} (it needs proto ${f.proto})`).join("; ")}`);
-    }
     if (row.outbox && (row.outbox.unacked >= OUTBOX_LARGE_ROWS || row.outbox.oldestAgeMs >= OUTBOX_LARGE_AGE_MS)) problems.push(`outbox ${row.outbox.unacked} unacked, oldest ${Math.floor(row.outbox.oldestAgeMs / 3_600_000)} h`);
     if (restarts(row.label) >= RESTART_CIRCUIT_MAX) problems.push(`restart circuit open (${restarts(row.label)} restarts in the last hour)`);
     checks.push(problems.length

@@ -116,12 +116,12 @@ test("pause: pause and resume from a stale lane keep an objection and progress p
   expect(staleWrites()).toEqual([]);
 });
 
-test("freshness: a pause written while the sweep nudges the lane stands; only the nudge time is saved", async () => {
+test("freshness: a pause written while the sweep reads the lane stands; only the escalation fields are saved", async () => {
   await deps(T0).registry.write(lane);
-  const d = racingOps(T0 + 20 * MIN, "send", (_lane, text) => text.startsWith("[LEAD] your session has been idle"), () => elsewhere({ status: "paused", pausedFrom: "working" }));
+  const d = racingOps(T0 + 40 * MIN, "status", () => true, () => elsewhere({ status: "paused", pausedFrom: "working" }));
   const acts = await freshnessTick(d, passthroughView(d.ops));
-  expect(acts.map((a) => a.kind)).toContain("nudged");
-  expect(await stored()).toMatchObject({ status: "paused", pausedFrom: "working", lastNudgeAt: T0 + 20 * MIN });
+  expect(acts.map((a) => a.kind)).toContain("idle-escalate");
+  expect(await stored()).toMatchObject({ status: "paused", pausedFrom: "working", idleEscalations: 1, lastIdleEscalateAt: T0 + 40 * MIN });
   expect(staleWrites()).toEqual([]);
 });
 

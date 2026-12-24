@@ -12,7 +12,7 @@ import { passthroughView, type SweepView } from "./sweep-view.ts";
 
 /**
  * One state for "wait": a paused lane is skipped by the freshness sweep and its agent's goal is paused,
- * so neither a nudge nor goal continuation wakes it until it is resumed (issue #11). The lane is marked
+ * so goal continuation does not wake it until it is resumed (issue #11). The lane is marked
  * paused only once the pane shows the goal paused: a silenced lane whose goal still runs is the bug itself.
  */
 export type PauseResult = { readonly lane: Lane; readonly lines: readonly string[]; readonly code: 0 | 2 | 3 };
@@ -154,7 +154,7 @@ export const resumeLane = async (deps: FlowDeps & Ops, lane: Lane, note: string,
       return other === token ? { ...current, resuming: undefined, resumingAt: undefined } as ResumingLane : undefined;
     }
     const now = deps.clock.now();
-    // Quiet time starts again at the resume: a long pause must not turn into an instant nudge.
+    // Quiet time starts again at the resume: a long pause must not turn into an instant IDLE-ESCALATE.
     const resumed = withStatus({ ...current, resuming: undefined, resumingAt: undefined } as ResumingLane, beforePause(current), note, new Date(now).toISOString(), { lastReplyAt: now, pausedFrom: undefined, pausedSeenWorking: undefined, lastFreshnessNote: undefined });
     result = { lane: resumed, lines: [`RESUMED ${lane.key} as ${statusOf(resumed)}, goal resumed, turn running`], code: 0 };
     return resumed;

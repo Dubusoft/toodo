@@ -273,12 +273,12 @@ test("an objection tells a remote lane to read the reasons with its runner's dor
   expectRemote();
 });
 
-test("freshness nudges a quiet remote lane through its runner without touching the local namesake", async () => {
+test("freshness reads a quiet remote lane through its runner and escalates it without typing or touching the local namesake", async () => {
   const d = deps();
-  await d.registry.write(lane({ openedAt: new Date(T0 - 16 * 60_000).toISOString() }));
-  expect((await freshnessTick(d)).map((act) => act.kind)).toEqual(["nudged"]);
+  await d.registry.write(lane({ openedAt: new Date(T0 - 31 * 60_000).toISOString() }));
+  expect((await freshnessTick(d)).map((act) => act.kind)).toEqual(["idle-escalate"]);
   expectRemote();
-  expect(opsOf("send")[0]?.args).toMatchObject({ text: expect.stringContaining("~/.toodo/runner/bin/dori report remote-lane"), opts: { refuseWhileAsking: true } });
+  expect(opsOf("send")).toEqual([]);
 });
 
 test("dead-panes scopes remote reads and state independently from local IDs", async () => {

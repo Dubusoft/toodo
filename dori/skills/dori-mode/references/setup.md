@@ -105,7 +105,7 @@ Arm these as persistent monitors in your own session. Each filter matches only l
 | host guard | `dori guard --loop 1` | `^HOST_GUARD (ALERT\|CLEAR)` |
 | freshness | `dori freshness --loop 5 \| tee -a ~/.toodo/freshness.log` | `^WORKING-WHILE-PAUSED` |
 
-The done-flow filter keeps every `LANE_` line except the ready line. `LANE_WATCH_WARN` matters most there: it's the only sign that `dori watch` is failing and lanes aren't being closed. Freshness acts on its own (it nudges an idle lane), so only `WORKING-WHILE-PAUSED` needs you. The other freshness lines (`NUDGED`) go only to `~/.toodo/freshness.log`. Run `tail ~/.toodo/freshness.log` when you want recent nudges.
+The done-flow filter keeps every `LANE_` line except the ready line. `LANE_WATCH_WARN` matters most there: it's the only sign that `dori watch` is failing and lanes aren't being closed. Of the freshness lines only `WORKING-WHILE-PAUSED` needs you; the others (`IDLE-ESCALATE`, `SWEEP_WARN`) go only to `~/.toodo/freshness.log`. Run `tail ~/.toodo/freshness.log` when you want recent ones.
 
 ### Supervised mode instead
 
@@ -130,7 +130,7 @@ Switching an existing Dori over is an outside job, done on the lead only. Stop t
 
 The cutover touches the lead only. Lanes keep running as they are.
 
-1. From outside the lead's session, stop the lead's old monitors and pollers: inbound, `watch`, `dead-panes`, `guard`, `freshness`. Two copies of a sweep would double every nudge and close.
+1. From outside the lead's session, stop the lead's old monitors and pollers: inbound, `watch`, `dead-panes`, `guard`, `freshness`. Two copies of a sweep would double every escalation and close.
 2. If the legacy `dori-presence` unit is installed, migrate it through `dori setup` with autostart or run `systemctl --user disable --now dori-presence.service`. Only `hc-core.service` and `dori-supervisor.service` should remain enabled for supervised mode.
 3. Start `dori supervise` from outside the lead, in its own pane or service.
 4. Let the supervisor start or restart the lead with its startup prompt.

@@ -239,7 +239,7 @@ export class RunnerLanes {
     };
   }
 
-  /** Keep the live map between samples: a screen read or a nudge can race the next activity tick. */
+  /** Keep the live map between samples: a screen read or a send can race the next activity tick. */
   sampleQuestions(key: string, sample?: QuestionSample): void {
     sampleQuestions(this.ctx, key, sample);
   }
@@ -775,7 +775,7 @@ export class RunnerLanes {
    * Omo lanes are messaged through omo only (`omo thread send`, or the omo endpoint on win32): a missing session or
    * failed delivery returns RUNNER_LANE_RPC_ONLY so queued messages can retry with the same key. Only other agents or
    * `sendRpc` off allow guarded or verified typing.
-   * `rpcOnly` forbids even those exceptions. `refuseWhileAsking` blocks both paths during a question. An `answer` first
+   * `refuseWhileAsking` blocks both paths during a question. An `answer` first
    * closes the lane's open question call in omo (answerQuestion), then keys its labels into the lane's on-screen
    * question when the screen shows that same question (answerOnScreen); only when both fail does the text go either
    * path.

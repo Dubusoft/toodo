@@ -166,7 +166,7 @@ test("a live question guards steering before sampling and holds recovery even wi
   const t = await setup();
   t.calls.set("call", [question]);
   const opts = { mode: "guarded", refuseWhileAsking: true } as const;
-  expect((await t.lanes.send(key, "nudge", false, opts)).result.refusal).toContain("RUNNER_LANE_ASKING");
+  expect((await t.lanes.send(key, "hello", false, opts)).result.refusal).toContain("RUNNER_LANE_ASKING");
   t.world.screen = "Operation aborted";
   expect((await t.lanes.observe(key)).result.turn?.hold).toBe("question");
   t.world.screen = widget;

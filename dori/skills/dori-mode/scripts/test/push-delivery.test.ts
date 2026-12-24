@@ -493,7 +493,7 @@ test("after retries + 1 pushes the next one waits twice ackSec (N7)", async () =
 test("digest traffic is pushed only once overdue, and a _WARN line never", async () => {
   const f = fixture({ delivery: delivery({ push: { escalateMin: 120 } }), digestMaxDelayMin: 60 });
   const supervisor = new Supervisor(f.deps);
-  supervisor.enqueue("nudge:1", "OWNER_DECISION_OPENED d1 lane question");
+  supervisor.enqueue("decision:1", "OWNER_DECISION_OPENED d1 lane question");
   supervisor.enqueue("warn:1", "SWEEP_WARN guard slow");
   await flush(supervisor);
   expect(f.texts()).toEqual([]);
@@ -508,7 +508,7 @@ test("digest traffic is pushed only once overdue, and a _WARN line never", async
 test("a noise-only batch keeps one pointer at its take cursor: never typed again, idle or working, until a take", async () => {
   const f = fixture({ delivery: delivery({ push: { escalateMin: 120 } }), digestMaxDelayMin: 60 });
   const supervisor = new Supervisor(f.deps);
-  supervisor.enqueue("nudge:1", "OWNER_DECISION_OPENED d1 lane question");
+  supervisor.enqueue("decision:1", "OWNER_DECISION_OPENED d1 lane question");
   f.clock.at += 61 * 60_000;
   utimesSync(f.file, f.clock.now() / 1000, f.clock.now() / 1000);
   await flush(supervisor);
@@ -517,13 +517,13 @@ test("a noise-only batch keeps one pointer at its take cursor: never typed again
     f.pane.agent_status = status;
     f.clock.at += 11 * 60_000;
     utimesSync(f.file, f.clock.now() / 1000, f.clock.now() / 1000);
-    supervisor.enqueue(`nudge:${f.clock.now()}`, "OWNER_DECISION_OPENED d1 lane question");
+    supervisor.enqueue(`decision:${f.clock.now()}`, "OWNER_DECISION_OPENED d1 lane question");
     await flush(supervisor);
   }
   expect(f.texts()).toHaveLength(1);
   expect(f.launches()).toHaveLength(0);
   leadTake(f.state.dir, { maxBytes: 16_384, now: f.clock.now() });
-  supervisor.enqueue("nudge:after", "OWNER_DECISION_OPENED d1 lane question");
+  supervisor.enqueue("decision:after", "OWNER_DECISION_OPENED d1 lane question");
   f.clock.at += 61 * 60_000;
   utimesSync(f.file, f.clock.now() / 1000, f.clock.now() / 1000);
   f.pane.agent_status = "idle";
@@ -534,7 +534,7 @@ test("a noise-only batch keeps one pointer at its take cursor: never typed again
 test("an actionable event joining a pointed noise-only batch still retries after ackSec and escalates an idle lead", async () => {
   const f = fixture({ delivery: delivery({ tailMonitor: false }), digestMaxDelayMin: 60 });
   const supervisor = new Supervisor(f.deps);
-  supervisor.enqueue("nudge:1", "OWNER_DECISION_OPENED d1 lane question");
+  supervisor.enqueue("decision:1", "OWNER_DECISION_OPENED d1 lane question");
   f.clock.at += 61 * 60_000;
   utimesSync(f.file, f.clock.now() / 1000, f.clock.now() / 1000);
   await flush(supervisor);

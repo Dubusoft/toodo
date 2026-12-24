@@ -560,7 +560,7 @@ const placement = (raw: unknown): PlacementConfig => {
 /**
  * The only top-level keys read from config.json: who the owner is and where things live on this machine. Every other
  * tunable is a built-in constant (BUILT_IN in tunables.ts), so a config written by any dori version loads on any other.
- * A retired key (e.g. reportQuietLanes, or nudgeWorking since working lanes are no longer nudged) is simply absent here:
+ * A retired key (e.g. reportQuietLanes, or nudgeWorking since lanes are no longer nudged) is simply absent here:
  * loadConfig names it in CONFIG_KEYS_IGNORED and `dori setup` prunes it.
  */
 export const CONFIG_FILE_KEYS = [

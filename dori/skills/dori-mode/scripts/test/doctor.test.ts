@@ -646,8 +646,8 @@ test("item 6: doctor fails on lanes whose recovery is exhausted and warns on lan
   await registry.write({ ...base, key: "fine-lane" });
   const checks = (await runDoctor(f.deps)).filter((c) => c.id === "lane recovery");
   expect(checks.map((c) => [c.level, c.detail])).toEqual([
-    ["FAIL", "exhausted, not relaunched or nudged: dead-lane (3 attempts)"],
-    ["WARN", "pending, not nudged: held-lane"],
+    ["FAIL", "exhausted, not relaunched: dead-lane (3 attempts)"],
+    ["WARN", "pending: held-lane"],
   ]);
   expect(doctorExit(await runDoctor(f.deps))).toBe(1);
 });

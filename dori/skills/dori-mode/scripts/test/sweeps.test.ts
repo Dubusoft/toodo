@@ -24,19 +24,19 @@ afterEach(() => state.done());
 
 const working: Lane = { key: "quiet-lane", title: "quiet", thread: "chat:team/9", pane: "w:p7", brief: "/b.md", done: "merged acme/app#1", openedAt: new Date(T0).toISOString(), lastReplyAt: T0 };
 
-test("a lane silent past the nudge time is nudged on its schedule, and a [REPORT] line on its screen is never posted for it", async () => {
+test("a lane silent past idleEscalateMin is escalated on its schedule, never typed into, and a [REPORT] line on its screen is never posted for it", async () => {
   world.panes = [{ pane_id: "w:p7", workspace_id: "w", agent: "pi", agent_status: "idle" }];
   const deps = (ms: number) => depsFor(world, fakeClock(ms), state.dir, { hooks: { threadReply: ["notify", "{thread}", "{text}"] } });
   await deps(T0).registry.write(working);
   world.screen = "noise\n[REPORT] quiet-lane | milestone | tests green on /home/test/repo, PR open\n❯ ";
-  expect(await freshnessTick(deps(T0 + 9 * MIN))).toEqual([]);
-  expect((await freshnessTick(deps(T0 + 10 * MIN))).map((a) => a.kind)).toEqual(["nudged"]);
-  expect(await freshnessTick(deps(T0 + 11 * MIN))).toEqual([]);
-  expect(await freshnessTick(deps(T0 + 19 * MIN))).toEqual([]);
-  expect((await freshnessTick(deps(T0 + 20 * MIN))).map((a) => a.kind)).toEqual(["nudged"]);
-  expect(await freshnessTick(deps(T0 + 26 * MIN))).toEqual([]);
+  expect(await freshnessTick(deps(T0 + 29 * MIN))).toEqual([]);
+  expect((await freshnessTick(deps(T0 + 30 * MIN))).map((a) => a.kind)).toEqual(["idle-escalate"]);
+  expect(await freshnessTick(deps(T0 + 31 * MIN))).toEqual([]);
+  expect(await freshnessTick(deps(T0 + 89 * MIN))).toEqual([]);
+  expect((await freshnessTick(deps(T0 + 90 * MIN))).map((a) => a.kind)).toEqual(["idle-escalate"]);
+  expect(await freshnessTick(deps(T0 + 96 * MIN))).toEqual([]);
   expect(world.calls.find((c) => c[0] === "notify")).toBeUndefined();
-  expect(sent(world)).toHaveLength(2);
+  expect(sent(world)).toEqual([]);
 });
 
 test("a stopped agent pane is reported once per hour and the lead pane is never reported", async () => {

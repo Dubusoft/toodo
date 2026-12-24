@@ -1341,7 +1341,7 @@ Settings > Account & devices shows them under GitHub, with the button that insta
   read-only included. Only the owner writes: the shared web token from this machine, or a device with full access. A
   web-manual lane takes a writer while its task is in progress on it. Any other lane's writer is the owner taking over
   an autopilot lane (Take over in its lane view, confirmed first): while it stays attached, Dori treats the lane as a
-  web-manual one, sending it no nudges, CI or rebase messages, decision answers, or resume commands and holding any
+  web-manual one, sending it no CI or rebase messages, decision answers, or resume commands and holding any
   done claim, and the status lists the lane with `takeover` (another browser shows Owner in control); once it detaches
   (Release control, the view closing, the connection dropping), the lane goes back to its automatic flow. The
   supervisor decides whether a lane can be taken over, refusing one it cannot with `404`; a lane that has a writer

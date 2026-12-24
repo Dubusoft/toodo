@@ -34,11 +34,6 @@ export type Delivery = "delivered" | "unconfirmed" | "failed" | "sent";
 export type SendOptions = {
   readonly mode?: "verified" | "guarded"; readonly inputCheck?: boolean; readonly refuseWhileAsking?: boolean; readonly cmdId?: string;
   /**
-   * Over omo's thread RPC or not at all, never typed into the pane (a working lane's nudge). A runner older than
-   * NUDGE_RPC_PROTO is never sent it: the send is "failed" with `RUNNER_OUTDATED ...` (runner/call.ts).
-   */
-  readonly rpcOnly?: boolean;
-  /**
    * The owner's answer to the lane's open question tool call, which the runner gives omo instead of steering the text
    * (the text becomes the answer's comment). runner/call.ts drops it for a runner that did not announce
    * LANE_QUESTION_RESPONSE_FEATURE, which then steers the text as before; a dismissal (`cancelled`) for one that did
@@ -578,7 +573,6 @@ export const laneOps = (call: RunnerCall, deps: { readonly now: () => number; re
           key: lane.key, text, verify: opts.inputCheck ?? true,
           ...(opts.mode ? { mode: opts.mode } : {}),
           ...(opts.refuseWhileAsking !== undefined ? { refuseWhileAsking: opts.refuseWhileAsking } : {}),
-          ...(opts.rpcOnly ? { rpcOnly: true } : {}),
           ...(opts.answer ? {
             answer: {
               questions: [...opts.answer.questions],

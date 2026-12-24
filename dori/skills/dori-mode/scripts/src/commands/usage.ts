@@ -71,7 +71,7 @@ export const USAGE = `dori <command> [options]
                                        inside a lane (DORI_LANE_KEY, or a pane its runner knows) dori takes only report, claim-done, report ack,
                                        lane status, heavy, secret names, secret env (names only), secret exec and secret run (alias host <op>) (anything else: DORI_CLI_LANE_ONLY, exit 2); lane commands of the lead need the
                                        supervisor (RUNNER_UNAVAILABLE, exit 2, while it is down)
-  pause  <key> [--note TEXT]           the owner said wait: goal paused (read back), running turn stopped, no nudges; exit 3 if unconfirmed
+  pause  <key> [--note TEXT]           the owner said wait: goal paused (read back), running turn stopped; exit 3 if unconfirmed
   resume <key> [--note TEXT]           undo pause: goal resumed (read back), lane back to its earlier status; an agent that exited is relaunched
   resume --blocker TEXT [--note TEXT]  resume every open lane whose newest report is a blocked report containing TEXT (case-insensitive): paused lanes resume, idle ones are sent the lead's message
   watch                                long-running: emits LANE_* lines every 30 s
@@ -126,7 +126,7 @@ export const USAGE = `dori <command> [options]
   secret env                          inside a lane: lists the stored names; the launch line (DORI_SECRET_ENV_LOAD=1) gets no value either, only an empty DORI_SECRET_NAMES export
   secret exec -- <command>            inside a lane: dori secret exec -- <command> runs it with fresh secrets in the child environment and redacts its output
   secret run <op> | host <op>          inside a lane: the supervisor host runs config secretCommands.<op> (a worker runs its runner-config hostCommands.<op> itself) and prints its redacted output
-  freshness [--loop MIN]               nudge silent idle lanes
+  freshness [--loop MIN]               escalate silent idle lanes to the lead
   dead-panes [--loop MIN]              print DEAD_PANE <id> for stopped agent panes
   guard [--loop MIN]                   host load, memory, disk and pane-count alerts
   heavy <label> -- <command ...>       run a heavy command when a slot is free and load is low

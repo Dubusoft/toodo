@@ -91,7 +91,7 @@ export type Lane = {
   readonly parentTask?: number;
   /**
    * A web-manual lane (manual-start.ts startManualLane): the owner started its task from the web app and drives the lane
-   * from its web terminal. It runs no goal or prompt, takes no automatic steering, nudge, notice or goal resume, and the
+   * from its web terminal. It runs no goal or prompt, takes no automatic steering, notice or goal resume, and the
    * owner completes its task in Toodo. Set only by that launch, kept by recovery, never inferred from anything else.
    */
   readonly webManual?: true;
@@ -100,7 +100,7 @@ export type Lane = {
   /**
    * The owner took over this lane (not web-manual) as the one writer of its web terminal (web-terminal.ts): `since` when
    * the writer attached, `lease` its web terminal lease. While set, the lane is treated like a web-manual lane by every
-   * automatic input path (steering and lane messages, nudges, IDLE-ESCALATE, goal resume, claim settlement and merges,
+   * automatic input path (steering and lane messages, IDLE-ESCALATE, goal resume, claim settlement and merges,
    * dori lane send). Cleared when that lease ends for any reason, and every stale one when the supervisor worker starts.
    */
   readonly ownerTakeover?: { readonly since: string; readonly lease: string };
@@ -125,19 +125,13 @@ export type Lane = {
   readonly openedAt: string;
   readonly closedAt?: string;
   readonly lastReplyAt?: number;
-  readonly lastNudgeAt?: number;
-  /**
-   * IDLE-ESCALATE events sent for the current silence; set to 0 by the silence's first idle nudge (later re-nudges leave
-   * it alone), unset when no idle nudge was sent for it.
-   */
+  /** IDLE-ESCALATE events sent for the silence lastIdleEscalateAt falls in. */
   readonly idleEscalations?: number;
   /**
-   * When the last IDLE-ESCALATE was sent, or the silence's first idle nudge before any: the next escalation counts from
-   * it and waits twice as long as the previous one.
+   * When the last IDLE-ESCALATE was sent: one at or after the lane was last heard from belongs to the current silence,
+   * and the next escalation counts from it and waits twice as long as the previous one.
    */
   readonly lastIdleEscalateAt?: number;
-  /** When a nudge last could not be typed (input line busy, pane not live); it is retried each tick, reported once per silence. */
-  readonly lastNudgeFailedAt?: number;
   readonly lastAutoReplyAt?: number;
   /** @deprecated No longer written (the sweep no longer relays pane todo items); old registries still load with it. */
   readonly lastProgressPost?: string;
@@ -215,7 +209,7 @@ export const ownerDriven = (lane: Pick<Lane, "webManual" | "ownerTakeover">): bo
 
 /**
  * The fields that end an owner takeover: the flag goes, and the lane's silence counts from `now` (lastReplyAt), so the
- * time the owner spent in its terminal never makes it look idle (no nudge or IDLE-ESCALATE the moment it is released).
+ * time the owner spent in its terminal never makes it look idle (no IDLE-ESCALATE the moment it is released).
  */
 export const takeoverReleased = (lane: Lane, now: number): Partial<Lane> => ({ ownerTakeover: undefined, lastReplyAt: Math.max(lane.lastReplyAt ?? 0, now) });
 

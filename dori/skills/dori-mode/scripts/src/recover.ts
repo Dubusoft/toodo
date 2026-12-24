@@ -316,7 +316,7 @@ const recoverOne = async (deps: FlowDeps, lane: Lane, enqueue: RecoveryEnqueue |
   if ((current.recoveryAttempts ?? 0) >= RECOVERY_LIMIT) {
     // Freshness skips a recoveryPending lane, so this is the only word the lead gets: sent once, status/doctor keep showing it.
     if (current.recoveryExhausted) return [];
-    const event = `LANE_RECOVERY_EXHAUSTED ${lane.key} ${lane.pane ?? "-"} ${reason} after ${current.recoveryAttempts ?? 0} recovery attempts; lane is not relaunched or nudged again, inspect it or dori close ${lane.key}`;
+    const event = `LANE_RECOVERY_EXHAUSTED ${lane.key} ${lane.pane ?? "-"} ${reason} after ${current.recoveryAttempts ?? 0} recovery attempts; lane is not relaunched again, inspect it or dori close ${lane.key}`;
     // Enqueued before the flag is saved: a crash retries the same durable journal id.
     if (enqueue) await enqueue(event, noticeId("exhausted"));
     await deps.registry.patch<RecoveryLane>(lane.key, { recoveryPending: true, recoveryExhausted: true });

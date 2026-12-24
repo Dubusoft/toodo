@@ -548,16 +548,6 @@ describe("laneOps failures", () => {
     ]);
   });
 
-  test("an rpc-only send carries rpcOnly, and a runner too old for it is a failed send that names why", async () => {
-    const call = recording({ calls: { "lane.send": verified({ delivery: "delivered" }) } });
-    expect(await laneOps(call, clock()).send(local, "n", { rpcOnly: true })).toBe("delivered");
-    expect(call.seen.map((s) => s.body)).toEqual([{ key: "demo", text: "n", verify: true, rpcOnly: true }]);
-    let why = "";
-    const old = laneOps(recording({ calls: { "lane.send": down("local", "outdated") } }), clock());
-    expect(await old.send(local, "n", { rpcOnly: true, onFailed: (detail) => { why = detail; } })).toBe("failed");
-    expect(why).toBe("RUNNER_OUTDATED runner=local outdated: no admitted connection");
-  });
-
   test("a send with a question answer carries it as labels per question id, the text alone as its comment", async () => {
     const call = recording({ calls: { "lane.send": verified({ delivery: "delivered" }) } });
     const answer = { questions: ["Where?", "When?"], answers: { q1: { selected: ["West"] } } };
