@@ -192,6 +192,83 @@ test("the mirror exposes only sanitized questions omo waits on, until timeout, a
   expect(watch.takeClosed(id).size).toBe(0);
 });
 
+/** A watch of session `id` over fake peers whose status reads the test answers, subscribed and ready for rows. */
+const questionWatch = async () => {
+  const peers: FakePeer[] = [];
+  let arrived = Promise.withResolvers<void>();
+  const watch = new OmoWatch({
+    agentDir: "/fake", list: async (dir) => dir.endsWith("/tui") ? ["t.sock"] : [],
+    timers: { set: (fn) => fn, clear: () => {} }, read: async () => Buffer.alloc(32),
+    connect: () => {
+      const peer = new FakePeer();
+      peers.push(peer);
+      queueMicrotask(() => {
+        peer.emit("connect");
+        const done = arrived;
+        arrived = Promise.withResolvers<void>();
+        done.resolve();
+      });
+      return peer;
+    },
+  });
+  const peerAt = async (at: number): Promise<FakePeer> => {
+    while (peers.length <= at) await arrived.promise;
+    return peers[at] as FakePeer;
+  };
+  const settled = () => new Promise<void>((resolve) => setImmediate(resolve));
+  /** Answers status read `at` with omo waiting on the question calls `ids`. */
+  const waitingOn = async (at: number, ...ids: string[]) => {
+    (await peerAt(at)).reply("st", { sessionId: id, lifecycle: { state: ids.length ? "waiting_human" : "idle", waitingOn: {
+      children: 0, background: [], human: ids.map((requestId) => ({ kind: "question", requestId })),
+    } } });
+    await settled();
+  };
+  cleanups.push(async () => watch.close());
+  watch.activity(id);
+  const peer = await peerAt(0);
+  peer.reply("p", { mode: "tui", capabilities: ["tui_observer"] });
+  peer.reply("l", { sessions: [{ sessionId: id }] });
+  peer.reply("s", { snapshot: [{ sessionId: id }] });
+  const ask = (call: string, text: string) => peer.emit("data", JSON.stringify({
+    sessionId: id, type: "tool_execution_start", toolName: "ask_user_question", toolCallId: call,
+    args: { waitForAnswer: true, questions: [{ question: text, options: [{ label: "Yes" }, { label: "No" }] }] },
+  }) + "\n");
+  const end = (call: string) => peer.emit("data", JSON.stringify({
+    sessionId: id, type: "tool_execution_end", toolName: "ask_user_question", toolCallId: call, result: {},
+  }) + "\n");
+  return { watch, waitingOn, ask, end, calls: watch.questions(id) };
+};
+
+test("a question call omo does not show while it shows another is flagged once as unposted, and still confirmed later", async () => {
+  const { watch, waitingOn, ask, end, calls } = await questionWatch();
+  ask("first", "Ship?");
+  ask("second", "Deploy?");
+  // Status read 1 was issued before both calls started: it cannot tell that omo does not show the second.
+  await waitingOn(1, "first");
+  expect([...calls.keys()]).toEqual(["first"]);
+  expect(watch.takeUnposted(id).size).toBe(0);
+  await waitingOn(2, "first");
+  expect([...watch.takeUnposted(id)]).toEqual([["second", [{ question: "Deploy?", options: ["Yes", "No"], truncated: false }]]]);
+  expect(watch.takeUnposted(id).size).toBe(0);
+  // omo opens the second once the first closes: it is confirmed as usual and never flagged again.
+  end("first");
+  ask("third", "Merge?");
+  await waitingOn(3, "second");
+  expect([...calls.keys()]).toEqual(["second"]);
+  expect([...watch.takeUnposted(id).keys()]).toEqual(["third"]);
+  expect(watch.takeUnposted(id).size).toBe(0);
+});
+
+test("a status read that shows no open question flags no started question call as unposted", async () => {
+  const { watch, waitingOn, ask, calls } = await questionWatch();
+  ask("first", "Ship?");
+  ask("second", "Deploy?");
+  await waitingOn(1);
+  await waitingOn(2);
+  expect(calls.size).toBe(0);
+  expect(watch.takeUnposted(id).size).toBe(0);
+});
+
 test("on Windows the watch finds an endpoint by its secret file and connects to omo's named pipe", async () => {
   const agentDir = "C:\\Users\\runner\\.omo\\agent";
   const secret = Buffer.alloc(32, 7);
