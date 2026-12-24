@@ -22,7 +22,6 @@ const setup = async () => {
   world.panes = [{ pane_id: "hc:t1", agent: "omo", agent_status: "idle", cwd: "/repo" }];
   const calls = new Map<string, readonly OmoQuestion[]>();
   const closed = new Map<string, readonly OmoQuestion[]>();
-  const unposted = new Map<string, readonly OmoQuestion[]>();
   const events: [string, unknown][] = [];
   const commands: string[][] = [];
   /** The session id the pass resolves for the lane, and what the pass itself publishes. */
@@ -50,7 +49,6 @@ const setup = async () => {
       watch: {
         activity: () => undefined, questions: () => calls, release: () => {},
         takeClosed: () => { const taken = new Map(closed); closed.clear(); return taken; },
-        takeUnposted: () => { const taken = new Map(unposted); unposted.clear(); return taken; },
       },
     });
     return { lanes, pass };
@@ -60,7 +58,7 @@ const setup = async () => {
   clock.at += STARTUP_GRACE_MS + 1;
   events.length = 0;
   await runner.pass();
-  return { ...runner, make, world, events, calls, closed, unposted, commands, clock, resolved, passEvents };
+  return { ...runner, make, world, events, calls, closed, commands, clock, resolved, passEvents };
 };
 
 test("a newly resolved omo session is published once, and again only when it changes", async () => {
@@ -91,22 +89,19 @@ test("a reported call that closes in omo is published once as closed, and an unr
   expect(t.events).toEqual([["lane.progress", { key, questionClosed: [question.question] }]]);
 });
 
-test("a call omo never showed is published once as a blocked report, not again on a later sample or a restart", async () => {
+test("a hidden call shown after the open one closes is reported as a question form, and no blocked report goes to the lead", async () => {
   const t = await setup();
   t.calls.set("open", [question]);
   await t.pass();
-  t.unposted.set("hidden", [{ question: "Ship\nnow?", options: ["Yes", "No"], truncated: false }]);
+  t.calls.delete("open");
+  t.closed.set("open", [question]);
+  t.calls.set("hidden", [{ question: "Ship now?", options: ["Yes", "No"], truncated: false }]);
   t.events.length = 0;
   await t.pass();
-  t.unposted.set("hidden", [{ question: "Ship\nnow?", options: ["Yes", "No"], truncated: false }]);
-  await t.pass();
-  t.unposted.set("hidden", [{ question: "Ship\nnow?", options: ["Yes", "No"], truncated: false }]);
-  await t.make().pass();
-  expect(t.events).toEqual([["lane.report", { key, kind: "blocked", text: expect.any(String) }]]);
-  const text = (t.events[0]?.[1] as { text: string }).text;
-  expect(text).toStartWith("LANE_QUESTION_NOT_SHOWN ");
-  expect(text).toContain(`"Ship now?"`);
-  expect(text).toContain(`dori lane send ${key} `);
+  expect(t.events).toContainEqual(["lane.progress", { key, questionClosed: [question.question] }]);
+  expect(t.events).toContainEqual(["lane.report", { key, kind: "question", text: expect.any(String) }]);
+  expect(t.events.filter(([type]) => type === "lane.report")).toHaveLength(1);
+  expect(t.events.some(([, body]) => (body as { kind?: string }).kind === "blocked")).toBe(false);
 });
 
 test("without an activity subscriber each item is queued once, including across a restart", async () => {
