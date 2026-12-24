@@ -205,4 +205,8 @@ test("resumeArgv inserts --session before the prompt, and refuses what it cannot
   expect(resumeArgv(["omo", "--model", "{model}"], "abc")).toBeUndefined();
   expect(resumeArgv(["omo", "{prompt}"], "--evil")).toBeUndefined();
   expect(resumeArgv(["omo", "{prompt}"], "a b")).toBeUndefined();
+  expect(resumeArgv(["omo", "--model", "{model}", "{prompt}"], "abc-1", "--fork")).toEqual(["omo", "--model", "{model}", "--fork", "abc-1", "{prompt}"]);
+  expect(resumeArgv(["omo", "{prompt}"], "--evil", "--fork")).toBeUndefined();
+  expect(resumeArgv(["omo", "--fork", "x", "{prompt}"], "abc", "--fork")).toBeUndefined();
+  expect(resumeArgv(["omo", "--model", "{model}"], "abc", "--fork")).toBeUndefined();
 });

@@ -55,6 +55,7 @@ export const runnerCallsOf = (hub: () => RunnerHubHandle | undefined): RunnerCal
   laneConversationOlderSupported: (label) => hub()?.calls.laneConversationOlderSupported(label) ?? false,
   lanePromptAnswerSupported: (label) => hub()?.calls.lanePromptAnswerSupported(label) ?? false,
   laneDirSupported: (label) => hub()?.calls.laneDirSupported(label) ?? false,
+  laneSessionForkSupported: (label) => hub()?.calls.laneSessionForkSupported(label) ?? false,
 });
 
 /** What the supervisor's runner side reads and reports through. */

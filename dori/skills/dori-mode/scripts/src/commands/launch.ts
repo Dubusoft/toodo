@@ -1,4 +1,4 @@
-import { launchNextLine, parseLaneTask, type TaskLaunch, validateLaunch, validateThreadBinding } from "../launch.ts";
+import { continuedSession, launchNextLine, parseLaneTask, type TaskLaunch, validateLaunch, validateThreadBinding } from "../launch.ts";
 import { admitLaunch, createLaunchWorktree, defaultWorktreeBase, placeLaunch, removeLaunchWorktree } from "../launch-service.ts";
 import { unansweredOwnerMessages } from "../inbox.ts";
 import { settleLaunchPromises } from "../launch-promise.ts";
@@ -27,6 +27,7 @@ export const launchCommand: CliCommand = {
     worktree: { type: "string" },
     base: { type: "string" },
     "share-thread": { type: "boolean" },
+    "continue-from": { type: "string" },
     "allow-repo-mismatch": { type: "boolean" },
     sandbox: { type: "boolean" },
     force: { type: "boolean" },
@@ -66,18 +67,23 @@ export const launchCommand: CliCommand = {
       key: key ?? "", task, title: opt("title"), done: opt("done"), ...(mode ? { mode: mode as LaneMode } : {}), model: opt("model"), machine: opt("machine"),
       force: Boolean(flags.values.force),
     });
-    const input: TaskLaunch = { ...prepared.launch, thread: opt("thread"), cwd: opt("cwd"), shareThread: Boolean(flags.values["share-thread"]), allowRepoMismatch: Boolean(flags.values["allow-repo-mismatch"]), ...(sandbox === undefined ? {} : { sandbox }), ...(grants.length ? { grants } : {}) };
+    const placedInput: TaskLaunch = { ...prepared.launch, thread: opt("thread"), cwd: opt("cwd"), shareThread: Boolean(flags.values["share-thread"]), allowRepoMismatch: Boolean(flags.values["allow-repo-mismatch"]), ...(sandbox === undefined ? {} : { sandbox }), ...(grants.length ? { grants } : {}) };
     const flagWorktree = opt("worktree");
-    if (flagWorktree !== undefined && input.cwd) die("--worktree creates the lane's directory; drop --cwd");
+    if (flagWorktree !== undefined && placedInput.cwd) die("--worktree creates the lane's directory; drop --cwd");
     // A Done line that names a repo, with no --cwd and no --worktree, still gets the lane its own worktree of that repo.
-    const doneRepo = flagWorktree === undefined && !input.cwd ? doneRepos(input.done)[0] : undefined;
+    const doneRepo = flagWorktree === undefined && !placedInput.cwd ? doneRepos(placedInput.done)[0] : undefined;
     const worktree = flagWorktree ?? doneRepo;
     if (worktree === undefined && opt("base") !== undefined) die("--base needs a worktree to make: add --worktree <owner/repo>, or drop --base");
-    await validateLaunch(deps, input);
-    await validateThreadBinding(deps, input);
+    await validateLaunch(deps, placedInput);
+    await validateThreadBinding(deps, placedInput);
     // A launch with a task works only in its task workspace's repository (LAUNCH_TASK_REPO_MISMATCH).
-    const placement = await placeLaunch(deps, input, flagWorktree);
+    const placement = await placeLaunch(deps, placedInput, flagWorktree);
     for (const line of placement.lines) console.log(line);
+    // --continue-from: the closed lane's omo session, checked against the placed machine before any worktree is made.
+    const continueFrom = opt("continue-from");
+    const continued = continueFrom === undefined ? undefined : await continuedSession(deps, { ...placedInput, machine: placement.machine }, continueFrom);
+    if (continued) console.log(continued.line);
+    const input: TaskLaunch = continued ? { ...placedInput, session: continued.session } : placedInput;
     // --worktree: the lane's own worktree on the machine it was placed on, which becomes its cwd (and a held launch's).
     const made = worktree === undefined ? undefined : await (async () => {
       const base = opt("base") ?? (prepared.base ? `origin/${prepared.base}` : await defaultWorktreeBase(deps, worktree, input.done));
@@ -98,6 +104,8 @@ export const launchCommand: CliCommand = {
     if (r.kind === "held") {
       console.log(verdictLine(r.target, r.verdict));
       console.log(`QUEUED ${input.key} (${r.queued} waiting; dori hold list)`);
+      // The hold queue keeps the task and flags, not the session: the launch from the queue names it again.
+      if (continued) console.log(`LAUNCH_CONTINUE_NOT_QUEUED ${input.key}: launch it again with --continue-from ${continueFrom} to continue that session`);
       process.exit(4);
     }
     for (const note of r.notes) console.log(note);

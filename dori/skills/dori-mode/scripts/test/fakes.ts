@@ -110,6 +110,8 @@ export type World = {
   answer?: CommandResults["lane.answer"] | LaneOpsError;
   /** The runners' live hellos announce lane-answer-v1 (a launch may make a conversation lane); absent: none does. */
   laneAnswer?: boolean;
+  /** The runners' live hellos announce lane-session-fork-v1 (a launch may continue a closed lane); absent: none. */
+  sessionFork?: boolean;
 };
 
 export type OpsEntry = { readonly op: keyof LaneOps; readonly key?: string; readonly args: unknown };
@@ -369,6 +371,7 @@ export const fakeLaneOps = (w: World): LaneOps => {
     turn: async (lane) => { record("turn", lane.key, {}); down(runnerOf(lane)); return w.turn; },
     connected: () => !w.runnerDown,
     laneAnswerSupported: async () => !w.runnerDown && w.laneAnswer === true,
+    sessionForkSupported: async () => !w.runnerDown && w.sessionFork === true,
   };
 };
 

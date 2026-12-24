@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import { CREDENTIAL_DENY, ROOT_DENY, RUNNER_DENY } from "../lane-sandbox-install.ts";
-import { resumeArgv } from "./lane-control.ts";
+import { resumeArgv, type ResumeFlag } from "./lane-control.ts";
 import type { RunnerPolicy } from "./policy.ts";
 
 export const quote = (arg: string): string => (/^[\w./:@=-]+$/.test(arg) ? arg : `'${arg.replace(/'/g, `'\\''`)}'`);
@@ -151,17 +151,17 @@ export const argvModel = (argv: readonly string[]): string | undefined => {
 
 /**
  * The agent argv of `profile`, each `{prompt}`, `{model}` and `{brief}` filled in, with the lane permission flags
- * (`lanePermissionArgv`, `outsideRules` for an unsandboxed lane: `unsandboxedRules`); `session` resumes it when the
- * profile allows (`resumeArgv`).
+ * (`lanePermissionArgv`, `outsideRules` for an unsandboxed lane: `unsandboxedRules`); `session` resumes it with
+ * `resumeFlag` (default `--session`, or `--fork` for a session of another cwd) when the profile allows (`resumeArgv`).
  */
 export const agentArgv = (
   policy: RunnerPolicy, profile: string, values: { readonly prompt: string; readonly model: string; readonly brief: string }, session?: string,
-  outsideRules?: string,
+  outsideRules?: string, resumeFlag?: ResumeFlag,
 ): string[] => {
   const configured = policy.agents[profile];
   if (!configured?.length) throw new Error(`RUNNER_LANE_PROFILE_UNKNOWN ${profile}`);
   const template = lanePermissionArgv(configured, outsideRules);
-  const parts = resumeArgv(template, session) ?? template;
+  const parts = resumeArgv(template, session, resumeFlag) ?? template;
   return parts.map((part) => part.replaceAll("{prompt}", values.prompt).replaceAll("{model}", values.model).replaceAll("{brief}", values.brief));
 };
 
