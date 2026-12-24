@@ -100,10 +100,7 @@ type SessionFileFs = {
 export const findSessionFile = (
   sessionsDir: string, lane: { readonly key: string; readonly cwd?: string; readonly since?: number }, fs: SessionFileFs = {},
 ): { readonly id: string; readonly file: string } | undefined => {
-  const list = fs.listDir ?? ((d: string) => { try { return readdirSync(d); } catch { return []; } });
-  const stat = fs.stat ?? ((p: string) => {
-    try { const s = statSync(p); return s.isFile() ? s : undefined; } catch { return undefined; }
-  });
+  const { list, stat } = sessionFileFs(fs);
   const dirs = lane.cwd
     ? [sessionDirFor(sessionsDir, lane.cwd)]
     : list(sessionsDir).filter((name) => name.endsWith(`-${lane.key}--`)).map((name) => join(sessionsDir, name));
@@ -118,6 +115,26 @@ export const findSessionFile = (
     }
   }
   return best && { id: best.id, file: best.file };
+};
+
+const sessionFileFs = (fs: SessionFileFs) => ({
+  list: fs.listDir ?? ((d: string) => { try { return readdirSync(d); } catch { return []; } }),
+  stat: fs.stat ?? ((p: string) => {
+    try { const s = statSync(p); return s.isFile() ? s : undefined; } catch { return undefined; }
+  }),
+});
+
+/**
+ * Where omo session `id` lies under `sessionsDir`, as a non-empty `<timestamp>_<id>.jsonl`: `cwd` when it is in omo's
+ * directory for `cwd` (omo resumes it there with `--session`), `other` when only another directory holds it (omo only
+ * forks it into `cwd`, `--fork`), undefined when no such file exists (nothing to resume).
+ */
+export const sessionFileHome = (sessionsDir: string, id: string, cwd: string, fs: SessionFileFs = {}): "cwd" | "other" | undefined => {
+  const { list, stat } = sessionFileFs(fs);
+  const holds = (dir: string) => list(dir).some((name) => SESSION_FILE.exec(name)?.[5] === id && (stat(join(dir, name))?.size ?? 0) > 0);
+  const own = sessionDirFor(sessionsDir, cwd);
+  if (holds(own)) return "cwd";
+  return list(sessionsDir).some((name) => join(sessionsDir, name) !== own && holds(join(sessionsDir, name))) ? "other" : undefined;
 };
 
 /**

@@ -494,6 +494,39 @@ test("item 7: a recovered lane resumes its registered session instead of restart
   expect(await deps.registry.read(lane.key)).toMatchObject({ session: "0b1c2d3e-aaaa-bbbb-cccc-123456789abc", pane: "new:p1" });
 });
 
+test("a runner lane with only an omo session resumes it", async () => {
+  const { deps, world, lane } = await fixture();
+  await deps.registry.write({ ...lane, omoSession: "ses_omo_1" });
+  expect(await recoverLanes(deps)).toEqual(["LANE_RECOVERED recover-lane new:p1 missing-pane session-resumed", "STARTUP_OK recover-lane new:p1"]);
+  expect(opsOf(world, "recover")[0]?.args).toMatchObject({ opts: { session: "ses_omo_1" } });
+  expect(await deps.registry.read(lane.key)).toMatchObject({ omoSession: "ses_omo_1", pane: "new:p1" });
+});
+
+test("a web-manual lane with an omo session recovers without resuming it", async () => {
+  const { deps, world, lane } = await fixture();
+  await deps.registry.write({ ...lane, webManual: true, omoSession: "ses_omo_1" });
+  await recoverLanes(deps, lane.key);
+  const relaunches = opsOf(world, "recover", "start");
+  expect(relaunches).toHaveLength(1);
+  expect(JSON.stringify(relaunches[0]?.args)).not.toContain("ses_omo_1");
+});
+
+test("a failed omo session resume is recorded and the next attempt starts from the brief", async () => {
+  const { deps, world, lane, control, clock } = await fixture();
+  await deps.registry.write({ ...lane, omoSession: "ses_omo_1" });
+  control.startup = { verdict: "error", detail: "Session crashed" };
+  expect(await recoverLanes(deps)).toEqual(["STARTUP_ERROR recover-lane new:p1: Session crashed", "LANE_RECOVERY_ERROR recover-lane replacement-unconfirmed; session ses_omo_1 not resumed, the next attempt starts from the brief"]);
+  expect(await deps.registry.read(lane.key)).toMatchObject({ recoveryResumeFailed: "ses_omo_1", omoSession: "ses_omo_1" });
+  control.argv = ["omo"];
+  control.startup = { verdict: "ok", detail: "ready" };
+  clock.at = STARTUP_GRACE_MS;
+  await recoverLanes(deps);
+  const relaunches = opsOf(world, "recover", "start");
+  expect(relaunches).toHaveLength(2);
+  expect(relaunches[0]?.args).toMatchObject({ opts: { session: "ses_omo_1" } });
+  expect((relaunches[1]?.args as { session?: string }).session).toBeUndefined();
+});
+
 test("a sandboxed lane replaced on the wrong model is started sandboxed again, resumed session included", async () => {
   const { deps, world, lane, control, clock } = await fixture();
   clock.at = STARTUP_GRACE_MS;

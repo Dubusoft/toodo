@@ -17,7 +17,8 @@ import { LANE_WITHHELD_ENV } from "./local-child.ts";
 import { GITHUB_TOKEN_NAMES, laneGitConfigEnv } from "./lane-secret-exec.ts";
 import { checkCwd, effectiveWorktreeRoot, laneCwd, laneRoot, rejectionText, resolveGrants, runnerPaths, runtimeDirOption, type RunnerPolicy } from "./policy.ts";
 import { infoOf, sessionRuntime } from "../runtime/index.ts";
-import { procTable, type Proc as PsProc } from "../session-id.ts";
+import { procTable, sessionFileHome, type Proc as PsProc } from "../session-id.ts";
+import { omoSessionsDir } from "../config.ts";
 import { laneTree, REAP_GRACE_MS, reapLaneTree } from "./lane-reap.ts";
 import type { OmoSendResult } from "./omo-send.ts";
 import type { OmoAnswer, OmoDismissal, OmoResponse } from "./omo-watch.ts";
@@ -156,7 +157,10 @@ export type RunnerLanesDeps = {
   readonly platform?: NodeJS.Platform;
   /** Whether omo lane messages must go through omo and never be typed (default on; see `laneSendRpc`). */
   readonly sendRpc?: boolean;
-  /** omo's sessions directory, where `send` finds a lane's session by its start time (default `omoSessionsDir()`). */
+  /**
+   * omo's sessions directory, where `send` finds a lane's session by its start time and a launch looks up the session it
+   * resumes (default `omoSessionsDir()`).
+   */
   readonly sessionsDir?: string;
   /**
    * Answers open question call `call` of omo session `session` (the OmoWatch the activity pass samples); without it a
@@ -464,10 +468,15 @@ export class RunnerLanes {
     const outside = sandboxedLane(input.profile, input.sandbox) ? undefined : this.outsideRules(cwd);
     // A web-manual lane opens with no prompt and resumes no session, whatever the start or record carries. An omo lane
     // also loads the DAG bridge, which writes its workflow runs to the lane's DAG file (DORI_LANE_DAG).
+    // A session is resumed by where its file lies: omo continues one of this cwd with --session, but stops to ask
+    // about one of another cwd, which it only forks here (--fork); without a file the lane starts fresh.
+    const home = !input.webManual && input.session ? sessionFileHome(this.deps.sessionsDir ?? omoSessionsDir(), input.session, cwd) : undefined;
+    const resumeFlag = home === "cwd" ? "--session" as const : home === "other" ? "--fork" as const : undefined;
+    const session = resumeFlag ? input.session : undefined;
     const argv = omoBridgeArgv(input.webManual
       ? manualAgentArgv(this.deps.policy, input.profile, { model: input.model, brief })
-      : agentArgv(this.deps.policy, input.profile, agentValues, input.session, outside), installOmoDagBridge(this.deps.runnerDir));
-    const resumed = !input.webManual && input.session !== undefined && resumeArgv(this.deps.policy.agents[input.profile] ?? [], input.session) !== undefined;
+      : agentArgv(this.deps.policy, input.profile, agentValues, session, outside, resumeFlag), installOmoDagBridge(this.deps.runnerDir));
+    const resumed = resumeFlag !== undefined && resumeArgv(this.deps.policy.agents[input.profile] ?? [], session, resumeFlag) !== undefined;
     const runtime = sessionRuntime(this.deps.run);
     const { pane, terminalId, shellPid } = await runtime.open({ key, cwd });
     await (this.deps.legacyMcp ?? removeLegacyLaneMcp)(cwd);

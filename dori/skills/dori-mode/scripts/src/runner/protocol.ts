@@ -163,6 +163,13 @@ export const LANE_QUESTION_CLOSED_FEATURE = "lane-question-closed-v1";
  * the field: an older supervisor refuses a body with an unknown field.
  */
 export const LANE_SESSION_FEATURE = "lane-session-v1";
+/**
+ * The hello feature of a runner that picks how a `lane.start` / `lane.recover` session is resumed by where its omo
+ * session file lies: `--session` for one of the lane's cwd, `--fork` (a new session with its messages) for one of
+ * another cwd, a fresh start when no file holds it. A supervisor that sees it may send a closed lane's omo session to
+ * start a follow-up lane in another directory; an older runner would leave that lane stuck at omo's confirm prompt.
+ */
+export const LANE_SESSION_FORK_FEATURE = "lane-session-fork-v1";
 /** The features this runner build announces in its hello. */
 export const RUNNER_FEATURES: readonly string[] = [
   LANE_ANSWER_FEATURE, LANE_CONVERSATION_FEATURE, LANE_CONVERSATION_STREAM_FEATURE, LANE_CONVERSATION_TOOL_STATUS_FEATURE,
@@ -170,7 +177,7 @@ export const RUNNER_FEATURES: readonly string[] = [
   LANE_CONVERSATION_THINKING_TIME_FEATURE, LANE_CONVERSATION_STATUS_FEATURE, LANE_CONVERSATION_LIVE_THOUGHT_FEATURE,
   LANE_CONVERSATION_OLDER_FEATURE, LANE_ASKING_FEATURE, LANE_PROMPT_ANSWER_FEATURE, LANE_DIR_FEATURE, LANE_ACTIVITY_FEATURE,
   GITHUB_OP_FEATURE, LANE_QUESTION_RESPONSE_FEATURE, LANE_QUESTION_DISMISS_FEATURE, LANE_QUESTION_CLOSED_FEATURE,
-  LANE_SESSION_FEATURE,
+  LANE_SESSION_FEATURE, LANE_SESSION_FORK_FEATURE,
 ];
 /** The first protocol version with the secret frames (`secret.get`, `secret.value`, `secret.run`, `secret.run.result`). */
 export const SECRET_PROTO = 6;

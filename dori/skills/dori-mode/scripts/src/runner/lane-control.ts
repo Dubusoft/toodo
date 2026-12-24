@@ -225,16 +225,19 @@ export const startupPoll = async (
 // Session resume
 // ---------------------------------------------------------------------------------------------------------------
 
-/** omo's flag that continues an existing session file or id (`omo --session <path|id>`). */
-const RESUME_FLAG = "--session";
+/**
+ * omo's flags that carry an earlier session into a launch: `--session <id>` continues it (only from the cwd it belongs
+ * to; elsewhere omo stops to ask), `--fork <id>` copies its messages into a new session of the launch cwd.
+ */
+export type ResumeFlag = "--session" | "--fork";
 
 /**
- * The agent argv that resumes `session` instead of starting fresh: `--session <id>` before the prompt. Undefined when
- * it cannot (no {prompt} slot, the template already picks a session, or an id that is not a plain token).
+ * The agent argv that resumes `session` instead of starting fresh: `flag <id>` (default `--session`) before the prompt.
+ * Undefined when it cannot (no {prompt} slot, the template already picks a session, or an id that is not a plain token).
  */
-export const resumeArgv = (template: readonly string[], session: string | undefined): string[] | undefined => {
+export const resumeArgv = (template: readonly string[], session: string | undefined, flag: ResumeFlag = "--session"): string[] | undefined => {
   if (!session || !/^[\w.:/-]+$/.test(session) || session.startsWith("-")) return undefined;
   if (template.some((part) => /^--(?:session|session-id|resume|continue|fork)(?:=|$)|^-[rc]$/.test(part))) return undefined;
   const at = template.findIndex((part) => part.includes("{prompt}"));
-  return at < 1 ? undefined : [...template.slice(0, at), RESUME_FLAG, session, ...template.slice(at)];
+  return at < 1 ? undefined : [...template.slice(0, at), flag, session, ...template.slice(at)];
 };

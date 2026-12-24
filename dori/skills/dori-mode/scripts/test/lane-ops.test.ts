@@ -250,7 +250,7 @@ describe("laneOps: one runner call per method", () => {
   });
 
   test("every LaneOps method is covered", () => {
-    const covered = new Set([...cases.map(([n]) => n), "connected", "laneAnswerSupported"]);
+    const covered = new Set([...cases.map(([n]) => n), "connected", "laneAnswerSupported", "sessionForkSupported"]);
     expect(Object.keys(laneOps(recording(), clock())).filter((k) => !covered.has(k as keyof LaneOps))).toEqual([]);
   });
 
@@ -276,6 +276,15 @@ describe("laneOps: one runner call per method", () => {
     expect([await ops.laneAnswerSupported("box"), await ops.laneAnswerSupported(), await ops.laneAnswerSupported("gone")]).toEqual([true, false, false]);
     expect(asked).toEqual(["box", LOCAL_RUNNER, "gone"]);
     expect(await laneOps(recording(), clock()).laneAnswerSupported("box")).toBe(false);
+  });
+
+  test("sessionForkSupported asks the machine's runner live; a call without that view or a failing one answers false", async () => {
+    const asked: string[] = [];
+    const live = { ...recording(), laneSessionForkSupported: async (l: string) => { asked.push(l); if (l === "gone") throw new Error("relay down"); return l === "box"; } };
+    const ops = laneOps(live, clock());
+    expect([await ops.sessionForkSupported("box"), await ops.sessionForkSupported(), await ops.sessionForkSupported("gone")]).toEqual([true, false, false]);
+    expect(asked).toEqual(["box", LOCAL_RUNNER, "gone"]);
+    expect(await laneOps(recording(), clock()).sessionForkSupported("box")).toBe(false);
   });
 });
 

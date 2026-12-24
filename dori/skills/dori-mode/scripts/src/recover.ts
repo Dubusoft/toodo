@@ -323,9 +323,11 @@ const recoverOne = async (deps: FlowDeps, lane: Lane, enqueue: RecoveryEnqueue |
     return enqueue ? [] : [event];
   }
   const now = deps.clock.now();
-  // Resume the lane's own session when the registry has one, so it continues its work instead of restarting from the brief.
+  // Resume the lane's registered session, else the omo session its runner saw the agent run (runner lanes never set
+  // `session`), so it continues its work instead of restarting from the brief.
   // A web-manual lane never resumes one: it comes back idle, waiting for its owner.
-  const session = !current.webManual && current.recoveryResumeFailed !== current.session && resumeArgv(deps.config.agentCommand, current.session) ? current.session : undefined;
+  const candidate = current.session || current.omoSession;
+  const session = !current.webManual && current.recoveryResumeFailed !== candidate && resumeArgv(deps.config.agentCommand, candidate) ? candidate : undefined;
   const prepared = await prepareLeadLaneBrief(deps, current, undefined, true);
   const cmdId = `recover:${lane.key}:${now}`;
   checkLaneFilesBody(lane.key, { cmdId, key: lane.key, briefText: prepared.briefText, files: prepared.files, ...(session ? { session } : {}) });
@@ -361,8 +363,8 @@ const recoverOne = async (deps: FlowDeps, lane: Lane, enqueue: RecoveryEnqueue |
   if (!relaunched.ok) {
     const startup = relaunched.startup ?? `STARTUP_UNCONFIRMED ${lane.key} -`;
     if (!session) return [startup, `LANE_RECOVERY_ERROR ${lane.key} replacement-unconfirmed`, ...unsandboxed];
-    await deps.registry.patch<RecoveryLane>(lane.key, { session: undefined, sessionVia: undefined, recoveryResumeFailed: current.session });
-    return [startup, `LANE_RECOVERY_ERROR ${lane.key} replacement-unconfirmed; session ${current.session} not resumed, the next attempt starts from the brief`, ...unsandboxed];
+    await deps.registry.patch<RecoveryLane>(lane.key, { session: undefined, sessionVia: undefined, recoveryResumeFailed: session });
+    return [startup, `LANE_RECOVERY_ERROR ${lane.key} replacement-unconfirmed; session ${session} not resumed, the next attempt starts from the brief`, ...unsandboxed];
   }
   const why = relaunched.startup ? (relaunched.resumed ? `${reason} session-resumed` : reason) : `${reason} runner-alive`;
   return [...await finishRecovery(deps, relaunched.lane, why), ...(relaunched.startup ? [relaunched.startup] : []), ...unsandboxed];

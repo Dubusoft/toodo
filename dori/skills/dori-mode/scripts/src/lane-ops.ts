@@ -219,6 +219,11 @@ export type LaneOps = {
   readonly connected: (machine?: string) => boolean;
   /** Whether that machine's runner is connected now with LANE_ANSWER_FEATURE in its hello; false when that cannot be known. */
   readonly laneAnswerSupported: (machine?: string) => Promise<boolean>;
+  /**
+   * Whether that machine's runner is connected now with LANE_SESSION_FORK_FEATURE in its hello, so a `lane.start` may
+   * carry a closed lane's omo session; false when that cannot be known.
+   */
+  readonly sessionForkSupported: (machine?: string) => Promise<boolean>;
 };
 
 /** What `LaneOps.answer` sends: the prompt's key (optional) and exactly one of an option and a text. */
@@ -669,6 +674,9 @@ export const laneOps = (call: RunnerCall, deps: { readonly now: () => number; re
     connected: (machine) => call.connected(machineRunner(machine)),
     laneAnswerSupported: async (machine) => {
       try { return (await call.laneAnswerSupported?.(machineRunner(machine))) ?? false; } catch { return false; }
+    },
+    sessionForkSupported: async (machine) => {
+      try { return (await call.laneSessionForkSupported?.(machineRunner(machine))) ?? false; } catch { return false; }
     },
   };
 };

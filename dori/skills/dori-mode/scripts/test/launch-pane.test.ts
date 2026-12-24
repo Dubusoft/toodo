@@ -5,7 +5,7 @@ import { join } from "node:path";
 
 import { footer, footerDoneRules, laneCli } from "../src/launch-footer.ts";
 import { LANE_SKILL_PATH } from "../src/lane-skill.ts";
-import { laneBriefPath, LaunchError, launchLane, parseLaneTask, type TaskLaunch, SandboxRefusal, STARTUP_POLL_MS, STARTUP_POLLS, startupLine, validateLaunch } from "../src/launch.ts";
+import { continuedSession, laneBriefPath, LaunchError, type LaunchInput, launchLane, parseLaneTask, type TaskLaunch, SandboxRefusal, STARTUP_POLL_MS, STARTUP_POLLS, startupLine, validateLaunch } from "../src/launch.ts";
 import { defaultWorktreeBase } from "../src/launch-service.ts";
 import { LaneOpsError, laneOps, type StartInput } from "../src/lane-ops.ts";
 import type { Lane } from "../src/registry.ts";
@@ -156,6 +156,55 @@ test("a conversation lane relaunched onto a runner without the feature keeps its
   expect(starts()[1]?.conversation).toBe("c");
   expect(starts()[1]?.briefText).toContain(LANE_SKILL_PATH);
   expect(probes).toEqual([]);
+});
+
+/** A closed lane `old-lane` on runner `local` that recorded omo session `ses-1`, with `patch` over it. */
+const closedLane = (patch: Partial<Lane> = {}): Lane => ({
+  key: "old-lane", title: "t", thread: "none", brief: join(state.dir, "brief.md"), done: "closed acme/app#3", openedAt: "x", cwd: wt,
+  reportVia: "cli", runner: "local", closedAt: new Date(T0).toISOString(), omoSession: "ses-1", ...patch,
+});
+
+test("--continue-from hands a closed lane's omo session to a launch on its runner, and the start carries it", async () => {
+  const d = deps();
+  world.sessionFork = true;
+  await d.registry.write(closedLane());
+  const continued = await continuedSession(d, input({ cwd: wt }), "old-lane");
+  expect(continued).toEqual({ session: "ses-1", line: "LAUNCH_CONTINUES pane-lane continues lane old-lane's omo session ses-1" });
+  await launchLane(d, input({ cwd: wt, session: continued.session }));
+  expect(starts()[0]?.session).toBe("ses-1");
+  // A remote closed lane continues on its own machine.
+  await d.registry.write(closedLane({ key: "far-lane", runner: "m1", machine: "m1", omoSession: "ses-2" }));
+  expect((await continuedSession(d, input({ machine: "m1" }), "far-lane")).session).toBe("ses-2");
+});
+
+test("--continue-from refuses an unknown, open, web-manual or session-less lane, another machine, and a web-manual launch", async () => {
+  const d = deps();
+  world.sessionFork = true;
+  await d.registry.write(closedLane({ key: "open-lane", closedAt: undefined }));
+  await d.registry.write(closedLane({ key: "manual-lane", webManual: true }));
+  await d.registry.write(closedLane({ key: "bare-lane", omoSession: undefined }));
+  await d.registry.write(closedLane({ key: "far-lane", runner: "m1", machine: "m1" }));
+  await d.registry.write(closedLane());
+  const refused = async (from: string, code: string, launch: LaunchInput = input({ cwd: wt })) => {
+    const attempt = continuedSession(d, launch, from);
+    await expect(attempt).rejects.toBeInstanceOf(LaunchError);
+    await expect(attempt).rejects.toThrow(new RegExp(`^${code} pane-lane: `));
+  };
+  await refused("no-lane", "LAUNCH_CONTINUE_UNKNOWN");
+  await refused("open-lane", "LAUNCH_CONTINUE_OPEN");
+  await refused("manual-lane", "LAUNCH_CONTINUE_MANUAL");
+  await refused("bare-lane", "LAUNCH_CONTINUE_NO_SESSION");
+  await refused("far-lane", "LAUNCH_CONTINUE_MACHINE");
+  await refused("old-lane", "LAUNCH_CONTINUE_MACHINE", input({ machine: "m1" }));
+  const manual = { kind: "manual" as const, key: "pane-lane", title: "t", done: "", task: 9, brief: join(state.dir, "brief.md"), manualRequest: "r1" };
+  await refused("old-lane", "LAUNCH_CONTINUE_MANUAL", manual);
+});
+
+test("--continue-from is refused on a runner without lane-session-fork-v1, and a launch that lost it starts nothing", async () => {
+  const d = deps();
+  await d.registry.write(closedLane());
+  await expect(continuedSession(d, input({ cwd: wt }), "old-lane")).rejects.toThrow(/^LAUNCH_CONTINUE_RUNNER_OUTDATED pane-lane: runner local /);
+  await expectRefused(d, { cwd: wt, session: "ses-1" }, /^LAUNCH_CONTINUE_RUNNER_OUTDATED pane-lane: runner local /);
 });
 
 test("--mode mass-ulw opens with massLaunchKeywords and records the mode; the default is ulw", async () => {

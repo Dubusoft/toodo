@@ -11,6 +11,7 @@ import { agentArgv, laneSecretPaths, unsandboxedRules } from "../src/runner/lane
 import { RunnerLanes, type RunnerLanesDeps, serveLaneSocket } from "../src/runner/lanes.ts";
 import { questionKey, screenQuestion } from "../src/ask-user.ts";
 import { laneRoot, type RunnerPolicy } from "../src/runner/policy.ts";
+import { sessionDirFor } from "../src/session-id.ts";
 import { acceptLaneEvent, type LaneHubDeps, reconcileInventory } from "../src/runner/lanes-hub.ts";
 import { RunnerClient } from "../src/runner/client.ts";
 import { Outbox } from "../src/runner/outbox.ts";
@@ -32,6 +33,13 @@ afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: tru
 
 const QUESTION = ["work output", "? Question pending (1 unanswered) · 30m", "  deploy - Which region?", "  [ seoul ]  [ tokyo ]  [ own answer… ]", ""].join("\n");
 const FILES = { run: { id: "00000000-0000-4000-8000-000000000001", requiredReport: false }, tree: { directories: [], files: [] }, references: [] };
+const SESSION_A = "5e55a000-0000-4000-8000-00000000000a";
+const SESSION_B = "5e55b000-0000-4000-8000-00000000000b";
+/** Writes omo session `id`'s file into omo's directory for `cwd` under `sessionsDir`, as omo does for a session. */
+const writeSession = (sessionsDir: string, cwd: string, id: string, text = "{}\n"): void => {
+  mkdirSync(sessionDirFor(sessionsDir, cwd), { recursive: true });
+  writeFileSync(join(sessionDirFor(sessionsDir, cwd), `2026-12-24T00-00-00-000Z_${id}.jsonl`), text);
+};
 const START = { cmdId: "c1", key: "lane-a", briefText: "# brief\n", done: "x", thread: "none", cwd: "/repo", agentProfile: "omo", mode: "ulw", model: "m1", sandbox: true, expectedLaneGen: 0, files: FILES };
 
 /** A RunnerLanes over a scripted hc (runner-hc-world.ts): `world` decides each hc answer, every call is recorded. */
@@ -45,8 +53,9 @@ const setup = (over: Partial<RunnerLanesDeps> = {}) => {
   const calls: string[][] = [];
   const published: [RunnerEventType, unknown][] = [];
   let tokens = 0;
+  const sessionsDir = join(runnerDir, "..", "sessions");
   const make = () => new RunnerLanes({
-    runnerDir, clock: fakeClock(T0), token: () => `tok-${++tokens}`, realpath: (p: string) => p,
+    runnerDir, sessionsDir, clock: fakeClock(T0), token: () => `tok-${++tokens}`, realpath: (p: string) => p,
     policy: { agents: { omo: ["omo", "--model", "{model}", "{prompt}"] }, allowedRoots: ["/repo"], sandbox: "optional", jobs: "allow", sandboxCheck: ["lane-sandbox", "--check"] },
     publish: (type, body) => { published.push([type, body]); },
     ...over,
@@ -66,7 +75,7 @@ const setup = (over: Partial<RunnerLanesDeps> = {}) => {
       return hcAnswer(world, argv) ?? ({ code: 0, out: "", err: "" } as Ran);
     },
   });
-  return { runnerDir, world, calls, published, lanes: make(), make, control };
+  return { runnerDir, sessionsDir, world, calls, published, lanes: make(), make, control };
 };
 
 test("a reused pane id after a server restart cannot be observed, steered or closed as the old lane", async () => {
@@ -175,7 +184,8 @@ test("recovery relaunches a lane whose old pane id now belongs to another live a
   t.world.instance = "core-2";
   t.world.panes = [{ pane_id: "hc:t1", agent: "omo", agent_status: "working" }];
   const before = t.calls.length;
-  expect((await t.lanes.recover("lane-a", "session-a", "# fresh brief\n", FILES)).result).toMatchObject({ pane: "hc:t2", relaunched: true, resumed: true });
+  writeSession(t.sessionsDir, "/repo", SESSION_A);
+  expect((await t.lanes.recover("lane-a", SESSION_A, "# fresh brief\n", FILES)).result).toMatchObject({ pane: "hc:t2", relaunched: true, resumed: true });
   expect(t.calls.slice(before).some((a) => a[2] === "kill")).toBe(false);
   expect(t.lanes.records()["lane-a"]?.hcInstance).toBe("hc:core-2");
 });
@@ -608,10 +618,35 @@ test("lane.start carries keywords and heavy env into the launch line, and a reco
   const first = launchLines(t.calls)[0] ?? "";
   expect(first).toStartWith(`unset ${GITHUB_UNSET}; export DO_NOT_TRACK=1 DORI_LANE_KEY=lane-a DORI_LANE_DAG=${laneDagFile("lane-a")} DORI_LANE_TOKEN_FILE=${t.lanes.tokenPath("lane-a")} DORI_LANE_OUT=${join(t.runnerDir, "briefs", "lane-a.out")} DORI_HEAVY_SLOTS=2 DORI_HEAVY_MAX_LOAD=40 ${gitCredentialExports()}; eval "$(DORI_SECRET_ENV_LOAD=1 dori secret env)"; omo --extension ${bridgeOf(t.runnerDir)} --model m1 --permission-preset full-access --tui-mode fullscreen 'ulw set goal and work. Read and execute`);
   t.world.panes = [];
-  const recovered = await t.lanes.recover("lane-a", "ses_123", "# fresh brief\n", FILES);
+  writeSession(t.sessionsDir, "/repo", SESSION_A);
+  const recovered = await t.lanes.recover("lane-a", SESSION_A, "# fresh brief\n", FILES);
   expect(recovered.result).toMatchObject({ pane: "hc:t2", tab: "", relaunched: true, resumed: true });
   const second = launchLines(t.calls).at(-1) ?? "";
-  expect(second).toContain(`DORI_HEAVY_SLOTS=2 DORI_HEAVY_MAX_LOAD=40 ${gitCredentialExports()}; eval "$(DORI_SECRET_ENV_LOAD=1 dori secret env)"; omo --extension ${bridgeOf(t.runnerDir)} --model m1 --permission-preset full-access --tui-mode fullscreen --session ses_123 'ulw set goal and work.`);
+  expect(second).toContain(`DORI_HEAVY_SLOTS=2 DORI_HEAVY_MAX_LOAD=40 ${gitCredentialExports()}; eval "$(DORI_SECRET_ENV_LOAD=1 dori secret env)"; omo --extension ${bridgeOf(t.runnerDir)} --model m1 --permission-preset full-access --tui-mode fullscreen --session ${SESSION_A} 'ulw set goal and work.`);
+});
+
+test("a recover resumes a session of the lane's cwd, forks one of another cwd, and starts fresh without a session file", async () => {
+  const launched = async (session: string, files: (sessionsDir: string) => void) => {
+    const t = setup();
+    await t.lanes.start(START);
+    t.world.panes = [];
+    files(t.sessionsDir);
+    const recovered = await t.lanes.recover("lane-a", session, "# fresh brief\n", FILES);
+    return { resumed: (recovered.result as { resumed?: boolean }).resumed, line: launchLines(t.calls).at(-1) ?? "" };
+  };
+  const own = await launched(SESSION_A, (dir) => { writeSession(dir, "/repo", SESSION_A); writeSession(dir, "/elsewhere", SESSION_B); });
+  expect(own.resumed).toBe(true);
+  expect(own.line).toContain(`--tui-mode fullscreen --session ${SESSION_A} 'ulw`);
+  expect(own.line).not.toContain("--fork");
+  const other = await launched(SESSION_B, (dir) => { writeSession(dir, "/elsewhere", SESSION_B); });
+  expect(other.resumed).toBe(true);
+  expect(other.line).toContain(`--tui-mode fullscreen --fork ${SESSION_B} 'ulw`);
+  expect(other.line).not.toContain("--session");
+  // An empty file is a stray omo left without a thread, and another session's file does not hold this one.
+  const missing = await launched(SESSION_B, (dir) => { writeSession(dir, "/repo", SESSION_A); writeSession(dir, "/elsewhere", SESSION_B, ""); });
+  expect(missing.resumed).toBe(false);
+  expect(missing.line).toContain("--tui-mode fullscreen 'ulw");
+  expect(missing.line).not.toMatch(/--session|--fork/);
 });
 
 test("agentArgv runs every lane under omo's full-access preset unless its profile already names a preset, and leaves omo's question tool on", () => {
@@ -620,6 +655,7 @@ test("agentArgv runs every lane under omo's full-access preset unless its profil
   const sandboxed = ["env", "V=1", "lane-sandbox", "omo", "--model", "{model}", "{prompt}"];
   expect(agentArgv(policy(sandboxed), "p", values)).toEqual(["env", "V=1", "lane-sandbox", "omo", "--model", "m1", "--permission-preset", "full-access", "--tui-mode", "fullscreen", "go"]);
   expect(agentArgv(policy(sandboxed), "p", values, "ses_1")).toEqual(["env", "V=1", "lane-sandbox", "omo", "--model", "m1", "--permission-preset", "full-access", "--tui-mode", "fullscreen", "--session", "ses_1", "go"]);
+  expect(agentArgv(policy(sandboxed), "p", values, "ses_1", undefined, "--fork")).toEqual(["env", "V=1", "lane-sandbox", "omo", "--model", "m1", "--permission-preset", "full-access", "--tui-mode", "fullscreen", "--fork", "ses_1", "go"]);
   expect(agentArgv(policy(["omo", "--permission-preset", "workspace", "{prompt}"]), "p", values)).toEqual(["omo", "--permission-preset", "workspace", "--tui-mode", "fullscreen", "go"]);
   expect(agentArgv(policy(["omo", "--permission-preset=ask", "{prompt}"]), "p", values)).toEqual(["omo", "--permission-preset=ask", "--tui-mode", "fullscreen", "go"]);
   expect(agentArgv(policy(["omo", "--no-ask-user=true", "{prompt}"]), "p", values)).toEqual(["omo", "--no-ask-user=true", "--permission-preset", "full-access", "--tui-mode", "fullscreen", "go"]);

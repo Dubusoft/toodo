@@ -57,7 +57,11 @@ type LaunchCommon = {
   readonly allowRepoMismatch?: boolean;
   /** `--sandbox` (or a relaunch of a lane recorded as sandboxed): every lane is sandboxed by default now, so this changes nothing. */
   readonly sandbox?: true;
-  /** Resume this agent session (recovery): the runner inserts `--session <id>` when its profile allows. */
+  /**
+   * Resume this agent session (recovery), or continue a closed lane's (`--continue-from`, continuedSession): the
+   * runner passes `--session <id>` for a session of the lane's cwd and `--fork <id>` for one of another, when its
+   * profile allows.
+   */
   readonly session?: string;
   /** `--grant NAME` (repeatable): names in the lane's runner's runner-config `grants`, recorded on the lane as `grants`. */
   readonly grants?: readonly string[];
@@ -131,6 +135,33 @@ export const launchReview = (input: LaunchInput): boolean =>
 
 /** Whether the launch is a web-manual lane, fresh or relaunched. */
 const launchWebManual = (input: LaunchInput): boolean => input.kind === "manual" || (input.kind === "relaunch" && input.webManual === true);
+
+/**
+ * The omo session a `dori launch --continue-from <closed key>` starts from, and the line that says so: the closed
+ * lane's recorded `omoSession`, which the new lane's runner forks into the new lane's directory. That session file
+ * lives on the machine the closed lane ran on, so `input` (already placed) must go to that lane's runner, and that
+ * runner must have announced LANE_SESSION_FORK_FEATURE: an older one passes `--session` in another cwd and leaves the
+ * lane on omo's confirm prompt. Refused with a LAUNCH_CONTINUE_* LaunchError.
+ */
+export const continuedSession = async (
+  deps: Pick<FlowDeps, "registry" | "ops">, input: LaunchInput, from: string,
+): Promise<{ readonly session: string; readonly line: string }> => {
+  const closed = await deps.registry.read(from);
+  if (!closed) throw new LaunchError(`LAUNCH_CONTINUE_UNKNOWN ${input.key}: --continue-from ${from} names no registered lane`);
+  if (!closed.closedAt) throw new LaunchError(`LAUNCH_CONTINUE_OPEN ${input.key}: lane ${from} is not closed; continue its work in that lane, or close it first`);
+  if (closed.webManual) throw new LaunchError(`LAUNCH_CONTINUE_MANUAL ${input.key}: lane ${from} was a web-manual lane; its session belongs to its owner`);
+  if (!closed.omoSession) throw new LaunchError(`LAUNCH_CONTINUE_NO_SESSION ${input.key}: lane ${from} recorded no omo session; launch without --continue-from`);
+  if (launchWebManual(input)) throw new LaunchError(`LAUNCH_CONTINUE_MANUAL ${input.key}: a web-manual lane never continues a saved session`);
+  const runner = closed.runner ?? machineRunner(closed.machine);
+  const placed = machineRunner(input.machine);
+  if (runner !== placed) {
+    throw new LaunchError(`LAUNCH_CONTINUE_MACHINE ${input.key}: lane ${from} ran on runner ${runner} and its session file stays there, but this launch is placed on ${placed}; launch with --machine ${runner}, or without --continue-from`);
+  }
+  if (!(await deps.ops.sessionForkSupported(input.machine))) {
+    throw new LaunchError(`LAUNCH_CONTINUE_RUNNER_OUTDATED ${input.key}: runner ${placed} is not connected or does not announce lane-session-fork-v1 (dori update on that machine); launch without --continue-from`);
+  }
+  return { session: closed.omoSession, line: `LAUNCH_CONTINUES ${input.key} continues lane ${from}'s omo session ${closed.omoSession}` };
+};
 
 /** A `--task` value: a positive integer in decimal, else undefined. Toodo itself is not asked whether the task exists. */
 export const parseLaneTask = (value: string): number | undefined => {
@@ -543,6 +574,11 @@ export const launchLane = async (deps: FlowDeps, input: LaunchInput, existing?: 
   const webManual = launchWebManual(input);
   if (webManual && !sandbox) throw new LaunchError(`LAUNCH_MANUAL_UNSANDBOXED ${input.key}: a web-manual lane runs only sandboxed (${choice.skipped ?? "no sandbox"})`);
   if (webManual && input.session !== undefined) throw new LaunchError(`LAUNCH_MANUAL_SESSION ${input.key}: a web-manual lane never resumes a saved session`);
+  // Checked again before the reservation: a task lane's session is a closed lane's (continuedSession), and a runner
+  // that lost lane-session-fork-v1 since would put it on omo's confirm prompt in the new lane's directory.
+  if (input.kind === "task" && input.session !== undefined && !(await deps.ops.sessionForkSupported(input.machine))) {
+    throw new LaunchError(`LAUNCH_CONTINUE_RUNNER_OUTDATED ${input.key}: runner ${machineRunner(input.machine)} is not connected or does not announce lane-session-fork-v1; launch without --continue-from`);
+  }
   if (input.grants?.length && !sandbox) throw new LaunchError(`LAUNCH_GRANT_REFUSED ${input.key}: --grant needs a sandboxed lane (${choice.skipped ?? "no sandbox"})`);
   // Decided once, at the lane's first launch; a relaunch keeps what its lane records, whatever its runner can do now.
   const conversation = existing ? existing.conversation : webManual ? undefined : await firstConversation(deps, input);

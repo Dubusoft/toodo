@@ -66,7 +66,7 @@ export type Lane = {
   readonly sessionVia?: string;
   /**
    * The omo session id the lane's runner saw the lane's agent run (a `lane.progress` `omoSession`), shown by dori
-   * status and the lane panel. Recovery does not resume it: it reads `session`.
+   * status and the lane panel. Recovery resumes it when `session` is empty (runner lanes never set `session`).
    */
   readonly omoSession?: string;
   readonly brief: string;

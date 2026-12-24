@@ -81,6 +81,11 @@ export type RunnerCall = {
    * call with no view of live connections, which never lists a lane's folders.
    */
   laneDirSupported?(label: string): boolean | Promise<boolean>;
+  /**
+   * Whether the label's live connection announced LANE_SESSION_FORK_FEATURE now (a `lane.start` carries a closed lane's
+   * session only then); absent on a call with no view of live connections, which never continues one.
+   */
+  laneSessionForkSupported?(label: string): boolean | Promise<boolean>;
 };
 
 export const CALL_TIMEOUT_MS = 30_000;
@@ -144,7 +149,7 @@ export type RunnerCallsDeps = {
     | "laneConversationToolTitleSupported" | "laneConversationToolProgressSupported" | "laneConversationEntryTimeSupported"
     | "laneConversationThinkingTimeSupported" | "laneConversationStatusSupported" | "laneConversationLiveThoughtSupported"
     | "laneConversationOlderSupported" | "lanePromptAnswerSupported" | "laneQuestionResponseSupported" | "laneQuestionDismissSupported"
-    | "laneDirSupported">>;
+    | "laneDirSupported" | "laneSessionForkSupported">>;
   readonly attempts?: AttemptLog;
   /** The proto the label said hello with (hub row), undefined when unknown. */
   readonly proto: (label: string) => number | undefined;
@@ -249,6 +254,11 @@ export class RunnerCalls implements RunnerCall {
   /** Whether the label's live connection announced `lane-dir-v1` (`RunnerAccept`'s check). */
   laneDirSupported(label: string): boolean {
     return this.deps.accept.laneDirSupported?.(label) ?? false;
+  }
+
+  /** Whether the label's live connection announced `lane-session-fork-v1` (`RunnerAccept`'s check). */
+  laneSessionForkSupported(label: string): boolean {
+    return this.deps.accept.laneSessionForkSupported?.(label) ?? false;
   }
 
   private gate(label: string, type: DurableCommandType | QueryType): void {

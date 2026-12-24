@@ -19,6 +19,10 @@ export const USAGE = `dori <command> [options]
                 [--mode ulw|mass-ulw]   override the mode (mode: ref, else judged from the task): ulw for clear, contained work; mass-ulw for wide or vague work
                 --brief, --workspace   removed: LAUNCH_BRIEF_REMOVED / LAUNCH_WORKSPACE_REMOVED (exit 1); write the work into a Toodo task instead
                 [--share-thread] [--allow-repo-mismatch]   refused when another open lane has the thread or the git checkout, or cwd's repo is not in Done
+                [--continue-from KEY]   continue closed lane KEY's recorded omo session (its runner forks it into the new lane's directory; LAUNCH_CONTINUES);
+                                       refused when KEY is unknown, open, web-manual or recorded no session (LAUNCH_CONTINUE_UNKNOWN / _OPEN / _MANUAL /
+                                       _NO_SESSION), placed on another runner than KEY's (LAUNCH_CONTINUE_MACHINE), or that runner lacks lane-session-fork-v1
+                                       (LAUNCH_CONTINUE_RUNNER_OUTDATED); a HOLD does not queue the session (LAUNCH_CONTINUE_NOT_QUEUED)
                 [--force]   start a task that waits until a future time (LAUNCH_TASK_WAITING) or is marked autopilot while autopilot.executor is on (LAUNCH_TASK_AUTOPILOT)
                 [--grant NAME]   repeatable: a named path grant from the lane's runner's runner-config.json grants table (write/read paths the sandbox opens
                                        for this lane only; the hide list still wins); an unknown name, an unsandboxed lane or an older runner refuses the launch
