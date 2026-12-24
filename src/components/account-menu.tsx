@@ -161,10 +161,10 @@ export function AccountMenu({ onOpenSettings, triggerRef }: { onOpenSettings: ()
   const t = m.app.account;
   const account = useAccount();
   const language = useAppLanguageChoice();
-  const doriLanguage = useDoriLanguageChoice();
+  const agentLanguage = useDoriLanguageChoice();
   const serverDown = useServerDown();
   const phone = usePhone();
-  // Dori's language waits for the App language to be read too: its first change sets the App language when unset.
+  // The Agent language waits for the App language to be read too: its first change sets the App language when unset.
   const languagesDisabled = language.value === null || serverDown;
   const [usageOpen, setUsageOpen] = useState(false);
   const [confirmingSignOut, setConfirmingSignOut] = useState(false);
@@ -213,17 +213,17 @@ export function AccountMenu({ onOpenSettings, triggerRef }: { onOpenSettings: ()
               ))}
             </DropdownMenuRadioGroup>
           </DropdownMenuSubMenu>
-          {doriLanguage && (
+          {agentLanguage && (
             <DropdownMenuSubMenu
               icon={<Languages />}
-              label={m.settings.doriLanguage}
+              label={m.settings.agentLanguage}
               presentation={phone ? "drill-in" : "flyout"}
-              header={phone ? <SubMenuHeader title={m.settings.doriLanguage} /> : undefined}
+              header={phone ? <SubMenuHeader title={m.settings.agentLanguage} /> : undefined}
               isDisabled={languagesDisabled}
             >
-              <DropdownMenuRadioGroup label={m.settings.doriLanguage} value={doriLanguage.value} onChange={doriLanguage.choose}>
-                {doriLanguage.options.map((option) => (
-                  <DropdownMenuRadioItem key={option.value} value={option.value} label={option.label} isDisabled={!doriLanguage.editable} />
+              <DropdownMenuRadioGroup label={m.settings.agentLanguage} value={agentLanguage.value} onChange={agentLanguage.choose}>
+                {agentLanguage.options.map((option) => (
+                  <DropdownMenuRadioItem key={option.value} value={option.value} label={option.label} isDisabled={!agentLanguage.editable} />
                 ))}
               </DropdownMenuRadioGroup>
             </DropdownMenuSubMenu>
