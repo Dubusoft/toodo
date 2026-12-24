@@ -1080,13 +1080,23 @@ test("macOS: a granted lane may write and delete in its write grants and read it
   expect(allows(hidden, "file-read-data", join(notes, "a.md"))).toBe(false);
 }, 30_000);
 
+/** Whether stat succeeds on `path`, the test bash's `[ -e ]` makes. */
+const statable = (path: string): boolean => {
+  try {
+    return statSync(path, { throwIfNoEntry: false }) !== undefined;
+  } catch {
+    return false;
+  }
+};
+
 /** The `<mode> <path>` lines a template's --explain prints, comments dropped. */
 const explainRows = (out: string): string[] => out.split("\n").filter((l) => l !== "" && !l.startsWith("#"));
 
 /**
  * The mounts bwrap makes from `argv`, as --explain rows in mount order: a bind is rw or ro (ro over /dev/null hides the
  * path), a tmpfs other than the root that is remounted read-only later hides its path and any other tmpfs starts empty;
- * a -try bind of a missing source is skipped, as bwrap skips it.
+ * a -try bind is skipped when stat fails on its source, as the wrapper's [ -e ] and bwrap skip it. Existence is not
+ * enough: a host sandbox can let a path be seen yet refuse its stat (macOS lanes hide ~/.zsh_history that way).
  */
 const mountTable = (argv: string[]): string[] => {
   const rows: string[] = [];
@@ -1096,7 +1106,7 @@ const mountTable = (argv: string[]): string[] => {
     if (withTwo.has(o)) {
       const src = argv[i + 1] as string, dst = argv[i + 2] as string;
       i += 3;
-      if (o.endsWith("-try") && !existsSync(src)) continue;
+      if (o.endsWith("-try") && !statable(src)) continue;
       if (o === "--bind" || o === "--bind-try") rows.push(`rw ${dst}`);
       // The ssh_config.d copies under /etc or /usr show as ro; any other --ro-bind-data is the empty file a hidden path gets.
       else if (o === "--ro-bind-data") rows.push(`${dst.startsWith("/etc/") || dst.startsWith("/usr/") ? "ro" : "hide"} ${dst}`);
