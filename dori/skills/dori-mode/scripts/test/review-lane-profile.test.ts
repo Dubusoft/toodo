@@ -1,5 +1,5 @@
-import { afterEach, expect, test } from "bun:test";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { afterAll, afterEach, expect, test } from "bun:test";
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -16,6 +16,12 @@ import { hcAnswer, newHcWorld, sentTo } from "./runner-hc-world.ts";
 
 const dirs: string[] = [];
 afterEach(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
+/** Keep the Linux template's Landlock guard beside a temporary wrapper instead of in the repository. */
+const wrapperDir = realpathSync(mkdtempSync(join(tmpdir(), "lane-sandbox-wrapper-")));
+const linuxWrapper = join(wrapperDir, "lane-sandbox");
+copyFileSync(LANE_SANDBOX_TEMPLATE, linuxWrapper);
+afterAll(() => rmSync(wrapperDir, { recursive: true, force: true }));
+
 const scratch = (): string => {
   const d = realpathSync(mkdtempSync(join(tmpdir(), "review-lane-")));
   dirs.push(d);
@@ -57,7 +63,7 @@ const runLinux = async (home: string, cwd: string, args: string[], env: Record<s
   writeFileSync(join(bin, "bwrap"), `#!/bin/sh\nprintf '%s\\n' "$@" > "${out}"\n`);
   chmodSync(join(bin, "bwrap"), 0o755);
   rmSync(out, { force: true });
-  const child = Bun.spawn(["bash", LANE_SANDBOX_TEMPLATE, ...args], { cwd, env: { PATH: `${bin}:${process.env.PATH ?? ""}`, HOME: home, ...env }, stdout: "pipe", stderr: "pipe" });
+  const child = Bun.spawn(["bash", linuxWrapper, ...args], { cwd, env: { PATH: `${bin}:${process.env.PATH ?? ""}`, HOME: home, ...env }, stdout: "pipe", stderr: "pipe" });
   const [code, stdout, err] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
   let argv: string[] = [];
   try { argv = readFileSync(out, "utf8").split("\n"); } catch { /* bwrap never ran */ }
