@@ -61,7 +61,7 @@ dori pr status --repo <owner>/<repo> --head <branch>
 git push https://github.com/<owner>/<repo>.git HEAD:refs/heads/<branch>
 ```
 
-The push names the https URL: an ssh remote doesn't use the helper. `~/.npmrc` stays hidden from lanes; a registry token goes in the store as `NPM_TOKEN` instead, and a lane runs npm with it as `dori secret exec -- npm ...`.
+The push names the https URL; an SSH GitHub origin (`git@github.com:` or `ssh://git@github.com/`) is rewritten to https in a lane, since the sandbox hides the SSH keys, so `git push origin` and `git fetch origin` use the helper too. `~/.npmrc` stays hidden from lanes; a registry token goes in the store as `NPM_TOKEN` instead, and a lane runs npm with it as `dori secret exec -- npm ...`.
 
 ## Proxy execution
 

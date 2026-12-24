@@ -136,9 +136,11 @@ test("a review lane gets the GitHub tokens unset, but no credential helper", asy
 /** The script start that removes every inherited GitHub token on Windows. */
 const PS_UNSET = GITHUB_UNSET.split(" ").map((name) => `Remove-Item -LiteralPath Env:${name} -ErrorAction SilentlyContinue; `).join("");
 /** The Windows assignments that point git push at `dori git-credential`. */
-const PS_GIT = "$env:GIT_CONFIG_COUNT='3'; $env:GIT_CONFIG_KEY_0='credential.https://github.com.helper'; $env:GIT_CONFIG_VALUE_0=''; "
+const PS_GIT = "$env:GIT_CONFIG_COUNT='5'; $env:GIT_CONFIG_KEY_0='credential.https://github.com.helper'; $env:GIT_CONFIG_VALUE_0=''; "
   + "$env:GIT_CONFIG_KEY_1='credential.https://github.com.helper'; $env:GIT_CONFIG_VALUE_1='!dori git-credential'; "
-  + "$env:GIT_CONFIG_KEY_2='credential.https://github.com.useHttpPath'; $env:GIT_CONFIG_VALUE_2='true'; ";
+  + "$env:GIT_CONFIG_KEY_2='credential.https://github.com.useHttpPath'; $env:GIT_CONFIG_VALUE_2='true'; "
+  + "$env:GIT_CONFIG_KEY_3='url.https://github.com/.insteadOf'; $env:GIT_CONFIG_VALUE_3='git@github.com:'; "
+  + "$env:GIT_CONFIG_KEY_4='url.https://github.com/.insteadOf'; $env:GIT_CONFIG_VALUE_4='ssh://git@github.com/'; ";
 
 test("a Windows runner removes the inherited GitHub tokens and sets the credential helper", async () => {
   const t = setup(undefined, "win32");

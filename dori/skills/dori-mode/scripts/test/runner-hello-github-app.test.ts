@@ -78,9 +78,11 @@ const firstLaunchLine = async (): Promise<string> => {
 
 /** What every lane launch line holds, whatever the supervisor said or the runner inherited. */
 const expectWithoutGitHubTokens = (line: string): void => {
-  expect(line).toContain(" GIT_CONFIG_COUNT=3 GIT_CONFIG_KEY_0=credential.https://github.com.helper GIT_CONFIG_VALUE_0='' "
+  expect(line).toContain(" GIT_CONFIG_COUNT=5 GIT_CONFIG_KEY_0=credential.https://github.com.helper GIT_CONFIG_VALUE_0='' "
     + "GIT_CONFIG_KEY_1=credential.https://github.com.helper GIT_CONFIG_VALUE_1='!dori git-credential' "
-    + "GIT_CONFIG_KEY_2=credential.https://github.com.useHttpPath GIT_CONFIG_VALUE_2=true;");
+    + "GIT_CONFIG_KEY_2=credential.https://github.com.useHttpPath GIT_CONFIG_VALUE_2=true "
+    + "GIT_CONFIG_KEY_3=url.https://github.com/.insteadOf GIT_CONFIG_VALUE_3=git@github.com: "
+    + "GIT_CONFIG_KEY_4=url.https://github.com/.insteadOf GIT_CONFIG_VALUE_4=ssh://git@github.com/;");
   expect(line).toStartWith("unset ");
   expect(line.slice(0, line.indexOf(";"))).toContain(" GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN");
   expect(line).not.toMatch(/\b(GH_TOKEN|GITHUB_TOKEN)=/);

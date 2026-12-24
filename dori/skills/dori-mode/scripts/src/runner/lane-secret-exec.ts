@@ -22,14 +22,18 @@ export const withoutGitHubTokens = (values: Readonly<Record<string, string>>): R
  * The git configuration a lane that may push gets, as `GIT_CONFIG_COUNT` / `GIT_CONFIG_KEY_<n>` /
  * `GIT_CONFIG_VALUE_<n>` pairs: an empty helper resets every inherited helper for https://github.com (gh's, which
  * read GH_TOKEN), then `!<cli> git-credential` asks the supervisor for a push token on each use, with the
- * repository path it needs. Scoped to https://github.com, so other hosts' helpers and SSH remotes are
- * unaffected. `cli` is the lane's `dori`, already quoted for the shell git runs the helper with.
+ * repository path it needs. The helper is scoped to https://github.com, so other hosts' helpers are unaffected.
+ * SSH GitHub remotes (`git@github.com:` and `ssh://git@github.com/`) are rewritten to https, because the lane
+ * sandbox hides the SSH private keys: fetch and push of an SSH origin go over https with the helper's token.
+ * `cli` is the lane's `dori`, already quoted for the shell git runs the helper with.
  */
 export const laneGitConfigEnv = (cli: string): [string, string][] => {
   const config: readonly (readonly [string, string])[] = [
     ["credential.https://github.com.helper", ""],
     ["credential.https://github.com.helper", `!${cli} git-credential`],
     ["credential.https://github.com.useHttpPath", "true"],
+    ["url.https://github.com/.insteadOf", "git@github.com:"],
+    ["url.https://github.com/.insteadOf", "ssh://git@github.com/"],
   ];
   return [
     ["GIT_CONFIG_COUNT", String(config.length)],

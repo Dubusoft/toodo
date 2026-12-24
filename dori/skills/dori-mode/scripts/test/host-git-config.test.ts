@@ -3,10 +3,24 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { laneGitConfigEnv } from "../src/runner/lane-secret-exec.ts";
 import { hostGitEnv, run } from "../src/run.ts";
 
 const root = mkdtempSync(join(tmpdir(), "host-git-config-"));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
+
+test("a lane's git env rewrites SSH GitHub remotes to https", async () => {
+  const env = {
+    PATH: process.env.PATH ?? "", GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1",
+    ...Object.fromEntries(laneGitConfigEnv("dori")),
+  };
+  const dir = mkdtempSync(join(root, "ssh-rewrite-"));
+  for (const remote of ["git@github.com:o/r.git", "ssh://git@github.com/o/r.git"]) {
+    const proc = Bun.spawn(["git", "ls-remote", "--get-url", remote], { cwd: dir, env, stdout: "pipe", stderr: "ignore" });
+    expect((await new Response(proc.stdout).text()).trim()).toBe("https://github.com/o/r.git");
+    expect(await proc.exited).toBe(0);
+  }
+});
 
 /** A script that creates `marker` when anything runs it. */
 const trap = (path: string, marker: string): string => {
