@@ -255,6 +255,15 @@ describe("supervisor status", () => {
     expect((await server.send("PUT", "/mcp/supervisor-status", AGENT, marked("yes"))).status).toBe(400);
   });
 
+  test("a lane may name its omo session, only as a non-empty text", async () => {
+    const server = await start();
+    const named = (omoSession: unknown) => ({ ...snapshot(1), lanes: [{ ...snapshot(1).lanes[0]!, omoSession }] });
+    expect((await server.send("PUT", "/mcp/supervisor-status", AGENT, named("ses_abc123"))).status).toBe(200);
+    expect((await server.send("PUT", "/mcp/supervisor-status", AGENT, named(""))).status).toBe(400);
+    expect((await server.send("PUT", "/mcp/supervisor-status", AGENT, named(7))).status).toBe(400);
+    expect((await server.send("PUT", "/mcp/supervisor-status", AGENT, named(null))).status).toBe(400);
+  });
+
   test("a stream with watch=0 gets every snapshot but is not counted as a panel", async () => {
     const server = await start();
     await server.send("PUT", "/mcp/supervisor-status", AGENT, snapshot(1));

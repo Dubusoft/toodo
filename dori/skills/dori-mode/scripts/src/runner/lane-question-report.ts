@@ -43,17 +43,21 @@ const callReport = (questions: readonly OmoQuestion[]): string | undefined => {
 /**
  * Pin the sessions of live lanes for questions even without an activity subscriber. A lane is live while the lead's
  * notice is "working" or "not-done" (back at work after an objection); a paused, done-claimed, verified or closed
- * lane is not watched. Only sending lines needs hub opt-in.
+ * lane is not watched. Only sending lines needs hub opt-in. Each session id newly resolved for a lane goes out once
+ * as a journaled `lane.progress` `omoSession`, so the supervisor's registry names the session the lane runs.
  */
 export const laneActivityPass = (deps: {
   readonly watch: Pick<OmoWatch, "activity" | "release" | "questions" | "takeClosed">;
   readonly client: Pick<RunnerClient, "activity" | "connected">;
   readonly lanes: Pick<RunnerLanes, "records" | "activitySessions" | "sampleQuestions">;
+  readonly publish: RunnerLanesDeps["publish"];
   readonly now: () => number;
   readonly signal: AbortSignal;
 }) => {
   const sessions = new Map<string, { readonly id: string; readonly tokenHash: string }>();
   const sent = new Map<string, string>();
+  /** The session id last published per lane: a lane paused and resumed on the same session is not published again. */
+  const published = new Map<string, string>();
   let sender: RunnerClient["activity"];
   let checkAt = -Infinity;
   let resolving = false;
@@ -97,6 +101,7 @@ export const laneActivityPass = (deps: {
       if (deps.signal.aborted) return;
       checkAt = deps.now() + 10_000;
       const current = deps.lanes.records();
+      for (const key of published.keys()) if (!current[key]) published.delete(key);
       for (const { key, tokenHash } of active) {
         const record = current[key];
         if (!record || record.tokenHash !== tokenHash || !live(record)) continue;
@@ -107,6 +112,10 @@ export const laneActivityPass = (deps: {
         if (id) {
           sessions.set(key, { id, tokenHash });
           sample(record, id);
+          if (published.get(key) !== id) {
+            deps.publish("lane.progress", { key, omoSession: id });
+            published.set(key, id);
+          }
         }
       }
     } finally {

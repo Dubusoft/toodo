@@ -168,6 +168,7 @@ const isLane = (value: unknown): boolean =>
   isOptionalLink(value.prUrl) &&
   (value.webManual === undefined || value.webManual === true) &&
   (value.takeover === undefined || value.takeover === true) &&
+  (value.omoSession === undefined || (isText(value.omoSession) && value.omoSession !== "")) &&
   isDag(value.dag) &&
   isScreen(value.screen);
 

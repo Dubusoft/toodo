@@ -148,6 +148,7 @@ export const details = {
     panelShown: "Panel to show",
     machine: "Machine",
     model: "Model",
+    omoSession: "omo session",
     key: "Lane key",
     details: "Details",
     opened: "Opened",

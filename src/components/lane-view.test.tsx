@@ -262,6 +262,7 @@ const snapshot = (screen: LaneScreen = { text: "$ npm test" }, at = Date.now()):
       ageMin: 12,
       progress: "writing the view",
       prUrl: "https://github.com/o/r/pull/9",
+      omoSession: "ses_7f3a-91c2",
       screen,
     },
     { key: "solo", status: "paused", task: null, machine: "local", model: null, ageMin: 3, progress: null, screen: null },
@@ -474,6 +475,8 @@ describe("LaneView of a working lane", () => {
     fireEvent.click(lane.getByRole("button", { name: /^Details/ }));
     const facts = within(await screen.findByRole("dialog", { name: en.details.sheet.laneTitle }));
     expect(facts.getByRole("link", { name: "Pull request" })).toHaveAttribute("href", "https://github.com/o/r/pull/9");
+    expect(facts.getByText(en.details.lane.omoSession)).toBeInTheDocument();
+    expect(facts.getByText("ses_7f3a-91c2")).toBeInTheDocument();
     fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
     // Its terminal shows in a tab beside the conversation the view opens on.
     await showTerminal();
@@ -485,6 +488,16 @@ describe("LaneView of a working lane", () => {
     expect(lane.getByText(/^Screen as of .* ago$/)).toBeInTheDocument();
     expect(lane.queryByText(/^Updated/)).toBeNull();
     expect(lane.queryByText("Live")).toBeNull();
+  });
+
+  it("shows no omo session fact for a lane that names none", async () => {
+    localStorage.setItem("toodo-server-token", "secret");
+    followStatusRecordingPaths();
+    const lane = await showLane("solo");
+    fireEvent.click(lane.getByRole("button", { name: /^Details/ }));
+    const facts = within(await screen.findByRole("dialog", { name: en.details.sheet.laneTitle }));
+    expect(facts.getByText(en.details.lane.key)).toBeInTheDocument();
+    expect(facts.queryByText(en.details.lane.omoSession)).toBeNull();
   });
 
   it("watches the terminal of a lane claimed done live", async () => {

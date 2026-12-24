@@ -294,6 +294,12 @@ const setAsking = async (deps: LaneHubDeps, label: string, key: string, asking: 
     lane && !lane.closedAt && lane.runner === label && lane.asking !== asking ? { ...lane, asking } : undefined);
 };
 
+/** Records the omo session the owning runner saw an open lane's agent run; a closed lane keeps the one it had. */
+const setOmoSession = async (deps: LaneHubDeps, label: string, key: string, omoSession: string): Promise<void> => {
+  await deps.registry.update(key, (lane) =>
+    lane && !lane.closedAt && lane.runner === label && lane.omoSession !== omoSession ? { ...lane, omoSession } : undefined);
+};
+
 /** How the lead answers a LANE_ASKING prompt without typing into the lane's pane. */
 const answerHint = (key: string): string => `answer: dori lane answer ${key} --option N (from 1) or --text TEXT`;
 
@@ -393,6 +399,7 @@ export const acceptLaneEvent = async (deps: LaneHubDeps, label: string, frame: A
       // The lane's question tool call closed in omo: its forms still waiting on the owner close in the next decision
       // round (owner-decisions.ts closeStaleDecisions), which also clears the thread's waiting mark.
       if (frame.body.questionClosed?.length) markClosedInLane(deps.stateDir, lane, frame.body.questionClosed, LANE_QUESTION_TOOL_DOC, deps.now());
+      if (frame.body.omoSession) await setOmoSession(deps, label, key, frame.body.omoSession);
       return;
     case "lane.ack": return onAck(deps, label, frame, key);
     case "lane.report": return onReport(deps, label, frame, lane, key);

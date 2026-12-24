@@ -16,7 +16,7 @@ import { RunnerClient } from "../src/runner/client.ts";
 import { Outbox } from "../src/runner/outbox.ts";
 import { RunnerState } from "../src/runner/state.ts";
 import {
-  decodeFrame, encodeFrame, LANE_ASKING_FEATURE, PROTO, type RunnerEventType, runnerEvent, supervisorControl, type TurnEvidence,
+  decodeFrame, encodeFrame, LANE_ASKING_FEATURE, LANE_SESSION_FEATURE, PROTO, type RunnerEventType, runnerEvent, supervisorControl, type TurnEvidence,
 } from "../src/runner/protocol.ts";
 import { STARTUP_GRACE_MS } from "../src/runner/serve.ts";
 import type { Connector, Transport } from "../src/runner/transport.ts";
@@ -281,6 +281,42 @@ test.each([false, true])("live and replayed clears require supervisor opt-in: %s
     client.publish("lane.progress", clear);
     pair.pump();
     const expected = supported ? clear : { key: "lane-a" };
+    expect(received).toEqual([[1, "lane.progress", expected], [2, "lane.progress", expected]]);
+  } finally {
+    pair.sever();
+    outbox.close();
+    state.close();
+  }
+});
+
+test.each([false, true])("omoSession goes out only to a supervisor whose hello.ok said laneSession: %s", async (supported) => {
+  const { runnerDir } = setup();
+  const clock = fakeClock(T0);
+  const state = new RunnerState(runnerDir, clock);
+  state.boot();
+  const outbox = new Outbox(runnerDir, clock);
+  const pair = memoryPair();
+  const client = new RunnerClient({ label: "box", hostId: "host" }, { state, outbox, clock, connect: async () => pair.runner });
+  const received: unknown[] = [];
+  pair.supervisor.onLine((line) => {
+    const frame = decodeFrame(line, "runner");
+    if (frame.type === "hello") {
+      expect(frame.body.features).toContain(LANE_SESSION_FEATURE);
+      pair.supervisor.send(encodeFrame(supervisorControl({ runner: "box", gen: 1, epoch: 1 }, "hello.ok", {
+        proto: PROTO, epoch: 1, eventAck: 0, ...(supported ? { laneSession: true } : {}),
+      })));
+    } else if ("seq" in frame) received.push([frame.seq, frame.type, frame.body]);
+  });
+  try {
+    const session = { key: "lane-a", omoSession: "s1" };
+    client.publish("lane.progress", session);
+    const connected = client.connectOnce();
+    await Promise.resolve();
+    pair.pump();
+    expect((await connected).ok).toBe(true);
+    client.publish("lane.progress", session);
+    pair.pump();
+    const expected = supported ? session : { key: "lane-a" };
     expect(received).toEqual([[1, "lane.progress", expected], [2, "lane.progress", expected]]);
   } finally {
     pair.sever();

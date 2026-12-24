@@ -151,6 +151,7 @@ export const details: Partial<Messages["details"]> = {
     panelShown: "표시할 패널",
     machine: "작업용 컴퓨터",
     model: "모델",
+    omoSession: "omo 세션",
     key: "레인 키",
     details: "자세히",
     opened: "시작",

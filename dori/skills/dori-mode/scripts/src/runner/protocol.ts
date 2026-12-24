@@ -157,6 +157,12 @@ export const LANE_QUESTION_DISMISS_FEATURE = "lane-question-dismiss-v1";
  * runner send the field: an older supervisor refuses a body with an unknown field.
  */
 export const LANE_QUESTION_CLOSED_FEATURE = "lane-question-closed-v1";
+/**
+ * The hello feature of a runner that reports the omo session it saw a lane's agent run (a `lane.progress`
+ * `omoSession`). A supervisor that takes it answers `hello.ok` with `laneSession`, and only then does the runner send
+ * the field: an older supervisor refuses a body with an unknown field.
+ */
+export const LANE_SESSION_FEATURE = "lane-session-v1";
 /** The features this runner build announces in its hello. */
 export const RUNNER_FEATURES: readonly string[] = [
   LANE_ANSWER_FEATURE, LANE_CONVERSATION_FEATURE, LANE_CONVERSATION_STREAM_FEATURE, LANE_CONVERSATION_TOOL_STATUS_FEATURE,
@@ -164,6 +170,7 @@ export const RUNNER_FEATURES: readonly string[] = [
   LANE_CONVERSATION_THINKING_TIME_FEATURE, LANE_CONVERSATION_STATUS_FEATURE, LANE_CONVERSATION_LIVE_THOUGHT_FEATURE,
   LANE_CONVERSATION_OLDER_FEATURE, LANE_ASKING_FEATURE, LANE_PROMPT_ANSWER_FEATURE, LANE_DIR_FEATURE, LANE_ACTIVITY_FEATURE,
   GITHUB_OP_FEATURE, LANE_QUESTION_RESPONSE_FEATURE, LANE_QUESTION_DISMISS_FEATURE, LANE_QUESTION_CLOSED_FEATURE,
+  LANE_SESSION_FEATURE,
 ];
 /** The first protocol version with the secret frames (`secret.get`, `secret.value`, `secret.run`, `secret.run.result`). */
 export const SECRET_PROTO = 6;

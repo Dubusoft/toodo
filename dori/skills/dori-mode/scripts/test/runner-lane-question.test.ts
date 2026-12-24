@@ -24,6 +24,9 @@ const setup = async () => {
   const closed = new Map<string, readonly OmoQuestion[]>();
   const events: [string, unknown][] = [];
   const commands: string[][] = [];
+  /** The session id the pass resolves for the lane, and what the pass itself publishes. */
+  const resolved = { id: "session" };
+  const passEvents: [string, unknown][] = [];
   const make = () => {
     const lanes = new RunnerLanes({
       runnerDir: state.dir, clock, sendRpc: false, realpath: (p) => p,
@@ -38,10 +41,11 @@ const setup = async () => {
     });
     const pass = laneActivityPass({
       lanes: {
-        records: () => lanes.records(), activitySessions: async () => new Map([[key, "session"]]),
+        records: () => lanes.records(), activitySessions: async () => new Map([[key, resolved.id]]),
         sampleQuestions: lanes.sampleQuestions.bind(lanes),
       },
       client: { connected: true, activity: undefined }, now: clock.now, signal: new AbortController().signal,
+      publish: (type, body) => { passEvents.push([type, body]); },
       watch: {
         activity: () => undefined, questions: () => calls, release: () => {},
         takeClosed: () => { const taken = new Map(closed); closed.clear(); return taken; },
@@ -54,8 +58,23 @@ const setup = async () => {
   clock.at += STARTUP_GRACE_MS + 1;
   events.length = 0;
   await runner.pass();
-  return { ...runner, make, world, events, calls, closed, commands };
+  return { ...runner, make, world, events, calls, closed, commands, clock, resolved, passEvents };
 };
+
+test("a newly resolved omo session is published once, and again only when it changes", async () => {
+  const t = await setup();
+  expect(t.passEvents).toEqual([["lane.progress", { key, omoSession: "session" }]]);
+  await t.pass();
+  t.clock.at += 10_001;
+  await t.pass();
+  expect(t.passEvents).toHaveLength(1);
+  t.resolved.id = "session-2";
+  t.clock.at += 10_001;
+  await t.pass();
+  expect(t.passEvents).toEqual([
+    ["lane.progress", { key, omoSession: "session" }], ["lane.progress", { key, omoSession: "session-2" }],
+  ]);
+});
 
 test("a reported call that closes in omo is published once as closed, and an unreported one is not", async () => {
   const t = await setup();

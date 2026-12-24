@@ -176,6 +176,8 @@ export type SupervisorLane = {
    * once the writer detaches. Absent on every other lane, and from an older supervisor.
    */
   readonly takeover?: true;
+  /** The lane's omo session id: absent until its runner reported it, and from an older supervisor. */
+  readonly omoSession?: string;
   /**
    * The last lines of the lane's terminal, read when the snapshot was taken; `null` when
    * nobody was watching the panel then, an error when the screen could not be read.

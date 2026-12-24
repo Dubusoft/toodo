@@ -13,7 +13,9 @@ import { collectStatus } from "../src/status.ts";
 import { queueLaneMessage, openLaneMessages } from "../src/lane-messages.ts";
 import { acceptLaneEvent, LaneActivities, type LaneHubDeps, reconcileInventory } from "../src/runner/lanes-hub.ts";
 import { laneActivityPass } from "../src/runner/lanes.ts";
-import { LANE_ACTIVITY_FEATURE, LANE_QUESTION_CLOSED_FEATURE, type RunnerControlBodies } from "../src/runner/protocol.ts";
+import {
+  LANE_ACTIVITY_FEATURE, LANE_QUESTION_CLOSED_FEATURE, LANE_SESSION_FEATURE, type RunnerControlBodies,
+} from "../src/runner/protocol.ts";
 import { decisionTargetOf, type OwnerDecision, readDecisions, updateDecisions } from "../src/decision-store.ts";
 import { LANE_QUESTION_TOOL_DOC } from "../src/runner/decision-text.ts";
 import { statusPanelPass } from "../src/status-panel.ts";
@@ -63,7 +65,7 @@ test("only an opted-in connection gets changed lines and a paused lane releases 
     connected: true, activity: undefined as ((body: RunnerControlBodies["lane.activity"]) => boolean) | undefined,
   };
   const pass = laneActivityPass({
-    client, now: () => T0, signal: new AbortController().signal,
+    client, now: () => T0, signal: new AbortController().signal, publish: () => {},
     lanes: {
       records: () => ({ [key]: { ...record, notice: { status } } }),
       activitySessions: async () => new Map([[key, "session"]]),
@@ -372,10 +374,11 @@ test.each([false, true])("journaled questions follow the admitted runner's clear
   const head = { runner: "worker-a", gen: 1, epoch: 1 };
   const hello = hub.hello(runnerControl(head, "hello", {
     label: head.runner, gen: 1, proto: PROTO, hostId: "host", cmdAck: 0,
-    features: supports ? [LANE_ASKING_FEATURE, LANE_ACTIVITY_FEATURE, LANE_QUESTION_CLOSED_FEATURE] : [],
+    features: supports ? [LANE_ASKING_FEATURE, LANE_ACTIVITY_FEATURE, LANE_QUESTION_CLOSED_FEATURE, LANE_SESSION_FEATURE] : [],
   }));
   expect(hello.ok && hello.reply.body.trackAsking).toBe(supports ? true : undefined);
   expect(hello.ok && hello.reply.body.questionClosed).toBe(supports ? true : undefined);
+  expect(hello.ok && hello.reply.body.laneSession).toBe(supports ? true : undefined);
   expect(hello.ok && hello.reply.body.trackActivity).toBe(supports ? true : undefined);
   hub.heartbeat(runnerControl(head, "heartbeat", {}));
   const ask = () => hub.receive(t.event("lane.asking", { key: "lane-a", text: "Proceed?" }));
@@ -422,6 +425,18 @@ test("a question closed in the lane marks its waiting form for closing, and noth
   await acceptLaneEvent(t.hub, "worker-a", t.event("lane.progress", { key: "lane-a", questionClosed: ["Where?"] }));
   expect(readDecisions(t.hub.stateDir).decisions[0]?.closedInLane).toBe(T0);
   expect(t.emitted).toEqual([]);
+});
+
+test("the owning runner's omo session is stored on its open lane, and nothing for another runner or a closed lane", async () => {
+  const t = await setup();
+  await acceptLaneEvent(t.hub, "worker-a", t.event("lane.progress", { key: "lane-a", omoSession: "s1" }));
+  expect((await t.read())?.omoSession).toBe("s1");
+  await acceptLaneEvent(t.hub, "worker-b", t.event("lane.progress", { key: "lane-a", omoSession: "s2" }));
+  expect((await t.read())?.omoSession).toBe("s1");
+  expect((await t.read())?.session).toBeUndefined();
+  const closed = await setup({ closedAt: new Date(T0).toISOString() });
+  await acceptLaneEvent(closed.hub, "worker-a", closed.event("lane.progress", { key: "lane-a", omoSession: "s3" }));
+  expect((await closed.read())?.omoSession).toBeUndefined();
 });
 
 test("P2: the owner's lane.asking raises urgent LANE_ASKING, as a local lane's question does", async () => {
