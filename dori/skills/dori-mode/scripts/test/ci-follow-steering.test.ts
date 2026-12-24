@@ -123,7 +123,7 @@ const setup = async () => {
 
 test("a steering message refused while the lane's input line is busy stays queued and is typed once it clears; the ack closes it", async () => {
   const t = await setup();
-  queueSteering(t.messages, T0, lane, { id: ID, subject: "demo-lane done status", text: "[LEAD] not done: read dori lane status demo-lane" });
+  queueSteering(t.messages, T0, lane, { id: ID, subject: "demo-lane done status", text: "[system] not done: read dori lane status demo-lane" });
   await t.pass();
   expect(t.messages.get(ID)).toMatchObject({ state: "queued", blocked: `send failed (pane hc:t1 idle): RUNNER_CMD_FAILED RUNNER_LANE_SEND_FAILED demo-lane: ${REFUSAL}` });
   expect(t.typed).toEqual([]);
@@ -132,7 +132,7 @@ test("a steering message refused while the lane's input line is busy stays queue
   t.clock.at += MIN;
   await t.pass();
   expect(t.messages.get(ID)?.state).toBe("delivered");
-  expect(t.typed).toEqual([`[LEAD] not done: read dori lane status demo-lane. Confirm you got this message: dori report ack ${ID}`]);
+  expect(t.typed).toEqual([`[system] not done: read dori lane status demo-lane. Confirm you got this message: dori report ack ${ID}`]);
 
   ackLaneMessage(t.messages, lane.key, ID, t.clock.now());
   t.clock.at += 30 * MIN;
@@ -144,7 +144,7 @@ test("a steering message refused while the lane's input line is busy stays queue
 test("a steering message sent while the lane's runner is disconnected is typed after it reconnects, under a new attempt id", async () => {
   const t = await setup();
   t.control.pane = "down";
-  queueSteering(t.messages, T0, lane, { id: ID, subject: "demo-lane done status", text: "[LEAD] not done" });
+  queueSteering(t.messages, T0, lane, { id: ID, subject: "demo-lane done status", text: "[system] not done" });
   await t.pass();
   expect(t.messages.get(ID)?.state).toBe("queued");
   expect(t.messages.get(ID)?.blocked).toContain("RUNNER_UNAVAILABLE");
@@ -160,7 +160,7 @@ test("a steering message sent while the lane's runner is disconnected is typed a
 test("a send that may have been typed before a crash is never typed again: left alone while in flight, ambiguous once stale", async () => {
   const t = await setup();
   t.control.pane = "take";
-  queueSteering(t.messages, T0, lane, { id: ID, subject: "demo-lane done status", text: "[LEAD] not done" });
+  queueSteering(t.messages, T0, lane, { id: ID, subject: "demo-lane done status", text: "[system] not done" });
   const opId = operationId({ lane: lane.key, action: "lane-message", target: ID });
   plan(t.ops, T0, { lane: lane.key, action: "lane-message", target: ID });
   settleOperation(t.ops, T0, opId, "attempted", "attempted");
@@ -184,7 +184,7 @@ test("a send that may have been typed before a crash is never typed again: left 
 
 test("a pane that never shows a prompt gets one LANE_MESSAGE_UNCONFIRMED naming the message, the pane and the refusal; the message stays queued", async () => {
   const t = await setup();
-  queueSteering(t.messages, T0, lane, { id: ID, subject: "demo-lane done status", text: "[LEAD] not done" });
+  queueSteering(t.messages, T0, lane, { id: ID, subject: "demo-lane done status", text: "[system] not done" });
   for (let i = 0; i < 6; i++) {
     await t.pass();
     t.clock.at += 10 * MIN;
@@ -216,7 +216,7 @@ test("an objection refused by the pane is kept and delivered by a later pass; it
   await t.pass();
   expect(t.messages.get(objection)?.state).toBe("delivered");
   expect(t.typed).toHaveLength(1);
-  expect(t.typed[0]).toStartWith("[LEAD] not done: the Done check of demo-lane did not pass.");
+  expect(t.typed[0]).toStartWith("[system] not done: the Done check of demo-lane did not pass.");
 });
 
 test("sendVerified names why a pane did not take the text: other text in its input line, or no prompt", async () => {
@@ -325,18 +325,18 @@ test("dori lane send to a lane showing a question prompt is refused, types nothi
   expect(sent.line).toStartWith(`LANE_SEND_REFUSED demo-lane ${id}: send failed (pane hc:t1 idle): `);
   expect(sent.line).toContain("RUNNER_LANE_ASKING demo-lane shows a question prompt");
   expect(t.messages.get(id)?.state).toBe("superseded");
-  queueSteering(t.messages, T0, lane, { id: ID, subject: "demo-lane done status", text: "[LEAD] not done" });
+  queueSteering(t.messages, T0, lane, { id: ID, subject: "demo-lane done status", text: "[system] not done" });
   t.control.pane = "take";
   t.clock.at += 30 * MIN;
   await t.pass();
-  expect(t.typed).toEqual([`[LEAD] not done. Confirm you got this message: dori report ack ${ID}`]);
+  expect(t.typed).toEqual([`[system] not done. Confirm you got this message: dori report ack ${ID}`]);
 });
 
 test("a lane the owner took over keeps its steering queued and gets it after the release; dori lane send to it is refused and types nothing", async () => {
   const t = await setup();
   t.control.pane = "take";
   await t.deps.registry.patch(lane.key, { ownerTakeover: { since: new Date(T0).toISOString(), lease: "lease-1" } });
-  queueSteering(t.messages, T0, lane, { id: ID, subject: "demo-lane done status", text: "[LEAD] not done" });
+  queueSteering(t.messages, T0, lane, { id: ID, subject: "demo-lane done status", text: "[system] not done" });
   await t.pass();
   expect(t.messages.get(ID)).toMatchObject({ state: "queued", blocked: OWNER_TAKEOVER_REFUSAL });
   const id = `lane-send-demo-lane-${T0}`;
@@ -352,7 +352,7 @@ test("a lane the owner took over keeps its steering queued and gets it after the
   t.clock.at += MIN;
   await t.pass();
   expect(t.messages.get(ID)?.state).toBe("delivered");
-  expect(t.typed).toEqual([`[LEAD] not done. Confirm you got this message: dori report ack ${ID}`]);
+  expect(t.typed).toEqual([`[system] not done. Confirm you got this message: dori report ack ${ID}`]);
 });
 
 test("dori lane answer hands the answer to the lane's runner and words each outcome for the lead", async () => {

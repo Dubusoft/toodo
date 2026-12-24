@@ -105,7 +105,7 @@ export const mergeLaneKey = (pull: Pick<OpenPull, "repo" | "number">): string =>
 export const rebaseMessageId = (pull: OpenPull): string => `rebase-${repoName(pull.repo)}-${pull.number}-${short(pull.sha)}`;
 
 const rebaseText = (pull: OpenPull, base: string, id: string): string =>
-  `[LEAD] ${pull.repo}#${pull.number} conflicts with ${base} at ${short(pull.sha)} (${pull.url}). Your lane is live, so no merge lane is started: rebase your branch onto origin/${base} yourself, resolve every conflict keeping the intent of both sides, run the tests, push (--force-with-lease, your own branch only) and keep your own CI wait. Confirm you got this message: dori report ack ${id}`;
+  `[system] ${pull.repo}#${pull.number} conflicts with ${base} at ${short(pull.sha)} (${pull.url}). Your lane is live, so no merge lane is started: rebase your branch onto origin/${base} yourself, resolve every conflict keeping the intent of both sides, run the tests, push (--force-with-lease, your own branch only) and keep your own CI wait. Confirm you got this message: dori report ack ${id}`;
 
 /** A merged PR from the last pass (GitHubEvents.mergedPulls), for closing the issue its lane was bound to. */
 type MergedPull = Pick<OpenPull, "repo" | "number" | "url" | "headRepo"> & { readonly branch?: string };
@@ -119,7 +119,7 @@ const parseIssueRef = (ref: string): { readonly repo: string; readonly number: n
 };
 
 const ciFailingText = (pull: OpenPull, id: string): string =>
-  `[LEAD] CI is failing on ${pull.repo}#${pull.number} at ${short(pull.sha)} (${pull.url}). Keep your own CI wait: read the failing check, fix it, push and wait for green again. Confirm you got this message: dori report ack ${id}`;
+  `[system] CI is failing on ${pull.repo}#${pull.number} at ${short(pull.sha)} (${pull.url}). Keep your own CI wait: read the failing check, fix it, push and wait for green again. Confirm you got this message: dori report ack ${id}`;
 
 /** Why a pane may not receive an autonomous message now; undefined when it may (exists, runs an agent, idle). */
 const paneRefusal = (lane: Lane, panes: readonly Pane[] | Error): string | undefined => {

@@ -108,12 +108,12 @@ export const claimDone = async (deps: FlowDeps, lane: Lane, evidence: string, fi
   const waiting = blockingWait(deps, lane);
   if (waiting) {
     const refused = `LANE_DONE_NOT_CLAIMED ${lane.key}: blocking owner decision ${waiting} still waits on the owner; wait for its answer ([dori] Owner answered <id> ...), run the report ack it names, act on it, then claim done again`;
-    if (lane.pane) await steerLane(deps, lane, "claim", `[LEAD] done claim not recorded: ${refused}`);
+    if (lane.pane) await steerLane(deps, lane, "claim", `[system] done claim not recorded: ${refused}`);
     return refused;
   }
   if (!deps.github && (needsGitHub(lane) || (await githubTargets([lane], deps.ops)).size)) {
     const refused = `LANE_DONE_NOT_CLAIMED ${lane.key}: GitHub App unavailable; have the lane report done again through the Toodo host`;
-    if (lane.pane) await steerLane(deps, lane, "claim", `[LEAD] done claim not recorded: ${refused}`);
+    if (lane.pane) await steerLane(deps, lane, "claim", `[system] done claim not recorded: ${refused}`);
     return refused;
   }
   const pulls = await claimBindings(deps.ops, lane, deps.github);
@@ -135,7 +135,7 @@ export const claimDone = async (deps: FlowDeps, lane: Lane, evidence: string, fi
     const when = claimWaitsForLead(deps, lane)
       ? `as soon as its Done signals read back live when the supervisor settles this claim itself, else ${deps.tunables.closeAfterMin} minutes after the lead receives it,`
       : "as soon as its Done signals read back live";
-    await steerLane(deps, lane, "claim", `[LEAD] done claim recorded for ${lane.key}: this lane closes automatically ${when} unless the lead objects with reasons; a PR the claim recorded is merged by the supervisor first. Stop here and stay idle: do not watch or wait for the merge. An objection arrives here as [LEAD] not done. If you go back to work instead (the scope changed, the claim was premature), send a progress or milestone report saying so: it withdraws this claim, so the lane is not closed on it; claim done again when finished.`);
+    await steerLane(deps, lane, "claim", `[system] done claim recorded for ${lane.key}: this lane closes automatically ${when} unless the lead objects with reasons; a PR the claim recorded is merged by the supervisor first. Stop here and stay idle: do not watch or wait for the merge. An objection arrives here as [system] not done. If you go back to work instead (the scope changed, the claim was premature), send a progress or milestone report saying so: it withdraws this claim, so the lane is not closed on it; claim done again when finished.`);
   }
   return `LANE_DONE_CLAIMED ${lane.key} ${lane.pane ?? "-"} ${eventText(evidence)}`;
   };
@@ -213,8 +213,8 @@ export const objectDone = async (deps: FlowDeps, lane: Lane, reasons: readonly s
   if (!(await recordObjection(deps, lane, reasons))) return `LANE_NOT_DONE_SKIPPED ${lane.key} is closed; the objection was not recorded`;
   // The reasons are never typed: they carry command output and paths, and a pane is a shell line. The lane reads them.
   const text = lane.machine
-      ? `[LEAD] not done: the Done check of ${lane.key} did not pass; the lead has the reasons. Read them with ${RUNNER_LANE_CLI} lane status ${lane.key}, keep working on the PR you already opened, and claim again when fixed; never open a second PR for the same work: if your PR is from a branch other than the one a \`pr\` Done signal names, report blocked with its link instead`
-      : `[LEAD] not done: the Done check of ${lane.key} did not pass. Read the reasons with dori lane status ${lane.key}, keep working on the PR you already opened, and claim again when fixed; never open a second PR for the same work: if your PR is from a branch other than the one a \`pr\` Done signal names, report blocked with its link instead`;
+      ? `[system] not done: the Done check of ${lane.key} did not pass; the lead has the reasons. Read them with ${RUNNER_LANE_CLI} lane status ${lane.key}, keep working on the PR you already opened, and claim again when fixed; never open a second PR for the same work: if your PR is from a branch other than the one a \`pr\` Done signal names, report blocked with its link instead`
+      : `[system] not done: the Done check of ${lane.key} did not pass. Read the reasons with dori lane status ${lane.key}, keep working on the PR you already opened, and claim again when fixed; never open a second PR for the same work: if your PR is from a branch other than the one a \`pr\` Done signal names, report blocked with its link instead`;
   if (lane.pane) await steerLane(deps, lane, "not-done", text);
   return `LANE_NOT_DONE ${lane.key} ${eventText(reasons.join("; "))}`;
 };
