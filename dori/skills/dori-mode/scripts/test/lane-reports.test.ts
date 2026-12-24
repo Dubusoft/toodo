@@ -222,8 +222,8 @@ test("routing: a milestone written after the lane's done claim withdraws it, eve
   const line = journal.find(([id]) => id === `claim-withdrawn:${rework.id}`)?.[1] ?? "";
   expect(line).toStartWith("LANE_NOT_DONE local-lane the lane withdrew its done claim");
   expect(eventClass(line, DEFAULT_EVENT_POLICY)).toBe("lead-urgent");
-  // The lane withdrew the claim itself: it is not steered with [LEAD] not done.
-  expect(world.ops.filter((e) => e.op === "send").map((e) => (e.args as { text: string }).text).some((t) => t.startsWith("[LEAD] not done"))).toBe(false);
+  // The lane withdrew the claim itself: it is not steered with [system] not done.
+  expect(world.ops.filter((e) => e.op === "send").map((e) => (e.args as { text: string }).text).some((t) => t.startsWith("[system] not done"))).toBe(false);
 
   // Rows routed before the next claim (here in the same pass, ahead of it) leave that claim standing.
   store.append({ lane: "local-lane", generation: 0, kind: "progress", text: "rework pushed", at: T0 + 2 });
@@ -249,7 +249,7 @@ test("routing: a done report refused for a blocking owner decision records no cl
   expect(store.list({ lane: "local-lane" })[0]?.eventId).toBeUndefined();
   const after = await deps.registry.read("local-lane");
   expect(after?.claim).toBeUndefined();
-  expect(world.ops.filter((e) => e.op === "send").map((e) => (e.args as { text: string }).text)[0]).toStartWith("[LEAD] done claim not recorded: LANE_DONE_NOT_CLAIMED local-lane: blocking owner decision d1 still waits on the owner");
+  expect(world.ops.filter((e) => e.op === "send").map((e) => (e.args as { text: string }).text)[0]).toStartWith("[system] done claim not recorded: LANE_DONE_NOT_CLAIMED local-lane: blocking owner decision d1 still waits on the owner");
 });
 
 test("routing: an unregistered lane's row is a late event too, and one throwing row stays pending while the rest are routed", async () => {

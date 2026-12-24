@@ -20,7 +20,7 @@ type EvacuateDeps = {
 };
 
 const evacuateNoticeText = (lane: Lane, label: string): string =>
-  `[LEAD] the runner on ${label} is being stopped. Until it is back, dori report, claim-done and lane status for ${lane.key} fail; keep working, and send your report again once dori report succeeds.`;
+  `[system] the runner on ${label} is being stopped. Until it is back, dori report, claim-done and lane status for ${lane.key} fail; keep working, and send your report again once dori report succeeds.`;
 
 export const evacuate = async (deps: EvacuateDeps, label: string): Promise<string[]> => {
   const lines: string[] = [];

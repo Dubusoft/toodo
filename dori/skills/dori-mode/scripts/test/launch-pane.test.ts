@@ -391,7 +391,7 @@ test("footer puts the shared done rules first and every lane value after '### Th
     // Each shared rule is present, whatever its wording: done claim and re-claim, the dirty-worktree refusal, no quotes or
     // ids or usage numbers in repo text, no decision records in the repo, owner decisions only through a question report.
     expect(rules, name).toMatch(/`Done =` signal/);
-    expect(rules, name).toContain("[LEAD] not done");
+    expect(rules, name).toContain("[system] not done");
     expect(rules, name).toMatch(/uncommitted or unpushed/);
     expect(rules, name).toMatch(/no owner quotes, chat ids, usage or cost numbers/);
     expect(rules, name).toMatch(/decision logs or chat records/);

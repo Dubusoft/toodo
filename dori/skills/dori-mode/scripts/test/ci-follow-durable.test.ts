@@ -87,7 +87,7 @@ const setup = async (refuse: Refuse) => {
   const ops = openOperations(deps.config);
   const messages = openLaneMessages(deps.config);
   cleanups.push(() => { ops.close(); messages.close(); });
-  queueLaneMessage(messages, T0, { id: "ci-acme-app-7-abcdef1", lane: lane.key, subject: "acme/app#7@abcdef1", text: "[LEAD] CI is failing" });
+  queueLaneMessage(messages, T0, { id: "ci-acme-app-7-abcdef1", lane: lane.key, subject: "acme/app#7@abcdef1", text: "[system] CI is failing" });
   return { deps, ops, messages, control, effectCmdIds, effectTexts, published };
 };
 

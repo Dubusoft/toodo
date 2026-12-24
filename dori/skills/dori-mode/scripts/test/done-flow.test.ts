@@ -99,7 +99,7 @@ test("an objection inside the window keeps the lane open; the lane hears a fixed
   expect(after && statusOf(after)).toBe("not-done");
   expect(after?.objection?.reasons).toEqual(["changelog entry missing; touch /tmp/x"]);
   expect(closedVia()).toHaveLength(0);
-   expect(sent(world).at(-1)).toBe("[LEAD] not done: the Done check of demo-lane did not pass. Read the reasons with dori lane status demo-lane, keep working on the PR you already opened, and claim again when fixed; never open a second PR for the same work: if your PR is from a branch other than the one a `pr` Done signal names, report blocked with its link instead. Confirm you got this message: dori report ack not-done-demo-lane-1767268860000");
+   expect(sent(world).at(-1)).toBe("[system] not done: the Done check of demo-lane did not pass. Read the reasons with dori lane status demo-lane, keep working on the PR you already opened, and claim again when fixed; never open a second PR for the same work: if your PR is from a branch other than the one a `pr` Done signal names, report blocked with its link instead. Confirm you got this message: dori report ack not-done-demo-lane-1767268860000");
   expect(sent(world).some((t) => t.includes("touch"))).toBe(false);
   // The reasons reach the lane's runner, where `dori lane status` reads them.
   expect(world.ops.filter((e) => e.op === "notify").map((e) => e.args)).toEqual([
@@ -156,7 +156,7 @@ test("a remote lane on its runner is told where to read the reasons with the run
   const remote: Lane = { ...lane, key: "remote-lane", machine: "box", runner: "box", reportVia: "cli" };
   await at(T0).registry.write(remote);
   await objectDone(at(T0), remote, ["tests red"]);
-   expect(sent(world).at(-1)).toBe("[LEAD] not done: the Done check of remote-lane did not pass; the lead has the reasons. Read them with ~/.toodo/runner/bin/dori lane status remote-lane, keep working on the PR you already opened, and claim again when fixed; never open a second PR for the same work: if your PR is from a branch other than the one a `pr` Done signal names, report blocked with its link instead. Confirm you got this message: ~/.toodo/runner/bin/dori report ack not-done-remote-lane-1767268800000");
+   expect(sent(world).at(-1)).toBe("[system] not done: the Done check of remote-lane did not pass; the lead has the reasons. Read them with ~/.toodo/runner/bin/dori lane status remote-lane, keep working on the PR you already opened, and claim again when fixed; never open a second PR for the same work: if your PR is from a branch other than the one a `pr` Done signal names, report blocked with its link instead. Confirm you got this message: ~/.toodo/runner/bin/dori report ack not-done-remote-lane-1767268800000");
 });
 
 test("a done claim records the lane's open same-repo PRs at their live head SHA, never a fork PR, and nothing for a failed read", async () => {
@@ -277,7 +277,7 @@ test("a done claim is refused while a blocking owner decision of the lane waits:
   expect(after && statusOf(after)).not.toBe("done-claimed");
   expect(after?.claim).toBeUndefined();
   expect(world.ops.filter((e) => e.op === "notify")).toEqual([]);
-  expect(sent(world)).toEqual([`[LEAD] done claim not recorded: ${refused}. Confirm you got this message: dori report ack claim-demo-lane-${T0}`]);
+  expect(sent(world)).toEqual([`[system] done claim not recorded: ${refused}. Confirm you got this message: dori report ack claim-demo-lane-${T0}`]);
   expect(await watchTick(at(T0))).toEqual([]);
 });
 

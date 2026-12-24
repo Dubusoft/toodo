@@ -301,7 +301,7 @@ test("a lane paused mid-turn (Escape) and then woken stays paused: resume is dor
   expect(await tick(T0 + 60 * MIN)).toEqual([]);
   const lane = await stored();
   expect(lane && statusOf(lane)).toBe("paused");
-  expect(sent(world).filter((text) => text.startsWith("[LEAD]"))).toEqual([]);
+  expect(sent(world).filter((text) => text.startsWith("[LEAD]") || text.startsWith("[system]"))).toEqual([]);
 });
 
 test("one working tick between idle ones does not count as a resume", async () => {

@@ -358,7 +358,7 @@ export const leadLanguageInstruction = (ownerLanguage: string | undefined): stri
 /** The line an open lane gets when `ownerLanguage` changes, so its reports follow at once. */
 export const laneLanguageChange = (ownerLanguage: string | undefined): string => {
   const rule = languageInstruction(ownerLanguage);
-  return rule ? `[LEAD] The owner's language changed. From now on: ${rule}` : "[LEAD] The owner's language setting was cleared: keep writing dori report text in the language your brief uses.";
+  return rule ? `[system] The owner's language changed. From now on: ${rule}` : "[system] The owner's language setting was cleared: keep writing dori report text in the language your brief uses.";
 };
 
 /** The config's `review`: absent is no gated repo; otherwise `{ "repos"?: ["owner/repo", ...] }`, else TypeError. */
