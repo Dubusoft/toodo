@@ -106,7 +106,8 @@ Layout:
     server is older than it) the app follows Dori's `displayTimeZone`, else this device's zone;
     saving it also saves Dori's `displayTimeZone` when Dori's config lets the app edit that key,
     so the times Dori writes match. Settings > General also holds the
-    theme and two language settings, and the account menu (the account row at the foot of the
+    theme and, in its Language section, the two language settings (App language and Agent language,
+    Dori's language), and the account menu (the account row at the foot of the
     sidebar, `src/components/account-menu.tsx`) offers the same as a shortcut: the theme and,
     under Language, the two language settings, plus Dori's usage (Usage, the same as Settings > Dori shows). App language (`get_app_language` /
     `set_app_language`, the server's `app_language` setting in

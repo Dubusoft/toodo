@@ -110,11 +110,15 @@ function useUpdateCheck() {
   return useQuery({ queryKey: updateCheckKey, queryFn: () => commands.checkUpdate(), staleTime: 6 * 60 * 60 * 1000 });
 }
 
-/** Settings > General; `active` while it is shown. */
+/**
+ * Settings > General (`active` while it is shown): the theme; the Language section, with the App language the
+ * screens show and, on a server with Dori, the Agent language Dori writes to the owner in; the date display time
+ * zone; and the versions.
+ */
 function GeneralSettings({ active }: { active: boolean }) {
   const m = useMessages();
   const language = useAppLanguageChoice();
-  const doriLanguage = useDoriLanguageChoice();
+  const agentLanguage = useDoriLanguageChoice();
   const serverDown = useServerDown();
   return (
     <section aria-label={m.settings.sections.general} className="break-words-keep flex flex-col gap-5 text-sm">
@@ -122,22 +126,25 @@ function GeneralSettings({ active }: { active: boolean }) {
         <span className="font-semibold">{m.settings.theme}</span>
         <ThemeToggle />
       </div>
-      <Selector
-        label={m.settings.appLanguage}
-        options={language.options}
-        value={language.value ?? undefined}
-        isDisabled={language.value === null || serverDown}
-        onChange={(value) => value !== undefined && language.choose(value)}
-      />
-      {doriLanguage && (
+      <div role="group" aria-label={m.settings.language} className="flex flex-col gap-4">
+        <span className="font-semibold">{m.settings.language}</span>
         <Selector
-          label={m.settings.doriLanguage}
-          options={doriLanguage.options}
-          value={doriLanguage.value}
-          isDisabled={!doriLanguage.editable || serverDown}
-          onChange={(value) => value !== undefined && doriLanguage.choose(value)}
+          label={m.settings.appLanguage}
+          options={language.options}
+          value={language.value ?? undefined}
+          isDisabled={language.value === null || serverDown}
+          onChange={(value) => value !== undefined && language.choose(value)}
         />
-      )}
+        {agentLanguage && (
+          <Selector
+            label={m.settings.agentLanguage}
+            options={agentLanguage.options}
+            value={agentLanguage.value}
+            isDisabled={!agentLanguage.editable || serverDown}
+            onChange={(value) => value !== undefined && agentLanguage.choose(value)}
+          />
+        )}
+      </div>
       <DisplayTimeZoneField />
       <VersionSettings active={active} />
     </section>

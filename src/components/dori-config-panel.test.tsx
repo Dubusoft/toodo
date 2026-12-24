@@ -83,7 +83,8 @@ describe("DoriConfigPanel", () => {
     renderPanel();
     await screen.findByRole("listitem", { name: "Default model" });
     expect(screen.queryByRole("combobox", { name: /language/i })).toBeNull();
-    expect(screen.queryByRole("listitem", { name: "Dori's language" })).toBeNull();
+    // Settings > General shows the Agent language, so the panel leaves out its key, which it would list by name.
+    expect(screen.queryByRole("listitem", { name: "ownerLanguage" })).toBeNull();
   });
 
   it("shows each key by its label in headed groups, with its name beside it", async () => {

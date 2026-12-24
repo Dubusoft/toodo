@@ -83,8 +83,10 @@ export const settings = {
   copiedCommand: "Copied",
   showHow: "Show how",
   updateCheckFailed: (error: string) => `Update check: ${error}`,
+  /** The heading of the section of Settings > General that holds the App language and the Agent language. */
+  language: "Language",
   appLanguage: "App language",
-  doriLanguage: "Dori's language",
+  agentLanguage: "Agent language",
   languageUnset: "Not set (the language of each message)",
   languageNames: { Korean: "Korean", English: "English" },
   displayTimeZone: "Date display time zone",

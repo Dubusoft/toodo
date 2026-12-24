@@ -163,7 +163,7 @@ describe("AccountMenu", () => {
     await waitFor(() => expect(document.documentElement.lang).toBe("ko"));
   });
 
-  it("offers Dori's language beside the app's, and saving it keeps the screens in theirs", async () => {
+  it("offers the Agent language beside the app's, and saving it keeps the screens in theirs", async () => {
     vi.mocked(fetchDoriConfig).mockResolvedValue(doriConfig("English"));
     vi.mocked(saveDoriConfig).mockResolvedValue({ view: doriConfig("Korean"), restart: false });
     mocked.setAppLanguage.mockImplementation(async (language) => language);
@@ -175,9 +175,9 @@ describe("AccountMenu", () => {
     expect(within(app).getAllByRole("menuitemradio").map((item) => item.textContent)).toEqual(["Korean", "English"]);
     // Unset, the App language checks the one the screens show.
     expect(within(app).getByRole("menuitemradio", { name: "English" })).toHaveAttribute("aria-checked", "true");
-    await openLanguage(menu, "Dori's language");
-    expect(within(menu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["App language", "Dori's language", "Settings", "Usage", "Log out"]);
-    const dori = await languageGroup("Dori's language");
+    await openLanguage(menu, "Agent language");
+    expect(within(menu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["App language", "Agent language", "Settings", "Usage", "Log out"]);
+    const dori = await languageGroup("Agent language");
     expect(within(dori).getAllByRole("menuitemradio").map((item) => item.textContent)).toEqual([
       "Not set (the language of each message)",
       "Korean",
@@ -209,9 +209,9 @@ describe("AccountMenu", () => {
   it("shows a Dori language set on the host that the menu no longer offers as unset", async () => {
     vi.mocked(fetchDoriConfig).mockResolvedValue(doriConfig("Japanese"));
     renderMenu();
-    await openLanguage(await openMenu(), "Dori's language");
+    await openLanguage(await openMenu(), "Agent language");
 
-    const dori = await languageGroup("Dori's language");
+    const dori = await languageGroup("Agent language");
     expect(within(dori).getAllByRole("menuitemradio")).toHaveLength(3);
     expect(within(dori).getByRole("menuitemradio", { name: "Not set (the language of each message)" })).toHaveAttribute("aria-checked", "true");
     expect(document.documentElement.lang).toBe("en");
@@ -222,8 +222,8 @@ describe("AccountMenu", () => {
     const menu = await openMenu();
     await openLanguage(menu, "App language");
     expect(await languageGroup("App language")).toBeInTheDocument();
-    expect(within(menu).queryByRole("menuitem", { name: "Dori's language" })).toBeNull();
-    expect(screen.queryByRole("group", { name: "Dori's language" })).toBeNull();
+    expect(within(menu).queryByRole("menuitem", { name: "Agent language" })).toBeNull();
+    expect(screen.queryByRole("group", { name: "Agent language" })).toBeNull();
   });
 
   it("logs this browser out only after confirmation, revoking its device and forgetting its token", async () => {
