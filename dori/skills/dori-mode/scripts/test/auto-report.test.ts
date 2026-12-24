@@ -4,6 +4,7 @@ import { join } from "node:path";
 
 import { autoReportPost, autoReportPoster, writtenIn } from "../src/auto-report.ts";
 import { pendingReported } from "../src/lane-outcomes.ts";
+import { attachLaneOutput } from "../src/lane-toodo.ts";
 import { fixedNext, renderOwnerPost } from "../src/owner-post.ts";
 import type { Claim, Lane } from "../src/registry.ts";
 import { depsFor, fakeClock, newWorld, withState } from "./fakes.ts";
@@ -68,6 +69,7 @@ const fakeToodo = (dir: string, opts: { readonly effectKey?: boolean; readonly r
   writeFileSync(tokenFile, "mcp-1\n");
   const posts: Record<string, unknown>[] = [];
   const uploads: string[] = [];
+  const sizes: number[] = [];
   const attached: unknown[] = [];
   const attachments = [...(opts.attachments ?? [])];
   const tool = (name: string, ...args: string[]) => ({ name, inputSchema: { type: "object", properties: Object.fromEntries(args.map((a) => [a, {}])) } });
@@ -79,6 +81,7 @@ const fakeToodo = (dir: string, opts: { readonly effectKey?: boolean; readonly r
       uploads.push(name);
       if (name === opts.tooLarge) return new Response(null, { status: 413 });
       const size = (await req.arrayBuffer()).byteLength;
+      sizes.push(size);
       return Response.json({ id: uploads.length, name, contentType: req.headers.get("content-type"), size }, { status: 201 });
     }
     const rpc = await req.json() as Rpc;
@@ -98,7 +101,7 @@ const fakeToodo = (dir: string, opts: { readonly effectKey?: boolean; readonly r
         attached.push(args);
         const ids = Array.isArray(args.attachments) ? args.attachments : [];
         // The task lists what was attached, by the names uploaded under those ids.
-        for (const id of ids) attachments.push({ id, name: uploads[Number(id) - 1], contentType: "application/octet-stream", size: 1 });
+        for (const id of ids) attachments.push({ id, name: uploads[Number(id) - 1], contentType: "application/octet-stream", size: sizes[Number(id) - 1] });
         return answer(rpc.id, { task: { id: 12 }, attachments });
       }
       default: return new Response(null, { status: 400 });
@@ -193,4 +196,25 @@ test("the auto report attaches lane review files, leaves out any file the Toodo 
   expect(toodo.attached).toEqual([{ task_id: 12, attachments: [5, 6] }]);
   // The secret beside them is never uploaded.
   expect(toodo.uploads).not.toContain("app-password");
+});
+
+test("attaching a lane's outputs again, as a merge or not-adopted close does after its claim, adds nothing the task has already", async () => {
+  const state = withState();
+  cleanups.push(state.done);
+  const stateDir = join(state.dir, "state"), out = join(state.dir, "research", lane.key);
+  mkdirSync(stateDir);
+  mkdirSync(out, { recursive: true });
+  writeFileSync(join(out, "report.md"), "# report");
+  writeFileSync(join(out, "not-adopted.md"), "# Not adopted\nnothing to change\n");
+  writeFileSync(join(out, "shot.png"), "png");
+  const toodo = fakeToodo(state.dir);
+  const deps = depsFor(newWorld(), fakeClock(T0), stateDir, { toodoWriter: toodo.toodoWriter });
+  expect(await attachLaneOutput(deps, lane)).toBe(true);
+  expect(await attachLaneOutput(deps, lane)).toBe(true);
+  expect(toodo.uploads.toSorted()).toEqual(["not-adopted.md", "report.md", "shot.png"]);
+  expect(toodo.attached).toEqual([{ task_id: 12, attachments: [1, 2, 3] }]);
+  // A report rewritten to another size is a new file and is attached beside the old one.
+  writeFileSync(join(out, "report.md"), "# report, revised");
+  expect(await attachLaneOutput(deps, lane)).toBe(true);
+  expect(toodo.attached).toEqual([{ task_id: 12, attachments: [1, 2, 3] }, { task_id: 12, attachments: [4] }]);
 });
