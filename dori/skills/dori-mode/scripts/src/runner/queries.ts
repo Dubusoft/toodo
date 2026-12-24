@@ -85,6 +85,11 @@ export type QueryDeps = {
   readonly omoConfig?: Pick<RunnerOmoConfig, "read">;
   /** The home directory `q.lane.dag` reads lane DAG files under (lane-dag.ts laneDagFile; default the runner user's). */
   readonly home?: string;
+  /**
+   * Whether `pane` is one of the runner's lanes whose omo watch waits on a question tool call; `q.screen` then sets
+   * `toolQuestion`, so the supervisor leaves that dialog to the owner form. Without it no screen carries the flag.
+   */
+  readonly toolQuestion?: (pane: string) => boolean;
 };
 
 /** Default agent session directory on a host (omo's own). */
@@ -97,15 +102,21 @@ const queryPanes = async (deps: Pick<QueryDeps, "run">): Promise<QueryResults["q
 
 /**
  * `q.screen`: the visible screen, or the last `lines` (at most SCREEN_MAX_LINES) of scrollback and screen; `styled` adds
- * those lines with their colors, and gives the plain ones alone when the viewer painted none.
+ * those lines with their colors, and gives the plain ones alone when the viewer painted none. `toolQuestion` marks a
+ * lane whose omo watch waits on a question tool call (`QueryDeps.toolQuestion`).
  */
-export const queryScreen = async (deps: Pick<QueryDeps, "run" | "observe">, body: Body<"q.screen">): Promise<QueryResults["q.screen"]> => {
+export const queryScreen = async (
+  deps: Pick<QueryDeps, "run" | "observe" | "toolQuestion">, body: Body<"q.screen">,
+): Promise<QueryResults["q.screen"]> => {
   const lines = Math.min(Math.max(1, body.lines), SCREEN_MAX_LINES);
+  const flag = deps.toolQuestion?.(body.pane) ? { toolQuestion: true as const } : {};
   if (body.source === "styled") {
     const styled = await readStyled(deps.observe ?? spawnObserve, body.pane, lines);
-    if (styled !== undefined) return { text: styled.split("\n").map((row) => plainRow(row).trimEnd()).join("\n"), styled };
+    if (styled !== undefined) {
+      return { text: styled.split("\n").map((row) => plainRow(row).trimEnd()).join("\n"), styled, ...flag };
+    }
   }
-  return { text: await readScreen(deps.run, body.pane, body.source === "visible" ? undefined : lines) };
+  return { text: await readScreen(deps.run, body.pane, body.source === "visible" ? undefined : lines), ...flag };
 };
 
 /** The process-info of `pane` from the runtime holding it, or that runtime's error text. */

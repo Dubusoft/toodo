@@ -52,8 +52,12 @@ export type StatusPanelDeps = {
   readonly quota: UsageLookup;
   /** The same cache read without a lookup (quota-cache.ts sharedQuotaPeek), for a push while no panel is open. */
   readonly cachedQuota: QuotaPeek;
-  /** The last STATUS_PANEL_SCREEN_LINES lines of a working lane's terminal, with their colors when its runner reads them. */
-  readonly screen: (key: string) => Promise<SupervisorScreen>;
+  /**
+   * The last STATUS_PANEL_SCREEN_LINES lines of a working lane's terminal, with their colors when its runner reads
+   * them. `toolQuestion` is the runner's word that the lane's omo watch waits on a question tool call
+   * (runner/protocol.ts `q.screen`); it decides `questionInForm` and is never sent to the app.
+   */
+  readonly screen: (key: string) => Promise<SupervisorScreen & { readonly toolQuestion?: true }>;
   /** An open lane's workflow runs (lane-ops.ts `dag`), undefined when it has none; without it no lane carries `dag`. */
   readonly dag?: (key: string) => Promise<SupervisorLaneDag | undefined>;
   /**
@@ -67,6 +71,8 @@ export type StatusPanelDeps = {
    * Open lanes with an open owner decision their own question tool opened, read once per snapshot. The owner answers
    * that question in its form card, so a question dialog or widget on such a lane's screen is not sent as `question`
    * (the lane carries `questionInForm` instead): the app would otherwise offer a second, independent answer path.
+   * A screen read with `toolQuestion` does the same for its dialog before the decision opens: the runner's watch has
+   * seen the tool call, and its report becomes the form only a few seconds later.
    */
   readonly formQuestions?: () => readonly string[];
   /** Live activity also wakes quiet navigation streams, which do not count as panel watchers. */
@@ -210,16 +216,22 @@ export const collectPanel = async (
   const inForm = new Set(deps.formQuestions?.());
   const open = [...status.lanes.map((lane) => ({ ...lane, status: "working" as const })), ...(status.otherLanes ?? [])];
   const lanes = Promise.all(open.map(async (lane): Promise<SupervisorLane> => {
-    const [screen, dag] = await Promise.all([
+    const [fetched, dag] = await Promise.all([
       watched && lane.status === "working" ? deps.screen(lane.key).catch((e: unknown) => ({ error: message(e) })) : null,
       watched && deps.dag ? readDag(deps.dag, lane.key) : null,
     ]);
+    // The app's screen is the text and colors alone; the runner's `toolQuestion` stays here.
+    const toolQuestion = fetched !== null && "text" in fetched && fetched.toolQuestion === true;
+    const screen = fetched !== null && "text" in fetched
+      ? { text: fetched.text, ...(fetched.styled !== undefined ? { styled: fetched.styled } : {}) } : fetched;
     const read = screen !== null && "text" in screen ? screenQuestion(screen.text) : null;
     const prompt = read ? panelQuestion(read) : undefined;
     // A selection list (permission or approval) has no form card, so it is still sent. The form answers the tool's
     // question whether or not the screen read matches its dialog, so while the runner still reports the lane asking,
-    // the lane stays in the form rather than flickering out whenever a read misses the prompt.
-    const questionInForm = inForm.has(lane.key) && (read ? read.selected === undefined : lane.asking === true);
+    // the lane stays in the form rather than flickering out whenever a read misses the prompt. A dialog the runner
+    // marks as its question tool call's is the form's too, before the form opens and after the owner closes it.
+    const questionInForm = (inForm.has(lane.key) && (read ? read.selected === undefined : lane.asking === true))
+      || (toolQuestion && read !== null && read.selected === undefined);
     const question = questionInForm ? undefined : prompt;
     const asking = questionInForm || (screen !== null && "text" in screen ? prompt !== undefined : lane.asking);
     const activity = lane.status === "working" ? activities?.get(lane.key) : undefined;

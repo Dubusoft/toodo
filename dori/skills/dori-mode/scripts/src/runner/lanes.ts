@@ -245,6 +245,15 @@ export class RunnerLanes {
   }
 
   /**
+   * Whether lane `key`'s omo watch waits on a question tool call now (the sample holds the watch's live calls), so a
+   * question dialog on its screen is that call's; false for a lane this runner has no record of.
+   */
+  toolAsking(key: string): boolean {
+    const record = this.records()[key];
+    return record !== undefined && toolAsking(this.questionSamples, record);
+  }
+
+  /**
    * `unsandboxedRules` for this host, spelled with its path module: an unsandboxed lane gets the sandbox's read scope,
    * everything but the secrets the sandbox hides (`laneSecretPaths` under the home, each name of the Toodo root and the
    * runner dir). omo cannot tell writes from reads outside the cwd, and nothing else bounds an unsandboxed lane's

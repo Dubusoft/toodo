@@ -329,7 +329,7 @@ const QUERY_GUARDS: { readonly [T in QueryType]: (v: unknown) => boolean } = {
   "q.lane.dag": (v) => isObj(v) && Object.keys(v).every((k) => k === "dag") && (v.dag === undefined || isLaneDag(v.dag)),
   "q.lane.files": (v) => isObj(v) && Object.keys(v).every((k) => k === "files") && (v.files === undefined || isLaneOutputFiles(v.files)),
   "q.panes": (v) => isObj(v) && listOf(v.panes, isPane),
-  "q.screen": (v) => isObj(v) && isStr(v.text) && optStr(v.styled),
+  "q.screen": (v) => isObj(v) && isStr(v.text) && optStr(v.styled) && (v.toolQuestion === undefined || v.toolQuestion === true),
   "q.process": (v) => isObj(v) && (v.info === undefined || isObj(v.info)) && optStr(v.error),
   "q.stat": (v) => isObj(v) && listOf(v.exists, isBool),
   "q.lane.inspect": (v) => isObj(v) && LANE_STATUSES(v.status) && isStr(v.cwd) && isBool(v.cwdExists)
@@ -519,7 +519,8 @@ export const laneOps = (call: RunnerCall, deps: { readonly now: () => number; re
         return await query(label, "q.screen", { pane: ref.pane, lines, source: "styled" });
       } catch (e) {
         if (!(e instanceof LaneOpsError && e.code === "RUNNER_OUTDATED")) throw e;
-        return { text: (await query(label, "q.screen", { pane: ref.pane, lines, source: "recent" })).text };
+        const { text, toolQuestion } = await query(label, "q.screen", { pane: ref.pane, lines, source: "recent" });
+        return toolQuestion ? { text, toolQuestion } : { text };
       }
     },
     processInfo: async (ref) => {

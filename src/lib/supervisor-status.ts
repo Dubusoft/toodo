@@ -192,9 +192,10 @@ export type SupervisorLane = {
    */
   readonly question?: SupervisorLaneQuestion;
   /**
-   * The lane's question prompt is one it asked with its question tool, and the owner form it opened in the lane's
-   * conversation is still open: that form is the one place to answer it, so `question` is left out for that prompt.
-   * Absent otherwise, and from an older supervisor.
+   * The lane's question prompt is one it asked with its question tool: the owner form it opened in the lane's
+   * conversation is still open, or the lane's runner reports the tool call pending (the form opens moments later).
+   * That form is the one place to answer it, so `question` is left out for that prompt. Absent otherwise, and from an
+   * older supervisor.
    */
   readonly questionInForm?: true;
   /**

@@ -300,6 +300,20 @@ test("a question dialog of a lane whose tool question has an open form is not se
   }
 });
 
+test("a question dialog the runner marks as its tool call's is left to the form before the form opens", async () => {
+  const dialog = "? Question pending (1 unanswered) · 30m\n Deploy - which target should I use?\n [ staging ]  [ production ]";
+  const permission = readFileSync(join(import.meta.dir, "fixtures", "omo-permission-prompt.txt"), "utf8");
+  const marked = (text: string) => deps({
+    screen: async (key) => (key === "ap-1-1" ? { text, toolQuestion: true as const } : { text: "❯ " }),
+  });
+  const pending = (await collectPanel(marked(dialog), true)).lanes[0]!;
+  expect([pending.asking, pending.questionInForm, "question" in pending]).toEqual([true, true, false]);
+  expect(pending.screen).toEqual({ text: dialog });
+  // A selection list has no form card, so its prompt is still sent.
+  const selection = (await collectPanel(marked(permission), true)).lanes[0]!;
+  expect(["questionInForm" in selection, selection.question?.options]).toEqual([false, expect.arrayContaining(["Allow once"])]);
+});
+
 test("only a lane with an owner/name repo links its pull request", async () => {
   const snapshot = await collectPanel(deps({
     status: async () => ({
