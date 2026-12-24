@@ -608,7 +608,7 @@ const recovery = async (d: DoctorDeps): Promise<Check[]> => {
   const exhausted = lanes.filter((l) => l.recoveryExhausted);
   const pending = lanes.filter((l) => !l.recoveryExhausted);
   return [
-    ...(exhausted.length ? [fail("lane recovery", `exhausted, not relaunched: ${exhausted.map((l) => `${l.key} (${l.recoveryAttempts ?? 0} attempts)`).join(", ")}`, "inspect each lane's pane, then relaunch it by hand or dori close <key>")] : []),
+    ...(exhausted.length ? [fail("lane recovery", `exhausted, not relaunched: ${exhausted.map((l) => `${l.key} (${l.recoveryAttempts ?? 0} attempts)`).join(", ")}`, "inspect each lane's pane, then relaunch it by hand or dori close <key> --cancelled --reason TEXT")] : []),
     ...(pending.length ? [warn("lane recovery", `pending: ${pending.map((l) => l.key).join(", ")}`, "the supervisor's recover sweep retries; dori recover <key> runs it now")] : []),
   ];
 };

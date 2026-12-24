@@ -179,12 +179,13 @@ export const finishClosedTask = async (deps: FlowDeps, lane: Lane): Promise<Task
     // A lane closed not adopted concludes its task with its conclusion, one closed on its report (or repo-less) finishes it
     // on that report, criterion by criterion (task-finish.ts reportFinish). With no merge (or no report) read back the
     // finisher completes nothing; it only reads whether the task is already done.
-    finish = await deps.finishTask(lane, task, await closedLaneRead(deps, lane, attempt));
+    finish = await deps.finishTask(lane, task, await closedLaneRead(deps, lane, attempt), deps.registry);
   } catch (e) {
     why = e instanceof Error ? e.message : String(e);
     finish = { tag: "failed", lines: [notCompletedLine(lane, task, why)] };
   }
-  if (!attempt) return finish;
+  // A pause or withdrawal is not a failed launch. Leave the attempt available for the next claim.
+  if (!attempt || finish.held) return finish;
   // An autopilot task left unfinished: its blocker is recorded and its one failure line (TOODO_TASK_NOT_COMPLETED) says so.
   const done = taskCompleted(finish);
   // The finisher says why in its TOODO_TASK_NOT_COMPLETED line; the note keeps only the reason.

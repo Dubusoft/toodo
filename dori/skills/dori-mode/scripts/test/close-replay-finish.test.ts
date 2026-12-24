@@ -60,6 +60,29 @@ const taskFixture = (tokenFile: string) => {
   return { record, calls, writer };
 };
 
+test("a pause during the last criterion check prevents the merge from completing the task", async () => {
+  const root = withState();
+  try {
+    const tokenFile = join(root.dir, "mcp-token");
+    writeFileSync(tokenFile, "local-test-token\n");
+    const { record, calls, writer } = taskFixture(tokenFile);
+    record.status = "in_progress";
+    const check = writer.checkCriterion.bind(writer);
+    writer.checkCriterion = async (...args) => {
+      const checked = await check(...args);
+      record.status = "planned";
+      return checked;
+    };
+    const finish = taskFinisher({ writer, append: async () => ({ appended: false, why: "no report message" }) });
+    const lane: Lane = { key: NEXT, task: TASK, title: NEXT, openedAt: new Date(T0).toISOString(), thread: "none", brief: "/brief.md", done: "merged acme/app#1" };
+    const result = await finish(lane, TASK, { merges: [{ repo: "acme/app", number: 1, url: PR, sha: "abc123", base: "dev" }] });
+    expect(calls).toContain("check_criterion");
+    expect(calls).not.toContain("complete_task");
+    expect(result.tag).toBe("failed");
+    expect(result.lines[0]).toContain("task was moved back to planned after the claim");
+  } finally { root.done(); }
+});
+
 type Kind = "merged" | "report" | "not-adopted";
 type Interruption = "none" | "before registry close" | "after registry close";
 

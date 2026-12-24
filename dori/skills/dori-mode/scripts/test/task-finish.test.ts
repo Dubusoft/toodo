@@ -86,7 +86,10 @@ const inProgress = (criteria: Criterion[]): Task => ({ id: 951, status: "in_prog
 const manual = (id: number, met = false): Criterion => ({ id, text: `criterion ${id} holds`, kind: "manual", state: met ? "met" : "pending", evidence: met ? "checked by hand" : null });
 
 beforeEach(() => {
-  state = withState();
+  // Reports live beside the state directory. Give each test its own parent so a prior report cannot finish a task.
+  const root = withState();
+  state = { dir: join(root.dir, "state"), done: root.done };
+  mkdirSync(state.dir);
   withSqliteStore(state.dir);
   world = newWorld();
   stops = [];
@@ -336,6 +339,17 @@ test("an autopilot lane closing after its merge has its task completed with the 
   expect(attemptData()).toMatchObject({ outcome: "done", toodo: "done" });
 });
 
+test("a merged lane leaves a planned task and its criteria alone without asking the lead to complete it", async () => {
+  reserveAutopilot();
+  const task = { ...inProgress([manual(1)]), status: "planned" };
+  const { lines, calls } = await closeMerged(apLane, task);
+  expect(lines[0]).toContain("toodo=failed");
+  expect(lines[1]).toStartWith("TOODO_TASK_NOT_COMPLETED ap-951-1 #951 task was moved back to planned after the claim; not completed");
+  expect(lines.join("\n")).not.toMatch(/finish it yourself|complete toodo task|complete_task/);
+  expect(calls.filter((c) => c.name === "check_criterion" || c.name === "complete_task")).toEqual([]);
+  expect(task.status).toBe("planned");
+});
+
 test("an autopilot task toodo refuses to complete gets a blocker note, one failure line, and nothing again on a repeated finish", async () => {
   reserveAutopilot();
   const task = inProgress([{ id: 1, text: "deployed", kind: "url", state: "pending", evidence: null }]);
@@ -379,6 +393,22 @@ test("a repo-less autopilot lane without its report leaves the task open with a 
   expect(finish?.lines[0]).toContain(`no report of the lane at ${report}`);
   expect(task.status).toBe("in_progress");
   expect(task.notes.map((n) => n.kind)).toEqual(["blocker"]);
+});
+
+test("a report cannot finish a lane that reads not-done after its close snapshot", async () => {
+  const report = laneReportFile(state.dir, apLane.key);
+  mkdirSync(dirname(report), { recursive: true });
+  writeFileSync(report, "- Criterion 1 holds: confirmed by inspection.\n");
+  const task = inProgress([manual(1)]);
+  const { finish, calls } = await finishRepoless(task, async () => {
+    await at(T0).registry.write({ ...apLane, status: "not-done" });
+    return true;
+  });
+  expect(finish?.tag).toBe("failed");
+  expect(finish?.lines[0]).toStartWith("TOODO_TASK_NOT_COMPLETED ap-951-1 #951 lane is not done;");
+  expect(finish?.lines[0]).not.toContain("finish it yourself");
+  expect(calls.filter((c) => c.name === "check_criterion" || c.name === "complete_task")).toEqual([]);
+  expect(task.status).toBe("in_progress");
 });
 
 test("a repo-less autopilot lane is completed with its installed report as evidence and its report follow-up is posted", async () => {

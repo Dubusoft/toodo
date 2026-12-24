@@ -30,7 +30,7 @@ test("an unknown flag is refused before the command runs, a known one is not", (
   const typo = await cli(dir, ["close", "nolane", "--forse"]);
   expect(typo.code).toBe(2);
   expect(typo.err).toContain("unknown option --forse");
-  const known = await cli(dir, ["close", "nolane", "--force"]);
+  const known = await cli(dir, ["close", "nolane", "--cancelled", "--reason", "x", "--force"]);
   expect(known.code).toBe(1);
   expect(known.err).toContain('no registered lane "nolane"');
 }));

@@ -231,7 +231,7 @@ export const readBackRunnerStarts = async (
         const why = e instanceof Error ? e.message : String(e);
         log(`RUNNER_READBACK_RESEND_FAILED runner=${l} cmdId=${attempt.cmdId} ${why}`);
         if (e instanceof RunnerUnavailable && e.why === "disconnected") {
-          emit(`runner-readback-resend:${l}:${attempt.cmdId}`, `RUNNER_LAUNCH_FAILED ${attempt.key} runner=${l} the start read back as never run, and sending it again failed (${why}); the lane has no agent: dori close ${attempt.key} --cancelled and launch again`);
+          emit(`runner-readback-resend:${l}:${attempt.cmdId}`, `RUNNER_LAUNCH_FAILED ${attempt.key} runner=${l} the start read back as never run, and sending it again failed (${why}); the lane has no agent: dori close ${attempt.key} --cancelled --reason TEXT and launch again`);
         }
       });
     },

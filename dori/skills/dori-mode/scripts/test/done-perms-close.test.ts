@@ -95,7 +95,7 @@ test("dori close refuses unpushed work unless forced, and leaves pane, worktree 
   world.aheadCount = "2";
   const r = await closeLane(at(T0), lane, "manual");
   expect(r.closed).toBe(false);
-  expect(r.lines.at(-1)).toBe(`REFUSED demo-lane: unpushed work in ${WT} (commit and push it, or dori close --force)`);
+  expect(r.lines.at(-1)).toBe(`REFUSED demo-lane: unpushed work in ${WT} (commit and push it, or give the lane up with dori close demo-lane --cancelled --reason TEXT --force)`);
   expect(closes()).toHaveLength(0);
   expect(removes()).toHaveLength(0);
   expect(statusOf((await at(T0).registry.read("demo-lane")) ?? lane)).toBe("working");

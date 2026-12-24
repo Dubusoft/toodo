@@ -381,7 +381,7 @@ test("failed attempts exhaust the persisted recovery budget", async () => {
   const second = await recoverLanes(deps);
   const third = await recoverLanes(deps);
   expect(first[0]?.startsWith("LANE_RECOVERY_ERROR recover-lane ")).toBe(true);
-  expect(second).toEqual([`LANE_RECOVERY_EXHAUSTED recover-lane old:p1 missing-pane after ${RECOVERY_LIMIT} recovery attempts; lane is not relaunched again, inspect it or dori close recover-lane`]);
+  expect(second).toEqual([`LANE_RECOVERY_EXHAUSTED recover-lane old:p1 missing-pane after ${RECOVERY_LIMIT} recovery attempts; lane is not relaunched again, inspect it or dori close recover-lane --cancelled --reason TEXT`]);
   expect(third).toEqual([]);
   expect((await deps.registry.read("recover-lane")) as RecoveryLane | null).toMatchObject({ recoveryPending: true, recoveryExhausted: true });
   expect(control.next).toBe(1);

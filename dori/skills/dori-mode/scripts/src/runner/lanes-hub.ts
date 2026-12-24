@@ -218,14 +218,14 @@ const onCmdResult = async (deps: LaneHubDeps, label: string, frame: LaneEventFra
     // A failed lane.recover leaves the lane recoveryPending with no agent the runner knows of.
     const lane = await deps.registry.read(recoverKey);
     if (!lane || lane.closedAt || lane.runner !== label) return;
-    deps.emit(`runner-recover-failed:${label}:${frame.seq}`, `RUNNER_RECOVER_FAILED ${recoverKey} runner=${label} ${oneLine(b.detail)}; the lane was not recovered: fix the runner and let it reconnect, or dori close ${recoverKey} --cancelled and launch again`);
+    deps.emit(`runner-recover-failed:${label}:${frame.seq}`, `RUNNER_RECOVER_FAILED ${recoverKey} runner=${label} ${oneLine(b.detail)}; the lane was not recovered: fix the runner and let it reconnect, or dori close ${recoverKey} --cancelled --reason TEXT and launch again`);
     return;
   }
   const key = LANE_START_CMD.exec(b.cmdId)?.[1];
   if (!key) return;
   const lane = await deps.registry.read(key);
   if (!lane || lane.closedAt || lane.runner !== label || (lane.pane && !retired)) return;
-  deps.emit(`runner-launch-failed:${label}:${frame.seq}`, `RUNNER_LAUNCH_FAILED ${key} runner=${label} ${oneLine(b.detail)}; the lane has no agent: fix the runner, dori close ${key} --cancelled and launch again`);
+  deps.emit(`runner-launch-failed:${label}:${frame.seq}`, `RUNNER_LAUNCH_FAILED ${key} runner=${label} ${oneLine(b.detail)}; the lane has no agent: fix the runner, dori close ${key} --cancelled --reason TEXT and launch again`);
   return;
 };
 
@@ -284,7 +284,7 @@ const onState = async (deps: LaneHubDeps, label: string, frame: LaneEventFrame<"
   if (frame.body.pane && lr.pane && frame.body.pane !== lr.pane) return;
   // One alert per lane and pane: a dead the lead already heard of for this pane is not raised again.
   if (lane.deadAlertPane === pane) return;
-  deps.emit(`runner-lane-dead:${label}:${frame.seq}`, `RUNNER_LANE_DEAD ${key} runner=${label}${frame.body.pane ? ` pane=${frame.body.pane}` : ""}${frame.body.reason ? ` reason=${frame.body.reason}` : ""} the lane's agent stopped on its runner: read its last report, then dori close ${key} or launch it again`);
+  deps.emit(`runner-lane-dead:${label}:${frame.seq}`, `RUNNER_LANE_DEAD ${key} runner=${label}${frame.body.pane ? ` pane=${frame.body.pane}` : ""}${frame.body.reason ? ` reason=${frame.body.reason}` : ""} the lane's agent stopped on its runner: read its last report, then dori close ${key} --cancelled --reason TEXT or launch it again`);
   await deps.registry.update(key, (current) => current && !current.closedAt ? { ...current, deadAlertPane: pane } : undefined);
   return;
 };
@@ -536,7 +536,7 @@ export const readBackLaneStarts = async (
       status: (cmdId) => deps.status(label, cmdId),
       observe: async (k) => (there.has(k) ? "present" : observationOf(await deps.observe(label, k))),
       resend: () => { deps.resend(label, attempt); },
-      emit: (line) => { deps.emit(`operation-ambiguous:${label}:${attempt.cmdId}`, `${line}; the lane has no pane: check the runner's host, then dori close ${key} --cancelled and launch again`); },
+      emit: (line) => { deps.emit(`operation-ambiguous:${label}:${attempt.cmdId}`, `${line}; the lane has no pane: check the runner's host, then dori close ${key} --cancelled --reason TEXT and launch again`); },
     }, { cmdId: attempt.cmdId, key, type: attempt.type });
     // A resend records the attempt again under this run's epoch; a pending command is read back at the next hello.
     if (outcome === "verified" || outcome === "ambiguous") deps.settle(label, attempt.cmdId);

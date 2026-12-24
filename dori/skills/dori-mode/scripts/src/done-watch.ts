@@ -15,7 +15,7 @@ import { openAsks } from "./auto-report.ts";
 import { latestChecks, type RollupCheck } from "./check-rollup.ts";
 import type { FlowDeps, Emit } from "./done-flow.ts";
 import { needsGitHub, EVENT_TEXT_MAX, eventText, machineClose, claimWaitsForLead, claimEventId, blockingWait, objectDone, unpushedIn } from "./done-claim.ts";
-import { closedEvent, CLOSE_ACTION, closeId, closeLane, noPrClose, resumeOperations, laneMeta } from "./done-close.ts";
+import { closedEvent, CLOSE_ACTION, closeId, closeLane, noPrClose, resumeOperations, laneMeta, settleSkipped } from "./done-close.ts";
 import { releaseFinalReport, pushClaimClose, finishSupervisorClose, laneMerges, mergeConfirmed } from "./done-finish.ts";
 
 /** The objection window of a claim that waits for the lead's judgment (claimWaitsForLead); other claims settle at once. */
@@ -245,7 +245,7 @@ const settle = async (deps: FlowDeps, lane: Lane, evidence: string, start: numbe
   // The close's intent is durable before the lane reads verified-done: a crash from here on resumes it.
   await withOperations(deps, async (store) => {
     const prior = store.get(closeId(lane.key));
-    const data = JSON.stringify({ note: `Done: ${evidence}`, force: false, ...noPr, ...(deps.finishTask ? { finishTask: true } : {}) });
+    const data = JSON.stringify({ note: `Done: ${evidence}`, force: false, verifiedClaim: claimVersion(lane.claim), ...noPr, ...(deps.finishTask ? { finishTask: true } : {}) });
     if (!prior) plan(store, deps.clock.now(), { lane: lane.key, action: CLOSE_ACTION, target: lane.key, data });
     else if (prior.state !== "planned") store.put({ ...prior, state: "planned", detail: "close planned", data, updatedAt: deps.clock.now() });
   });
@@ -260,12 +260,17 @@ const settle = async (deps: FlowDeps, lane: Lane, evidence: string, start: numbe
   });
   if (superseded.status) {
     await withOperations(deps, async (store) => settleOperation(store, deps.clock.now(), closeId(lane.key), "failed", `superseded: lane is ${superseded.status}`));
-    return { line: `LANE_SETTLE_SKIPPED ${lane.key} is now ${superseded.status}; the done claim being settled was superseded, not closed` };
+    return { line: settleSkipped(lane.key, superseded.status) };
   }
   const result = await closeLane(deps, verified, `Done: ${evidence}`, { pre: { checks }, ...noPr, finishTask: Boolean(deps.finishTask) });
   if (!result.closed) {
+    if (result.superseded) return { line: settleSkipped(lane.key, result.superseded) };
+    const current = (await deps.registry.read(lane.key)) ?? verified;
+    if (statusOf(current) !== "verified-done" || claimVersion(current.claim) !== claimVersion(verified.claim)) {
+      return { line: settleSkipped(lane.key, statusOf(current)) };
+    }
     const signals = result.lines.filter((l) => l.startsWith("SIGNAL NOT"));
-    return { line: await objectDone(deps, (await deps.registry.read(lane.key)) ?? verified, signals.length ? signals : result.lines.filter((l) => l.startsWith("REFUSED"))) };
+    return { line: await objectDone(deps, current, signals.length ? signals : result.lines.filter((l) => l.startsWith("REFUSED"))) };
   }
   return { line: closedEvent(lane.key, `Done: ${evidence}`, result.lines), outcomes: result.lines };
 };
