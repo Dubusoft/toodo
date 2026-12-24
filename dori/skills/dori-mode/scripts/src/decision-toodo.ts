@@ -140,7 +140,7 @@ export type CloseOptions = {
   readonly ownerText?: string;
   /**
    * The close posts no confirmation in the card's place: used when the owner answered directly and the lane received
-   * it, so the owner is not told about their own answer.
+   * it, or closed the form without answering, so the owner is not told about their own action.
    */
   readonly quiet?: boolean;
   readonly choice?: number;
