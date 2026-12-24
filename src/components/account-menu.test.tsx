@@ -93,9 +93,9 @@ async function openMenu() {
   return screen.findByRole("menu");
 }
 
-/** Opens the popup of one language from the account menu once the saved languages are read: the app's or Dori's. */
-async function openLanguage(menu: HTMLElement, name: string) {
-  const language = await within(menu).findByRole("menuitem", { name });
+/** Opens the Language submenu of the account menu once the saved languages are read. */
+async function openLanguage(menu: HTMLElement) {
+  const language = await within(menu).findByRole("menuitem", { name: "Language" });
   await waitFor(() => expect(language).not.toHaveAttribute("aria-disabled", "true"));
   fireEvent.keyDown(language, { key: "ArrowRight" });
 }
@@ -129,11 +129,11 @@ describe("AccountMenu", () => {
     await waitFor(() => expect(account).toHaveTextContent("Chrome on macOS"));
     fireEvent.click(account);
     const menu = await screen.findByRole("menu");
-    expect(within(menu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["App language", "Settings", "Usage", "Log out"]);
+    expect(within(menu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Language", "Settings", "Usage", "Log out"]);
     fireEvent.click(within(menu).getByRole("menuitem", { name: "Settings" }));
     expect(onOpenSettings).toHaveBeenCalledTimes(1);
 
-    await openLanguage(await openMenu(), "App language");
+    await openLanguage(await openMenu());
     fireEvent.click(within(await languageGroup("App language")).getByRole("menuitemradio", { name: "Korean" }));
     await waitFor(() => expect(mocked.setAppLanguage).toHaveBeenCalledWith("ko"));
     await waitFor(() => expect(document.documentElement.lang).toBe("ko"));
@@ -169,14 +169,13 @@ describe("AccountMenu", () => {
     mocked.setAppLanguage.mockImplementation(async (language) => language);
     renderMenu();
     const menu = await openMenu();
-    await openLanguage(menu, "App language");
+    await openLanguage(menu);
 
     const app = await languageGroup("App language");
     expect(within(app).getAllByRole("menuitemradio").map((item) => item.textContent)).toEqual(["Korean", "English"]);
     // Unset, the App language checks the one the screens show.
     expect(within(app).getByRole("menuitemradio", { name: "English" })).toHaveAttribute("aria-checked", "true");
-    await openLanguage(menu, "Agent language");
-    expect(within(menu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["App language", "Agent language", "Settings", "Usage", "Log out"]);
+    expect(within(menu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Language", "Settings", "Usage", "Log out"]);
     const dori = await languageGroup("Agent language");
     expect(within(dori).getAllByRole("menuitemradio").map((item) => item.textContent)).toEqual([
       "Not set (the language of each message)",
@@ -196,20 +195,20 @@ describe("AccountMenu", () => {
     stubViewport(false);
     renderMenu();
     const menu = await openMenu();
-    await openLanguage(menu, "App language");
+    await openLanguage(menu);
 
     // jsdom does not apply the rule that hides the root menu while a drilled-in view has a header, so this checks
     // what it renders: the choices, the view's title, and the Back row.
     const group = await languageGroup("App language");
     expect(within(group).getAllByRole("menuitemradio").map((item) => item.textContent)).toEqual(["Korean", "English"]);
-    expect(screen.getAllByText("App language").length).toBeGreaterThan(1);
+    expect(screen.getAllByText("Language").length).toBeGreaterThan(1);
     expect(screen.getByRole("menuitem", { name: "Back" })).toBeInTheDocument();
   });
 
   it("shows a Dori language set on the host that the menu no longer offers as unset", async () => {
     vi.mocked(fetchDoriConfig).mockResolvedValue(doriConfig("Japanese"));
     renderMenu();
-    await openLanguage(await openMenu(), "Agent language");
+    await openLanguage(await openMenu());
 
     const dori = await languageGroup("Agent language");
     expect(within(dori).getAllByRole("menuitemradio")).toHaveLength(3);
@@ -220,9 +219,8 @@ describe("AccountMenu", () => {
   it("offers only the app's language on a server without Dori", async () => {
     renderMenu();
     const menu = await openMenu();
-    await openLanguage(menu, "App language");
+    await openLanguage(menu);
     expect(await languageGroup("App language")).toBeInTheDocument();
-    expect(within(menu).queryByRole("menuitem", { name: "Agent language" })).toBeNull();
     expect(screen.queryByRole("group", { name: "Agent language" })).toBeNull();
   });
 
@@ -274,7 +272,7 @@ describe("AccountMenu", () => {
     renderMenu();
     fireEvent.click(await screen.findByRole("button", { name: "Account: dubu" }));
     const menu = await screen.findByRole("menu");
-    expect(within(menu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["App language", "Settings", "Usage", "Log out"]);
+    expect(within(menu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Language", "Settings", "Usage", "Log out"]);
     expect(within(menu).queryByRole("menuitem", { name: "Delete toodo.dev account" })).toBeNull();
   });
 
