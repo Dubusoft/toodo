@@ -2,7 +2,7 @@ import { fakeGitHubApi } from "./fake-github.ts";
 import type { GitHubPull, GitHubRollupItem } from "../src/github-types.ts";
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { treeDigest } from "../src/lane-file-contract.ts";
 import type { LaneOutputFiles } from "../src/runner/protocol.ts";
@@ -11,7 +11,7 @@ import { claimDone, claimEventId, closeLane, type FlowDeps, objectDone, watchTic
 import type { AutoReportPost } from "../src/auto-report.ts";
 import type { LaneOps } from "../src/lane-ops.ts";
 import { laneDagAttachmentName } from "../src/lane-toodo.ts";
-import { laneReportFile } from "../src/lane-files.ts";
+import { laneNotAdoptedFile, laneOutputDir, laneReportFile } from "../src/lane-files.ts";
 import type { DoriConfig } from "../src/config.ts";
 import { UNRESOLVED_FILE } from "../src/decision-obligations.ts";
 import { claimGate } from "../src/ci-follow.ts";
@@ -45,7 +45,8 @@ beforeEach(async () => {
   world = newWorld();
   await at(T0).registry.write(lane);
 });
-afterEach(() => state.done());
+// Installed lane files sit beside the state dir (laneOutputDir), outside the test's own directory.
+afterEach(() => { rmSync(laneOutputDir(state.dir, "ap-12-1"), { recursive: true, force: true }); state.done(); });
 
 test("managed direct claims query before admission and repeated evidence updates bytes without moving the claim window", async () => {
   const d = depsFor(world, fakeClock(T0), join(state.dir, "state"));
@@ -1055,7 +1056,7 @@ test("by default a claim the lead receives 40 minutes late still gets the full w
   // The claim's event id is its version: the id the claim got when it was made.
   expect(claim.id).toBeString();
   const lead = (id: string) => received && id === claimEventId("demo-lane", claim);
-  expect(sent(world).at(-1)).toContain("closes automatically as soon as its Done signals read back live when the supervisor settles this claim itself, else 5 minutes after the lead receives it, unless");
+  expect(sent(world).at(-1)).toContain("closes automatically as soon as its Done signals read back live when the supervisor settles this claim itself, or as soon as its report.md or not-adopted.md is confirmed when it closes on that file, else 5 minutes after the lead receives it, unless");
   const ids: (string | undefined)[] = [];
   expect(await watchTick(onDelivery(T0 + MIN, lead), async (_line, id) => { ids.push(id); })).toEqual(["LANE_DONE_CLAIMED demo-lane w:p1 merged acme/app#1 abc123 | verified: pr=none sig=ok"]);
   expect(ids).toEqual([`done-claim:demo-lane:${claim.id}`]);
@@ -1206,26 +1207,88 @@ test("a clean PR claim of an autopilot lane is posted by the supervisor, reaches
   expect(closedVia()).toEqual(["ap-12-1"]);
 });
 
-test("a clean claim of an autopilot lane with no PR and its report.md is not auto-reported: it wakes the lead, and closes on that report after the lead's window", async () => {
+/** Autopilot lane ap-12-1 with no PR (its `pr` signal finds none), with `file` written as its installed report.md or not-adopted.md. */
+const noPrAp = (file?: "report" | "not-adopted"): { readonly ap: Lane; readonly path?: string } => {
+  const ap: Lane = { ...reportedAp, done: "pr acme/app autopilot/12" };
+  world.prList = [];
+  reserveAutopilot(true);
+  rmSync(laneOutputDir(at(T0).config.stateDir, ap.key), { recursive: true, force: true });
+  if (!file) return { ap };
+  const path = (file === "report" ? laneReportFile : laneNotAdoptedFile)(at(T0).config.stateDir, ap.key);
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, "# Report\n- Investigated: no PR is needed.\n");
+  return { ap, path };
+};
+
+test("a clean claim of an autopilot lane with no PR and its report.md is not auto-reported: it wakes the lead, and closes on that report at once", async () => {
   livePane();
   const { posts, post } = recordingPost();
-  const noPr: Lane = { ...reportedAp, done: "pr acme/app autopilot/12" };
-  world.prList = [];
-  const report = laneReportFile(at(T0).config.stateDir, noPr.key);
-  mkdirSync(dirname(report), { recursive: true });
-  writeFileSync(report, "# Report\n- Investigated: no PR is needed.\n");
-  reserveAutopilot(true);
-  await at(T0).registry.write(noPr);
-  await claimDone(reporting(at(T0), post), noPr, "investigation complete", undefined, KO_TEXT);
+  const { ap, path: report } = noPrAp("report");
+  await at(T0).registry.write(ap);
+  await claimDone(reporting(at(T0), post), ap, "investigation complete", undefined, KO_TEXT);
   const lines = await watchTick(reporting(at(T0), post, {}, () => true));
-  expect(lines).toEqual(["LANE_DONE_CLAIMED ap-12-1 w:p1 investigation complete | verified: pr=none sig=reported"]);
+  expect(lines[0]).toBe("LANE_DONE_CLAIMED ap-12-1 w:p1 investigation complete | verified: pr=none sig=reported");
   expect(eventClass(lines[0] ?? "")).toBe("lead-urgent");
   expect(posts).toEqual([]);
-  expect((await at(T0).registry.read("ap-12-1"))?.claim?.autoReported).toBeUndefined();
-  expect(closedVia()).toEqual([]);
-  expect((await watchTick(reporting(at(T0 + 5 * MIN + 1), post, {}, () => true)))[0]).toBe("LANE_CLOSED ap-12-1 closed seen-claim");
-  expect((await at(T0).registry.read("ap-12-1"))?.receipt).toMatchObject({ reported: { report } });
+  // No closeAfterMin wait: the pass that confirms the report closes the lane, at the claim's own time.
+  expect(lines.find((l) => l.startsWith("LANE_CLOSED "))).toStartWith("LANE_CLOSED ap-12-1 closed");
+  expect(closedVia()).toEqual(["ap-12-1"]);
+  const closed = await at(T0).registry.read("ap-12-1");
+  expect(closed?.claim?.autoReported).toBeUndefined();
+  expect(closed?.receipt).toMatchObject({ reported: { report } });
+  expect((closed?.receipt as { note?: string } | undefined)?.note).toContain("(closed at once: completed on its report)");
   expect(posts).toEqual([]);
+});
+
+test("a claim of an autopilot lane with no PR and its not-adopted.md wakes the lead and closes not adopted at once", async () => {
+  livePane();
+  const { post } = recordingPost();
+  const { ap, path: conclusion } = noPrAp("not-adopted");
+  await at(T0).registry.write(ap);
+  await claimDone(reporting(at(T0), post), ap, "nothing to change", undefined, KO_TEXT);
+  const lines = await watchTick(reporting(at(T0), post, {}, () => true));
+  expect(lines[0]).toBe("LANE_DONE_CLAIMED ap-12-1 w:p1 nothing to change | verified: pr=none sig=not-adopted");
+  expect(eventClass(lines[0] ?? "")).toBe("lead-urgent");
+  expect(closedVia()).toEqual(["ap-12-1"]);
+  const closed = await at(T0).registry.read("ap-12-1");
+  expect(closed?.receipt).toMatchObject({ notAdopted: { conclusion } });
+  expect((closed?.receipt as { note?: string } | undefined)?.note).toContain("(closed at once: not adopted on its conclusion)");
+});
+
+test("a claim of an autopilot lane with no PR and neither report.md nor not-adopted.md waits out the lead's window, then is objected to", async () => {
+  livePane();
+  const { post } = recordingPost();
+  const { ap } = noPrAp();
+  await at(T0).registry.write(ap);
+  await claimDone(reporting(at(T0), post), ap, "investigation complete", undefined, KO_TEXT);
+  expect(await watchTick(reporting(at(T0), post, {}, () => true))).toEqual(["LANE_DONE_CLAIMED ap-12-1 w:p1 investigation complete | verified: pr=none sig=0/1"]);
+  expect(await watchTick(reporting(at(T0 + 5 * MIN - 1), post, {}, () => true))).toEqual([]);
+  expect(statusOf((await at(T0).registry.read("ap-12-1")) ?? ap)).toBe("done-claimed");
+  expect((await watchTick(reporting(at(T0 + 5 * MIN), post, {}, () => true)))[0]).toStartWith("LANE_NOT_DONE ap-12-1 ");
+  expect(statusOf((await at(T0).registry.read("ap-12-1")) ?? ap)).toBe("not-done");
+  expect(closedVia()).toEqual([]);
+});
+
+test("a no-PR claim with its report.md but unpushed work is objected to, never closed at once", async () => {
+  livePane();
+  const { post } = recordingPost();
+  const { ap: base } = noPrAp("report");
+  const ap: Lane = { ...base, worktrees: [WT] };
+  world.aheadCount = "1";
+  await at(T0).registry.write(ap);
+  // Read at the claim: objected to before it wakes the lead.
+  await claimDone(reporting(at(T0), post), ap, "investigation complete", undefined, KO_TEXT);
+  const lines = await watchTick(reporting(at(T0), post, {}, () => true));
+  expect(lines).toEqual([`LANE_NOT_DONE ap-12-1 unpushed work in ${WT}`]);
+  // Unpushed after the claim was announced: the claim waits out the lead's window, then is objected to.
+  world.aheadCount = "0";
+  await claimDone(reporting(at(T0 + MIN), post), ap, "investigation complete again", undefined, KO_TEXT);
+  world.aheadCount = "1";
+  await at(T0).registry.patch("ap-12-1", (current) => ({ claim: { ...current.claim!, emitted: true, event: claimEventId("ap-12-1", current.claim!), deliveredAt: new Date(T0 + MIN).toISOString() } }));
+  expect(await watchTick(reporting(at(T0 + MIN), post, {}, () => true))).toEqual([]);
+  expect(statusOf((await at(T0).registry.read("ap-12-1")) ?? ap)).toBe("done-claimed");
+  expect(await watchTick(reporting(at(T0 + 6 * MIN), post, {}, () => true))).toEqual([`LANE_NOT_DONE ap-12-1 unpushed work in ${WT}`]);
+  expect(closedVia()).toEqual([]);
 });
 
 test("an auto-reported claim whose bound PR is open and green is kept, neither closed nor objected to, until the supervisor merges it", async () => {

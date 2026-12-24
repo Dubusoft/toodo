@@ -31,7 +31,8 @@ export const machineClose = (lane: Lane): boolean => lane.autoClose === "machine
 /**
  * Whether the claim waits for the lead's judgment: when the policy makes LANE_DONE_CLAIMED wake the lead (the default),
  * its closeAfterMin window starts once the lead receives it, so the later close finds the claim delivered and is marked
- * seen-claim. Every other claim is the supervisor's alone and has no window: a machine-closed lane, a policy that makes
+ * seen-claim; it closes sooner once its PR merged, or once a no-PR claim's not-adopted.md or report.md is confirmed
+ * (done-watch.ts noPrConfirmed). Every other claim is the supervisor's alone and has no window: a machine-closed lane, a policy that makes
  * the claim digest, and a claim the supervisor auto-reported or owns the final report of (`claim.autoReported`,
  * `claim.finalReport`; its close counts as seen) are settled on the pass that hands them over (live re-check, then
  * close, LANE_NOT_DONE, or a wait for the merge).
@@ -133,7 +134,7 @@ export const claimDone = async (deps: FlowDeps, lane: Lane, evidence: string, fi
   if (lane.pane) {
     // Sent before the supervisor knows whether it reports the claim itself, so a lead-woken claim names both outcomes.
     const when = claimWaitsForLead(deps, lane)
-      ? `as soon as its Done signals read back live when the supervisor settles this claim itself, else ${deps.tunables.closeAfterMin} minutes after the lead receives it,`
+      ? `as soon as its Done signals read back live when the supervisor settles this claim itself, or as soon as its report.md or not-adopted.md is confirmed when it closes on that file, else ${deps.tunables.closeAfterMin} minutes after the lead receives it,`
       : "as soon as its Done signals read back live";
     await steerLane(deps, lane, "claim", `[system] done claim recorded for ${lane.key}: this lane closes automatically ${when} unless the lead objects with reasons; a PR the claim recorded is merged by the supervisor first. Stop here and stay idle: do not watch or wait for the merge. An objection arrives here as [system] not done. If you go back to work instead (the scope changed, the claim was premature), send a progress or milestone report saying so: it withdraws this claim, so the lane is not closed on it; claim done again when finished.`);
   }

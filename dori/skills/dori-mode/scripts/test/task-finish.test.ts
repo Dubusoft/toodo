@@ -528,7 +528,9 @@ test("a repo-less lane whose installed review file says VERDICT: PASS is complet
 
 /**
  * Autopilot lane `ap-951-1` (Done = a PR from autopilot/951) claims done with no PR, with or without the `not-adopted.md`
- * and `report.md` its claim installs, and the claim settles five minutes later with the supervisor's finisher.
+ * and `report.md` its claim installs, and the claim settles with the supervisor's finisher: on the pass that announces
+ * it when one of those files confirms it, else five minutes later. `announced` is the claim's announcement, `lines` the
+ * settle's lines.
  */
 const settleNoPr = async (task: Task, conclusion?: string, report?: string, manual?: Lane) => {
   if (!manual) reserveAutopilot();
@@ -547,11 +549,13 @@ const settleNoPr = async (task: Task, conclusion?: string, report?: string, manu
   stops.push(toodo.stop);
   await at(T0).registry.write(subject);
   await claimDone(at(T0), subject, "investigated: nothing to change");
-  const announced = await watchTick(at(T0));
   const writer = new ToodoWriter({ url: toodo.url, tokenFile: join(state.dir, "mcp-token") });
   const { appended, append } = recordingAppend();
   const finishTask = taskFinisher({ writer, append, language: () => "Korean" });
-  const lines = await watchTick({ ...at(T0 + 5 * MIN + 1), finishTask, blockTask: taskBlocker(writer) });
+  const finishing = (time: number) => ({ ...at(time), finishTask, blockTask: taskBlocker(writer) });
+  const [claimed, ...settled] = await watchTick(finishing(T0));
+  const announced = claimed === undefined ? [] : [claimed];
+  const lines = settled.length ? settled : await watchTick(finishing(T0 + 5 * MIN + 1));
   return { announced, lines, calls: toodo.calls, appended, lane: await at(T0).registry.read(subject.key) };
 };
 
