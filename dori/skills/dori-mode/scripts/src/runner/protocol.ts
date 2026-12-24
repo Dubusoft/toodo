@@ -449,7 +449,15 @@ export type ToolJobView = {
 export type QueryResults = {
   readonly "q.panes": { readonly panes: readonly Pane[] };
   /** `styled` (only for the `styled` source): the same lines with their SGR colors and styles, one row per line. */
-  readonly "q.screen": { readonly text: string; readonly styled?: string };
+  readonly "q.screen": {
+    readonly text: string;
+    readonly styled?: string;
+    /**
+     * Set when the pane is one of the runner's own lanes and that lane's omo watch waits on a question tool call: the
+     * dialog on screen is that call's, and its answer goes through the owner form rather than the screen.
+     */
+    readonly toolQuestion?: true;
+  };
   readonly "q.process": { readonly info?: ProcessInfo; readonly error?: string };
   readonly "q.stat": { readonly exists: readonly boolean[] };
   readonly "q.lane.inspect": LaneInspection;

@@ -235,6 +235,15 @@ test("q.screen caps lines and picks the source; q.process and q.stat", async () 
   expect(queryStat({ exists: (p) => p === "/a" }, { paths: ["/a", "/b"] })).toEqual({ exists: [true, false] });
 });
 
+test("q.screen marks a pane whose lane waits on a question tool call, and only that pane", async () => {
+  const world = newHcWorld();
+  world.screen = "dialog";
+  const run: Runner = async (argv) => hcAnswer(world, argv) ?? { code: 1, out: "", err: "unexpected" };
+  const deps = { run, toolQuestion: (pane: string) => pane === "hc:t1" };
+  expect(await queryScreen(deps, { pane: "hc:t1", lines: 10, source: "recent" })).toEqual({ text: "dialog", toolQuestion: true });
+  expect(await queryScreen(deps, { pane: "hc:t2", lines: 10, source: "recent" })).toEqual({ text: "dialog" });
+});
+
 test("observeMachine fills the pane count from the pane list, -1 when it is unreadable", async () => {
   const world = newHcWorld();
   world.panes = [{ pane_id: "hc:t1" }, { pane_id: "hc:t2" }];

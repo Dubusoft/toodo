@@ -348,6 +348,8 @@ const serveMain = async (values: { label?: string; enroll?: boolean; "enroll-onl
         } : undefined;
       },
       currentPane: async (key, panes) => { const r = runnerLanes.records()[key]; return r ? runnerLanes.currentPane(r, panes) : undefined; },
+      // The supervisor names a lane's pane as this runner's inventory reported it (the record's `pane`).
+      toolQuestion: (pane) => { const key = runnerLanes.keyForPane(pane); return key !== undefined && runnerLanes.toolAsking(key); },
       reply: (body) => { client?.control("q.result", body); },
     });
     // A hello reuses the last report until a rescan drops it, so a reconnect storm does not rescan the roots.
