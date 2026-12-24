@@ -8,17 +8,24 @@ import { tonePanel } from "@/lib/status-styles";
 import { cn } from "@/lib/utils";
 import { platform, type AppUpdate } from "@/platform";
 import { dismissNewBuild, newBuild, reloadIntoNewBuild, subscribeNewBuild } from "@/web/build";
+import { reachability, subscribeReachability } from "@/web/connection";
 
 /**
  * Offers one update at a time, as a toast fixed over the page: the desktop app's own once its shell has it downloaded
  * and ready, or the mobile app's live update once its web bundle is downloaded and queued, else a newer build of the
  * web app. The app's update wins, since restarting into it brings the build its release bundles.
+ * While the server does not answer, the connection-lost toast takes this place (`offline-screen.tsx`) and the offer
+ * waits, as a reload needs the server; the offer returns once the server answers again.
  */
 export function UpdateBanner() {
   const appUpdate = platform.appUpdate;
   const ready = useReadyAppUpdate(appUpdate);
   // Later hides the version on offer for the rest of this page's life; one readied after it is offered again.
   const [dismissed, setDismissed] = useState<string | null>(null);
+  const reach = useSyncExternalStore(subscribeReachability, reachability);
+  if (reach === "unreachable" || reach === "retrying") {
+    return null;
+  }
   return appUpdate !== undefined && ready !== null && ready !== dismissed ? (
     <AppUpdateBanner
       appUpdate={appUpdate}

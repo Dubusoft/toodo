@@ -485,9 +485,6 @@ export default function App() {
             // indicator and the notch itself.
             "max-md:pt-[calc(0.75rem+env(safe-area-inset-top))] max-md:pb-[calc(0.75rem+env(safe-area-inset-bottom))] max-md:pl-[calc(0.75rem+env(safe-area-inset-left))]",
             !menuOpen && "max-md:hidden",
-            // The offline banner floats over the drawer's foot, above the home indicator, so the account row sits
-            // above both.
-            serverDown && "max-md:pb-[calc(10rem+env(safe-area-inset-bottom))]",
           )}
         >
           {/* Its range is the clamp of `--sidebar-width` in `src/index.css`, 12rem to 28rem. */}
@@ -645,9 +642,6 @@ export default function App() {
               // The Agents page fills it edge to edge, so the lane beside its list gets the most room, and its list and
               // lane scroll inside themselves.
               agentsRoute ? "overflow-hidden" : "overflow-y-auto px-4 pt-4 pb-4 md:px-8 md:pt-6 md:pb-6",
-              // The offline banner floats over the page's foot (`offline-screen.tsx`), so the page keeps the room
-              // to scroll its end out from under it, at every width.
-              serverDown && "pb-40 md:pb-40",
             )}
           >
             <div className="contents print:hidden">
