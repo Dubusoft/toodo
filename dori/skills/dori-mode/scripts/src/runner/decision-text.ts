@@ -254,19 +254,37 @@ export const toolQuestionChoices = ({ question, options, truncated, optionDescri
   waiting: "The lane's question tool waits for this answer.",
 });
 
+/** The number a question starts with, after any brackets, quotes or markdown, as `Q<n>`; undefined when it has none. */
+const originalQuestionId = (question: string): string | undefined => {
+  const digits = /^[\s[(<{*_`"'#>-]*Q(\d{1,2})(?!\d)/i.exec(question)?.[1];
+  return digits === undefined ? undefined : `Q${Number(digits)}`;
+};
+
+/** The item id of each question: its own number when all have distinct ones, else its place in the call. */
+const questionIds = (questions: readonly ToolQuestion[]): string[] => {
+  const own = questions.map((q) => originalQuestionId(q.question));
+  return own.every((id) => id !== undefined) && new Set(own).size === own.length
+    ? (own as string[])
+    : questions.map((_, i) => `Q${i + 1}`);
+};
+
 /**
- * The form items of one question tool call, in the order asked: `Q1`..`Qn`, each with the question's options as asked
- * (fewer than DECISION_OPTIONS_MIN, or none, for a question the lane leaves to the owner's own words), no recommended
- * option and free text allowed. Undefined when the call is no such form: a single question with DECISION_OPTIONS_MIN
- * or more options (sent as DECISION v2), more than INTERVIEW_FORM_MAX_ITEMS questions, or a question with options cut
- * at DECISION_OPTIONS_MAX.
+ * The form items of one question tool call, in the order asked, each with the question's options as asked (fewer than
+ * DECISION_OPTIONS_MIN, or none, for a question the lane leaves to the owner's own words), no recommended option and
+ * free text allowed. An item is named by the number its question starts with (`Q3`, from "Q3. ...", "[Q3] ..." or
+ * "**Q3** ...") when every question of the call has one and they are distinct, so a call that continues an earlier one
+ * keeps the lane's numbering; otherwise by its place in the call, `Q1`..`Qn`, so the ids stay unique. Undefined when
+ * the call is no such form: a single question with DECISION_OPTIONS_MIN or more options (sent as DECISION v2), more
+ * than INTERVIEW_FORM_MAX_ITEMS questions, or a question with options cut at DECISION_OPTIONS_MAX.
  */
-export const toolQuestionItems = (questions: readonly ToolQuestion[]): ChatFormItem[] | undefined =>
-  questions.length >= 1 && questions.length <= INTERVIEW_FORM_MAX_ITEMS
-  && !(questions.length === 1 && (questions[0]?.options.length ?? 0) >= DECISION_OPTIONS_MIN)
-  && questions.every((q) => !q.truncated && q.options.length <= DECISION_OPTIONS_MAX)
-    ? questions.map((q, i) => questionFormItem(toolQuestionChoices(q), `Q${i + 1}`, null))
+export const toolQuestionItems = (questions: readonly ToolQuestion[]): ChatFormItem[] | undefined => {
+  const ids = questionIds(questions);
+  return questions.length >= 1 && questions.length <= INTERVIEW_FORM_MAX_ITEMS
+    && !(questions.length === 1 && (questions[0]?.options.length ?? 0) >= DECISION_OPTIONS_MIN)
+    && questions.every((q) => !q.truncated && q.options.length <= DECISION_OPTIONS_MAX)
+    ? questions.map((q, i) => questionFormItem(toolQuestionChoices(q), ids[i]!, null))
     : undefined;
+};
 
 /**
  * The fixed text form of one lane question tool call with several questions, carried over a single `question` report

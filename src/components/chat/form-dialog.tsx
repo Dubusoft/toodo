@@ -241,7 +241,7 @@ function ReviewPanel({
         {form.items.map((item, index) => (
           <li key={item.id}>
             <button type="button" className={reviewRow} onClick={() => onShow(item.id)}>
-              <span className="min-w-8 shrink-0 font-medium">{t.itemLabel(index + 1)}</span>
+              <span className="min-w-8 shrink-0 font-medium">{t.itemLabel(index + 1, form.items.length)}</span>
               <span className="flex min-w-0 flex-1 flex-col gap-0.5">
                 <span className="line-clamp-2 text-xs text-muted-foreground break-words-keep">{breakAtHyphens(item.question)}</span>
                 <ReviewAnswer item={item} answer={sentAnswer(item, answers[item.id])} />
@@ -268,7 +268,7 @@ function ReviewPanel({
 
 /**
  * The form of an agent's message, which the chat and a lane's conversation show inline in place of the message's text,
- * under a plain line with the form's title: a tab for each item, named by its place in the form (`Q1`) and marked once
+ * under a plain line with the form's title: a tab for each item, named by its place in the form (`1/3`) and marked once
  * it is answered, then a review of every answer, with a note the person may add to them all, that submits them all at
  * once. Answers are saved as the form's draft once they rest for DRAFT_DELAY_MS, and when the content goes, so the form
  * opens again with them on any device. It opens at the first item not yet answered, or at the review once every item
@@ -401,7 +401,7 @@ export function FormContent({ message, state }: { message: ChatMessage; state: C
           <Tab
             key={formItem.id}
             value={formItem.id}
-            label={t.itemLabel(position + 1)}
+            label={t.itemLabel(position + 1, form.items.length)}
             panelId={panelId}
             endContent={<AnswerMark answered={sentAnswer(formItem, answers[formItem.id]) !== null} />}
           />
@@ -413,7 +413,7 @@ export function FormContent({ message, state }: { message: ChatMessage; state: C
         key={tab}
         id={panelId}
         role="tabpanel"
-        aria-label={item === undefined ? t.review : t.itemLabel(index + 1)}
+        aria-label={item === undefined ? t.review : t.itemLabel(index + 1, form.items.length)}
         className="py-4"
       >
         {item === undefined ? (

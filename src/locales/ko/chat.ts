@@ -48,7 +48,7 @@ export const chat: Partial<Messages["chat"]> = {
   form: {
     answered: (count, total) => `${total}개 중 ${count}개 답변`,
     questions: "질문",
-    itemLabel: (position) => `Q${position}`,
+    itemLabel: (position, total) => `${position}/${total}`,
     review: "검토",
     answeredMark: "답변함",
     notAnswered: "답변 안 함",
