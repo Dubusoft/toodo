@@ -156,8 +156,9 @@ const checkClose = async (kind: Kind, interruption: Interruption) => {
     if (kind === "merged") {
       await initial.registry.patch(NEXT, (current) => current.claim ? { claim: { ...current.claim, pulls: [{ repo: "acme/app", number: 1, sha: "a".repeat(40) }] } } : undefined);
     }
-    // Announce the claim first; the settle tick comes after its objection window.
-    expect((await watchTick({ ...initial, ...options })).some((line) => line.startsWith("LANE_DONE_CLAIMED "))).toBe(true);
+    // A merged claim is announced first and settles after its objection window; a no-PR claim confirmed on its
+    // report.md or not-adopted.md settles on the pass that announces it, so the settle tick announces it too.
+    if (kind === "merged") expect((await watchTick({ ...initial, ...options })).some((line) => line.startsWith("LANE_DONE_CLAIMED "))).toBe(true);
     const settling = at(SETTLE);
     if (interruption !== "none") {
       let interruptedAfterClose = false;
