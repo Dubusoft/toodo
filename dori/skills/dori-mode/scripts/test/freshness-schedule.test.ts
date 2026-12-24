@@ -39,7 +39,7 @@ test("an idle silent lane is never typed into; the lead hears IDLE-ESCALATE at 3
   paneStatus("idle");
   const at = async (min: number) => (await freshnessTick(deps(T0 + min * MIN))).map((a) => `${a.kind} ${a.detail}`);
   for (const min of [10, 20, 29]) expect(await at(min)).toEqual([]);
-  expect(await at(30)).toEqual(["idle-escalate 30 min silent and idle (escalation 1); read its pane, message it, or dori close quiet-lane"]);
+  expect(await at(30)).toEqual(["idle-escalate 30 min silent and idle (escalation 1); read its pane, message it, or dori close quiet-lane --cancelled --reason TEXT"]);
   expect(await minutesWith("idle-escalate", range(31, 215))).toEqual([90, 210]);
   expect(sent(world)).toEqual([]);
 });

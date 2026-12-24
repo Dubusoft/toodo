@@ -7,7 +7,7 @@ import { dirname, join } from "node:path";
 import { treeDigest } from "../src/lane-file-contract.ts";
 import type { LaneOutputFiles } from "../src/runner/protocol.ts";
 
-import { claimDone, claimEventId, closeLane, type FlowDeps, objectDone, watchTick } from "../src/done-flow.ts";
+import { claimDone, claimEventId, closeLane, type FlowDeps, objectDone, watchTick, withdrawClaim } from "../src/done-flow.ts";
 import type { AutoReportPost } from "../src/auto-report.ts";
 import type { LaneOps } from "../src/lane-ops.ts";
 import { laneDagAttachmentName } from "../src/lane-toodo.ts";
@@ -106,6 +106,64 @@ test("an objection inside the window keeps the lane open; the lane hears a fixed
     { status: "done-claimed", claim: { at: new Date(T0).toISOString(), evidence: "merged acme/app#1 abc123" } },
     { status: "not-done", objection: { at: new Date(T0 + MIN).toISOString(), reasons: ["changelog entry missing; touch /tmp/x"] } },
   ]);
+});
+
+test("a stale close cannot plan or run effects after the lane withdraws its claim, even with force", async () => {
+  livePane();
+  const d = at(T0);
+  await claimDone(d, lane, "ready");
+  const stale = await d.registry.read(lane.key);
+  if (!stale?.claim) throw new Error("missing claim");
+  await withdrawClaim(d, stale, stale.claim, "more work");
+
+  const store = openOperations(d.config);
+  try {
+    const before = store.list({ lane: lane.key });
+    const result = await closeLane(d, stale, "ready", { force: true });
+    expect(result.closed).toBe(false);
+    expect(result.lines[0]).toStartWith(`REFUSED ${lane.key}: the lane is not done`);
+    expect(result.lines[0]).toContain("more work");
+    expect((await d.registry.read(lane.key))?.status).toBe("not-done");
+    expect(closedVia()).toEqual([]);
+    expect(store.list({ lane: lane.key })).toEqual(before);
+  } finally { store.close(); }
+});
+
+test("an interrupted close cannot use a different verified claim from the same instant", async () => {
+  livePane();
+  const d = at(T0);
+  await d.registry.write({ ...lane, status: "verified-done", claim: { id: "new", at: new Date(T0).toISOString(), evidence: "ready" } });
+  const store = openOperations(d.config);
+  try {
+    plan(store, T0, { lane: lane.key, action: "close", target: lane.key, data: JSON.stringify({ verifiedClaim: "old", finishTask: true }) });
+  } finally { store.close(); }
+
+  expect((await watchTick(d))[0]).toStartWith(`LANE_SETTLE_SKIPPED ${lane.key}`);
+  expect(await watchTick(d)).toEqual([]);
+  expect(closedVia()).toEqual([]);
+  expect((await d.registry.read(lane.key))?.claim?.id).toBe("new");
+});
+
+test("an objection between verification and close skips settlement without another objection or a replay", async () => {
+  livePane();
+  await claimDone(at(T0), lane, "ready");
+  await watchTick(at(T0));
+  const d = at(T0 + 6 * MIN);
+  const update = d.registry.update.bind(d.registry);
+  d.registry.update = async (key, mutate) => {
+    const stored = await update(key, mutate);
+    if (stored?.status === "verified-done") await objectDone(at(T0 + 6 * MIN), stored, ["more work"]);
+    return stored;
+  };
+  const finished: string[] = [];
+  const deps: FlowDeps = { ...d, finishTask: async (l) => { finished.push(l.key); return { tag: "done", lines: [] }; } };
+  const lines = await watchTick(deps);
+  expect(lines).toEqual([`LANE_SETTLE_SKIPPED ${lane.key} is now not-done; the done claim being settled was superseded, not closed`]);
+  expect(eventClass(lines[0] ?? "")).toBe("lead-digest");
+  expect(await watchTick(deps)).toEqual([]);
+  expect((await d.registry.read(lane.key))?.objection?.reasons).toEqual(["more work"]);
+  expect(closedVia()).toEqual([]);
+  expect(finished).toEqual([]);
 });
 
 test("the claim notice and the objection go to the lane through its runner, which alone decides whether its pane can take them", async () => {

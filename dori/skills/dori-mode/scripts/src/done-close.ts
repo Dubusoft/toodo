@@ -5,7 +5,7 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 
-import { type Lane, statusOf, withStatus } from "./registry.ts";
+import { claimVersion, type Lane, statusOf, withStatus } from "./registry.ts";
 import { iso, type Ran } from "./run.ts";
 import { OPEN_STATES, type Operation, operationId, type OperationStore, plan, type ReadBack, settleOperation } from "./operations.ts";
 import { acquireStateLock, StateLockError, tryStateLock } from "./state-lock.ts";
@@ -20,7 +20,7 @@ import { type CleanupQueue, QUEUED_WORKTREE, remoteWorktrees } from "./closed-cl
 import { isLaneOutcomeLine, LANE_FAILED_EVENT, laneAttempt, laneOutcomeEventId, markLaneToodo, settleLaneOutcome, toodoMarkOf } from "./autopilot.ts";
 import { attachLaneDag } from "./lane-toodo.ts";
 import type { FlowDeps, Emit } from "./done-flow.ts";
-import { needsGitHub, unpushedIn } from "./done-claim.ts";
+import { eventText, needsGitHub, unpushedIn } from "./done-claim.ts";
 import { releaseClosedFinalReport, pushClaimClose, finishSupervisorClose } from "./done-finish.ts";
 
 /**
@@ -53,7 +53,7 @@ export const closedEvent = (key: string, note: string, lines: readonly string[])
 };
 
 export type CloseOptions = {
-  /** `dori close --force`: close despite unpushed/uncommitted work; its worktrees are still queued, and the sweep keeps one that is not clean and pushed. */
+  /** A forced cancellation may leave unpushed work. The sweep keeps worktrees until clean and pushed. */
   readonly force?: boolean;
   /**
    * `dori close --cancelled --reason`: the owner cancelled the work or its Done can never hold. The Done signals are not
@@ -76,6 +76,8 @@ export type CloseOptions = {
   readonly reported?: { readonly report: string };
   /** A supervisor close stays planned through its task follow-up and event handoff. */
   readonly finishTask?: boolean;
+  /** The claim the supervisor verified, kept across a crash so a newer claim gets its own settlement. */
+  readonly verifiedClaim?: string;
   /**
    * Done checks the caller read just before (a claim's settlement): reused instead of read again. The worktrees are
    * still re-read under the close lock. Never persisted: a resumed close reads afresh.
@@ -118,6 +120,26 @@ const closeEffect = (deps: FlowDeps, lane: Lane) => async (cmdId: string): Promi
   }
 };
 
+type CloseResult = { readonly closed: boolean; readonly lines: string[]; readonly superseded?: string };
+
+/** A recovery may close working lanes, but a pending claim belongs to the watcher and a pause stops either close. */
+const supersededClose = (fresh: Lane, opts: CloseOptions): CloseResult | undefined => {
+  if (opts.cancelled || opts.preserveWork) return;
+  const status = statusOf(fresh);
+  if (status === "not-done") {
+    const reason = fresh.objection?.reasons.join("; ") || fresh.history?.at(-1)?.note;
+    const detail = reason ? `: ${eventText(reason.replace(/\s+/g, " "))}` : "";
+    return { closed: false, superseded: status, lines: [
+      `REFUSED ${fresh.key}: the lane is not done (its claim was withdrawn or objected to${detail}); it closes once it claims done again and the claim reads back live`,
+    ] };
+  }
+  if (opts.verifiedClaim !== undefined
+    ? status !== "verified-done" || claimVersion(fresh.claim) !== opts.verifiedClaim
+    : opts.finishTask && status !== "working" && status !== "verified-done") {
+    return { closed: false, superseded: status, lines: [`REFUSED ${fresh.key}: the close was superseded; the lane is now ${status}`] };
+  }
+};
+
 /**
  * Close a lane: every Done signal must read back live, and (unless `force`) no worktree may hold unpushed, uncommitted
  * or untracked work. Nothing is removed at the close: the worktrees and SHA-bound branches it may drop are queued in its
@@ -128,7 +150,7 @@ const closeEffect = (deps: FlowDeps, lane: Lane) => async (cmdId: string): Promi
  * force flag) and runs every effect as an operation: a crash anywhere is resumed by `resumeOperations` without
  * repeating an effect, and an operation whose read-back cannot tell stops the close as OPERATION_AMBIGUOUS.
  */
-export const closeLane = async (deps: FlowDeps, lane: Lane, note: string, opts: CloseOptions = {}): Promise<{ readonly closed: boolean; readonly lines: string[] }> => {
+export const closeLane = async (deps: FlowDeps, lane: Lane, note: string, opts: CloseOptions = {}): Promise<CloseResult> => {
   let release: () => void;
   try { release = await acquireStateLock(closeLockPath(deps, lane.key)); } catch (e) {
     if (e instanceof StateLockError) return { closed: false, lines: [`REFUSED ${lane.key}: another close of this lane is still running`] };
@@ -149,17 +171,27 @@ export const closeLane = async (deps: FlowDeps, lane: Lane, note: string, opts: 
         return { closed: true, lines: [`CLOSED ${lane.key} already closed`, ...autopilotOutcome(deps, store, fresh)] };
       }
       const { force, cancelled, notAdopted, reported, preserveWork } = opts;
+      const finishTask = !cancelled && (opts.finishTask || pendingTaskFinish(prior));
+      const verifiedClaim = opts.verifiedClaim ?? (statusOf(lane) === "verified-done" ? claimVersion(lane.claim) ?? undefined : undefined);
+      const intent = { ...opts, finishTask, verifiedClaim };
+      const refused = supersededClose(fresh, intent);
+      if (refused) {
+        // Settlement may already have saved its intent. Do not replay a withdrawn claim on the next sweep.
+        if (prior && OPEN_STATES.includes(prior.state) && !closePlan(prior).cancelled) {
+          settleOperation(store, deps.clock.now(), id, "failed", `superseded: lane is ${statusOf(fresh)}`);
+        }
+        return refused;
+      }
       if (!cancelled && !preserveWork && !deps.github && needsGitHub(fresh)) {
         return { closed: false, lines: [`REFUSED ${lane.key}: GitHub App unavailable; use the Toodo host`] };
       }
-      const finishTask = !cancelled && (opts.finishTask || pendingTaskFinish(prior));
       finishing = finishTask;
-      const data = JSON.stringify({ note, force: Boolean(force), cancelled, notAdopted, reported, preserveWork, ...(finishTask ? { finishTask } : {}) });
+      const data = JSON.stringify({ note, force: Boolean(force), cancelled, notAdopted, reported, preserveWork, verifiedClaim, ...(finishTask ? { finishTask } : {}) });
       if (!prior) plan(store, deps.clock.now(), { lane: lane.key, action: CLOSE_ACTION, target: lane.key, data });
       else store.put({ ...prior, state: "planned", detail: "close planned", data, updatedAt: deps.clock.now() });
       const result = preserveWork
         ? await closePreservingWork(deps, fresh, note, cancelled, store.get(id)?.updatedAt ?? deps.clock.now())
-        : await closeSequence(deps, lane, note, opts, actRecorded(deps, store, lane), store);
+        : await closeSequence(deps, lane, note, intent, actRecorded(deps, store, lane), store);
       const now = deps.clock.now();
       if (result.closed) {
         if (!finishTask) settleOperation(store, now, id, "verified", "lane recorded closed");
@@ -170,7 +202,7 @@ export const closeLane = async (deps: FlowDeps, lane: Lane, note: string, opts: 
       if (store.get(id)?.state === "planned") settleOperation(store, now, id, "failed", result.lines.at(-1) ?? "refused");
       return result;
     });
-    // A close with no task follow-up (the lead's close, a cancel) makes no merged post: a final report is owed no longer.
+    // A close with no task follow-up, such as the lead's cancellation, makes no merged post.
     if (closed.closed && !finishing) await releaseClosedFinalReport(deps, lane.key);
     return await blockFailedAttempt(deps, lane, closed);
   } finally { release(); }
@@ -195,7 +227,7 @@ const closePreservingWork = async (
  * (deps.blockTask, read back) and is paused back to planned, and the line says what was recorded. Marked on the attempt once, so a resumed close never
  * writes it again. The Toodo write runs outside the operation store.
  */
-const blockFailedAttempt = async (deps: FlowDeps, lane: Lane, result: { readonly closed: boolean; readonly lines: string[] }): Promise<{ readonly closed: boolean; readonly lines: string[] }> => {
+const blockFailedAttempt = async (deps: FlowDeps, lane: Lane, result: CloseResult): Promise<CloseResult> => {
   const at = result.lines.findIndex((line) => line.startsWith(`${LANE_FAILED_EVENT} `));
   const line = result.lines[at];
   const task = line === undefined ? NaN : Number(/^\S+ #(\d+) /.exec(line)?.[1]);
@@ -261,7 +293,7 @@ export const receiptPath = (lane: Lane, field: "notAdopted" | "reported", key: "
   return typeof path === "string" ? path : undefined;
 };
 
-/** The note a closed lane's receipt records (`Done: <evidence>`, or the lead's `dori close` note), else undefined. */
+/** The supervisor's close note or the lead's cancellation note from the receipt, if present. */
 const closeNote = (lane: Lane): string | undefined => {
   const receipt = lane.receipt;
   return typeof receipt === "object" && receipt !== null && "note" in receipt && typeof receipt.note === "string" ? receipt.note : undefined;
@@ -293,7 +325,7 @@ export const pushOutcomes = async (push: Emit, lane: Lane, lines: readonly strin
 
 const closeSequence = async (
   deps: FlowDeps, lane: Lane, note: string, opts: CloseOptions, act: Act, store: OperationStore,
-): Promise<{ readonly closed: boolean; readonly lines: string[] }> => {
+): Promise<CloseResult> => {
   const cancelled = opts.cancelled;
   const notAdopted = opts.notAdopted;
   const reported = opts.reported;
@@ -320,7 +352,7 @@ const closeSequence = async (
   if (checks.some((c) => !c.ok && !((notAdopted || reported) && noPrYet(c)))) return { closed: false, lines: [...lines, `REFUSED ${lane.key}: a Done signal is not live (to give the lane up: dori close ${lane.key} --cancelled --reason TEXT)`] };
   if (!opts.force) {
     const unpushed = unpushedIn(read.worktrees);
-    if (unpushed.length) return { closed: false, lines: [...lines, `REFUSED ${lane.key}: ${unpushed.join("; ")} (commit and push it, or dori close --force)`] };
+    if (unpushed.length) return { closed: false, lines: [...lines, `REFUSED ${lane.key}: ${unpushed.join("; ")} (commit and push it, or give the lane up with dori close ${lane.key} --cancelled --reason TEXT --force)`] };
   }
   const cleanup: string[] = [];
   const ambiguous = (step: Step) => {
@@ -385,6 +417,9 @@ const closeSequence = async (
   // Nothing refuses the close before its runner effect: the lane's last workflow graph goes to its task now, while the
   // runner still has the DAG file the close retires (attachLaneDag never fails the close).
   await attachLaneDag(deps, lane);
+  // Signal checks and the DAG upload can outlast a claim. Check again before touching the runner.
+  const refused = supersededClose((await deps.registry.read(lane.key)) ?? lane, opts);
+  if (refused) return refused;
   // The lane's thread stays open: only the owner closes it, with the button on the lead's report.
   if (lane.tab) {
     const tab = lane.tab;
@@ -409,7 +444,12 @@ const closeSequence = async (
   const operations = store.list({ lane: lane.key }).filter((op) => op.action !== CLOSE_ACTION).map((op) => ({ id: op.id, state: op.state }));
   const receipt = { checks, note, cleanup, ...(cancelled ? { cancelled } : {}), ...(notAdopted ? { notAdopted } : {}), ...(reported ? { reported } : {}), ...(lane.machine ? { worktreeCheck: { status: "skipped", detail: remoteWorktreeNote(lane) } } : {}), operations,
     ...(queue.worktrees.length || queue.branches.length ? { queue } : {}) };
-  await deps.registry.update(lane.key, (current) => withStatus(current ?? lane, "closed", note, at, { closedAt: at, receipt }));
+  let superseded: CloseResult | undefined;
+  await deps.registry.update(lane.key, (current) => {
+    superseded = supersededClose(current ?? lane, opts);
+    return superseded ? undefined : withStatus(current ?? lane, "closed", note, at, { closedAt: at, receipt });
+  });
+  if (superseded) return superseded;
   return { closed: true, lines: [...lines, ...(lane.machine ? [`WORKTREE_CHECK SKIPPED ${lane.key}: ${remoteWorktreeNote(lane)}`] : []), `CLOSED ${lane.key}${cancelled ? " cancelled" : notAdopted ? " not-adopted" : reported ? " reported" : ""}`] };
 };
 
@@ -450,12 +490,17 @@ export const resumeOperations = async (deps: FlowDeps, push: Emit): Promise<void
         await push(line, undefined, laneMeta(lane));
         await pushOutcomes(push, lane, result.lines);
       }
+    } else if (result.superseded) {
+      await push(settleSkipped(lane.key, result.superseded), undefined, laneMeta(lane));
     } else {
       const ambiguousLines = result.lines.filter((line) => line.startsWith("OPERATION_AMBIGUOUS "));
       for (const line of ambiguousLines.length ? ambiguousLines : [`OPERATION_FAILED ${op.id} the interrupted close was not finished: ${last}`]) await push(line, undefined, laneMeta(lane));
     }
   }
 };
+
+export const settleSkipped = (key: string, status: string): string =>
+  `LANE_SETTLE_SKIPPED ${key} is now ${status}; the done claim being settled was superseded, not closed`;
 
 const remoteWorktreeNote = (lane: Lane): string =>
   `worktree checks (unpushed/uncommitted) skipped on machine ${lane.machine}: a remote lane closes without them (D10); its worktrees under its runner's worktree root are left to the closed-lane cleanup`;

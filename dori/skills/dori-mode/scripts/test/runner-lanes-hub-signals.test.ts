@@ -243,7 +243,7 @@ test("the longest runner refusal leaf is preserved in full after whitespace coll
   await acceptLaneEvent(t.hub, "worker-a", t.event("cmd.result", {
     cmdId: "recover:lane-a:1", cmdSeq: 1, state: "failed", detail: `RUNNER_CMD_FAILED\n${leaf}`,
   }));
-  expect(t.emitted[0]?.[1]).toBe(`RUNNER_RECOVER_FAILED lane-a runner=worker-a RUNNER_CMD_FAILED ${leaf}; the lane was not recovered: fix the runner and let it reconnect, or dori close lane-a --cancelled and launch again`);
+  expect(t.emitted[0]?.[1]).toBe(`RUNNER_RECOVER_FAILED lane-a runner=worker-a RUNNER_CMD_FAILED ${leaf}; the lane was not recovered: fix the runner and let it reconnect, or dori close lane-a --cancelled --reason TEXT and launch again`);
 });
 
 test("P3: a lane with no pane yet (its lane.start still queued) is not recovered by the hello", async () => {
@@ -259,7 +259,7 @@ test("P2: the owner's lane.state dead raises one urgent RUNNER_LANE_DEAD; workin
   await acceptLaneEvent(t.hub, "worker-a", t.event("lane.state", { key: "lane-a", status: "working", pane: "p1" }));
   await acceptLaneEvent(t.hub, "worker-a", t.event("lane.state", { key: "lane-a", status: "idle", pane: "p1" }));
   await acceptLaneEvent(t.hub, "worker-a", t.event("lane.state", { key: "lane-a", status: "dead", pane: "p1" }));
-  expect(t.emitted).toEqual([["runner-lane-dead:worker-a:3", expect.stringMatching(/^RUNNER_LANE_DEAD lane-a runner=worker-a pane=p1 .*dori close lane-a/)]]);
+  expect(t.emitted).toEqual([["runner-lane-dead:worker-a:3", expect.stringMatching(/^RUNNER_LANE_DEAD lane-a runner=worker-a pane=p1 .*dori close lane-a --cancelled --reason TEXT/)]]);
   expect(eventClass(t.emitted[0]?.[1] ?? "")).toBe("lead-urgent");
 });
 

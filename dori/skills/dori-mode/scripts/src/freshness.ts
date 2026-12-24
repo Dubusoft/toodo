@@ -87,7 +87,7 @@ export const freshnessTick = async (deps: FlowDeps, view?: SweepView, reports?: 
       // Only this sweep's own fields are written, onto the fresh lane: a pause, objection or claim made meanwhile stands.
       await deps.registry.patch(lane.key, { idleEscalations: count + 1, lastIdleEscalateAt: now });
       const silentMin = Math.round((now - heard) / 60_000);
-      acts.push({ kind: "idle-escalate", lane: lane.key, detail: `${silentMin} min silent and idle (escalation ${count + 1}); read its pane, message it, or dori close ${lane.key}` });
+      acts.push({ kind: "idle-escalate", lane: lane.key, detail: `${silentMin} min silent and idle (escalation ${count + 1}); read its pane, message it, or dori close ${lane.key} --cancelled --reason TEXT` });
     } catch (e) {
       // As in watchTick: a lane whose runner dropped its connection mid-tick is the supervisor's RUNNER_UNAVAILABLE line.
       if ((e as { code?: unknown } | null)?.code === "RUNNER_UNAVAILABLE" && !admitted(lane.machine)) continue;
