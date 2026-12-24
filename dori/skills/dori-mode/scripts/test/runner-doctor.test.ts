@@ -7,7 +7,6 @@ import { defaultConfig } from "../src/config.ts";
 import { runnerChecks } from "../src/doctor.ts";
 import { openOperations, plan } from "../src/operations.ts";
 import { HUB_FILE, RunnerHub } from "../src/runner/hub.ts";
-import { LANE_REPLY_PROTO, NUDGE_RPC_PROTO } from "../src/runner/protocol.ts";
 import { writeRunnerEndpoint } from "../src/runner/endpoints.ts";
 import { withSqliteStore } from "./fakes.ts";
 
@@ -46,11 +45,8 @@ test("missing endpoints warn; a healthy runner is OK", () => {
   const checks = runnerChecks(s.deps);
   expect(checks.find((c) => c.id === "runner endpoints")?.level).toBe("WARN");
   expect(checks.find((c) => c.id === "runner worker-a")).toMatchObject({ level: "OK", detail: "proto 16, gen 4, restarts1h 0" });
-  // A runner one proto behind still runs everything but the working-lane nudge until it is upgraded.
-  const behind = checks.find((c) => c.id === "runner worker-b");
-  expect(behind).toMatchObject({ level: "WARN", fix: expect.stringContaining("dori runner install --machine worker-b") });
-  expect(behind?.detail).toContain(`proto ${NUDGE_RPC_PROTO})`);
-  expect(behind?.detail).not.toContain(`proto ${LANE_REPLY_PROTO})`);
+  // A runner one proto behind is admitted and runs everything.
+  expect(checks.find((c) => c.id === "runner worker-b")).toMatchObject({ level: "OK", detail: "proto 15, gen 4, restarts1h 0" });
 });
 
 test("a protocol two versions apart and an open restart circuit warn", () => {

@@ -35,7 +35,7 @@ export * from "./protocol-codec.ts";
  * adds the secret control frames, proto 7 the `lane.attach` command, proto 9 `lanes.closed`, proto 10 `toodo.read`,
  * proto 11 the heartbeat's `cmdAck`, proto 12 the `styled` source of `q.screen`, proto 13 the web-manual lane
  * (`lane.start` `webManual`, `q.lane.web-terminal`), proto 14 the `q.lane.dag` query, proto 15 the `reply` report kind
- * and `lane.report` `replyTo`/`token`, proto 16 `lane.send` `rpcOnly`, so the supervisor must be upgraded before its runners.
+ * and `lane.report` `replyTo`/`token`, proto 16 `lane.send` `rpcOnly` (no longer sent or read), so the supervisor must be upgraded before its runners.
  */
 export const PROTO = 16;
 /** The lowest protocol version a supervisor admits (`checkProto`): every admitted connection speaks at least this. */
@@ -52,11 +52,6 @@ export const WEB_MANUAL_PROTO = 13;
 export const LANE_DAG_PROTO = 14;
 /** The first protocol version whose lane CLI and `lane.report` take the `reply` kind; an older runner refuses it. */
 export const LANE_REPLY_PROTO = 15;
-/**
- * The first protocol version whose `lane.send` takes `rpcOnly`: delivered over omo's thread RPC or not at all, never typed
- * into the pane. An older runner drops the field and would type the text, so the supervisor never sends it one.
- */
-export const NUDGE_RPC_PROTO = 16;
 /**
  * The hello feature of a runner whose lanes can answer the owner in their task threads (`reply`, `blocked --to`). The
  * proto alone does not say it: a build of proto 15 without this feature never gets a conversation lane.

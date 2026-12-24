@@ -27,7 +27,7 @@ for (const [name, screen, hooks] of [
   ["a pane without a Todo item", "thinking hard\n❯ ", true],
   ["no threadReply hook", WITH_TODO, false],
 ] as const) {
-  test(`a working silent lane (${name}) gets no nudge, no act for the lead and no thread post, however long it is silent`, async () => {
+  test(`a working silent lane (${name}) gets no act for the lead, nothing typed and no thread post, however long it is silent`, async () => {
     await deps(T0).registry.write(lane);
     world.panes = [{ pane_id: "w:p7", workspace_id: "w", agent: "omo", agent_status: "working" }];
     world.screen = screen;
@@ -37,7 +37,7 @@ for (const [name, screen, hooks] of [
   });
 }
 
-test("a done-claimed lane idle and silent while its PR waits for the supervisor's merge is never nudged, flagged or escalated", async () => {
+test("a done-claimed lane idle and silent while its PR waits for the supervisor's merge is never typed into, flagged or escalated", async () => {
   const at = new Date(T0).toISOString();
   await deps(T0).registry.write({ ...lane, status: "done-claimed", claim: { at, evidence: "PR green", emitted: true, pulls: [] } });
   world.panes = [{ pane_id: "w:p7", workspace_id: "w", agent: "omo", agent_status: "idle" }];
@@ -46,21 +46,21 @@ test("a done-claimed lane idle and silent while its PR waits for the supervisor'
   expect(posts()).toEqual([]);
 });
 
-test("an idle silent lane is still nudged, and nothing is posted from its pane", async () => {
+test("an idle silent lane still raises IDLE-ESCALATE, and nothing is typed into or posted from its pane", async () => {
   await deps(T0).registry.write(lane);
   world.panes = [{ pane_id: "w:p7", workspace_id: "w", agent: "omo", agent_status: "idle" }];
   world.screen = WITH_TODO;
-  expect((await freshnessTick(deps(T0 + 16 * MIN))).map((a) => a.kind)).toEqual(["nudged"]);
-  expect(sent(world)).toHaveLength(1);
+  expect((await freshnessTick(deps(T0 + 31 * MIN))).map((a) => a.kind)).toEqual(["idle-escalate"]);
+  expect(sent(world)).toEqual([]);
   expect(posts()).toEqual([]);
 });
 
-test("a lane whose status read throws is one warning, and the lanes after it are still nudged", async () => {
+test("a lane whose status read throws is one warning, and the lanes after it are still escalated", async () => {
   const broken: Lane = { ...lane, key: "broken-lane", pane: "w:p6" };
   await deps(T0).registry.write(broken);
   await deps(T0).registry.write(lane);
   world.panes = ["w:p6", "w:p7"].map((pane_id) => ({ pane_id, workspace_id: "w", agent: "omo", agent_status: "idle" }));
-  const base = deps(T0 + 16 * MIN);
+  const base = deps(T0 + 31 * MIN);
   // The lane the tick reads first throws, so the other one comes after it.
   const [first, after] = await base.registry.open();
   const ops: typeof base.ops = { ...base.ops, status: async (ref) => {
@@ -68,8 +68,8 @@ test("a lane whose status read throws is one warning, and the lanes after it are
     return base.ops.status(ref);
   } };
   const acts = await freshnessTick({ ...base, ops });
-  expect(acts.map(sweepActLine)).toEqual([`SWEEP_WARN freshness ${first?.key} runner read failed`, expect.stringMatching(new RegExp(`^NUDGED ${after?.key} 16 min silent`))]);
-  expect(sent(world)).toHaveLength(1);
+  expect(acts.map(sweepActLine)).toEqual([`SWEEP_WARN freshness ${first?.key} runner read failed`, expect.stringMatching(new RegExp(`^IDLE-ESCALATE ${after?.key} 31 min silent`))]);
+  expect(sent(world)).toEqual([]);
 });
 
 test("a registry row with the removed progress fields still loads and does not change the outcome", async () => {
@@ -87,24 +87,24 @@ const decision = (patch: Partial<OwnerDecision> = {}): OwnerDecision => ({
 const decisions = (...list: OwnerDecision[]) => updateDecisions(state.dir, () => ({ file: { nextSeq: list.length + 1, decisions: list }, result: undefined }));
 
 for (const agent_status of ["idle", "working"] as const) {
-  test(`${agent_status === "idle" ? "an" : "a"} ${agent_status} lane waiting on its blocking question is not nudged, flagged or escalated, and its silence counts from the close`, async () => {
+  test(`${agent_status === "idle" ? "an" : "a"} ${agent_status} lane waiting on its blocking question is not flagged or escalated, and its silence counts from the close`, async () => {
     await deps(T0).registry.write(lane);
     world.panes = [{ pane_id: "w:p7", workspace_id: "w", agent: "omo", agent_status }];
     decisions(decision());
     for (const min of [10, 20, 40, 50, 120, 300]) expect(await freshnessTick(deps(T0 + min * MIN))).toEqual([]);
     decisions(decision({ state: "closed", closedAt: T0 + 300 * MIN }));
-    expect(await freshnessTick(deps(T0 + 309 * MIN))).toEqual([]);
-    // Once the wait ends, an idle lane is nudged on its schedule again; a working one is left alone as ever.
-    expect((await freshnessTick(deps(T0 + 310 * MIN))).map((a) => a.kind)).toEqual(agent_status === "idle" ? ["nudged"] : []);
-    expect(sent(world)).toHaveLength(agent_status === "idle" ? 1 : 0);
+    expect(await freshnessTick(deps(T0 + 329 * MIN))).toEqual([]);
+    // Once the wait ends, an idle lane is escalated on its schedule again; a working one is left alone as ever.
+    expect((await freshnessTick(deps(T0 + 330 * MIN))).map((a) => a.kind)).toEqual(agent_status === "idle" ? ["idle-escalate"] : []);
+    expect(sent(world)).toEqual([]);
   });
 }
 
-test("a nonblocking question, another lane's question or one asked before the lane's recovery leaves the nudge as it was", async () => {
+test("a nonblocking question, another lane's question or one asked before the lane's recovery leaves the escalation as it was", async () => {
   await deps(T0).registry.write({ ...lane, lastRecoveryAt: T0 + 2 * MIN });
   world.panes = [{ pane_id: "w:p7", workspace_id: "w", agent: "omo", agent_status: "idle" }];
   decisions(decision({ blocking: false }), decision({ id: "d2", lane: "other-lane" }), decision({ id: "d3" }));
-  expect((await freshnessTick(deps(T0 + 16 * MIN))).map((a) => a.kind)).toEqual(["nudged"]);
+  expect((await freshnessTick(deps(T0 + 31 * MIN))).map((a) => a.kind)).toEqual(["idle-escalate"]);
 });
 
 test("a direct answer queued for the lane ends its wait and restarts its silence clock", async () => {
@@ -112,8 +112,8 @@ test("a direct answer queued for the lane ends its wait and restarts its silence
   world.panes = [{ pane_id: "w:p7", workspace_id: "w", agent: "omo", agent_status: "idle" }];
   const delivery = { id: "decision-d1-r1", state: "queued", updatedAt: T0 + 100 * MIN } as const;
   decisions(decision({ state: "answered", revisions: [{ rev: 1, channel: "c", message: "m", edit: 0, hash: "h", choice: 1, target: { lane: "busy-lane", runner: "local", generation: 0 }, at: T0 + 100 * MIN, delivery }] }));
-  expect(await freshnessTick(deps(T0 + 109 * MIN))).toEqual([]);
-  expect((await freshnessTick(deps(T0 + 110 * MIN))).map((a) => a.kind)).toEqual(["nudged"]);
+  expect(await freshnessTick(deps(T0 + 129 * MIN))).toEqual([]);
+  expect((await freshnessTick(deps(T0 + 130 * MIN))).map((a) => a.kind)).toEqual(["idle-escalate"]);
 });
 
 for (const state of ["queued", "acked"] as const) {

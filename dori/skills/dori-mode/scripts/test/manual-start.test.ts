@@ -206,7 +206,7 @@ test("a start that is not idle-ready closes its candidate and fails; an ambiguou
   expect(h.starts()).toHaveLength(1);
 });
 
-test("the supervisor never nudges or types queued steering into a web-manual lane, and its close checks no Done line", async () => {
+test("the supervisor never types queued steering into a web-manual lane, and its close checks no Done line", async () => {
   const h = world();
   const lane = (key: string, patch: Partial<Lane> = {}): Lane => ({
     key, title: key, thread: "none", brief: "/b.md", done: "closed acme/app#1", openedAt: new Date(T0).toISOString(), status: "working",

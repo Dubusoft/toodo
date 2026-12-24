@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { LANE_CONVERSATION_HELD_TIMEOUT_MS, QUERY_TIMEOUT_MS, RunnerCalls, RunnerUnavailable, QueryFailed } from "../src/runner/call.ts";
 import type { RunnerCallsDeps, Timers } from "../src/runner/call.ts";
 import {
-  LANE_DAG_PROTO, LANE_QUESTION_RESPONSE_FEATURE, MIN_PROTO, NUDGE_RPC_PROTO, STYLED_SCREEN_PROTO,
+  LANE_DAG_PROTO, LANE_QUESTION_RESPONSE_FEATURE, MIN_PROTO, STYLED_SCREEN_PROTO,
   type AnyRunnerEvent, type RunnerControl,
 } from "../src/runner/protocol.ts";
 
@@ -325,19 +325,6 @@ test("a q.lane.conversation asks for older pages only of a connection that annou
   await expect(page).rejects.toBeInstanceOf(RunnerUnavailable);
   await expect(page).rejects.toMatchObject({ why: "outdated" });
   expect(refused.controls).toEqual([]);
-});
-
-test("an rpc-only lane.send is refused as outdated before a send or timer for a runner older than it, and sent to one that has it", async () => {
-  for (const proto of [NUDGE_RPC_PROTO - 1, undefined]) {
-    const old = setup({ proto });
-    await expect(old.calls.call("box", "lane.send", { key: "a", text: "n", verify: true, rpcOnly: true })).rejects.toMatchObject({ why: "outdated" });
-    expect([old.sent.length, old.t.timers.length, old.calls.pending()]).toEqual([0, 0, 0]);
-    void old.calls.call("box", "lane.send", { key: "a", text: "n", verify: true });
-    expect(old.sent.map((c) => c.type)).toEqual(["lane.send"]);
-  }
-  const current = setup({ proto: NUDGE_RPC_PROTO });
-  void current.calls.call("box", "lane.send", { key: "a", text: "n", verify: true, rpcOnly: true });
-  expect(current.sent.map((c) => c.body.rpcOnly)).toEqual([true]);
 });
 
 test("a lane.send's answer reaches only a runner that announced lane-question-response-v1; any other gets the text alone", async () => {

@@ -185,7 +185,8 @@ export const COMMAND_SCHEMAS = {
   /**
    * `mode` and `refuseWhileAsking` since proto 3. The runner keys its `omo thread send` by `cmdId` less a trailing
    * `:<attempt>` (runner/omo-send.ts `sendMessageId`), so every attempt of one lane message reaches the omo session once.
-   * `rpcOnly` since proto 16 (NUDGE_RPC_PROTO): the text goes over omo's thread RPC or not at all; the runner never types it.
+   * `rpcOnly` (proto 16, for the removed freshness nudge) still parses so an older supervisor's frame is accepted; it is
+   * ignored.
    * `answer` only to a runner that announced LANE_QUESTION_RESPONSE_FEATURE: the owner's answer to the lane's open
    * question tool call, its `questions` the call's question texts in order and `answers` the labels chosen per question
    * id (`q1`, ...; a list, since a field spec has no record). When the lane's open call asks exactly those questions,

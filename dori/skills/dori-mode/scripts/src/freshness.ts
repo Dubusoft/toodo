@@ -1,13 +1,10 @@
-import { languageInstruction } from "./config.ts";
 import { redactSecrets } from "./redact.ts";
 import { laneOwnerWait, type LaneOwnerWait, readDecisions } from "./decision-store.ts";
 import type { FlowDeps, LaneReads } from "./done-flow.ts";
 import type { LaneReportStore } from "./lane-report-store.ts";
 import { checkPausedLane } from "./pause.ts";
 import { type Lane, ownerDriven, statusOf } from "./registry.ts";
-import { RUNNER_LANE_CLI } from "./launch-footer.ts";
 import type { SweepView } from "./sweep-view.ts";
-import type { Tunables } from "./tunables.ts";
 
 /**
  * A line as the owner's thread shows it: secrets masked, this host's home shortened to `~` and pane ids hidden. Other
@@ -20,34 +17,11 @@ export const scrubForThread = (line: string, home: string): string =>
     .replace(/`/g, "'")
     .trim();
 
-export type SweepAct = { readonly kind: "nudged" | "idle-escalate" | "working-while-paused" | "warn"; readonly lane: string; readonly detail: string };
+export type SweepAct = { readonly kind: "idle-escalate" | "working-while-paused" | "warn"; readonly lane: string; readonly detail: string };
 
-/** An act's event line: a lane whose reads or nudge threw is a digest SWEEP_WARN, like a sweep that throws (runSweeps). */
+/** An act's event line: a lane whose reads threw is a digest SWEEP_WARN, like a sweep that throws (runSweeps). */
 export const sweepActLine = (act: SweepAct): string =>
   act.kind === "warn" ? `SWEEP_WARN freshness ${act.lane} ${act.detail}` : `${act.kind.toUpperCase()} ${act.lane} ${act.detail}`;
-
-/**
- * The nudge an idle silent lane gets, one that stopped its turn without claiming done: claim done or report a blocker
- * outside the lane, each through `dori report` (the lane's runner carries it), or else continue the work now. One line,
- * since it is typed into the pane. A remote lane runs the runner's own `dori` (`~/.toodo/runner/bin/dori`).
- */
-export const nudgeText = (lane: Lane, silentMin: number, ownerLanguage?: string): string => {
-  const dori = lane.machine ? RUNNER_LANE_CLI : "dori";
-  const done = `claim it: ${dori} report ${lane.key} done --text "<one line>" --evidence "<PR link and head SHA, closed issue, version>"`;
-  const blocked = `report it: ${dori} report ${lane.key} blocked --text "<what blocks you>"`;
-  const language = languageInstruction(ownerLanguage);
-  return `[LEAD] your session has been idle with no update for ${silentMin} min. If the deliverable is done and every Done signal is live, ${done}. If you are blocked on something outside this lane, ${blocked}. Otherwise continue the work now.${language ? ` ${language}` : ""}`;
-};
-
-/**
- * The silence minute an idle lane's next nudge is due at. `nudgedSilenceMin` is the silence at this silence's last nudge
- * (undefined before any): the first nudge is at nudgeAfterMin, each later one at the smallest multiple of nudgeEveryMin
- * past both the last nudge and nudgeAfterMin. With the defaults: 10, 20, 40, 60, 80, ... minutes.
- */
-export const nextNudgeMin = (nudgedSilenceMin: number | undefined, t: Pick<Tunables, "nudgeAfterMin" | "nudgeEveryMin">): number => {
-  if (nudgedSilenceMin === undefined) return t.nudgeAfterMin;
-  return (Math.floor(Math.max(nudgedSilenceMin, t.nudgeAfterMin) / t.nudgeEveryMin) + 1) * t.nudgeEveryMin;
-};
 
 const lastHeard = (lane: Lane): number => lane.lastReplyAt ?? Date.parse(lane.openedAt);
 
@@ -59,16 +33,15 @@ const lastRowAt = (reports: LaneReportStore): Map<string, number> => {
 };
 
 /**
- * With `reports`, a lane's report rows are its progress: the router already posts them, so a lane with a row newer
- * than nudgeAfterMin costs no pane read at all. Its pane status is read only once no row arrived within nudgeAfterMin,
- * counted from its newest row or reply. A pane's text is never read for a report. Working and not-done (objected to,
- * working again) lanes are swept alike. A lane whose agent is working (omo reports working while its subagents, DAG
- * runs or background cells live) gets nothing however long it is silent: the owner watches its conversation live, so
- * it is neither nudged nor reported to the lead. An idle one, which stopped its turn without claiming done, is nudged
- * on the nextNudgeMin schedule (10, 20, 40, 60, ... minutes of silence by default) until it reports or replies, which
- * restarts the schedule, and the lead hears IDLE-ESCALATE idleEscalateMin after the silence's first nudge, then after
- * twice the previous wait.
- * Every read and the nudge go through the lane's runner: `view` (the supervisor round's cached reads), else `deps.ops`.
+ * The sweep never types into a lane: the lead talks to a lane only through its lane chat and messages. With `reports`,
+ * a lane's report rows are its progress: the router already posts them, so a lane with a row newer than idleEscalateMin
+ * costs no pane read at all. Its pane status is read only once no row arrived within idleEscalateMin, counted from its
+ * newest row or reply. A pane's text is never read for a report. Working and not-done (objected to, working again)
+ * lanes are swept alike. A lane whose agent is working (omo reports working while its subagents, DAG runs or background
+ * cells live) gets nothing however long it is silent: the owner watches its conversation live, so the lead is not told.
+ * An idle one, which stopped its turn without claiming done, raises IDLE-ESCALATE for the lead once it has been silent
+ * idleEscalateMin, then again after twice the previous wait each time, until it reports or replies, which starts over.
+ * Every read goes through the lane's runner: `view` (the supervisor round's cached reads), else `deps.ops`.
  * A lane whose machine is not `admitted` (its runner has no admitted connection) is skipped, and so is a lane waiting on
  * its own blocking question or request (decision-store.ts laneOwnerWait): it parked its goal and ended its turn, and the
  * answer wakes it. Once that wait ends its silence counts from the close (or the direct answer), not from the question.
@@ -83,8 +56,7 @@ export const freshnessTick = async (deps: FlowDeps, view?: SweepView, reports?: 
   const open = await deps.registry.open();
   for (const lane of open) {
     try {
-      // A web-manual lane waits for its owner, and so does one the owner took over: never nudged, escalated or
-      // interrupted. A released takeover's silence counts from the release (registry.ts takeoverReleased).
+      // A web-manual lane waits for its owner, and so does one the owner took over: never escalated or interrupted. A released takeover's silence counts from the release (registry.ts takeoverReleased).
       if (!admitted(lane.machine) || ownerDriven(lane)) continue;
       if (statusOf(lane) === "paused") {
         const checked = view ? await checkPausedLane(deps, lane, view) : await checkPausedLane(deps, lane);
@@ -102,51 +74,20 @@ export const freshnessTick = async (deps: FlowDeps, view?: SweepView, reports?: 
       if (owner.waiting.has(lane.key)) continue;
       if (reports) rows ??= lastRowAt(reports);
       const rowAt = rows?.get(lane.key);
-      if (rowAt !== undefined && now - rowAt < deps.tunables.nudgeAfterMin * 60_000) continue;
+      const escalateMs = deps.tunables.idleEscalateMin * 60_000;
+      if (rowAt !== undefined && now - rowAt < escalateMs) continue;
       const heard = Math.max(lastHeard(lane), rowAt ?? -Infinity, owner.resolvedAt.get(lane.key) ?? -Infinity);
-      const silentMs = now - heard;
-      const silentMin = Math.round(silentMs / 60_000);
-      let current = lane;
+      // A lastIdleEscalateAt at or after `heard` belongs to this silence; a report or reply starts the count over.
+      const ours = lane.lastIdleEscalateAt !== undefined && lane.lastIdleEscalateAt >= heard;
+      const count = ours ? lane.idleEscalations ?? 0 : 0;
+      const since = ours ? lane.lastIdleEscalateAt ?? heard : heard;
+      if (now - since < escalateMs * 2 ** count) continue;
+      // The pane's agent status (read by the lane's runner) decides: a working lane's turn is left alone entirely.
+      if ((await reads.status(lane)).status === "working") continue;
       // Only this sweep's own fields are written, onto the fresh lane: a pause, objection or claim made meanwhile stands.
-      const save = async (fields: Partial<Lane>): Promise<void> => {
-        current = { ...current, ...fields };
-        await deps.registry.patch(lane.key, fields);
-      };
-      if (silentMs >= deps.tunables.nudgeAfterMin * 60_000) {
-        // The lane is nudged on the nextNudgeMin schedule for this silence; lastNudgeAt at or after `heard` is this
-        // silence's last nudge, and a report or reply restarts the schedule.
-        const nudgedAt = current.lastNudgeAt !== undefined && current.lastNudgeAt >= heard ? current.lastNudgeAt : undefined;
-        const dueMs = nextNudgeMin(nudgedAt === undefined ? undefined : (nudgedAt - heard) / 60_000, deps.tunables) * 60_000;
-        // The pane's agent status (read by the lane's runner) decides: a working lane's turn is left alone entirely.
-        if ((await reads.status(lane)).status !== "working") {
-          let delivered = false;
-          if (silentMs >= dueMs) {
-            // A question prompt on the lane's screen is the owner's to answer: the runner refuses to type over it.
-            const delivery = await deps.ops.send(lane, nudgeText(lane, silentMin, deps.config.ownerLanguage), { refuseWhileAsking: true });
-            if (delivery !== "failed") {
-              delivered = true;
-              // The silence's first idle nudge anchors IDLE-ESCALATE; later re-nudges leave the escalation count alone.
-              const first = nudgedAt === undefined || current.idleEscalations === undefined || current.lastIdleEscalateAt === undefined;
-              await save(first ? { lastNudgeAt: now, idleEscalations: 0, lastIdleEscalateAt: now } : { lastNudgeAt: now });
-              acts.push({ kind: "nudged", lane: lane.key, detail: `${silentMin} min silent, delivery ${delivery}` });
-            } else if ((current.lastNudgeFailedAt ?? 0) < heard) {
-              // Not typed (its input line holds other text, or the pane is not live) or not submitted: not counted as
-              // nudged, so the next tick tries again; the lead hears it once per silence.
-              await save({ lastNudgeFailedAt: now });
-              acts.push({ kind: "nudged", lane: lane.key, detail: `${silentMin} min silent, delivery failed; retried each tick` });
-            }
-          }
-          const count = current.idleEscalations;
-          const since = current.lastIdleEscalateAt;
-          if (!delivered && nudgedAt !== undefined && count !== undefined && since !== undefined
-            && now - since >= deps.tunables.idleEscalateMin * 2 ** count * 60_000) {
-            // Nudged this silence and still idle with no update: the lead hears too, idleEscalateMin after the first
-            // nudge and then after twice the previous wait each time, while the lane keeps getting its nudges.
-            await save({ idleEscalations: count + 1, lastIdleEscalateAt: now });
-            acts.push({ kind: "idle-escalate", lane: lane.key, detail: `${silentMin} min silent and idle despite repeated nudges (escalation ${count + 1}); read its pane, steer it, or dori close ${lane.key}` });
-          }
-        }
-      }
+      await deps.registry.patch(lane.key, { idleEscalations: count + 1, lastIdleEscalateAt: now });
+      const silentMin = Math.round((now - heard) / 60_000);
+      acts.push({ kind: "idle-escalate", lane: lane.key, detail: `${silentMin} min silent and idle (escalation ${count + 1}); read its pane, message it, or dori close ${lane.key}` });
     } catch (e) {
       // As in watchTick: a lane whose runner dropped its connection mid-tick is the supervisor's RUNNER_UNAVAILABLE line.
       if ((e as { code?: unknown } | null)?.code === "RUNNER_UNAVAILABLE" && !admitted(lane.machine)) continue;

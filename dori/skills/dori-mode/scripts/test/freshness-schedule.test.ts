@@ -1,8 +1,7 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 
 import { type OwnerDecision, updateDecisions } from "../src/decision-store.ts";
-import { freshnessTick, nextNudgeMin, type SweepAct } from "../src/freshness.ts";
-import type { SendOptions } from "../src/lane-ops.ts";
+import { freshnessTick, type SweepAct } from "../src/freshness.ts";
 import { UNFENCED_GENERATION, SqliteLaneReports } from "../src/lane-report-store.ts";
 import { type Lane, takeoverReleased } from "../src/registry.ts";
 import { depsFor, fakeClock, newWorld, sent, storePath, withState, type World } from "./fakes.ts";
@@ -34,85 +33,42 @@ const timeline = async (minutes: readonly number[]): Promise<string[]> => {
   for (const min of minutes) for (const act of await freshnessTick(deps(T0 + min * MIN))) acts.push(`${min} ${act.kind}`);
   return acts;
 };
-/** The options of every send the facade took, in order. */
-const sendOpts = () => world.ops.filter((e) => e.op === "send").map((e) => (e.args as { opts?: SendOptions }).opts);
 
-test("nextNudgeMin: the first nudge at nudgeAfterMin, then each multiple of nudgeEveryMin past the last one", () => {
-  const t = { nudgeAfterMin: 10, nudgeEveryMin: 20 };
-  expect(nextNudgeMin(undefined, t)).toBe(10);
-  expect([10, 20, 40, 60].map((m) => nextNudgeMin(m, t))).toEqual([20, 40, 60, 80]);
-  // A late nudge (a missed tick, a failed delivery retried) is followed by the next multiple, not a fixed period.
-  expect(nextNudgeMin(23.5, t)).toBe(40);
-  expect(nextNudgeMin(39.99, t)).toBe(40);
-  // A nudge before nudgeAfterMin still waits for a multiple past it.
-  expect(nextNudgeMin(0, t)).toBe(20);
-  const slow = { nudgeAfterMin: 15, nudgeEveryMin: 30 };
-  const schedule = [nextNudgeMin(undefined, slow)];
-  for (let i = 0; i < 3; i++) schedule.push(nextNudgeMin(schedule.at(-1), slow));
-  expect(schedule).toEqual([15, 30, 60, 90]);
-  // nudgeAfterMin past the first multiple: the repeats start at the multiple after it.
-  expect(nextNudgeMin(25, { nudgeAfterMin: 25, nudgeEveryMin: 20 })).toBe(40);
-});
-
-test("an idle silent lane is nudged at 10, 20, 40, 60 and 80 minutes of silence, never in between", async () => {
+test("an idle silent lane is never typed into; the lead hears IDLE-ESCALATE at 30, 90 and 210 minutes of silence", async () => {
   await deps(T0).registry.write(lane);
   paneStatus("idle");
-  expect(await minutesWith("nudged", range(1, 85))).toEqual([10, 20, 40, 60, 80]);
-  expect(sent(world)).toHaveLength(5);
+  const at = async (min: number) => (await freshnessTick(deps(T0 + min * MIN))).map((a) => `${a.kind} ${a.detail}`);
+  for (const min of [10, 20, 29]) expect(await at(min)).toEqual([]);
+  expect(await at(30)).toEqual(["idle-escalate 30 min silent and idle (escalation 1); read its pane, message it, or dori close quiet-lane"]);
+  expect(await minutesWith("idle-escalate", range(31, 215))).toEqual([90, 210]);
+  expect(sent(world)).toEqual([]);
 });
 
 for (const via of ["reply", "report row"] as const) {
-  test(`a lane ${via} restarts the schedule: the next nudge comes 10 min after it`, async () => {
+  test(`a lane ${via} restarts the count: the next IDLE-ESCALATE is the first one again, 30 min after it`, async () => {
     const store = new SqliteLaneReports(storePath(state.dir));
     const tick = (min: number) => freshnessTick(deps(T0 + min * MIN), undefined, store);
     await deps(T0).registry.write(lane);
     paneStatus("idle");
-    expect(kinds(await tick(10))).toEqual(["nudged"]);
-    expect(kinds(await tick(20))).toEqual(["nudged"]);
-    if (via === "reply") await deps(T0).registry.patch(lane.key, { lastReplyAt: T0 + 25 * MIN });
-    else store.append({ lane: lane.key, generation: UNFENCED_GENERATION, kind: "progress", text: "still going", at: T0 + 25 * MIN });
-    for (const min of [26, 34]) expect(await tick(min)).toEqual([]);
-    const first = await tick(35);
-    expect(kinds(first)).toEqual(["nudged"]);
-    expect(first[0]?.detail).toStartWith("10 min silent");
-    expect(await tick(44)).toEqual([]);
-    expect(kinds(await tick(45))).toEqual(["nudged"]);
-    expect(sent(world)).toHaveLength(4);
+    expect(kinds(await tick(30))).toEqual(["idle-escalate"]);
+    if (via === "reply") await deps(T0).registry.patch(lane.key, { lastReplyAt: T0 + 35 * MIN });
+    else store.append({ lane: lane.key, generation: UNFENCED_GENERATION, kind: "progress", text: "still going", at: T0 + 35 * MIN });
+    for (const min of [36, 64]) expect(await tick(min)).toEqual([]);
+    const again = await tick(65);
+    expect(again.map((a) => a.detail)).toEqual([expect.stringMatching(/^30 min silent and idle \(escalation 1\)/)]);
+    expect(sent(world)).toEqual([]);
   });
 }
 
-test("IDLE-ESCALATE comes 30 min after the first nudge and then 60 min after that one, while the nudges go on", async () => {
-  await deps(T0).registry.write(lane);
-  paneStatus("idle");
-  const at = async (min: number) => (await freshnessTick(deps(T0 + min * MIN))).map((a) => `${a.kind} ${a.detail}`);
-  expect(await at(10)).toEqual([expect.stringMatching(/^nudged 10 min silent/)]);
-  expect(await at(20)).toEqual([expect.stringMatching(/^nudged 20 min silent/)]);
-  expect(await at(39)).toEqual([]);
-  // The 40-min nudge goes out first; the escalation due at the same time follows on the next tick.
-  expect(await at(40)).toEqual([expect.stringMatching(/^nudged 40 min silent/)]);
-  expect(await at(41)).toEqual(["idle-escalate 41 min silent and idle despite repeated nudges (escalation 1); read its pane, steer it, or dori close quiet-lane"]);
-  expect(await at(42)).toEqual([]);
-  expect(await at(60)).toEqual([expect.stringMatching(/^nudged 60 min silent/)]);
-  expect(await at(80)).toEqual([expect.stringMatching(/^nudged 80 min silent/)]);
-  expect(await at(100)).toEqual([expect.stringMatching(/^nudged 100 min silent/)]);
-  expect(await at(101)).toEqual([expect.stringMatching(/^idle-escalate 101 min silent .*\(escalation 2\)/)]);
-  expect(await at(160)).toEqual([expect.stringMatching(/^nudged 160 min silent/)]);
-  expect(await at(220)).toEqual([expect.stringMatching(/^nudged 220 min silent/)]);
-  expect(await at(221)).toEqual([expect.stringMatching(/^idle-escalate .*\(escalation 3\)/)]);
-  expect(sent(world)).toHaveLength(8);
-});
-
 for (const thread of ["chat:team/9", "none"] as const) {
-  test(`a working silent lane (thread ${thread}) gets nothing for an hour; idle later in the same silence, its schedule starts`, async () => {
+  test(`a working silent lane (thread ${thread}) gets nothing for an hour; idle later in the same silence, the lead hears at once`, async () => {
     await deps(T0).registry.write({ ...lane, thread });
     paneStatus("working");
     expect(await timeline(range(1, 60))).toEqual([]);
-    expect(sent(world)).toEqual([]);
-    // Idle in the same silence: the first nudge is due at once, the next at the following multiple, and IDLE-ESCALATE
-    // idleEscalateMin after that first nudge. Every nudge is typed as usual, not rpc-only.
+    // Idle in the same silence: the first IDLE-ESCALATE is due at once, the next one twice idleEscalateMin later.
     paneStatus("idle");
-    expect(await timeline(range(61, 101))).toEqual(["61 nudged", "80 nudged", "91 idle-escalate", "100 nudged"]);
-    expect(sendOpts().map((o) => o?.rpcOnly)).toEqual([undefined, undefined, undefined]);
+    expect(await timeline(range(61, 125))).toEqual(["61 idle-escalate", "121 idle-escalate"]);
+    expect(sent(world)).toEqual([]);
   });
 }
 
@@ -123,17 +79,14 @@ test("a not-done lane, objected to and working again, gets nothing while it work
   expect(sent(world)).toEqual([]);
 });
 
-test("a released takeover counts the silence from the release: no nudge or IDLE-ESCALATE at once, the first nudge 10 min later", async () => {
-  // Nudged and escalation-anchored before the owner took it over, then silent for an hour while taken over.
-  await deps(T0).registry.write({ ...lane, lastNudgeAt: T0 + 10 * MIN, idleEscalations: 0, lastIdleEscalateAt: T0 + 10 * MIN, ownerTakeover: { since: new Date(T0 + 11 * MIN).toISOString(), lease: "lease-1" } });
+test("a released takeover counts the silence from the release: no IDLE-ESCALATE at once, the first one 30 min later", async () => {
+  // Escalated before the owner took it over, then silent for an hour while taken over.
+  await deps(T0).registry.write({ ...lane, idleEscalations: 1, lastIdleEscalateAt: T0 + 30 * MIN, ownerTakeover: { since: new Date(T0 + 31 * MIN).toISOString(), lease: "lease-1" } });
   paneStatus("idle");
-  for (const min of [20, 41, 60]) expect(await freshnessTick(deps(T0 + min * MIN))).toEqual([]);
+  for (const min of [40, 60]) expect(await freshnessTick(deps(T0 + min * MIN))).toEqual([]);
   await deps(T0).registry.patch(lane.key, (current) => takeoverReleased(current, T0 + 61 * MIN));
-  const acts: string[] = [];
-  for (const min of range(61, 95)) for (const act of await freshnessTick(deps(T0 + min * MIN))) acts.push(`${min} ${act.kind}`);
-  // The schedule restarts at the release: 10 and 20 min after it, and IDLE-ESCALATE 30 min after that first nudge.
-  expect(acts).toEqual(["71 nudged", "81 nudged"]);
-  expect(sent(world)).toHaveLength(2);
+  expect(await timeline(range(61, 125))).toEqual(["91 idle-escalate"]);
+  expect(sent(world)).toEqual([]);
 });
 
 const decision = (patch: Partial<OwnerDecision> = {}): OwnerDecision => ({
@@ -150,11 +103,11 @@ for (const [name, record, setup] of [
     updateDecisions(state.dir, () => ({ file: { nextSeq: 2, decisions: [decision()] }, result: undefined }));
   }],
 ] as const satisfies readonly (readonly [string, Lane, () => void])[]) {
-  test(`${name} gets no nudge at 10, 20 or 40 min of silence`, async () => {
+  test(`${name} gets no IDLE-ESCALATE at 30, 90 or 210 min of silence`, async () => {
     await deps(T0).registry.write(record);
     paneStatus("idle");
     setup();
-    for (const min of [10, 20, 40]) expect(await freshnessTick(deps(T0 + min * MIN))).toEqual([]);
+    for (const min of [30, 90, 210]) expect(await freshnessTick(deps(T0 + min * MIN))).toEqual([]);
     expect(sent(world)).toEqual([]);
   });
 }

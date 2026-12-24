@@ -123,7 +123,6 @@ export const runnerEffects = (deps: {
   "lane.close": async (command) => deps.lanes.close(command.body.key),
   "lane.send": async (command) => deps.lanes.send(command.body.key, command.body.text, command.body.verify, {
     ...(command.body.mode ? { mode: command.body.mode } : {}), ...(command.body.refuseWhileAsking !== undefined ? { refuseWhileAsking: command.body.refuseWhileAsking } : {}),
-    ...(command.body.rpcOnly ? { rpcOnly: true } : {}),
     ...(command.body.answer ? {
       answer: {
         questions: command.body.answer.questions,

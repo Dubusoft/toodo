@@ -51,7 +51,7 @@ export type LaneSendContext = LaneQuestionContext & {
 
 /** The options of `RunnerLanes.send`. */
 export type LaneSendOptions = {
-  readonly mode?: "verified" | "guarded"; readonly refuseWhileAsking?: boolean; readonly rpcOnly?: boolean; readonly messageId?: string;
+  readonly mode?: "verified" | "guarded"; readonly refuseWhileAsking?: boolean; readonly messageId?: string;
   readonly answer?: LaneQuestionAnswer;
 };
 
@@ -106,7 +106,7 @@ export async function send(ctx: LaneSendContext, key: string, text: string, veri
   if (opts.answer && !opts.answer.cancelled && await answerOnScreen(ctx, record, opts.answer)) {
     return { detail: "answered on screen", result: { delivery: "delivered", answeredOnScreen: true } };
   }
-  if (opts.rpcOnly || requiresRpc(ctx.deps, record)) {
+  if (requiresRpc(ctx.deps, record)) {
     const sent = ctx.deps.sendRpc === false ? undefined : await sendRpc(ctx, record, text, opts.messageId, opts.refuseWhileAsking);
     if (sent?.kind === "asking") return asking();
     if (sent?.kind === "delivered") return { detail: `sent rpc ${sent.delivery}${sent.deduplicated ? " deduplicated" : ""}`, result: { delivery: "delivered" } };

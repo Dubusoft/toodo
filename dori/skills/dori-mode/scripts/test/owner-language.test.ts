@@ -1,15 +1,10 @@
-import { afterEach, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 
 import { languageInstruction } from "../src/config.ts";
-import { freshnessTick } from "../src/freshness.ts";
 import { footer } from "../src/launch-footer.ts";
 import type { Lane } from "../src/registry.ts";
-import { depsFor, fakeClock, newWorld, sent as sentTexts, withState } from "./fakes.ts";
 
 const T0 = Date.parse("2026-01-01T12:00:00.000Z");
-const MIN = 60_000;
-const cleanups: (() => void)[] = [];
-afterEach(() => { for (const done of cleanups.splice(0).reverse()) done(); });
 
 const lane = (over: Partial<Lane> = {}): Lane => ({
   key: "lang-lane", title: "t", thread: "chat:team/9", pane: "w:p1", brief: "/b.md", done: "merged acme/app#1", openedAt: new Date(T0).toISOString(), lastReplyAt: T0, reportVia: "cli", ...over,
@@ -38,20 +33,3 @@ test("footer carries the language line only when ownerLanguage is set, for every
   }
 });
 
-const nudgeText = async (ownerLanguage: string | undefined): Promise<string> => {
-  const state = withState();
-  cleanups.push(state.done);
-  const world = newWorld();
-  world.panes = [{ pane_id: "w:p1", workspace_id: "w", agent: "pi", agent_status: "idle" }];
-  const deps = depsFor(world, fakeClock(T0 + 16 * MIN), state.dir, ownerLanguage ? { ownerLanguage } : {});
-  await deps.registry.write(lane());
-  expect((await freshnessTick(deps)).map((a) => a.kind)).toEqual(["nudged"]);
-  const sent = sentTexts(world).find((c) => c.includes("[LEAD] your session has been idle with no update"));
-  expect(sent).toBeDefined();
-  return sent ?? "";
-};
-
-test("the freshness nudge repeats the language instruction only when ownerLanguage is set", async () => {
-  expect(await nudgeText(undefined)).not.toContain("every todo item");
-  expect(await nudgeText("Korean")).toContain("Write every dori report text, every todo item, every reply in the lane's Conversation tab");
-});

@@ -71,18 +71,17 @@ test("a seen-claim close with no task left to finish is digest; one whose task i
   ]) expect([line, eventClass(line)]).toEqual([line, "lead-urgent"]);
 });
 
-test("routine PR states, runner link states, a delivered nudge and queueing Toodo moves are engine-only", () => {
+test("routine PR states, runner link states, an old journal's nudge and queueing Toodo moves are engine-only", () => {
   for (const line of [
     "GH_PR acme/app#7 opened sha=abc https://x", "GH_PR acme/app#7 updated sha=abc https://x", "GH_PR acme/app#7 checks_green sha=abc https://x",
     "GH_PR acme/app#7 merged sha=abc https://x", "MERGE_VERIFIED acme/app#7 into dev lane=alpha merge=def https://x",
     "RUNNER_STALE machine=mac no heartbeat for 60 s", "RUNNER_UNREACHABLE machine=mac the runner is alive",
     "RUNNER_UNAVAILABLE runner=mac no admitted connection", "RUNNER_OFFLINE machine=mac runner heartbeat missing for 180 s",
-    "NUDGED alpha 16 min silent, delivery delivered", "NUDGED alpha 16 min silent, delivery unconfirmed",
+    "NUDGED alpha 16 min silent, delivery delivered", "NUDGED alpha 16 min silent, delivery failed; retried each tick",
     "TOODO_TASK_STATUS #14 new->planned workspace=2", "TOODO_TASK_STATUS #14 planned->in_progress workspace=2",
   ]) expect([line, eventClass(line)]).toEqual([line, "engine-only"]);
   // The outcomes the lead still acts on keep their class.
   for (const [line, cls] of [
-    ["NUDGED alpha 16 min silent, delivery failed; retried each tick", "lead-digest"],
     ["TOODO_TASK_STATUS #14 in_review->done workspace=2", "lead-digest"], ["TOODO_TASK_STATUS #14 new->in_progress workspace=2", "lead-digest"],
     ["GH_PR acme/app#7 checks_failing sha=abc https://x", "lead-digest"], ["GH_PR acme/app#7 closed sha=abc https://x", "lead-urgent"],
     ["RUNNER_RESTARTED machine=mac gen=2", "lead-digest"], ["HOST_GUARD OFFLINE machine=mac unreachable", "lead-urgent"],

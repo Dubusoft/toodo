@@ -307,7 +307,7 @@ export const routeReports = async (
       if (lane && route !== "late" && !notClaimed) queueStatus(pendingStatuses, lane, report, eventId);
       // A milestone also lands on the task as a progress note, when the task can show it.
       if (lane && route !== "late" && report.kind === "milestone" && !checkNote(report.text, { laneKeys: [lane.key] }).length) await recordLaneMilestone(deps, lane, report.text);
-      // A routed report is the lane being heard, like a thread reply: it restarts freshness's nudge schedule.
+      // A routed report is the lane being heard, like a thread reply: it restarts freshness's IDLE-ESCALATE count.
       if (route !== "late") await deps.registry.patch(report.lane, { lastReplyAt: deps.clock.now() });
       store.consume(report.id, deps.clock.now(), route, eventId);
       failed.delete(report.id);

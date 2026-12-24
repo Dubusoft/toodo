@@ -15,7 +15,7 @@ Never send to a shell, a stopped agent or an approval prompt. Before you type in
 
 For omo lanes the runner sends messages, including the release message after `/goal resume`, only through `omo thread send`. A missing session, an omo error or a timeout never triggers pane typing. The supervisor retries queued messages over RPC; for a failed one-shot `dori lane send`, check the lane's omo session before sending again.
 
-Only non-omo agents or runners with `DORI_LANE_SEND_RPC=off` allow pane delivery. `sendVerified` and `sendGuarded` refuse an input line that holds other text or shows no prompt. Our own unsubmitted text only gets Enter, never a second copy. An explicit `rpcOnly` request never allows typing.
+Only non-omo agents or runners with `DORI_LANE_SEND_RPC=off` allow pane delivery. `sendVerified` and `sendGuarded` refuse an input line that holds other text or shows no prompt. Our own unsubmitted text only gets Enter, never a second copy.
 
 Exit code 0 and echoed input aren't proof the agent got the message. A reply from the session, or its record of handling the message, is.
 

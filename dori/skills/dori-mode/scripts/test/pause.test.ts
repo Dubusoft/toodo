@@ -46,7 +46,7 @@ const wokenTick = async (at: number) => {
   return tick(T0 + at * MIN);
 };
 
-test("a paused lane silent past the nudge and post times is neither nudged nor posted", async () => {
+test("a paused lane silent past the escalation and post times is neither escalated nor posted", async () => {
   await deps(T0).registry.write({ ...working, status: "paused" });
   world.screen = "[REPORT] waiting-lane | milestone | halfway\n❯ ";
   for (const at of [10, 16, 20, 21, 26, 40, 120]) expect(await tick(T0 + at * MIN)).toEqual([]);
@@ -278,13 +278,13 @@ test("an owner pause after a resumer died between /goal resume and its commit pa
   expect(goalOps()).toEqual(["pause:goal"]);
 });
 
-test("resume of a working lane restarts the quiet clock: no nudge until nudgeAfterMin after the resume", async () => {
+test("resume of a working lane restarts the quiet clock: no IDLE-ESCALATE until idleEscalateMin after the resume", async () => {
   const paused: Lane = { ...working, status: "paused", history: [{ at: new Date(T0).toISOString(), status: "paused", note: "wait" }] };
   await deps(T0).registry.write(paused);
   await resumeLane(deps(T0 + 90 * MIN), paused, "go");
   expect(statusOf((await stored()) as Lane)).toBe("working");
-  expect(await tick(T0 + 99 * MIN)).toEqual([]);
-  expect((await tick(T0 + 100 * MIN)).map((a) => a.kind)).toEqual(["nudged"]);
+  expect(await tick(T0 + 119 * MIN)).toEqual([]);
+  expect((await tick(T0 + 120 * MIN)).map((a) => a.kind)).toEqual(["idle-escalate"]);
 });
 
 test("a lane paused mid-turn (Escape) and then woken stays paused: resume is dori resume only, whatever the screen shows", async () => {

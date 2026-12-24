@@ -142,7 +142,7 @@ export type AskTickContext = LaneQuestionContext & {
   readonly sandboxed: (record: LaneRecord) => boolean;
 };
 
-/** Keep the live map between samples: a screen read or a nudge can race the next activity tick. */
+/** Keep the live map between samples: a screen read or a send can race the next activity tick. */
 export function sampleQuestions(ctx: LaneQuestionContext, key: string, sample?: QuestionSample): void {
   if (!sample) {
     ctx.samples.delete(key);

@@ -27,8 +27,7 @@ const URGENT_KINDS = [
   // A lane waiting on its agent's on-screen question instead of dori report (ask-user.ts).
   "LANE_ASKING",
   "DEAD_PANE", "UNRECOGNISED_PANE",
-  // An idle lane still silent idleEscalateMin after its first freshness nudge (freshness.ts), then after twice the
-  // previous wait each time; the lane itself keeps getting its scheduled nudges meanwhile.
+  // An idle lane silent idleEscalateMin (freshness.ts), then again after twice the previous wait each time.
   "IDLE-ESCALATE",
   // A working lane that drifted: its PR failing CI again and again (drift.ts). No periodic summaries.
   "LANE_DRIFT",
@@ -128,8 +127,6 @@ const URGENT_KINDS = [
 const DIGEST_KINDS = [
   "GH_PR * checks_failing", "GH_PR * conflicting", "LANE_REPORT * milestone", "LANE_REPORT * progress",
   "LANE_REPORT_LATE * milestone", "LANE_REPORT_LATE * progress",
-  // A nudge that could not be typed is the one nudge outcome the lead hears about (the lane may be stuck).
-  "NUDGED * * min silent, delivery failed;",
   "TOODO_TASK_STATUS", "TOODO_TASK_RESYNC",
   // A decision the lead or the supervisor opened (a review limit) is digest: opening it needs no immediate lead action.
   // A lane's own question (`OWNER_DECISION_OPENED * lane-question`, owner-decisions.ts openedLine) is digest too: the owner
@@ -171,8 +168,8 @@ const DIGEST_KINDS = [
  * Kinds the supervisor settles or that need no lead action: journaled and counted, never delivered. A lane PR's routine
  * states (the lane and CI follow-up act on them; a merged one is read back as MERGE_VERIFIED, or urgent MERGE_UNVERIFIED),
  * runner link states (a runner owning open lanes wakes the lead as urgent HOST_GUARD OFFLINE or LANE_RUNNER_LOST), a
- * nudge that reached the lane, and the Toodo moves that only queue or start a task (the
- * lead makes most of them itself). LANE_FINISH_NOTICE is kept only for old journals of the removed lane-finish line.
+ * and the Toodo moves that only queue or start a task (the lead makes most of them itself). LANE_FINISH_NOTICE and
+ * NUDGED are kept only for old journals of the removed lane-finish line and freshness nudge.
  */
 const ENGINE_KINDS = [
   "OWNER_QUESTION_ASSIGNED", "OWNER_QUESTION_LATE_ANSWER",
@@ -181,9 +178,9 @@ const ENGINE_KINDS = [
   "LANE_REPORT * progress (c)", "LANE_REPORT * milestone (c)",
   "GH_PR * opened", "GH_PR * updated", "GH_PR * checks_green", "GH_PR * merged", "MERGE_VERIFIED",
   "RUNNER_STALE", "RUNNER_UNREACHABLE", "RUNNER_UNAVAILABLE", "RUNNER_OFFLINE",
-  "NUDGED", "GOAL_RESUMED",
+  "GOAL_RESUMED",
   "TOODO_TASK_STATUS * new->planned", "TOODO_TASK_STATUS * planned->in_progress",
-  "LANE_FINISH_NOTICE",
+  "LANE_FINISH_NOTICE", "NUDGED",
   // A met wait registered with --on-success silent (waits.ts).
   "WAIT_DONE_SILENT",
 ] as const;

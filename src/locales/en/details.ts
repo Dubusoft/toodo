@@ -198,7 +198,7 @@ export const details = {
     takeOver: "Take over",
     takeOverHint: "Dori runs this lane. Take over to type into its terminal yourself: Dori's automatic input waits until you release control.",
     takeOverTitle: "Take over this lane?",
-    takeOverQuestion: "While you type in this lane, Dori stops sending it nudges, CI and rebase messages, decision answers and resume commands, and holds any done claim. When you release control, the lane goes back to its automatic flow.",
+    takeOverQuestion: "While you type in this lane, Dori stops sending it CI and rebase messages, decision answers and resume commands, and holds any done claim. When you release control, the lane goes back to its automatic flow.",
     releaseTakeover: "Release control",
     takenOverNote: "Dori's automatic input to this lane waits until you release control.",
     ownerInControl: "Owner in control",
