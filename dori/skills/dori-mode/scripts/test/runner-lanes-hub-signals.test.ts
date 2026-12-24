@@ -71,7 +71,7 @@ test("only an opted-in connection gets changed lines and a paused lane releases 
       activitySessions: async () => new Map([[key, "session"]]),
       sampleQuestions: () => {},
     },
-    watch: { activity: () => latest, questions: () => new Map(), takeClosed: () => new Map(), takeUnposted: () => new Map(), release: (id) => { released.push(id); } },
+    watch: { activity: () => latest, questions: () => new Map(), takeClosed: () => new Map(), release: (id) => { released.push(id); } },
   });
   await pass();
   await pass();

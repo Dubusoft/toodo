@@ -239,34 +239,37 @@ const questionWatch = async () => {
   return { watch, waitingOn, ask, end, calls: watch.questions(id) };
 };
 
-test("a question call omo does not show while it shows another is flagged once as unposted, and still confirmed later", async () => {
+test("a question call omo does not show while it shows another is shown once no other question call is open", async () => {
   const { watch, waitingOn, ask, end, calls } = await questionWatch();
   ask("first", "Ship?");
   ask("second", "Deploy?");
   // Status read 1 was issued before both calls started: it cannot tell that omo does not show the second.
   await waitingOn(1, "first");
   expect([...calls.keys()]).toEqual(["first"]);
-  expect(watch.takeUnposted(id).size).toBe(0);
+  // The second is hidden, and not shown while the first is open.
   await waitingOn(2, "first");
-  expect([...watch.takeUnposted(id)]).toEqual([["second", [{ question: "Deploy?", options: ["Yes", "No"], truncated: false }]]]);
-  expect(watch.takeUnposted(id).size).toBe(0);
-  // omo opens the second once the first closes: it is confirmed as usual and never flagged again.
+  expect([...calls.keys()]).toEqual(["first"]);
+  // omo keeps listing the first after it ends and never lists the second: the watch shows the second itself.
   end("first");
+  await waitingOn(3, "first");
+  expect([...calls]).toEqual([["second", [{ question: "Deploy?", options: ["Yes", "No"], truncated: false }]]]);
   ask("third", "Merge?");
-  await waitingOn(3, "second");
+  await waitingOn(4, "first");
   expect([...calls.keys()]).toEqual(["second"]);
-  expect([...watch.takeUnposted(id).keys()]).toEqual(["third"]);
-  expect(watch.takeUnposted(id).size).toBe(0);
+  watch.takeClosed(id);
+  end("second");
+  expect([...watch.takeClosed(id).keys()]).toEqual(["second"]);
+  await waitingOn(5, "first");
+  expect([...calls.keys()]).toEqual(["third"]);
 });
 
-test("a status read that shows no open question flags no started question call as unposted", async () => {
-  const { watch, waitingOn, ask, calls } = await questionWatch();
+test("a status read that shows no open question hides and shows no started question call", async () => {
+  const { waitingOn, ask, calls } = await questionWatch();
   ask("first", "Ship?");
   ask("second", "Deploy?");
   await waitingOn(1);
   await waitingOn(2);
   expect(calls.size).toBe(0);
-  expect(watch.takeUnposted(id).size).toBe(0);
 });
 
 test("on Windows the watch finds an endpoint by its secret file and connects to omo's named pipe", async () => {

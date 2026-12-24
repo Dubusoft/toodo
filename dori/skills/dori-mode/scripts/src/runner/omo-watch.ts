@@ -307,7 +307,7 @@ class Session {
    */
   private readonly asked = new Map<string, readonly OmoQuestion[]>();
   /**
-   * The count of status reads issued when each call in `asked` started, until a read confirms or flags it (`unposted`)
+   * The count of status reads issued when each call in `asked` started, until a read confirms or flags it (`hidden`)
    * or the call leaves `asked`: only a read issued later can tell that omo does not show it.
    */
   private readonly askedAt = new Map<string, number>();
@@ -342,11 +342,13 @@ class Session {
   /** Question calls omo waited on that closed, by call id, until a sample takes them (`takeClosed`). */
   private readonly closed = new Map<string, readonly OmoQuestion[]>();
   /**
-   * Question calls omo never showed as open, by call id, until a sample takes them (`takeUnposted`): a status read
-   * issued after the call started listed omo waiting on another question call instead, as omo keeps one question prompt
-   * open at a time. Each call is flagged once; it stays in `asked`, so a later read that lists it still confirms it.
+   * Question calls omo does not show as open, by call id in the order they were flagged, which follows their start: a
+   * status read issued after the call started listed omo waiting on another question call instead. omo lists only the
+   * first call an assistant turn registers, and keeps listing it after it ends, so it never lists the others; a steer
+   * then settles the next one with its text. Each call stays in `asked` too, so a read that lists it still confirms it,
+   * and once no waited call is open the oldest is shown in `questions` (`confirmQuestions`).
    */
-  private readonly unposted = new Map<string, readonly OmoQuestion[]>();
+  private readonly hidden = new Map<string, readonly OmoQuestion[]>();
   /** Status reads issued so far, which tells a read issued after a call's end from one in flight before it. */
   private reads = 0;
   /** The endpoint the subscription lives on, which the status line and conversation are read from. */
@@ -541,13 +543,6 @@ class Session {
     return taken;
   }
 
-  /** The question calls flagged as never shown by omo since the last take (`unposted`), which this take forgets. */
-  takeUnposted(): ReadonlyMap<string, readonly OmoQuestion[]> {
-    const taken = new Map(this.unposted);
-    this.unposted.clear();
-    return taken;
-  }
-
   /** Answers or dismisses open question `call` on the subscribed endpoint; without one nothing is sent. */
   async respond(call: string, response: OmoAnswer | OmoDismissal): Promise<OmoResponse> {
     if (!this.path) return { ok: false, reason: "no endpoint" };
@@ -604,8 +599,11 @@ class Session {
    * session's history each call it shows that this watch never saw start (`recover`). Every read is checked, even
    * with nothing asked, as a question may have been asked before the watch subscribed. An asked call that a read issued
    * after its start does not show, while that read shows omo waiting on another question call, is flagged once as
-   * never shown (`unposted`); a read that shows no question at all flags nothing, as omo may not have registered the
-   * prompt yet.
+   * hidden (`hidden`); a read that shows no question at all flags nothing, as omo may not have registered the prompt
+   * yet. omo lists only the first call a turn registers and keeps listing it after it ends, so once no waited call is
+   * open in `questions` the oldest hidden call still asked is shown there, and the owner's answer steered to it settles
+   * it. Only one is shown at a time: a steer settles calls in the order omo registered them, so the form the owner
+   * answers and the call the answer settles stay the same.
    */
   private confirmQuestions(data: Record<string, unknown>, read: number): void {
     const lifecycle = isRecord(data.lifecycle) ? data.lifecycle : {};
@@ -618,8 +616,9 @@ class Session {
       waiting.add(call);
       const questions = this.asked.get(call);
       if (!questions) {
-        const gone = this.gone.get(call);
-        if (call && !this.questions.has(call) && !this.missed.has(call) && (gone === undefined || read > gone)) {
+        // A call seen ending is never adopted again (`recover`), and omo keeps listing the first call of a turn
+        // after it ends: its history is not fetched for it.
+        if (call && !this.questions.has(call) && !this.missed.has(call) && !this.gone.has(call)) {
           unseen.push(call);
         }
         continue;
@@ -634,10 +633,21 @@ class Session {
       if (!questions) this.askedAt.delete(call);
       else if (read > at && waiting.size && !waiting.has(call)) {
         this.askedAt.delete(call);
-        keepCall(this.unposted, call, questions);
+        keepCall(this.hidden, call, questions);
         this.version++;
         this.notify();
       }
+    }
+    for (const call of this.hidden.keys()) if (!this.asked.has(call)) this.hidden.delete(call);
+    const [next] = this.hidden;
+    if (next && [...this.questions.keys()].every((call) => this.unwaited.has(call))) {
+      const [call, questions] = next;
+      this.asked.delete(call);
+      this.askedAt.delete(call);
+      this.hidden.delete(call);
+      this.questions.set(call, questions);
+      this.version++;
+      this.notify();
     }
     for (const call of this.missed) if (!waiting.has(call)) this.missed.delete(call);
     for (const [call, at] of this.gone) if (read > at && !waiting.has(call)) this.gone.delete(call);
@@ -793,6 +803,8 @@ class Session {
           const known = this.asked.delete(row.toolCallId);
           const open = this.questions.get(row.toolCallId);
           if (open) this.closeCall(row.toolCallId, open);
+          // A hidden call is shown once no waited call is open: read at once rather than at the next poll.
+          if (open && this.hidden.size) this.readStatus();
           if (this.questions.delete(row.toolCallId) || known || row.toolName === "ask_user_question") {
             this.gone.set(row.toolCallId, this.reads);
           }
@@ -864,7 +876,7 @@ class Session {
     this.stopped = true;
     this.asked.clear();
     this.askedAt.clear();
-    this.unposted.clear();
+    this.hidden.clear();
     this.questions.clear();
     this.unwaited.clear();
     this.missed.clear();
@@ -967,11 +979,6 @@ export class OmoWatch {
   /** The question calls of watched session `id` that closed since the last take (`Session.takeClosed`). */
   takeClosed(id: string): ReadonlyMap<string, readonly OmoQuestion[]> {
     return this.sessions.get(id)?.takeClosed() ?? new Map();
-  }
-
-  /** The question calls of watched session `id` that omo never showed, since the last take (`Session.takeUnposted`). */
-  takeUnposted(id: string): ReadonlyMap<string, readonly OmoQuestion[]> {
-    return this.sessions.get(id)?.takeUnposted() ?? new Map();
   }
 
   /** A live view for a pinned lane, so a steer need not wait for the next activity sample. */

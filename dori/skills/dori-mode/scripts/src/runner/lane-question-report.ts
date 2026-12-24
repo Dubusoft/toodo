@@ -1,4 +1,3 @@
-import { oneLine } from "../line-text.ts";
 import { ASK_SCREEN_LINES, askingLine, questionKey, REPORTED_QUESTION, sandboxOutsidePrompt, screenQuestion } from "../ask-user.ts";
 import type { ChatFormItem } from "../../../../../../src/lib/api.ts";
 import { readScreen, type Pane } from "../panes.ts";
@@ -41,22 +40,6 @@ const callReport = (questions: readonly OmoQuestion[]): string | undefined => {
   return items && formReport(items);
 };
 
-/** How much of a never-shown call's first question its blocked report quotes. */
-const UNPOSTED_QUESTION_MAX = 120;
-
-/**
- * The blocked report of question call `questions` of lane `key` that omo never showed as an open question, as another
- * question call was open at the same time: it got no owner form, so the lead must have it asked again.
- */
-const unpostedReport = (key: string, questions: readonly OmoQuestion[]): string => {
-  const first = oneLine(questions[0]?.question ?? "", UNPOSTED_QUESTION_MAX);
-  return `LANE_QUESTION_NOT_SHOWN a question tool call of the lane (${questions.length} question(s), first: "${first}") `
-    + "started but omo never showed it as an open question, because another question call was open at the same time; "
-    + "it got no owner form and times out unanswered. Next: tell the lane with "
-    + `dori lane send ${key} to ask those questions again in one ask_user_question call after the open one is answered, `
-    + "or ask the owner yourself.";
-};
-
 /**
  * Pin the sessions of live lanes for questions even without an activity subscriber. A lane is live while the lead's
  * notice is "working" or "not-done" (back at work after an objection); a paused, done-claimed, verified or closed
@@ -64,7 +47,7 @@ const unpostedReport = (key: string, questions: readonly OmoQuestion[]): string 
  * as a journaled `lane.progress` `omoSession`, so the supervisor's registry names the session the lane runs.
  */
 export const laneActivityPass = (deps: {
-  readonly watch: Pick<OmoWatch, "activity" | "release" | "questions" | "takeClosed" | "takeUnposted">;
+  readonly watch: Pick<OmoWatch, "activity" | "release" | "questions" | "takeClosed">;
   readonly client: Pick<RunnerClient, "activity" | "connected">;
   readonly lanes: Pick<RunnerLanes, "records" | "activitySessions" | "sampleQuestions">;
   readonly publish: RunnerLanesDeps["publish"];
@@ -87,7 +70,7 @@ export const laneActivityPass = (deps: {
   const sample = (record: LaneRecord, id: string) => {
     const item = deps.watch.activity(id);
     deps.lanes.sampleQuestions(record.key, {
-      id, record, calls: deps.watch.questions(id), closed: deps.watch.takeClosed(id), unposted: deps.watch.takeUnposted(id),
+      id, record, calls: deps.watch.questions(id), closed: deps.watch.takeClosed(id),
     });
     return item;
   };
@@ -149,8 +132,6 @@ export type QuestionSample = {
   readonly calls: ReturnType<OmoWatch["questions"]>;
   /** The question calls that closed since the last sample of this session (`OmoWatch.takeClosed`). */
   readonly closed?: ReturnType<OmoWatch["takeClosed"]>;
-  /** The question calls omo never showed as open since the last sample of this session (`OmoWatch.takeUnposted`). */
-  readonly unposted?: ReturnType<OmoWatch["takeUnposted"]>;
 };
 
 /**
@@ -173,8 +154,8 @@ export type AskTickContext = LaneQuestionContext & {
 };
 
 /**
- * Keep the live map between samples: a screen read or a send can race the next activity tick. Each call omo never
- * showed (`unposted`) goes out once as a `blocked` report for the lead, which no restart or later sample repeats.
+ * Keep the live map between samples: a screen read or a send can race the next activity tick. A question call omo
+ * did not show while another was open reaches `calls` once that one closes (`OmoWatch`), and is reported as any other.
  */
 export function sampleQuestions(ctx: LaneQuestionContext, key: string, sample?: QuestionSample): void {
   if (!sample) {
@@ -192,16 +173,12 @@ export function sampleQuestions(ctx: LaneQuestionContext, key: string, sample?: 
     }
   }
   if (record.webManual) return;
-  const publish = (text: string, fingerprints: readonly string[], kind: "question" | "blocked" = "question") => {
-    ctx.deps.publish("lane.report", { key, kind, text });
+  if (!calls.size) return;
+  const publish = (text: string, fingerprints: readonly string[]) => {
+    ctx.deps.publish("lane.report", { key, kind: "question", text });
     for (const fingerprint of fingerprints) reported.add(fingerprint);
     ctx.update(key, (r) => ({ ...r, reportedQuestions: [...reported] }));
   };
-  for (const [call, questions] of sample.unposted ?? []) {
-    const fingerprint = ctx.hash(JSON.stringify([id, call, "unposted"]));
-    if (!reported.has(fingerprint)) publish(unpostedReport(key, questions), [fingerprint], "blocked");
-  }
-  if (!calls.size) return;
   for (const [call, questions] of calls) {
     // Fingerprints stay per question, so a call an older runner reported question by question is not reported again.
     const fingerprints = questions.map((_, index) => ctx.hash(JSON.stringify([id, call, index])));
