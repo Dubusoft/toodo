@@ -260,8 +260,10 @@ Each `ask_user_question` call opens one form right away, with one item per quest
 as asked and with no recommendation added. A call with one question keeps its `DECISION v2` report; a call with
 several becomes one `QUESTIONS v1` report. Questions are never held or merged across calls. Decisions with choices
 need a server with chat forms; there is no button fallback. A later call uses the same thread even if an earlier
-decision waits. The answers come back together as one `[dori] Owner answered ...` line to the call that asked, and
-the lane acks once, with no recording command.
+decision waits, but a lane keeps one call open at a time: the observer reads only the call omo lists as waiting on the
+owner (`runner/omo-watch.ts`), so a second call sent while one waits is not posted as a form. The answers come back
+together as one `[dori] Owner answered ...` line to the call that asked, and the lane acks once, with no recording
+command.
 
 A plan's decisions are asked like any other, with `ask_user_question`: opening a document interview
 (`dori report <key> interview --doc PATH` without `--answer`) is refused (`INTERVIEW_REFUSED`, exit 2). An interview

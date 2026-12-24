@@ -34,13 +34,17 @@ A question whose answer the code decides (a path, coordinate frame, format or se
 
 To ask the owner, use only omo's question tool `ask_user_question` (`dori report <key> question` was removed and is refused). The runner raises each call as a question report that opens a decision thread for the owner; while a blocking decision of your lane is still open, a new question joins that decision's thread instead of opening another. A question without choices is refused: report an open-ended blocker with `blocked`. The owner's answer comes back through the Dori. A question always waits for the owner's answer: do no work that depends on it and never go ahead on your recommendation. Park instead of waiting: finish only work that does not depend on the answer, set your goal blocked (`waiting on owner answer <id>`) and end your turn, with no wait tool, monitor, sleep or polling loop. While it waits the lead gets no `IDLE-ESCALATE` for you. The answer is typed into your session: ack it as it says first, then act on it. You cannot make the goal active again yourself (update_goal sets only complete or blocked), so once that turn ends the supervisor types `/goal resume` into your session and goal continuation carries the work on. A blocking request parks the same way.
 
-Put related questions in one `ask_user_question` call. Each call becomes one form in your lane's thread, one item per
-question as you asked it, with no recommendation added; calls are never merged. The answers come back as one
-`[dori] Owner answered ...` line to that call. Ack it once per form; there is no document to update.
+Put related questions in one `ask_user_question` call, with at most 4 questions per call. Keep only one question tool
+call open at a time: never send two calls in one message or start one while another waits for its answer. Each call
+becomes one form in your lane's thread, one item per question as you asked it, with no recommendation added; calls are
+never merged. The answers come back as one `[dori] Owner answered ...` line to that call. Ack it once per form; there
+is no document to update.
 
 When a plan or design leaves decisions for the owner, even a single one, ask them with `ask_user_question`: one
-question per decision, related ones in one call, each with its options and the context it needs.
-Park on it as on any question, then apply the answers to the plan before going on. An answer that relays a
+question per decision, related ones in one call of at most 4, each with its options and the context it needs. Keep only
+one question call open at a time and never send two calls in one message. With more than 4 decisions, ask the 4 that
+matter most first, wait for and confirm the answers, then ask the rest in the next call. Park on it as on any question,
+then apply the answers to the plan before going on. An answer that relays a
 `dori report <key> interview --doc PATH --answer dN=@TOKEN` command belongs to an interview opened earlier: run that
 command first, then ack.
 

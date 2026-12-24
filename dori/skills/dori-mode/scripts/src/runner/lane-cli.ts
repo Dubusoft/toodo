@@ -190,14 +190,14 @@ const CLAIM_DONE_USAGE = "usage: dori claim-done <key> --evidence \"<merge SHA, 
  * from the session and publishes as the question report (omo-watch.ts), so the CLI kind is gone.
  */
 const questionRemoved = (key: string): string =>
-  `REPORT_REFUSED the question kind was removed: ask the owner with omo's question tool ask_user_question (waitForAnswer true, 2-9 options, one decision per question); a lane without that tool asks the lead with: dori report ${key} blocked --text "<what you need decided>"`;
+  `REPORT_REFUSED the question kind was removed: ask the owner with omo's question tool ask_user_question (waitForAnswer true, 2-9 options, one decision per question, one question call open at a time); a lane without that tool asks the lead with: dori report ${key} blocked --text "<what you need decided>"`;
 
 /**
  * Why opening a document interview is refused: a plan's decisions are asked with the question tool like any other.
  * `--answer` still records the submission of an interview opened before, with the command its answer relays.
  */
 const interviewRemoved = (key: string): string =>
-  `INTERVIEW_REFUSED opening a document interview was removed: ask each decision of the plan with omo's question tool ask_user_question (waitForAnswer true, 2-9 options, one decision per question, related questions in one call); a lane without that tool asks the lead with: dori report ${key} blocked --text "<what you need decided>"`;
+  `INTERVIEW_REFUSED opening a document interview was removed: ask each decision of the plan with omo's question tool ask_user_question (waitForAnswer true, 2-9 options, one decision per question, related questions in one call of at most 4, one question call open at a time; ask the rest after the answers); a lane without that tool asks the lead with: dori report ${key} blocked --text "<what you need decided>"`;
 
 /**
  * Why `--secret` is refused: no request asks the owner for a secret. Lanes use only the secrets the owner stored
