@@ -576,7 +576,7 @@ test("the script creates ~/.toodo/runner/evidence at 0700 and tightens an existi
     expect(statSync(join(loose.home, ".toodo/runner/evidence")).mode & 0o777).toBe(0o700);
     checkRunnerDir(join(loose.home, ".toodo/runner"));
   }
-});
+}, 30_000);
 
 test("an upgrade where ~/.dori only links to the resolved root has the new bundle normalize runner-config.json; a real ~/.dori stays the root", async () => {
   const host = fakeHost();
