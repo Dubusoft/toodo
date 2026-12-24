@@ -339,7 +339,7 @@ test("the removed question kind is refused with exit 2, points to the question t
     const refused = io();
     expect(await laneCliMain(args, { env, connect: sock.connect, ...refused.deps })).toBe(2);
     expect(refused.err).toEqual([
-      "REPORT_REFUSED the question kind was removed: ask the owner with omo's question tool ask_user_question (waitForAnswer true, 2-9 options, one decision per question); a lane without that tool asks the lead with: dori report lane-a blocked --text \"<what you need decided>\"",
+      "REPORT_REFUSED the question kind was removed: ask the owner with omo's question tool ask_user_question (waitForAnswer true, 2-9 options, one decision per question, one question call open at a time); a lane without that tool asks the lead with: dori report lane-a blocked --text \"<what you need decided>\"",
     ]);
     expect(refused.out).toEqual([]);
   }
@@ -466,7 +466,7 @@ test("opening an interview is refused, and an open one's mixed submission and it
   const opened = io();
   expect(await laneCliMain(["report", "lane-a", "interview", "--doc", doc], { env, connect: sock.connect, ...opened.deps })).toBe(2);
   expect(opened.err).toEqual([
-    'INTERVIEW_REFUSED opening a document interview was removed: ask each decision of the plan with omo\'s question tool ask_user_question (waitForAnswer true, 2-9 options, one decision per question, related questions in one call); a lane without that tool asks the lead with: dori report lane-a blocked --text "<what you need decided>"',
+    'INTERVIEW_REFUSED opening a document interview was removed: ask each decision of the plan with omo\'s question tool ask_user_question (waitForAnswer true, 2-9 options, one decision per question, related questions in one call of at most 4, one question call open at a time; ask the rest after the answers); a lane without that tool asks the lead with: dori report lane-a blocked --text "<what you need decided>"',
   ]);
   expect(sock.requests).toEqual([]);
   const choice = [{ item: "D1", choice: 2 }];

@@ -23,4 +23,4 @@ export const laneSendRefusal = (caller: string | undefined): string | undefined 
 export const laneDecisionRefusal = (caller: string | undefined): string | undefined =>
   caller === undefined
     ? undefined
-    : `LANE_PERMISSION_DENIED lane ${caller} may not run decision; it is lead-only. Ask the owner with omo's question tool ask_user_question (waitForAnswer true, 2-9 options, one decision per question); without that tool ask the lead: dori report ${caller} blocked --text "<what you need decided>"`;
+    : `LANE_PERMISSION_DENIED lane ${caller} may not run decision; it is lead-only. Ask the owner with omo's question tool ask_user_question (waitForAnswer true, 2-9 options, one decision per question, one question call open at a time); without that tool ask the lead: dori report ${caller} blocked --text "<what you need decided>"`;
