@@ -189,7 +189,7 @@ export const routeFormSubmission = async (
     const at = routing.now();
     patchOne(routing.stateDir, d.id, (x) => (x.state === "closed" || x.dismissed ? undefined : { ...x, dismissed: { channel, message: message.id, at } }));
     routing.log(`DECISION_DISMISSED ${d.id} lane=${d.lane ?? "-"} from ${channel}/${message.id}`);
-    // The close's confirmation in the card's thread tells the owner, in the next decision round.
+    // The next decision round closes it quietly: the owner closed the form, so their thread gets no confirmation.
     return { side: "direct" };
   }
   const byId = new Map(answers.map((a) => [a.item, a]));

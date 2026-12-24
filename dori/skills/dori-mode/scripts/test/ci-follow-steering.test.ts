@@ -259,7 +259,7 @@ test("closing a lane's decision types the close text into that lane once and pri
   expect(t.typed).toHaveLength(1);
 });
 
-test("a lane question the owner dismissed closes cancelled once, and its close dismisses the lane's question call and says why", async () => {
+test("a lane question the owner dismissed closes cancelled once without a post in its thread, and its close dismisses the lane's question call and says why", async () => {
   const t = await setup();
   t.control.pane = "take";
   seedDecision(t.deps.config.stateDir, {
@@ -275,7 +275,8 @@ test("a lane question the owner dismissed closes cancelled once, and its close d
   const logs: string[] = [];
   const [d] = await closeDismissedDecisions(t.deps, ctx, (line) => { logs.push(line); });
   expect(d).toMatchObject({ state: "closed", cancelled: true, relay: { state: "relayed", message: "decision-close-d1" } });
-  expect(posts).toEqual(["d1 취소. 오너가 답하지 않고 질문을 닫았습니다."]);
+  // The owner closed the form themselves: a confirmation post would push a notification about their own action.
+  expect(posts).toEqual([]);
   expect(t.typed).toEqual(["[LEAD] Your question d1 (Which store?) was cancelled. The owner closed it without answering; go on with your own judgment. "
     + "Confirm you got this message: dori report ack decision-close-d1"]);
   expect(t.answers).toEqual([{ questions: ["Which store?"], answers: [], cancelled: true }]);

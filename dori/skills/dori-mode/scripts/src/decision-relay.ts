@@ -72,16 +72,18 @@ export const retryDecisionRelays = async (deps: FlowDeps): Promise<OwnerDecision
   return done;
 };
 
-/** The close text a dismissed lane question relays to its lane, and the line the owner's thread gets. */
+/**
+ * The close text a dismissed lane question relays to its lane. The owner's thread gets no line: the owner closed the
+ * form themselves, so a confirmation would only notify them about their own action.
+ */
 export const DISMISSED_LANE_TEXT = "The owner closed it without answering; go on with your own judgment.";
-const DISMISSED_OWNER_TEXT = "오너가 답하지 않고 질문을 닫았습니다.";
 
 /**
  * Settles each lane question the owner closed without answering (`dismissed`, decision-inbound.ts): closes it as
- * cancelled, then relays the close to its lane, whose delivery dismisses the lane's open question call in omo, as Esc
- * does there (decisionQuestionAnswer), and steers the text when omo refuses that. A close that failed is retried next
- * round, and so is a relay a crash left unsent; a relay that failed is retried by retryDecisionRelays. Returns the
- * decisions as recorded after their relay.
+ * cancelled and quietly (no post in the card's thread), then relays the close to its lane, whose delivery dismisses
+ * the lane's open question call in omo, as Esc does there (decisionQuestionAnswer), and steers the text when omo
+ * refuses that. A close that failed is retried next round, and so is a relay a crash left unsent; a relay that failed
+ * is retried by retryDecisionRelays. Returns the decisions as recorded after their relay.
  */
 export const closeDismissedDecisions = async (deps: FlowDeps, ctx: DecisionContext, log: (line: string) => void): Promise<OwnerDecision[]> => {
   const done: OwnerDecision[] = [];
@@ -90,7 +92,7 @@ export const closeDismissedDecisions = async (deps: FlowDeps, ctx: DecisionConte
     let closed = d;
     if (d.state !== "closed") {
       try {
-        closed = (await closeOwnerDecision(ctx, d.id, { text: DISMISSED_LANE_TEXT, ownerText: DISMISSED_OWNER_TEXT, cancel: true })).decision;
+        closed = (await closeOwnerDecision(ctx, d.id, { text: DISMISSED_LANE_TEXT, quiet: true, cancel: true })).decision;
         log(`DECISION_CLOSED_DISMISSED ${d.id} lane=${d.lane ?? "-"}`);
       } catch (e) {
         log(`DECISION_DISMISS_CLOSE_FAILED ${d.id}: ${errLine(e)}; retried next round`);
