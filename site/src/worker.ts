@@ -19,11 +19,14 @@ import { adminView, assign, checkMachine, handleName, Handles, machineHandle, ow
 import { ApiError, bearer, body, emptyBody, json, ok, origin, text } from "./http.ts";
 import { begin, finish, providers, revokeApple } from "./oauth.ts";
 import type { OAuthConfig } from "./oauth.ts";
+import { endUplinks } from "./relay.ts";
+import type { RelayHosts } from "./relay.ts";
 import { status, Store } from "./store.ts";
 import type { D1 } from "./store.ts";
 
 type Env = OAuthConfig & GitHubWebhookConfig & GitHubAppConfig & {
   readonly DB: D1;
+  readonly HOSTS: RelayHosts;
   readonly REMOTE_SUFFIX: string;
   readonly ADMIN_TOKEN?: string;
 };
@@ -170,10 +173,11 @@ export function worker({ send = fetch, now = () => Math.floor(Date.now() / 1000)
 } = {}) {
   return {
     /**
-     * The Cron trigger: drops events and deleted accounts' handles and audit entries past their retention, then asks
-     * GitHub to redeliver webhooks that failed.
+     * The Cron trigger: ends the uplinks of unlinked machines the relay could not end before, drops events and deleted
+     * accounts' handles and audit entries past their retention, then asks GitHub to redeliver webhooks that failed.
      */
     async scheduled(_controller: ScheduledController, env: Env): Promise<void> {
+      await endUplinks(new Store(env.DB, now), env.HOSTS);
       await expireGitHubEvents(new Store(env.DB, now));
       await expireDeletedAccounts(new Store(env.DB, now));
       await redeliverFailed(env, send, now() * 1000);
@@ -250,10 +254,15 @@ export function worker({ send = fetch, now = () => Math.floor(Date.now() / 1000)
           if (row.status === "suspended") throw new ApiError("suspended", "Remote access for this handle is suspended.");
           const hostId = text(await body(request), "hostId", 26);
           if (!HOST_ID_PATTERN.test(hostId)) throw new ApiError("bad_request", "Invalid hostId.");
-          await store.db.batch([
-            store.sql("UPDATE machine_links SET host_id = NULL WHERE host_id = ? AND token_hash IS NOT ?", hostId, digest),
+          // The machine may have been unlinked since its token was read. Then it is refused here and takes no host id
+          // from another machine; unlinked after this batch, it has the host id its uplink is ended by.
+          const [linked] = await store.db.batch([
+            store.sql("SELECT 1 FROM machine_links WHERE token_hash = ?", digest),
+            store.sql(`UPDATE machine_links SET host_id = NULL WHERE host_id = ? AND token_hash IS NOT ?
+              AND EXISTS (SELECT 1 FROM machine_links WHERE token_hash = ?)`, hostId, digest, digest),
             store.sql("UPDATE machine_links SET host_id = ? WHERE token_hash = ? AND host_id IS NOT ?", hostId, digest, hostId),
           ]);
+          if (!linked?.results.length) throw new ApiError("unauthorized", "A valid machine token is required.");
           return json({ handle: row.handle });
         }
 
@@ -308,6 +317,7 @@ export function worker({ send = fetch, now = () => Math.floor(Date.now() / 1000)
                 if (route === "/remote/forget") await handles.unlink(locked, machine);
                 else await handles.disable(locked, machine);
               });
+              if (route === "/remote/forget") await endUplinks(store, env.HOSTS);
               return json(ok);
           }
         } else if (route.startsWith("/admin/")) {
@@ -336,9 +346,12 @@ export function worker({ send = fetch, now = () => Math.floor(Date.now() / 1000)
           const user = await session(store, request);
           switch (`${method} ${route}`) {
             case "GET /account": return json(await account(store, handles, user), 200, await renew(store, request));
-            case "DELETE /account":
+            case "DELETE /account": {
               await emptyBody(request);
-              return await deleteAccount(store, user, revoke);
+              const reply = await deleteAccount(store, user, revoke);
+              await endUplinks(store, env.HOSTS);
+              return reply;
+            }
             case "POST /account/link-code":
               await emptyBody(request);
               return json(await issueLinkCode(store, user.id));
@@ -370,6 +383,7 @@ export function worker({ send = fetch, now = () => Math.floor(Date.now() / 1000)
               owned(row, user.id);
               await handles.unlink(row, await ownedMachine(store, row.handle, Number(machine)));
             });
+            await endUplinks(store, env.HOSTS);
             return json(ok);
           }
           const installation = /^\/account\/github\/installations\/(\d{1,15})$/.exec(route)?.[1];

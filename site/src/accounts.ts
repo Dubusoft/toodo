@@ -3,6 +3,7 @@ import { hash, secret, secretPattern } from "./crypto.ts";
 import { owned } from "./handles.ts";
 import type { Handles } from "./handles.ts";
 import { ApiError, json, ok } from "./http.ts";
+import { unlinkMachines } from "./relay.ts";
 import type { HandleRow, Store } from "./store.ts";
 
 const cookieName = "__Host-toodo_session";
@@ -92,7 +93,7 @@ export type RevokeApple = (token: string) => Promise<void>;
  * is released into quarantine with an audit entry; deleting the user then takes its sessions, sign-ins, link codes,
  * grants, and sign-in states with it. The released handle and its audit entries stay for
  * `DELETED_ACCOUNT_RETENTION`, until {@link expireDeletedAccounts} deletes them.
- * Expires the browser's cookie.
+ * Expires the browser's cookie. The caller ends the machines' uplinks with `endUplinks` afterwards.
  */
 export async function deleteAccount(store: Store, user: User, revoke: RevokeApple): Promise<Response> {
   const tokens = await store.sql(`SELECT refresh_token FROM identities
@@ -104,7 +105,7 @@ export async function deleteAccount(store: Store, user: User, revoke: RevokeAppl
     await store.lock(held.handle, async row => {
       owned(row, user.id);
       await store.db.batch([
-        store.sql("DELETE FROM machine_links WHERE handle = ?", row.handle),
+        ...unlinkMachines(store, "handle", row.handle),
         store.sql("UPDATE connect_requests SET status = 'denied' WHERE handle = ? AND status IN ('pending', 'approved')", row.handle),
         store.sql(`UPDATE handles SET status = 'released', user_id = NULL, enabled = 0, reason = NULL, quarantine_until = ?
           WHERE handle = ?`, store.now() + DELETED_HANDLE_QUARANTINE, row.handle),

@@ -3,6 +3,7 @@ import { grantLink } from "./account-links.ts";
 import type { AdminHandleReply, EnableReply, RelayApp } from "../../src/lib/remote-access.ts";
 import { hash, secretPattern } from "./crypto.ts";
 import { ApiError } from "./http.ts";
+import { unlinkMachines } from "./relay.ts";
 import { registered } from "./store.ts";
 import type { HandleRow, Store } from "./store.ts";
 
@@ -130,12 +131,12 @@ export class Handles {
   /**
    * Signs one machine out of the handle. Signing out the primary machine, the account's server, turns remote access off
    * and leaves the account without a server: no runner takes its place, and the data stays on that machine. A sign-in
-   * then opens nothing until a new server is connected, which turns remote access back on.
+   * then opens nothing until a new server is connected, which turns remote access back on. The caller ends the
+   * machine's uplink with `endUplinks` afterwards.
    */
   async unlink(row: HandleRow, machine: Machine): Promise<void> {
     const changes = machine.primary ? this.turnOff(row, "Primary machine unlinked") : [];
-    changes.push(this.store.sql("DELETE FROM machine_links WHERE id = ?", machine.id));
-    await this.store.db.batch(changes);
+    await this.store.db.batch([...changes, ...unlinkMachines(this.store, "id", machine.id)]);
   }
 
   private turnOff(row: HandleRow, reason: string | null = null): D1PreparedStatement[] {
