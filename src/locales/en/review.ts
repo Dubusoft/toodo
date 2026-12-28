@@ -149,6 +149,8 @@ export const review = {
   medianDuration: (duration: string, count: number) => `${duration} (${plural(count, "task")})`,
   completedPullRequestChanges: "Changes in completed pull requests",
   completedPerMonth: "Completed per month",
+  completedPerWeek: "Completed per week",
+  openPart: (part: string, count: number) => `Open ${part}: ${count} completed`,
   writeSummary: "Write summary",
   rewriteSummary: "Rewrite",
   summaryUsesLead: "This uses the lead's usage.",

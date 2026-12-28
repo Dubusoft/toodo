@@ -359,9 +359,13 @@ kept apart from it.
   export has both as `Active hours` and `Waiting hours`.
 - The screen opens with one line of numbers, leaving out any that are zero: completed
   tasks, tasks ended without changes (concluded without adopting), remaining work, and
-  commits. Pull request changes and completions per month (for a period over several
-  calendar months) show when there are values.
-- With more than 10 completed tasks, the screen sorts them into five sections:
+  commits. Pull request changes show when there are values.
+- A month, a quarter, or a custom period of more than 31 days counts its completed tasks by
+  week (from Monday), and a year by calendar month. Each is a row that opens the recap of
+  that week or month. A week that reaches out of the period shows only its days in the
+  period and counts only the tasks completed on them, while its own recap has all of them.
+- With more than 10 completed tasks in a shorter period, the screen sorts them into five
+  sections:
 
   | Section | Tasks |
   | --- | --- |
@@ -377,8 +381,8 @@ kept apart from it.
   play no part. A thread of a task and its follow-ups sits in the section of the original
   task. Each section shows three tasks, those with the most follow-ups first, until "Show
   N more" is pressed.
-- With 10 or fewer completed tasks, the screen lists them in one open list, each with the
-  first sentence of its completion note.
+- With 10 or fewer completed tasks, in any period, the screen lists them in one open list,
+  each with the first sentence of its completion note.
 - "Remaining work" holds the tasks with activity in the period, not completed in it, that
   are still open now; deleted tasks and tasks finished later are left out. It starts
   folded beside the sections.
@@ -440,13 +444,19 @@ An agent can write a short summary of a period with the MCP tool `save_review_su
   request ends when a summary of its workspace and days is saved, by the lead or any other agent, and counts as failed
   after 10 minutes, when it can be asked for again (see [server.md](server.md)).
 - The Recap screen shows the summary above the completed tasks, each line with a toggle that opens the tasks it rests
-  on, and lists more than 10 completed tasks by its topics instead of by section. It says which records the summary
-  was written from and how many tasks were finished or reopened since, and never writes it again by itself. A recap
-  filtered by label, or saved, shows none. Its Write summary button (with 10 or fewer completed tasks, an item of the
+  on, and lists more than 10 completed tasks of a week, or of up to 31 days, by its topics instead of by section. It
+  says which records the summary was written from and how many tasks were finished or reopened since, and never writes
+  it again by itself. A recap filtered by label, or saved, shows none. Its Write summary button (with 10 or fewer completed tasks, an item of the
   Export menu) is left out without Dori and disabled while the supervisor is not connected.
 - To write one, the agent reads `review_report` with `format: "brief"`: the ID, title, and
   first sentence of the completion note of each task, and the time of the records. It passes
   that time as `as_of`; without it, the summary counts as written from the records of now.
+- For a month, a quarter, or a custom period of more than 31 days, that report has the summaries saved of its weeks (any
+  seven days), and only the titles of the tasks none of them covers. A year takes the summaries of its months first,
+  then those of weeks. A summary covers the tasks of its days up to its `asOf`, less those reopened since, and each task
+  counts once. A line keeps only the tasks completed in the period or still open, so a task of a week in two months
+  counts in the month it was completed in. Only summaries of the same workspace (or of all) are taken, and none for a
+  report narrowed to a label or in another time zone than the review's.
 - Writing a summary again replaces the old one only when the new one is accepted, so a
   refused one leaves the old in place.
 - `get_review_summary` (command and MCP tool) returns the summary with what the records say

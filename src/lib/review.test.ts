@@ -22,6 +22,7 @@ import {
   topicGroups,
   weekStarting,
   yearInReview,
+  type ReviewPeriod,
 } from "@/lib/review";
 
 afterEach(() => {
@@ -312,7 +313,7 @@ describe("noteLead", () => {
 describe("summarize", () => {
   const year = periodContaining("year", "2026-06-01");
 
-  it("counts completed, not adopted, and remaining tasks, commits, and completions per month", () => {
+  it("counts completed, not adopted, and remaining tasks, commits, and a year's completions by month", () => {
     const dropped = completed(2, local(2026, 3, 5), {}, { resolution: "not_adopted" });
     const worked = entry(4, "worked_on");
     worked.commits = [
@@ -329,10 +330,10 @@ describe("summarize", () => {
     expect(summary.notAdopted).toBe(1);
     expect(summary.remaining).toBe(2);
     expect(summary.commits).toBe(2);
-    expect(summary.completedPerMonth).toHaveLength(12);
-    expect(summary.completedPerMonth?.[2]).toEqual({ month: "2026-03", count: 2 });
-    expect(summary.completedPerMonth?.[9]).toEqual({ month: "2026-10", count: 1 });
-    expect(summary.completedPerMonth?.[11]).toEqual({ month: "2026-12", count: 0 });
+    expect(summary.parts?.map(({ completed }) => completed)).toEqual([0, 0, 2, 0, 0, 0, 0, 0, 0, 1, 0, 0]);
+    expect(summary.parts?.[2]).toEqual({
+      period: periodContaining("month", "2026-03-01"), from: "2026-03-01", to: "2026-03-31", completed: 2,
+    });
   });
 
   it("takes medians over completed tasks that reached both milestones", () => {
@@ -361,11 +362,21 @@ describe("summarize", () => {
 
     expect(summary.leadTime).toBeNull();
     expect(summary.completed).toBe(0);
-    expect(summary.completedPerMonth).toBeNull();
-    expect(summarize({ kind: "custom", from: "2026-10-30", to: "2026-11-02" }, [], zone).completedPerMonth).toEqual([
-      { month: "2026-10", count: 0 },
-      { month: "2026-11", count: 0 },
-    ]);
+  });
+
+  it("counts a month, a quarter, and more than 31 days by week, and shorter periods not at all", () => {
+    const entries = [completed(1, local(2026, 11, 30), {}), completed(2, local(2026, 12, 2), {}), completed(3, local(2026, 12, 9), {})];
+    const parts = (period: ReviewPeriod) => summarize(period, entries, zone).parts;
+    const december = parts(periodContaining("month", "2026-12-05"));
+    expect(december).toHaveLength(5);
+    // The week in two months counts only the days, and tasks, of this one, and opens whole.
+    expect(december?.[0]).toEqual({ period: weekStarting("2026-11-30"), from: "2026-12-01", to: "2026-12-06", completed: 1 });
+    expect(december?.[4]).toEqual({ period: weekStarting("2026-12-28"), from: "2026-12-28", to: "2026-12-31", completed: 0 });
+    expect(parts(periodContaining("month", "2026-11-30"))?.at(-1)).toMatchObject({ from: "2026-11-30", to: "2026-11-30", completed: 1 });
+    expect(parts(periodContaining("quarter", "2026-12-05"))?.find(({ from }) => from === "2026-11-30")?.completed).toBe(2);
+    expect(parts(weekStarting("2026-11-30"))).toBeNull();
+    expect(parts({ kind: "custom", from: "2026-12-01", to: "2026-12-31" })).toBeNull();
+    expect(parts({ kind: "custom", from: "2026-12-01", to: "2027-01-01" })).toHaveLength(5);
   });
 
   it("leaves pauses out of the active time of completed tasks", () => {
@@ -387,15 +398,15 @@ describe("summarize", () => {
     expect(summary.activeTime).toEqual({ median: 3 * day, tasks: 1 });
   });
 
-  it("counts completions per month in the time zone the period was judged in", () => {
+  it("counts completions per week in the time zone the period was judged in", () => {
     const spring = { kind: "custom" as const, from: "2026-03-01", to: "2026-04-30" };
-    const lateOnMarch31 = completed(1, Date.UTC(2026, 2, 31, 20) / 1000, {});
+    const lateOnSunday = completed(1, Date.UTC(2026, 3, 5, 20) / 1000, {});
 
     const count = (timeZone: string) =>
-      summarize(spring, [lateOnMarch31], timeZone).completedPerMonth?.find(({ count }) => count > 0)?.month;
+      summarize(spring, [lateOnSunday], timeZone).parts?.find(({ completed }) => completed > 0)?.from;
 
-    expect(count("UTC")).toBe("2026-03");
-    expect(count("Asia/Seoul")).toBe("2026-04");
+    expect(count("UTC")).toBe("2026-03-30");
+    expect(count("Asia/Seoul")).toBe("2026-04-06");
   });
 });
 

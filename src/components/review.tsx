@@ -49,7 +49,6 @@ import {
   formatDueRate,
   formatEstimateAccuracy,
   formatReviewDay,
-  formatReviewMonth,
   formatReviews,
   lateDetails,
   noReviewFilter,
@@ -66,6 +65,7 @@ import {
   weekStarting,
   yearInReview,
   type PeriodKind,
+  type PeriodPart,
   type ReviewFilter,
   type ReviewPeriod,
   type ReviewSummary,
@@ -270,6 +270,7 @@ export function Review({
   };
   // The page, whose scroller is the <main> it is in.
   const page = useRef<HTMLElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
   // The view as last shown, which goes to `onViewChange` when the page goes, with how far the page was scrolled.
   const shownView = useRef<Omit<ReviewView, "scrollTop"> | null>(null);
   useLayoutEffect(() => {
@@ -377,6 +378,15 @@ export function Review({
     setPeriod(next);
   }
 
+  /** Opens a week or month of the period on screen, live, from its top: the row that was pressed is gone. */
+  function openPart(part: ReviewPeriod) {
+    openSnapshot(null);
+    moveTo(part);
+    heading.current?.focus({ preventScroll: true });
+    const scroller = page.current?.closest("main");
+    if (scroller) scroller.scrollTop = 0;
+  }
+
   function openSnapshot(id: ReviewSnapshotId | null) {
     setNotice(null);
     setEditingPlan(null);
@@ -468,7 +478,7 @@ export function Review({
   return (
     <section ref={page} aria-labelledby="review-heading" className="flex flex-col gap-4 print:pb-0">
       <header className="flex flex-col gap-1">
-        <h2 id="review-heading" className="text-xl font-semibold tracking-tight">
+        <h2 ref={heading} id="review-heading" tabIndex={-1} className="text-xl font-semibold tracking-tight outline-none">
           {viewing && snapshot.data ? keepDatesWhole(snapshot.data.summary.title) : m.review.periodTitles[shownPeriod.kind]}
         </h2>
         <p className="break-words-keep text-balance text-sm text-muted-foreground">
@@ -797,6 +807,8 @@ export function Review({
           <RecapWork
             entries={entries}
             completed={summary.completed}
+            parts={summary.parts}
+            onOpenPart={openPart}
             topics={summaryShown ? (written.data?.topics ?? []) : []}
             context={context}
           />
@@ -820,18 +832,23 @@ function keepDatesWhole(text: string): ReactNode {
 }
 
 /**
- * The completed tasks, then the work still open. More than ten completed tasks fold into the topics of the written
- * summary when it has any, or else into sections by what they meant, each showing its first threads, and the remaining
- * work folds away after them; fewer make one list, in the order given, each with the first sentence of its note.
+ * The completed tasks, then the work still open. A long period counts its completed tasks by week or month, each a way
+ * into it. More than ten completed tasks of a shorter one fold into the topics of the written summary when it has any,
+ * or else into sections by what they meant, each showing its first threads. In both the remaining work folds away after
+ * them. Ten or fewer completed tasks make one list, in the order given, each with the first sentence of its note.
  */
 function RecapWork({
   entries,
   completed,
+  parts,
+  onOpenPart,
   topics,
   context,
 }: {
   entries: ReviewEntry[];
   completed: number;
+  parts: PeriodPart[] | null;
+  onOpenPart: (part: ReviewPeriod) => void;
   topics: ReviewSummaryTopic[];
   context: RecapContext;
 }) {
@@ -840,9 +857,10 @@ function RecapWork({
   const remaining = remainingEntries(entries);
   return (
     <>
+      {completed > 0 && parts && <PartCounts parts={parts} onOpen={onOpenPart} />}
       {completed === 0 ? (
         <p className="text-sm text-muted-foreground">{m.review.nothingFinished(context.noun)}</p>
-      ) : sectioned && topics.length > 0 ? (
+      ) : sectioned && parts ? null : sectioned && topics.length > 0 ? (
         <TopicSections groups={topicGroups(entries, topics)} context={context} />
       ) : sectioned ? (
         completedSections(entries).map(({ section, tasks, threads }) => (
@@ -904,6 +922,49 @@ function RecapWork({
         />
       )}
     </>
+  );
+}
+
+/**
+ * The completed tasks of a long period by week, or of a year by month: a row for each with its days, a bar, and its
+ * count, which opens the recap of that week or month. A week that reaches out of the period shows only the days, and
+ * counts only the tasks, that are in it, while its recap has all of them.
+ */
+function PartCounts({ parts, onOpen }: { parts: PeriodPart[]; onOpen: (part: ReviewPeriod) => void }) {
+  const { m, locale } = useI18n();
+  const most = Math.max(1, ...parts.map(({ completed }) => completed));
+  const title = parts[0]?.period.kind === "month" ? m.review.completedPerMonth : m.review.completedPerWeek;
+  return (
+    <section aria-label={title} className="flex flex-col gap-2">
+      <h3 className="text-sm font-semibold">{title}</h3>
+      <ul className="flex flex-col divide-y rounded-lg border">
+        {parts.map(({ period, from, to, completed }) => {
+          const shown = period.kind === "month" ? period : { ...period, from, to };
+          return (
+            <li key={period.from}>
+              <button
+                type="button"
+                aria-label={m.review.openPart(periodLabel(period, { m, locale }), completed)}
+                onClick={() => onOpen(period)}
+                className="flex w-full items-center gap-3 px-3 py-2 text-left text-sm hover:bg-muted focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring max-md:min-h-11"
+              >
+                <span className={cn("shrink-0 tabular-nums", period.kind === "month" ? "w-24" : "w-48")}>
+                  {periodLabel(shown, { m, locale })}
+                </span>
+                <span aria-hidden className="min-w-0 flex-1">
+                  <span
+                    className={cn("block h-2 rounded-sm", toneFill.success)}
+                    style={{ width: `${(completed / most) * 100}%`, minWidth: completed > 0 ? 4 : 0 }}
+                  />
+                </span>
+                <span className="shrink-0 tabular-nums">{completed}</span>
+                <ChevronRight aria-hidden className="size-3.5 shrink-0 text-muted-foreground print:hidden" />
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
   );
 }
 
@@ -1117,11 +1178,11 @@ function TimeAndPlanPanel({ shown, entries, summary }: { shown: Shown; entries: 
 }
 
 /**
- * The counts above zero on one line, then the size of the merged pull requests of the completed tasks and the
- * completions per month, each when there is one; nothing when no count is above zero.
+ * The counts above zero on one line, then the size of the merged pull requests of the completed tasks when there is
+ * one; nothing when no count is above zero.
  */
 function CountsPanel({ summary }: { summary: ReviewSummary }) {
-  const { m, locale } = useI18n();
+  const m = useMessages();
   const counts = [
     { label: m.review.outcomes.completed, count: summary.completed },
     { label: m.review.notAdopted, count: summary.notAdopted },
@@ -1129,9 +1190,6 @@ function CountsPanel({ summary }: { summary: ReviewSummary }) {
     { label: m.review.commits, count: summary.commits },
   ].filter(({ count }) => count > 0);
   if (counts.length === 0) return null;
-  // Months with nothing completed in any of them say nothing.
-  const perMonth = summary.completed > 0 ? summary.completedPerMonth : null;
-  const busiestMonth = Math.max(1, ...(perMonth ?? []).map(({ count }) => count));
   return (
     <section aria-label={m.review.counts} className="flex flex-col gap-2">
       <dl className="flex flex-wrap gap-x-5 gap-y-1 text-sm">
@@ -1147,24 +1205,6 @@ function CountsPanel({ summary }: { summary: ReviewSummary }) {
           <dt className="text-muted-foreground">{m.review.completedPullRequestChanges}</dt>
           <dd>{formatChanges(summary.changes, m)}</dd>
         </dl>
-      )}
-      {perMonth && (
-        <div className="flex flex-col gap-1">
-          <h3 className="text-xs text-muted-foreground">{m.review.completedPerMonth}</h3>
-          <ul aria-label={m.review.completedPerMonth} className="flex flex-col gap-0.5">
-            {perMonth.map(({ month, count }) => (
-              <li key={month} className="flex items-center gap-2 text-xs">
-                <span className="w-20 shrink-0 whitespace-nowrap tabular-nums text-muted-foreground">{formatReviewMonth(month, locale)}</span>
-                <span
-                  aria-hidden
-                  className={cn("h-2 rounded-sm", toneFill.success)}
-                  style={{ width: `${(count / busiestMonth) * 60}%`, minWidth: count > 0 ? 4 : 0 }}
-                />
-                <span>{count}</span>
-              </li>
-            ))}
-          </ul>
-        </div>
       )}
     </section>
   );

@@ -144,6 +144,8 @@ export const review: Partial<Messages["review"]> = {
   medianDuration: (duration, count) => `${duration} (태스크 ${count}개)`,
   completedPullRequestChanges: "완료된 PR의 변경 사항",
   completedPerMonth: "월별 완료",
+  completedPerWeek: "주별 완료",
+  openPart: (part, count) => `${part} 열기: 완료 ${count}개`,
   writeSummary: "요약 만들기",
   rewriteSummary: "다시 만들기",
   summaryUsesLead: "리드의 사용량이 듭니다",

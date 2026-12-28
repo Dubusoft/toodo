@@ -109,6 +109,23 @@ export function shiftPeriod(period: ReviewPeriod, steps: number): ReviewPeriod {
   }
 }
 
+/**
+ * Whether the recap of `period` goes by its weeks, or a year's months, rather than by its tasks: a month, quarter, or
+ * year, or a custom period of more than 31 days. The server's brief report draws the same line (`isLong`).
+ */
+function isLongPeriod(period: ReviewPeriod): boolean {
+  if (period.kind === "week") return false;
+  return period.kind !== "custom" || periodDays(period) > 31;
+}
+
+/** The weeks, from their Mondays, or for a year the months, that a long period touches, in full. */
+function partsOf(period: ReviewPeriod): ReviewPeriod[] {
+  const parts: ReviewPeriod[] = [];
+  let part = periodContaining(period.kind === "year" ? "month" : "week", period.from);
+  for (; part.from <= period.to; part = shiftPeriod(part, 1)) parts.push(part);
+  return parts;
+}
+
 function periodDays(period: ReviewPeriod): number {
   return Math.round((localMidnight(period.to, 1).getTime() - localMidnight(period.from).getTime()) / 86_400_000);
 }
@@ -274,6 +291,15 @@ export interface DurationStat {
   tasks: number;
 }
 
+/** A week or month of a longer period, with the tasks completed in the days `from` to `to` they share. */
+export interface PeriodPart {
+  /** The whole week or month, which may reach out of the longer period. */
+  period: ReviewPeriod;
+  from: string;
+  to: string;
+  completed: number;
+}
+
 export interface ReviewSummary {
   completed: number;
   /** Completed tasks that were concluded without merging, e.g. research that was not adopted. */
@@ -289,8 +315,8 @@ export interface ReviewSummary {
   activeTime: DurationStat | null;
   /** Opened for review to merged, or to completed when the merge time is unknown. */
   reviewTime: DurationStat | null;
-  /** Tasks completed in each calendar month of the period; `null` for a period within one month. */
-  completedPerMonth: { month: string; count: number }[] | null;
+  /** Tasks completed in each week of a long period, or each month of a year; `null` for a short one. */
+  parts: PeriodPart[] | null;
   /** Merged pull requests of completed tasks; `null` when none was recorded. */
   changes: ChangeStat | null;
 }
@@ -328,11 +354,11 @@ export function pullRequestRef(task: Pick<Task, "refs">): string | null {
 
 /**
  * Counts and durations of the reviewed period, from the recorded milestones of its entries;
- * completions are counted per month in `timeZone`, the one the period was judged in.
+ * completions are counted per week or month in `timeZone`, the one the period was judged in.
  */
 export function summarize(period: ReviewPeriod, entries: ReviewEntry[], timeZone: string): ReviewSummary {
   const completed = entries.filter((entry) => entry.outcome === "completed");
-  const months = periodMonths(period);
+  const completedDays = completed.map(({ at }) => dayIn(at, timeZone));
   const pullRequests = completed.flatMap(({ pullRequest }) => (pullRequest ? [pullRequest] : []));
   return {
     completed: completed.length,
@@ -350,13 +376,13 @@ export function summarize(period: ReviewPeriod, entries: ReviewEntry[], timeZone
     reviewTime: median(
       durations(completed, ({ task, at }) => [task.milestones.reviewAt, at]),
     ),
-    completedPerMonth:
-      months.length < 2
-        ? null
-        : months.map((month) => ({
-            month,
-            count: completed.filter((entry) => dayIn(entry.at, timeZone).startsWith(month)).length,
-          })),
+    parts: isLongPeriod(period)
+      ? partsOf(period).map((part) => {
+          const from = part.from < period.from ? period.from : part.from;
+          const to = part.to > period.to ? period.to : part.to;
+          return { period: part, from, to, completed: completedDays.filter((day) => from <= day && day <= to).length };
+        })
+      : null,
     changes:
       pullRequests.length === 0
         ? null
@@ -551,17 +577,6 @@ export function formatReviews(totals: PullRequestTotals, m: Messages): string {
 /** The summed size of merged pull requests, e.g. `+120/-30 in 9 files (3 pull requests)`. */
 export function formatChanges(changes: ChangeStat, m: Messages): string {
   return m.review.pullRequestChanges(changes);
-}
-
-function periodMonths(period: ReviewPeriod): string[] {
-  const [year, month] = parseDay(period.from);
-  const last = period.to.slice(0, 7);
-  const months: string[] = [];
-  for (let index = 0; ; index += 1) {
-    const current = dayOf(new Date(year, month + index, 1)).slice(0, 7);
-    months.push(current);
-    if (current >= last) return months;
-  }
 }
 
 /** A duration in seconds as hours below a day, otherwise as days with one decimal. */
