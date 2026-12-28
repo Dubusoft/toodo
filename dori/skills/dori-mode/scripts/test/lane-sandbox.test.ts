@@ -1091,6 +1091,15 @@ const mountTable = (argv: string[]): string[] => {
   return rows;
 };
 
+/**
+ * `rows` without the entries beside `fixture` and beside each directory above it. The wrapper lists those too, and other
+ * test runs add and remove theirs in the shared temp directory between the two launches a test compares.
+ */
+const withoutNeighbors = (rows: string[], fixture: string): string[] => rows.filter((row) => {
+  const path = row.slice(row.indexOf(" ") + 1), parent = dirname(path);
+  return path === fixture || parent === "/" || !fixture.startsWith(`${parent}/`);
+});
+
 linuxTest("--explain prints the mount table bwrap gets, grants, repos, hide list and the hidden sockets included", async () => {
   const root = realpathSync(tempDir());
   const home = join(root, "home");
@@ -1110,7 +1119,7 @@ linuxTest("--explain prints the mount table bwrap gets, grants, repos, hide list
   expect({ code, err }).toEqual({ code: 0, err: "" });
 
   const rows = explainRows(out);
-  expect(rows).toEqual(mountTable(argv));
+  expect(withoutNeighbors(rows, root)).toEqual(withoutNeighbors(mountTable(argv), root));
   for (const row of [`rw ${runs}`, `ro ${notes}`, `rw ${worktrees}`, `rw ${join(repos, "app", ".git")}`, `ro ${token}`, `ro ${home}`, `ro ${join(home, ".dori")}`, `hide ${join(home, ".dori", "runner")}`, `rw ${join(home, ".lane-tmp")}`]) expect(rows).toContain(row);
   // The hide list comes after every grant, so a granted path under a hidden one stays covered.
   expect(rows.indexOf(`hide ${hidden}`)).toBeGreaterThan(rows.indexOf(`rw ${underHidden}`));
@@ -1239,7 +1248,7 @@ test("Linux without Landlock warns once, runs the command directly and reports e
   expect([child.exitCode, child.stderr.toString()]).toEqual([0, ""]);
   const text = child.stdout.toString();
   expect(text.split("\n")[0]).toContain("deletion guard is off");
-  expect(explainRows(text)).toEqual(mountTable(argv));
+  expect(withoutNeighbors(explainRows(text), home)).toEqual(withoutNeighbors(mountTable(argv), home));
   expect(explainRows(text)).toContain(`rw ${join(home, "notes")}`);
   expect(explainRows(text)).toContain("ro /usr");
 });
@@ -1280,7 +1289,7 @@ linuxTest("--explain regression: each Toodo store and other lane's token is hidd
   const [code, out, err] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
   expect({ code, err }).toEqual({ code: 0, err: "" });
   const rows = explainRows(out);
-  expect(rows).toEqual(mountTable(argv));
+  expect(withoutNeighbors(rows, fixture)).toEqual(withoutNeighbors(mountTable(argv), fixture));
   const table = rows.map((l) => ({ mode: l.slice(0, l.indexOf(" ")), path: l.slice(l.indexOf(" ") + 1) }));
   // A later row wins at and below its path.
   const verdict = (p: string) => table.findLast((r) => p === r.path || p.startsWith(`${r.path}/`))?.mode;
