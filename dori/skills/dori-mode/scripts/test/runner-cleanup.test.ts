@@ -163,6 +163,39 @@ test("a process or lane at the home dir or above it shields nothing below; other
   expect(report.targets.memoryAgents).toMatchObject({ removed: 1, kept: 1, skipped: { shielded: 1 } });
 });
 
+test("a process at a temp root or above it shields nothing below; dirs processes run in and open files there still stay", async () => {
+  const f = fixture();
+  const { tmp } = f;
+  const varTmp = join(dirname(tmp), "var-tmp");
+  const old = [file(join(tmp, "stale", "f.txt")), file(join(tmp, ".abc.bun-chrome", "Prefs")), file(join(varTmp, "stale.txt"))];
+  const busy = file(join(tmp, "busy", "inner", "f.txt"));
+  const held = file(join(tmp, "held", "open.log"));
+
+  await runCleanup(deps(f, {
+    paths: { ...f.paths, varTmp },
+    inUse: async () => ({ files: [held], dirs: [dirname(tmp), tmp, varTmp, join(tmp, "busy")] }),
+  }));
+
+  for (const gone of old) expect({ gone, exists: existsSync(gone) }).toEqual({ gone, exists: false });
+  for (const kept of [busy, held]) expect({ kept, exists: existsSync(kept) }).toEqual({ kept, exists: true });
+});
+
+test("an open lane keeps its files in a temp dir recorded through a link, and in the temp root it runs in", async () => {
+  const f = fixture();
+  // As macOS links /tmp to /private/tmp: the lane records the path it was given, the sweep walks the real one.
+  const link = join(dirname(f.tmp), "link");
+  symlinkSync(f.tmp, link);
+  const laneFile = file(join(f.tmp, "lane", "notes.txt"));
+  const stale = file(join(f.tmp, "stale.txt"));
+  const paths = { ...f.paths, temps: [link] };
+
+  await runCleanup(deps(f, { paths, openLanes: [{ key: "root-lane", cwd: link }] }));
+  expect(existsSync(laneFile) && existsSync(stale)).toBe(true);
+
+  await runCleanup(deps(f, { paths, openLanes: [{ key: "dir-lane", cwd: join(link, "lane") }] }));
+  expect({ lane: existsSync(laneFile), stale: existsSync(stale) }).toEqual({ lane: true, stale: false });
+});
+
 /** A memory agent whose repo has one commit at `at` (none when undefined); its files are as old as the test run. */
 const memoryAgent = async (f: Fixture, name: string, at: number | undefined): Promise<string> => {
   const dir = join(f.paths.memoryAgents, name), repo = join(dir, "repo");
