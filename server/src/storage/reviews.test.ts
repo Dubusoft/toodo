@@ -1,17 +1,15 @@
 import { expect, test } from "bun:test";
 
 import {
-  type NewReviewSnapshot,
   deleteReviewSnapshot,
   listReviewSnapshots,
   reviewSnapshot,
   reviewTimeZone,
-  saveReviewSnapshot,
   setReviewTimeZone,
 } from "./reviews.ts";
-import { openMemoryDatabase } from "./testing.ts";
+import { insertReviewSnapshot, openMemoryDatabase, type StoredReviewSnapshot } from "./testing.ts";
 
-function snapshot(title: string): NewReviewSnapshot {
+function snapshot(title: string): StoredReviewSnapshot {
   return {
     info: {
       title,
@@ -42,13 +40,12 @@ test("the review time zone is set, replaced, and cleared", () => {
   expect(reviewTimeZone(db)).toBeNull();
 });
 
-test("snapshots are saved, listed newest first, read back, and deleted", () => {
+test("saved reviews are listed newest first, read back, and deleted", () => {
   const db = openMemoryDatabase();
-  const first = saveReviewSnapshot(db, snapshot("First"), 1000);
-  const second = saveReviewSnapshot(db, snapshot("Second"), 2000);
-  expect([first.createdAt, second.createdAt]).toEqual([1000, 2000]);
+  const first = insertReviewSnapshot(db, snapshot("First"), 1000);
+  const second = insertReviewSnapshot(db, snapshot("Second"), 2000);
 
-  expect(listReviewSnapshots(db).map((info) => info.title)).toEqual(["Second", "First"]);
+  expect(listReviewSnapshots(db)).toEqual([second, first]);
 
   const read = reviewSnapshot(db, first.id);
   expect(read?.info).toEqual(first);

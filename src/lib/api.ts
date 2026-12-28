@@ -215,12 +215,6 @@ export function makeCommands(invoke: Invoke) {
 		 *  server's own.
 		 */
 		setReviewTimeZone: (timeZone: string | null) => typedError<ReviewTimeZone, CommandError>(invoke("set_review_time_zone", { timeZone })),
-		/**
-		 *  Saves the review of a period as it is now: its tasks, the names of their workspaces,
-		 *  and its report as Markdown and CSV, judged in the review time zone. Reopening it
-		 *  later shows the same, however the tasks change afterwards.
-		 */
-		saveReviewSnapshot: (request: SaveReviewSnapshotRequest) => typedError<ReviewSnapshotSummary, CommandError>(invoke("save_review_snapshot", { request })),
 		/**  The saved reviews, the most recently saved first. */
 		listReviewSnapshots: () => typedError<ReviewSnapshotSummary[], CommandError>(invoke("list_review_snapshots")),
 		/**  The saved review `id` exactly as it was saved. */
@@ -1334,27 +1328,6 @@ export type ReviewTimeZone = {
 export type ReviewWorkspaceName = {
 	id: WorkspaceId,
 	name: string,
-};
-
-/**
- *  Which review to save as a snapshot: a period as for [`ReviewReportRequest`] (judged in
- *  the review time zone of the server) and the tasks to keep.
- */
-export type SaveReviewSnapshotRequest = {
-	period: ReviewPeriodKind,
-	/**
-	 *  The first day of a week or custom period, or a day inside a month, quarter, or
-	 *  year, as `YYYY-MM-DD`.
-	 */
-	from: string,
-	/**  The last day of a `custom` period, included. */
-	to?: string | null,
-	/**  Only tasks of this workspace. */
-	workspaceId?: WorkspaceId | null,
-	/**  Only tasks with this label. */
-	label?: string | null,
-	/**  A name for the snapshot; the period's, e.g. `Year review 2026`, when omitted. */
-	title?: string | null,
 };
 
 export type Task = {

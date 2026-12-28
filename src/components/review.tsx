@@ -36,7 +36,6 @@ import {
   useReviewSnapshots,
   useReviewSummary,
   useReviewTimeZone,
-  useSaveReviewSnapshot,
   useSetReviewTimeZone,
   useWorkspaces,
 } from "@/lib/queries";
@@ -294,7 +293,6 @@ export function Review({
   const timeZone = useReviewTimeZone();
   const snapshots = useReviewSnapshots();
   const snapshot = useReviewSnapshot(snapshotId);
-  const saveSnapshot = useSaveReviewSnapshot();
   const deleteSnapshot = useDeleteReviewSnapshot();
   const viewing = snapshotId !== null;
   const review = viewing ? snapshot : live;
@@ -393,22 +391,6 @@ export function Review({
     setConfirmingDelete(false);
     setEditingTimeZone(false);
     setSnapshotId(id);
-  }
-
-  async function saveAsSnapshot() {
-    try {
-      const saved = await saveSnapshot.mutateAsync({
-        period: period.kind,
-        from: period.from,
-        to: period.kind === "custom" ? period.to : null,
-        workspaceId: filter.workspaceId,
-        label: filter.label,
-        title: null,
-      });
-      setNotice(() => (messages: Messages["review"]) => keepDatesWhole(messages.snapshotSaved(saved.title, saved.entryCount)));
-    } catch (error) {
-      setNotice(() => (messages: Messages["review"]) => messages.snapshotSaveFailed(error instanceof Error ? error.message : String(error)));
-    }
   }
 
   async function removeSnapshot(id: ReviewSnapshotId) {
@@ -658,7 +640,6 @@ export function Review({
             <div className="ml-auto flex">
               <ExportMenu
                 items={[
-                  ...(viewing ? [] : [{ label: m.review.saveSnapshot, isDisabled: !entries, onClick: () => void saveAsSnapshot() }]),
                   { label: m.review.copyMarkdown, isDisabled: !entries, onClick: () => void copyMarkdown() },
                   { label: m.review.saveMarkdown, isDisabled: !entries, onClick: () => void saveAs("markdown") },
                   { label: m.review.saveCsv, isDisabled: !entries, onClick: () => void saveAs("csv") },
