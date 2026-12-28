@@ -26,8 +26,8 @@ One the close held with its branch (`branch-bound worktree ... kept`), the lead'
 
 ## Recurring schedules
 
-Register it with `dori schedule add`: a kebab-case name, a cron in `displayTimeZone` (pass `--tz`), `--text` holding the instruction you'll follow when the event arrives (prefer it over `--command` unless a plain host command is all it takes), a `--kind` derived from the name (capitals, digits and underscores, starting with a letter), and a `--description` in the owner's language saying what it does. Confirm the schedule back as `dori schedule list` shows it, next run included.
+Register it with `dori schedule add`: a kebab-case name, a cron in `displayTimeZone` (pass `--tz`), `--text` holding the instruction you'll follow when the event arrives (prefer it over `--command` unless a plain host command is all it takes), a `--kind` derived from the name (capitals, digits and underscores, starting with a letter), and a `--description` in the owner's language saying what it does. A `--command` that is safe to run twice can take `--rerun-interrupted on`, which runs it once more when a restart or update cuts it short; without it you get `OPERATION_AMBIGUOUS` and decide. Confirm the schedule back as `dori schedule list` shows it, next run included.
 
 Register a recurring project summary as a `--text` job (for example `--kind PROJECT_SUMMARY`, text: run `dori summary` and send each block), never `--command`: command output arrives flattened into one 500-character line. For an on-time wake, add the kind to config `eventPolicy.kinds` as `lead-urgent`.
 
-The owner can change its time or remove it in Settings > Dori, or ask you (`dori schedule edit|remove`). When such an event arrives, do what its text says.
+The owner can change its time and whether an interrupted command runs again, or remove it, in Settings > Dori, or ask you (`dori schedule edit|remove`). When such an event arrives, do what its text says.

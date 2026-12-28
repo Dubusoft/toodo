@@ -40,29 +40,30 @@ type Heavy = { free: string | undefined; taken: string[]; released: string[] };
  * One supervisor run on a state dir: a Supervisor, its operation store and a source registry running the schedules.
  * `restart` closes them all and opens new ones on the same dir, as a supervisor restart does.
  */
-const world = (run: Runner = async () => ok()) => {
+const world = (run: Runner = async () => ok(), alive: (pid: number) => boolean = () => false) => {
   const state = withState();
   cleanups.push(state.done);
   const clock = fakeClock(SINCE);
   const deps = depsFor(newWorld(), clock, state.dir, { eventPolicy: resolveEventPolicy({ kinds: {} }) });
   const heavy: Heavy = { free: "slot.1", taken: [], released: [] };
   const logged: string[] = [];
-  let open: { supervisor: Supervisor; ops: OperationStore; sources: EventSources } | undefined;
+  let open: { supervisor: Supervisor; ops: OperationStore; sources: EventSources; stopping: AbortController } | undefined;
   const start = () => {
+    const stopping = new AbortController();
     const supervisor = new Supervisor(deps);
     const ops = openOperations(deps.config);
     const sources = new EventSources({
       stateDir: state.dir, enqueue: (id, line) => supervisor.enqueue(id, line), now: clock.now, run, policy: deps.tunables.eventPolicy,
       log: (line) => { logged.push(line); },
       schedules: {
-        operations: ops, journaled: (id) => supervisor.journaled(id),
+        operations: ops, journaled: (id) => supervisor.journaled(id), stop: stopping.signal, alive,
         heavy: {
           take: async (label) => { if (heavy.free === undefined) return undefined; heavy.taken.push(label); return heavy.free; },
           release: (slot) => { heavy.released.push(slot); },
         },
       },
     });
-    open = { supervisor, ops, sources };
+    open = { supervisor, ops, sources, stopping };
   };
   const stop = () => {
     if (!open) return;
@@ -78,6 +79,11 @@ const world = (run: Runner = async () => ok()) => {
     dir: state.dir, clock, deps, heavy, logged,
     /** One registry pass, then wait for the jobs it started. */
     tick: async () => { await live().sources.tick(); await live().sources.settled(); },
+    /** One registry pass whose jobs run on: for a command a restart cuts short. */
+    pass: () => live().sources.tick(),
+    settled: () => live().sources.settled(),
+    /** The supervisor is told to stop, as systemd's SIGTERM does. */
+    halt: () => { live().stopping.abort(); },
     restart: () => { stop(); start(); },
     ops: () => live().ops,
     events: (): { id: string; line: string }[] => readJournal(state.dir).events,
@@ -226,6 +232,149 @@ test("a crash mid-command leaves an attempted row: it reads back ambiguous once 
   await w.tick();
   expect(calls).toEqual(["deploy"]);
   expect(w.lines("DEPLOY")).toEqual(["DEPLOY deploy: done"]);
+});
+
+/** A command whose next `cuts` runs a restart cuts short (they never answer); `started` resolves as each one starts. */
+const cutCommand = (cuts: number) => {
+  let runs = 0;
+  let started = Promise.withResolvers<void>();
+  const run: Runner = async (_argv, opts) => {
+    runs++;
+    opts?.onStart?.(100 + runs);
+    if (runs > cuts) return ok("done");
+    started.resolve();
+    return new Promise<never>(() => {});
+  };
+  return { run, runs: () => runs, started: async () => { await started.promise; started = Promise.withResolvers<void>(); } };
+};
+
+const DEPLOY = { name: "deploy", type: "schedule", kind: "DEPLOY", cron: "0 9 * * *", command: ["deploy"], since: SINCE };
+
+test("rerunInterrupted runs a command a restart cut short exactly once more", async () => {
+  const command = cutCommand(1);
+  const w = world(command.run);
+  // catchUp is about slots that never ran: skip does not hold the rerun back.
+  w.specs.add({ ...DEPLOY, catchUp: "skip", rerunInterrupted: true });
+  w.clock.at = nineKst(23) + 10_000;
+  await w.pass();
+  await command.started();
+  w.restart();
+  w.clock.at += 20 * 60_000;
+  for (let i = 0; i < 3; i++) await w.tick();
+  w.restart();
+  await w.tick();
+  expect(command.runs()).toBe(2);
+  expect(w.lines("DEPLOY")).toEqual(["DEPLOY deploy: done"]);
+  expect(w.lines("OPERATION_AMBIGUOUS")).toEqual([]);
+  expect(w.ops().list({ lane: "schedule:deploy" }).map((op) => [op.state, op.attempts])).toEqual([["verified", 2]]);
+});
+
+test("a rerun a restart cuts short too goes to the lead and never runs by itself again, and so does the lead's own retry", async () => {
+  const command = cutCommand(3);
+  const w = world(command.run);
+  w.specs.add({ ...DEPLOY, rerunInterrupted: true });
+  w.clock.at = nineKst(23) + 10_000;
+  await w.pass();
+  await command.started();
+  w.restart();
+  await w.tick();
+  expect(w.lines("OPERATION_AMBIGUOUS")).toEqual([]);
+  await w.pass();
+  await command.started();
+  w.restart();
+  for (let i = 0; i < 3; i++) await w.tick();
+  expect(command.runs()).toBe(2);
+  const told = w.lines("OPERATION_AMBIGUOUS");
+  expect(told).toHaveLength(1);
+  expect(told[0]).toContain("it already ran again once after a restart; check whether deploy ran");
+
+  const [op] = w.ops().list({ lane: "schedule:deploy" });
+  settleOperation(w.ops(), w.clock.at, op?.id ?? "", "planned", "resolved by the lead");
+  await w.pass();
+  await command.started();
+  w.restart();
+  for (let i = 0; i < 3; i++) await w.tick();
+  expect(command.runs()).toBe(3);
+  expect(w.lines("OPERATION_AMBIGUOUS")).toHaveLength(2);
+});
+
+test("a rerun waits for the interrupted command's process to end, and past its timeout the lead decides", async () => {
+  for (const ends of [true, false]) {
+    const command = cutCommand(1);
+    const alive = new Set([101]);
+    const w = world(command.run, (pid) => alive.has(pid));
+    w.specs.add({ ...DEPLOY, rerunInterrupted: true, timeoutSec: 900 });
+    w.clock.at = nineKst(23) + 10_000;
+    await w.pass();
+    await command.started();
+    w.restart();
+    w.clock.at += 899_000;
+    await w.tick();
+    await w.tick();
+    expect(command.runs()).toBe(1);
+    expect(readSourceStatus(w.dir)?.sources.deploy?.waiting).toBe("leftover run");
+    if (ends) alive.clear();
+    else w.clock.at += 1_000;
+    await w.tick();
+    await w.tick();
+    expect([command.runs(), w.lines("DEPLOY").length, w.lines("OPERATION_AMBIGUOUS").length]).toEqual(ends ? [2, 1, 0] : [1, 0, 1]);
+    expect(readSourceStatus(w.dir)?.sources.deploy?.waiting).toBeUndefined();
+  }
+});
+
+test("rerunInterrupted: a command the supervisor's own stop killed runs again after it; one that failed by itself does not", async () => {
+  let code = 143;
+  let runs = 0;
+  const exited: { resolve: () => void }[] = [];
+  const w = world(async () => {
+    runs++;
+    exited.shift()?.resolve();
+    return code === 0 ? ok("done") : { code, out: "", err: "Terminated" };
+  });
+  const nextExit = (): Promise<void> => { const exit = Promise.withResolvers<void>(); exited.push(exit); return exit.promise; };
+  w.specs.add({ ...DEPLOY, rerunInterrupted: true });
+  w.clock.at = nineKst(23) + 10_000;
+  let exit = nextExit();
+  await w.pass();
+  await exit;
+  // The command's exit is seen before the stop.
+  w.halt();
+  await w.settled();
+  expect(w.lines("SCHEDULE_FAILED")).toEqual([]);
+  w.restart();
+  code = 0;
+  await w.tick();
+  await w.tick();
+  expect(runs).toBe(2);
+  expect(w.lines("DEPLOY")).toEqual(["DEPLOY deploy: done"]);
+
+  code = 1;
+  w.clock.at = nineKst(24) + 10_000;
+  exit = nextExit();
+  await w.pass();
+  await exit;
+  await w.tick();
+  await w.tick();
+  expect(runs).toBe(3);
+  expect(w.lines("SCHEDULE_FAILED")).toEqual(["SCHEDULE_FAILED deploy exited 1: Terminated"]);
+});
+
+test("rerunInterrupted is off unless set, is turned on and off without moving the job's slots, and is refused for a text job", () => {
+  const w = world();
+  w.specs.add({ name: "brief", type: "schedule", kind: "DAILY_BRIEF", cron: "0 9 * * *", text: "morning brief", since: SINCE });
+  w.specs.add(DEPLOY);
+  const later = SINCE + 3_600_000;
+  const flags = (reply: ReturnType<typeof handleScheduleRequest>) => (reply.ok ? reply.jobs.map((job) => job.rerunInterrupted) : reply.error);
+  expect(flags(handleScheduleRequest(w.dir, "Asia/Seoul", { op: "list" }, later))).toEqual([undefined, false]);
+  expect(flags(handleScheduleRequest(w.dir, "Asia/Seoul", { op: "edit", name: "deploy", rerunInterrupted: true }, later))).toEqual([undefined, true]);
+  expect(w.specs.list()[1]).toMatchObject({ rerunInterrupted: true, catchUp: "once", since: SINCE });
+  // Another edit keeps it.
+  expect(flags(handleScheduleRequest(w.dir, "Asia/Seoul", { op: "edit", name: "deploy", timing: { everySec: 3_600 } }, later))).toEqual([undefined, true]);
+  expect(flags(handleScheduleRequest(w.dir, "Asia/Seoul", { op: "edit", name: "deploy", rerunInterrupted: false }, later))).toEqual([undefined, false]);
+  expect(w.specs.list()[1]).not.toHaveProperty("rerunInterrupted");
+  expect(flags(handleScheduleRequest(w.dir, "Asia/Seoul", { op: "edit", name: "brief", rerunInterrupted: true }, later))).toContain("are for command jobs");
+  const job = { name: "tidy", kind: "TIDY", everySec: 3_600, command: "tidy", rerunInterrupted: true } as const;
+  expect(flags(handleScheduleRequest(w.dir, "Asia/Seoul", { op: "add", job }, later))).toEqual([undefined, false, true]);
 });
 
 test("run-now runs a job once as its own row and leaves its schedule as it was", async () => {

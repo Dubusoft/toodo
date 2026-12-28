@@ -20,6 +20,7 @@ const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
 const optionalText = (value: unknown): boolean => value === undefined || typeof value === "string";
+const optionalFlag = (value: unknown): value is boolean | undefined => value === undefined || typeof value === "boolean";
 
 function timing(value: Record<string, unknown>): ScheduleTiming | null {
   if (typeof value.cron === "string" && value.everySec === undefined) return { cron: value.cron };
@@ -31,9 +32,10 @@ function newJob(value: unknown): NewScheduledJob | null {
   if (!isObject(value) || typeof value.name !== "string" || typeof value.kind !== "string") return null;
   const when = timing(value);
   if (when === null) return null;
-  const { description, tz, text, command, cwd, catchUp } = value;
+  const { description, tz, text, command, cwd, catchUp, rerunInterrupted } = value;
   if (![description, tz, text, command, cwd].every(optionalText)) return null;
   if (catchUp !== undefined && catchUp !== "once" && catchUp !== "skip") return null;
+  if (!optionalFlag(rerunInterrupted)) return null;
   return {
     ...when,
     name: value.name,
@@ -44,6 +46,7 @@ function newJob(value: unknown): NewScheduledJob | null {
     ...(typeof command === "string" ? { command } : {}),
     ...(typeof cwd === "string" ? { cwd } : {}),
     ...(catchUp !== undefined ? { catchUp } : {}),
+    ...(rerunInterrupted !== undefined ? { rerunInterrupted } : {}),
   };
 }
 
@@ -59,10 +62,13 @@ export function parseScheduleRequest(value: unknown): ScheduleRequest | null {
   }
   if (typeof value.name !== "string") return null;
   if (op !== "edit") return { op, name: value.name };
-  const { description, tz } = value;
-  if (!optionalText(description) || !optionalText(tz)) return null;
+  const { description, tz, rerunInterrupted } = value;
+  if (!optionalText(description) || !optionalText(tz) || !optionalFlag(rerunInterrupted)) return null;
+  const rerun = rerunInterrupted !== undefined ? { rerunInterrupted } : {};
   if (value.timing === undefined) {
-    return typeof description === "string" && tz === undefined ? { op, name: value.name, description } : null;
+    if (tz !== undefined) return null;
+    if (typeof description === "string") return { op, name: value.name, description, ...rerun };
+    return rerunInterrupted !== undefined ? { op, name: value.name, rerunInterrupted } : null;
   }
   const when = isObject(value.timing) ? timing(value.timing) : null;
   if (when === null) return null;
@@ -72,6 +78,7 @@ export function parseScheduleRequest(value: unknown): ScheduleRequest | null {
     timing: when,
     ...(typeof tz === "string" ? { tz } : {}),
     ...(typeof description === "string" ? { description } : {}),
+    ...rerun,
   };
 }
 

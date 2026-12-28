@@ -2,7 +2,7 @@ import { fakeGitHubApi } from "./fake-github.ts";
 import { afterEach, expect, test } from "bun:test";
 
 import { EventSources, readSourceStatus, SourceSpecs, sourceViews, validateSpec } from "../src/event-sources.ts";
-import { openOperations, type OperationStore } from "../src/operations.ts";
+import { openOperations, type OperationStore, plan } from "../src/operations.ts";
 import { remoteRunner, remoteWaitCheck } from "../src/remote-jobs.ts";
 import type { Ran, Runner } from "../src/run.ts";
 import { type CallResult, type RunnerCall, RunnerUnavailable } from "../src/runner/call.ts";
@@ -185,6 +185,60 @@ test("a machine schedule waits while its runner is offline and runs once it is b
   expect(status?.lastResult).toBe("ok");
   const spec = new SourceSpecs(w.state.dir).list()[0] as ScheduleSpec;
   expect(scheduleRow(spec, status, w.clock.now()).machine).toBe("w1");
+});
+
+const NIGHTLY = { name: "nightly", type: "schedule", kind: "NIGHTLY", everySec: 3_600, command: ["nightly"], cwd: CWD, machine: "w1", since: T0 };
+const cutByRunner = (): CallResult<unknown> => ({ cmdId: "c1", state: "ambiguous", detail: "interrupted job.run; its command is gone" });
+
+/** Records the cmdId of every job sent, answering the nth with `answers[n]`. */
+const jobCalls = (answers: readonly CallResult<unknown>[]) => {
+  const ids: (string | undefined)[] = [];
+  const call: RunnerCall = {
+    ...fakeCall(() => jobOut("")).call,
+    call: async (_label, _type, _body, opts) => { ids.push(opts?.cmdId); return answers[ids.length - 1] as never; },
+  };
+  return { call, ids };
+};
+
+test("a runner's restart mid-run: the lead is told by default, and rerunInterrupted runs the job once more, never twice", async () => {
+  const target = new Date(T0 + 3_600_000).toISOString();
+  const id = (attempt: number) => `job.run:schedule:nightly:${target}:${attempt}`;
+  for (const [spec, answers, ids, lines] of [
+    [{}, [cutByRunner()], [id(1)], ["OPERATION_AMBIGUOUS"]],
+    [{ rerunInterrupted: true }, [cutByRunner(), jobOut("all green")], [id(1), id(2)], ["NIGHTLY"]],
+    [{ rerunInterrupted: true }, [cutByRunner(), cutByRunner()], [id(1), id(2)], ["OPERATION_AMBIGUOUS"]],
+    // Refused by the runner's policy: no restart cut it short.
+    [{ rerunInterrupted: true }, [{ cmdId: "c1", state: "failed", detail: "RUNNER_POLICY jobs deny" }], [id(1)], ["OPERATION_AMBIGUOUS"]],
+  ] as const) {
+    const remote = jobCalls(answers);
+    const w = sourcesWorld({ remote: remote.call, schedules: true });
+    w.specs.add({ ...NIGHTLY, ...spec });
+    w.clock.at = T0 + 3_600_000;
+    for (let i = 0; i < 4; i++) { await w.sources.tick(); await w.sources.settled(); }
+    expect(remote.ids).toEqual([...ids]);
+    expect(w.events.map((event) => event.line.split(" ")[0])).toEqual([...lines]);
+  }
+});
+
+test("a supervisor's restart mid-run: rerunInterrupted asks the runner for the same run's answer before running it again", async () => {
+  const target = new Date(T0 + 3_600_000).toISOString();
+  const id = (attempt: number) => `job.run:schedule:nightly:${target}:${attempt}`;
+  for (const [spec, answers, ids, lines] of [
+    [{}, [], [], ["OPERATION_AMBIGUOUS"]],
+    [{ rerunInterrupted: true }, [jobOut("all green")], [id(1)], ["NIGHTLY"]],
+    [{ rerunInterrupted: true }, [cutByRunner(), jobOut("all green")], [id(1), id(2)], ["NIGHTLY"]],
+  ] as const) {
+    const remote = jobCalls(answers);
+    const w = sourcesWorld({ remote: remote.call, schedules: true });
+    w.specs.add({ ...NIGHTLY, ...spec });
+    w.clock.at = T0 + 3_600_000;
+    // The row an earlier supervisor left as it stopped.
+    const op = plan(w.ops!, w.clock.at, { lane: "schedule:nightly", action: SCHEDULE_ACTION, target });
+    w.ops!.put({ ...op, state: "attempted", attempts: 1 });
+    for (let i = 0; i < 4; i++) { await w.sources.tick(); await w.sources.settled(); }
+    expect(remote.ids).toEqual([...ids]);
+    expect(w.events.map((event) => event.line.split(" ")[0])).toEqual([...lines]);
+  }
 });
 
 test("validation: a machine needs cwd, a command job and no heavy; local is the supervisor host", () => {

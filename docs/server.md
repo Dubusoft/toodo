@@ -1361,11 +1361,12 @@ Settings > Account & devices shows them under GitHub, with the button that insta
   panel says schedules ("Every day at 4:00 AM (KST)", in Korean on a Korean browser) and picks them by repeat
   and time; a cron expression the pickers cannot show is listed and edited as it is. The list shows each job's description in place of
   its command (its kind when it has none); the command shows in its edit form. `POST` takes one change (`list`, `add`, `remove`, `run-now`, `pause`, `resume`,
-  or `edit` of a job's cron expression or interval, its description (an empty one removes it), or both, typed in
+  or `edit` of a job's cron expression or interval, its description (an empty one removes it), `rerunInterrupted` (a
+  command a restart cut short runs once more; off by default), or several of them, typed in
   `src/lib/supervisor-schedules.ts`) and answers the same way with every job after it. The
   server keeps none of it: the host hands each request to the supervisor Worker, which
   edits its own `sources.json` and reads it again on its next pass, so a change takes
-  effect without a restart. Resuming or editing a job counts its slots from that moment, so
+  effect without a restart. Resuming a job or editing its schedule counts its slots from that moment, so
   the ones it passed are not caught up. A change the supervisor refuses (an unknown job, a
   cron expression that never fires) is `400` with its `error`, a body that is no request
   `400`, and `503` when no supervisor runs beside the server (`toodo-server`, or the host
