@@ -1326,9 +1326,11 @@ Settings > Account & devices shows them under GitHub, with the button that insta
   grouped by machine, the machine picker of the workspace forms, and a task's details follow it
   with `?watch=0`, which is not counted as an
   open panel; a lane opened from the navigation (the Lane tab of its task's details, or the lane
-  alone without a task) follows it without, as a panel, while it is shown. The server keeps only the latest snapshot, in
-  memory. The supervisor pushes it with `PUT /mcp/supervisor-status` and asks how many
-  panels are open with `GET /mcp/supervisor-status` (`{ "watchers": n }`): both take the
+  alone without a task) follows it without, as a panel, while it is shown. Every view on a page
+  shares one stream, because browsers open at most six HTTP/1.1 connections to a server and
+  long-lived streams use them up; it opens with `?watch=0` unless some view follows it as a panel.
+  The server keeps only the latest snapshot, in memory. The supervisor pushes it with
+  `PUT /mcp/supervisor-status` and asks how many panels are open with `GET /mcp/supervisor-status` (`{ "watchers": n }`): both take the
   MCP token from loopback only, even in public mode, and a push is refused with `400`
   when it is not a snapshot or `413` above 2 MB. Lane screens and the quota are read only
   while a panel is open. The supervisor pushes every 30 seconds (10 while a panel is open), and on its next pass, within

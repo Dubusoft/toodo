@@ -242,8 +242,8 @@ export default function App() {
   };
   const openThreadInChat = (thread: ChatThread, message: ChatMessageId | null) =>
     openChat({ channel: thread.channelId, thread: thread.id, message });
-  // A waiting task thread opens the task's open lane directly; the status is not followed with `watch`, as the
-  // navigation's does not, so it adds no stream of its own.
+  // A waiting task thread opens the task's open lane directly; the status is followed without `watch`, as the
+  // navigation does, so this does not count as watching the lanes.
   const { snapshot: doriStatus } = useSupervisorStatus(true, { watch: false });
   const showThread = (thread: ChatThread, message: ChatMessageId | null = null) => {
     const lane = doriStatus === null ? undefined : laneOfThread(thread, openLanes(doriStatus));
