@@ -4,8 +4,10 @@ import { join } from "node:path";
 import { isRecord } from "./guards.ts";
 import { readJsonState, replaceFileDurable } from "./durable-write.ts";
 import type { FlowDeps } from "./done-flow.ts";
-import { commitFiles, type GitPort, readChanges, readLog, restoreFile, unstageFiles } from "./runner/clean-git.ts";
-import { defaultRunnerDir, RUNNER_PATHS } from "./runner/fs-safety.ts";
+import {
+  checkCommitLinks, commitFiles, type GitPort, readChanges, readLog, restoreFile, unstageFiles,
+} from "./runner/clean-git.ts";
+import { defaultRunnerDir, firstLinkBelow, RUNNER_PATHS } from "./runner/fs-safety.ts";
 
 /**
  * Keeps omo's agreement-event receipts from growing system/ without bound. omo appends one
@@ -106,6 +108,8 @@ type RepoOutcome =
 /**
  * Archives one repo's old receipts and commits both files, only from a clean worktree with no index lock. A failed
  * add or commit restores both paths to HEAD, so the worktree is left as it was found; the error is then thrown.
+ * A lane can write these repositories and the sweep runs outside its sandbox, so a link at or above a file it would
+ * write, in the worktree or the git directory, is refused before anything is written. The repo itself may be a link.
  */
 const archiveRepoReceipts = async (port: GitPort, repo: string): Promise<RepoOutcome> => {
   const agreementsPath = join(repo, AGREEMENTS_FILE);
@@ -118,6 +122,13 @@ const archiveRepoReceipts = async (port: GitPort, repo: string): Promise<RepoOut
   if (status.entries.length) return { kind: "busy", reason: "uncommitted changes" };
   const split = splitReceipts(text, await receiptAges(port, repo), RECEIPTS_KEEP);
   const files = [AGREEMENTS_FILE, RECEIPTS_ARCHIVE_FILE];
+  const gitLinks = await checkCommitLinks(port, repo);
+  if (gitLinks.code !== 0) throw gitError("directory", gitLinks);
+  // No await from here to the writes below, so nothing else in this process runs between the check and them.
+  for (const file of files) {
+    const link = fsStep(`check ${file}`, () => firstLinkBelow(repo, file));
+    if (link) throw new MemoryReceiptsError(`${link} is a link; replace it with a regular file or directory`);
+  }
   const archivePath = join(repo, RECEIPTS_ARCHIVE_FILE);
   const archiveExisted = existsSync(archivePath);
   const archive = archiveExisted ? fsStep(`read ${RECEIPTS_ARCHIVE_FILE}`, () => readFileSync(archivePath, "utf8")) : undefined;

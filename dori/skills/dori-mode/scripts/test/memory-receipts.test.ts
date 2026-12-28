@@ -1,7 +1,10 @@
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import {
+  existsSync, linkSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, utimesSync,
+  writeFileSync,
+} from "node:fs";
+import { dirname, join } from "node:path";
 
 import type { FlowDeps } from "../src/done-flow.ts";
 import { eventClass } from "../src/event-policy.ts";
@@ -150,6 +153,87 @@ test("the sweep runs at most once an hour", async () => {
 
   expect(await receiptSweep(depsAt(T0 + RECEIPTS_EVERY_MS), home())).toEqual([]);
   expect(await commits(repo)).toBe(3);
+});
+
+/** Moves `path` to the test's outside directory and leaves a link to it in its place. */
+const moveBehindLink = (path: string, link: (target: string, path: string) => void = symlinkSync): void => {
+  const target = join(state.dir, "outside", "moved");
+  mkdirSync(dirname(target), { recursive: true });
+  renameSync(path, target);
+  link(target, path);
+};
+
+/** Every entry of the outside directory, with the bytes of its files. */
+const outside = (): Record<string, string> => {
+  const root = join(state.dir, "outside");
+  return Object.fromEntries((readdirSync(root, { recursive: true }) as string[]).sort().map((name) =>
+    [name, lstatSync(join(root, name)).isFile() ? readFileSync(join(root, name), "hex") : "not a file"]));
+};
+
+const dangle = (path: string): void => {
+  mkdirSync(join(state.dir, "outside"));
+  rmSync(path);
+  symlinkSync(join(state.dir, "outside", "missing.md"), path);
+};
+const hardLink = (path: string): void => moveBehindLink(path, linkSync);
+
+test.each<[name: string, path: string, plant?: (path: string) => void]>([
+  ["an archive link to an existing file", RECEIPTS_ARCHIVE_FILE],
+  ["a dangling archive link", RECEIPTS_ARCHIVE_FILE, dangle],
+  ["an archive hard link", RECEIPTS_ARCHIVE_FILE, hardLink],
+  ["a reference/ link", "reference"],
+  ["an agreements.md link", "system/agreements.md"],
+  ["a system/ link", "system"],
+  ["a HEAD reflog link", ".git/logs/HEAD"],
+  ["a branch reflog link", ".git/logs/refs/heads/main"],
+  ["a reflog link of a symbolic ref between HEAD and the branch", ".git/logs/refs/heads/alias"],
+  ["a logs/ link", ".git/logs"],
+  ["an index link", ".git/index"],
+  ["a refs/heads/ link", ".git/refs/heads"],
+])("%s is refused with one warning and nothing is written", async (_name, path, plant = moveBehindLink) => {
+  const repo = await overRepo("lead", { [RECEIPTS_ARCHIVE_FILE]: "Archive\n" });
+  await git(repo, ["branch", "-M", "main"]);
+  if (path.endsWith("/alias")) {
+    await git(repo, ["symbolic-ref", "refs/heads/alias", "refs/heads/main"]);
+    await git(repo, ["symbolic-ref", "HEAD", "refs/heads/alias"]);
+    await git(repo, ["commit", "-q", "--allow-empty", "-m", "logged to alias"]);
+  }
+  plant(join(repo, path));
+  const inGit = path.startsWith(".git/");
+  if (!inGit) {
+    await git(repo, ["add", "-A"]);
+    await git(repo, ["commit", "-q", "--allow-empty", "-m", "link"]);
+  }
+  // Without optional locks, status leaves the index (and so a linked one) as it is.
+  const status = () => git(repo, ["--no-optional-locks", "status", "--porcelain"]);
+  const head = await git(repo, ["rev-parse", "HEAD"]);
+  expect(await status()).toBe("");
+  const before = outside();
+
+  const lines = await receiptSweep(depsAt(T0), home());
+
+  expect(outside()).toEqual(before);
+  expect(await git(repo, ["rev-parse", "HEAD"])).toBe(head);
+  expect(await status()).toBe("");
+  const link = inGit ? `git directory: ${path.slice(".git/".length)}` : path;
+  expect(lines).toEqual([`MEMORY_RECEIPTS_WARN lead: ${link} is a link; replace it with a regular file or directory`]);
+});
+
+test.each<[name: string, path: () => string]>([
+  ["a repo", () => repoOf("lead")],
+  ["an agent directory", () => dirname(repoOf("lead"))],
+  ["the memory directory", () => join(home(), ".omo", "memory")],
+])("%s moved behind a link is still archived", async (_name, path) => {
+  const repo = await overRepo("lead");
+  moveBehindLink(path());
+
+  expect(await receiptSweep(depsAt(T0), home())).toEqual([]);
+
+  expect(logs).toEqual([`MEMORY_RECEIPTS archived 250 of 450 agreement receipts in lead (kept ${RECEIPTS_KEEP})`]);
+  expect(receiptsIn(read(repo, RECEIPTS_ARCHIVE_FILE))).toHaveLength(250);
+  expect(await commits(repo)).toBe(3);
+  expect((await git(repo, ["log", "-1", "--format=%an|%s"])).trim()).toBe(`Dori|${RECEIPTS_COMMIT_MESSAGE}`);
+  expect(await git(repo, ["status", "--porcelain"])).toBe("");
 });
 
 /** Each command leaves a witness outside the worktree, so the sweep still sees a clean repo. */

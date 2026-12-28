@@ -8,7 +8,7 @@
 import { lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import type { Ran, Runner } from "../run.ts";
-import { ensureRunnerSubdir } from "./fs-safety.ts";
+import { ensureRunnerSubdir, firstLinkBelow } from "./fs-safety.ts";
 import { NON_INTERACTIVE } from "./git-transport.ts";
 
 export type GitPort = { readonly run: Runner; readonly dir: string };
@@ -79,7 +79,9 @@ const config = async (port: GitPort, root: string, storage?: string): Promise<Ra
   return { ...result, out: `${lines.join("\n")}\n` };
 };
 
-type Checkout = { readonly git: Runner; readonly gitDir: string; readonly refs: string; readonly head: string };
+type Checkout = {
+  readonly git: Runner; readonly gitDir: string; readonly common: string; readonly refs: string; readonly head: string;
+};
 
 /** Resolve HEAD without dereferencing objects. A missing or unborn HEAD is unreadable, never a clean checkout. */
 const isolated = async <T>(
@@ -120,7 +122,7 @@ const isolated = async <T>(
           GIT_INDEX_FILE: join(gitDir, "index"), GIT_OBJECT_DIRECTORY: join(common, "objects"), GIT_OPTIONAL_LOCKS: "0",
         },
       });
-      return await act({ git, gitDir, refs: refs.out, head });
+      return await act({ git, gitDir, common, refs: refs.out, head });
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -174,6 +176,33 @@ export const commitFiles = (
     const tip = await git(["rev-parse", "--verify", "HEAD"]);
     if (tip.code !== 0) return tip;
     return local(port, path, ["update-ref", "-m", `commit: ${message}`, "HEAD", tip.out.trim(), head]);
+  });
+
+/**
+ * Fails, naming the link, when a file commitFiles updates in place in the real repository is or sits behind a link:
+ * the index, HEAD's reflog, and the ref and reflog of the branch HEAD names. Symbolic refs to that branch are checked
+ * too, because HEAD may reach it through one and Git logs the update to each ref on the way. The git directory itself
+ * and objects/ may be links: a relocated .git and a shared object store are normal, and no existing object changes.
+ */
+export const checkCommitLinks = (port: GitPort, path: string): Promise<Ran> =>
+  isolated(port, path, async ({ gitDir, common }) => {
+    const targets: [root: string, file: string][] = [[gitDir, "index"], [gitDir, "logs/HEAD"]];
+    const branch = await local(port, path, ["symbolic-ref", "-q", "HEAD"]);
+    // With -q, a detached HEAD is exit 1 without a message.
+    if (branch.code !== 0 && (branch.code !== 1 || branch.err)) return branch;
+    if (branch.code === 0) {
+      const ref = branch.out.trim();
+      const symbolic = await local(port, path, ["for-each-ref", "--format=%(symref) %(refname)"]);
+      if (symbolic.code !== 0) return symbolic;
+      const aliases = symbolic.out.split("\n").filter(line => line.startsWith(`${ref} `))
+        .map(line => line.slice(ref.length + 1));
+      for (const name of [ref, ...aliases]) targets.push([common, name], [common, `logs/${name}`]);
+    }
+    for (const [root, file] of targets) {
+      const link = firstLinkBelow(root, file);
+      if (link) return failed(`${link} is a link; replace it with a regular file or directory`);
+    }
+    return { code: 0, out: "", err: "" };
   });
 
 export const unstageFiles = (port: GitPort, path: string, files: readonly string[]): Promise<Ran> =>
