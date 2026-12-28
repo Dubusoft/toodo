@@ -49,6 +49,14 @@ const writtenAfterClaim = (store: LaneReportStore, report: LaneReport, claim: Cl
   return done ? reportOrder(done, report) < 0 : report.at > Date.parse(claim.at);
 };
 
+/**
+ * Whether the same words were already routed after `claim`: that row is the one that withdrew it, so `report` is a
+ * later repeat and never stands for that withdrawal (withdrawClaim finishes one saved for the same reason).
+ */
+const routedBefore = (store: LaneReportStore, report: LaneReport, claim: Claim): boolean =>
+  store.list({ lane: report.lane }).some((r) => r.id !== report.id && r.consumedAt !== undefined
+    && r.kind === report.kind && summary(r.text) === summary(report.text) && writtenAfterClaim(store, r, claim));
+
 const inline = (text: string): boolean => text.trim().split("\n").length <= INLINE_REPORT_LINES && oneLine(text).length <= INLINE_REPORT_MAX;
 
 /**
@@ -291,7 +299,8 @@ export const routeReports = async (
       } else {
         // A lane that reports work after its done claim is at work again: the claim is withdrawn, never closed on.
         const claim = lane.claim;
-        if (WORKING_KINDS.has(report.kind) && claim && statusOf(lane) === "done-claimed" && writtenAfterClaim(store, report, claim)) {
+        if (WORKING_KINDS.has(report.kind) && claim && writtenAfterClaim(store, report, claim)
+          && !routedBefore(store, report, claim)) {
           const withdrawn = await withdrawClaim(deps, lane, claim, `it reported ${report.kind} after it (${summary(report.text)})`);
           if (withdrawn) await enqueue(`claim-withdrawn:${report.id}`, withdrawn, laneMeta(lane));
         }
