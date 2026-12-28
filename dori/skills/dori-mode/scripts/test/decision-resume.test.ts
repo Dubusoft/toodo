@@ -28,11 +28,18 @@ const relayed = decision({ state: "closed", closedAt: T0 + 30 * MIN, relay: { st
 const answer = (state: "queued" | "acked"): OwnerDecision => decision({
   state: "answered", revisions: [{ rev: 1, channel: "c", message: "m", edit: 0, hash: "h", choice: 1, target, at: T0 + 20 * MIN, delivery: { id: "decision-d1-r1", state, updatedAt: T0 + 20 * MIN } }],
 });
+/** A request the lane's ack of its direct answer closed (decisionDeliveryTick): nothing is relayed. */
+const requestAcked = decision({
+  kind: "request", options: [], state: "closed", closedAt: T0 + 20 * MIN,
+  revisions: [{ rev: 1, channel: "c", message: "m", edit: 0, hash: "h", text: "482913", target, at: T0 + 19 * MIN, delivery: { id: "decision-d1-r1", state: "acked", updatedAt: T0 + 20 * MIN } }],
+});
 const parked = (hold: TurnEvidence["hold"] = "goal-blocked"): TurnEvidence => ({ gen: 1, stop: 2, at: T0, cause: "finished", hold, continuation: false });
 const idle = () => { world.panes = [{ pane_id: "w:p7", workspace_id: "w", agent: "omo", agent_status: "idle" }]; };
 const resumes = () => world.ops.filter((o) => o.op === "resume").map((o) => o.key);
 
-for (const [name, answered] of [["its close text was relayed", relayed], ["its direct answer was acked", answer("acked")]] as const) {
+for (const [name, answered] of [
+  ["its close text was relayed", relayed], ["its direct answer was acked", answer("acked")], ["its request's direct answer was acked", requestAcked],
+] as const) {
   test(`a lane idle on a goal parked for its ask gets /goal resume once ${name}`, async () => {
     await deps(T0).registry.write(lane);
     idle();

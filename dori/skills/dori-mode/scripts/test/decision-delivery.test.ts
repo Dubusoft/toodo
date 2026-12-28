@@ -8,7 +8,7 @@ import { DECISION_DELIVERY_HANDOVER_MS, decisionAnswerText, decisionDeliveryTick
 import { DECISION_TEXT_MAX, decisionTargetOf, markTimedOutInLane, readDecisions } from "../src/decision-store.ts";
 import { closeOwnerDecision, type DecisionContext, openLaneDecision, openOwnerDecision } from "../src/owner-decisions.ts";
 import {
-  LANE_QUESTION_TOOL_DOC, serializeDecisionText, serializeQuestionsText, toolQuestionItems, type DecisionChoices,
+  LANE_QUESTION_TOOL_DOC, serializeDecisionText, serializeQuestionsText, serializeRequestText, toolQuestionItems, type DecisionChoices,
 } from "../src/runner/decision-text.ts";
 import { ackLaneMessage, SqliteLaneMessages, updateLaneMessage } from "../src/lane-messages.ts";
 import type { ToodoChat, ToodoPlace } from "../src/messenger/toodo-chat.ts";
@@ -84,6 +84,15 @@ test("a lane decision pins its target; answer revisions count from r1, drop a re
   const r2 = recordAnswerRevision(dir, id, answer("ap-955-1", 2, 2), 13);
   expect(r2).toMatchObject({ kind: "recorded", revision: { rev: 2, choice: 2 }, replaced: { rev: 1 } });
   expect(readDecisions(dir).decisions[0]?.revisions?.map((r) => r.delivery.state)).toEqual(["superseded", "intended"]);
+});
+
+test("a lane request pins its target and takes a written answer, never a choice", async () => {
+  const dir = stateDir();
+  const text = serializeRequestText({ need: "The login code", reason: "r", waiting: "w", blocking: true });
+  await openLaneDecision(context(dir), laneOf("ap-955-1"), { id: "row", text });
+  expect(readDecisions(dir).decisions[0]?.target).toEqual(decisionTargetOf(laneOf("ap-955-1")));
+  expect(recordAnswerRevision(dir, "d1", answer("ap-955-1", 1), 10)).toEqual({ kind: "refused", reason: "a request takes a written answer, not a choice" });
+  expect(recordAnswerRevision(dir, "d1", ownWords("ap-955-1", "482913"), 10)).toMatchObject({ kind: "recorded", revision: { rev: 1, text: "482913" } });
 });
 
 test("queueing an answer writes decision-d<ID>-r<n> once, replaces a queued older one, and corrects or withdraws one the lane may have", async () => {

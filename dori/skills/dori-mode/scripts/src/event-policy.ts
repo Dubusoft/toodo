@@ -89,7 +89,8 @@ const URGENT_KINDS = [
   // A lane question from an older runner or lane CLI that was not posted to the owner (lane-reports.ts): the lane waits
   // until the lead has it ask again with its question tool.
   "LANE_QUESTION_NOT_POSTED",
-  // A direct decision answer whose lane session is gone: the lead takes the answer over (owner-decisions.ts).
+  // A direct answer to a lane's question or request that could not be delivered, e.g. its lane session is gone: the
+  // lead takes the answer over (decision-delivery.ts).
   "DECISION_ANSWER_UNDELIVERED",
   // A direct answer changed or withdrawn after an older revision may have reached the lane, or a different answer button
   // pressed on a question whose answer the lead holds (decision-inbound.ts).
@@ -129,8 +130,9 @@ const DIGEST_KINDS = [
   "LANE_REPORT_LATE * milestone", "LANE_REPORT_LATE * progress",
   "TOODO_TASK_STATUS", "TOODO_TASK_RESYNC",
   // A decision the lead or the supervisor opened (a review limit) is digest: opening it needs no immediate lead action.
-  // A lane's own question (`OWNER_DECISION_OPENED * lane-question`, owner-decisions.ts openedLine) is digest too: the owner
-  // answers it in the lane's thread and the answer goes straight to the lane, so the lead never answers or relays it.
+  // A lane's own question (`OWNER_DECISION_OPENED * lane-question`, owner-decisions.ts openedLine) or request is digest
+  // too: the owner answers it in the lane's thread and the answer goes straight to the lane; the lead relays neither.
+  // A request's answer that is not `d<ID>: <text>` wakes the lead as OWNER_DECISION_ANSWERED.
   "OWNER_DECISION_OPENED",
   // A lane's nonblocking input request (lane-reports.ts): the lane went ahead, so it is news for the lead, not the owner.
   "LANE_REQUEST_NONBLOCKING",
