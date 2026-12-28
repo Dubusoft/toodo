@@ -2,7 +2,7 @@
 import type { RemoteAccessView } from "@/lib/remote-access";
 import { deferUnsubscribe, PlatformError, type AppUpdateStatus, type DesktopServerStatus, type Platform, type Unsubscribe } from "@/platform/types";
 import { downloadFile, onNetworkEvents } from "@/platform/web";
-import { closeReadChatNotifications } from "@/web/chat-notifications";
+import { closeShownNotifications, readChatNotifications, settledNotifications } from "@/web/chat-notifications";
 
 type TauriInternals = NonNullable<Window["__TAURI_INTERNALS__"]>;
 
@@ -115,7 +115,8 @@ export function createTauriPlatform(internals: TauriInternals): Platform {
     // The desktop app gets no pushes: its `tauri://` page cannot register a service worker, so the page shows its
     // notifications itself while the app runs (`src/web/push.ts`), and nothing reports their clicks.
     onNotificationOpen: () => () => {},
-    clearChatNotifications: closeReadChatNotifications,
+    clearChatNotifications: (place, upTo) => closeShownNotifications(readChatNotifications(place, upTo)),
+    clearSettledNotifications: (settled) => closeShownNotifications(settledNotifications(settled)),
     // A desktop window has no back button; it closes from its title bar or tray.
     onBackButton: () => () => {},
     // The desktop shell has no live-updated bundle.

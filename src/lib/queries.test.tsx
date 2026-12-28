@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider, type QueryKey } from "@tanstack/react-query";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
-import { expect, test } from "vitest";
+import { expect, onTestFinished, test, vi } from "vitest";
 // First, so the queries below load the mocked bindings.
 import { mocked, mockedEvents } from "@/test/app";
 import type { ChatMessage, ChatPlace, ChatView } from "@/lib/bindings";
@@ -81,6 +81,33 @@ test("a chat-changed event refetches the chat and nothing else", () => {
 
   expect(client.getQueryState(queryKeys.chat)?.isInvalidated).toBe(true);
   expect(client.getQueryState(queryKeys.workspaces)?.isInvalidated).toBe(false);
+});
+
+test("a change to the chat or the sticky notes, and coming back, clear settled notifications", async () => {
+  localStorage.setItem("toodo-server-token", "device-token");
+  const getNotifications = vi.fn(async () => []);
+  Object.defineProperty(navigator, "serviceWorker", {
+    configurable: true,
+    value: { getRegistration: async () => ({ getNotifications }) },
+  });
+  onTestFinished(() => {
+    Reflect.deleteProperty(navigator, "serviceWorker");
+    localStorage.clear();
+  });
+  for (const event of Object.values(mockedEvents)) event.listen.mockResolvedValue(() => {});
+  const client = new QueryClient();
+  renderHook(() => useServerEvents(), {
+    wrapper: ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    ),
+  });
+
+  mockedEvents.chatChanged.listen.mock.lastCall?.[0]({ event: "chat-changed", id: 1, payload: null });
+  await waitFor(() => expect(getNotifications).toHaveBeenCalledTimes(1));
+  mockedEvents.stickyNotesChanged.listen.mock.lastCall?.[0]({ event: "sticky-notes-changed", id: 2, payload: null });
+  await waitFor(() => expect(getNotifications).toHaveBeenCalledTimes(2));
+  document.dispatchEvent(new Event("visibilitychange"));
+  await waitFor(() => expect(getNotifications).toHaveBeenCalledTimes(3));
 });
 
 test.each([

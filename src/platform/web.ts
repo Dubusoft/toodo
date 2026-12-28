@@ -1,6 +1,6 @@
 /** The browser: the PWA as it always behaved. */
 import { PlatformError, type Platform, type Unsubscribe } from "@/platform/types";
-import { closeReadChatNotifications } from "@/web/chat-notifications";
+import { closeShownNotifications, readChatNotifications, settledNotifications } from "@/web/chat-notifications";
 
 /** Prefix of the `localStorage` keys `secureStore` writes, apart from the app's other keys. */
 export const SECURE_KEY_PREFIX = "toodo-secure:";
@@ -46,7 +46,8 @@ export function createWebPlatform(): Platform {
     onOpenUrl: () => () => {},
     // A browser's notification clicks come through the service worker (`listenForOpenChat`).
     onNotificationOpen: () => () => {},
-    clearChatNotifications: closeReadChatNotifications,
+    clearChatNotifications: (place, upTo) => closeShownNotifications(readChatNotifications(place, upTo)),
+    clearSettledNotifications: (settled) => closeShownNotifications(settledNotifications(settled)),
     // The browser's back button is its own, and a page cannot close the browser.
     onBackButton: () => () => {},
     // A browser loads its build from the server and has no bundle to keep.

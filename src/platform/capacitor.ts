@@ -1,5 +1,4 @@
 /** The Capacitor 8 mobile shell (iOS and Android), reached through the `Capacitor` global it injects. */
-import type { ChatMessageId, ChatPlace } from "@/lib/api";
 import {
   deferUnsubscribe,
   PlatformError,
@@ -8,7 +7,7 @@ import {
   type Platform,
   type Unsubscribe,
 } from "@/platform/types";
-import { readChatNotification } from "@/web/chat-notifications";
+import { readChatNotifications, settledNotifications, type PickNotifications } from "@/web/chat-notifications";
 
 type CapacitorGlobal = NonNullable<Window["Capacitor"]>;
 
@@ -24,8 +23,9 @@ export const BARCODE_SCANNER_PLUGIN = "BarcodeScanner";
 
 /**
  * The plugin `pushRegister` takes the device's envelope key from, which both shells provide:
- * `get() -> { publicKey, environment? }`, creating the X25519 key on the first call. Only iOS answers an
- * environment: the server rejects one for FCM.
+ * `get() -> { publicKey, environment?, clears? }`, creating the X25519 key on the first call. Only iOS answers an
+ * environment: the server rejects one for FCM. `clears` is true on the Android builds that handle the server's silent
+ * signal to take a notification out of the tray.
  */
 export const PUSH_KEY_PLUGIN = "ToodoPushKey";
 
@@ -85,7 +85,7 @@ type SecureStoragePlugin = {
   remove(options: { key: string }): Promise<void>;
 };
 type PushKeyPlugin = {
-  get(): Promise<{ publicKey: string; environment?: "sandbox" | "production" }>;
+  get(): Promise<{ publicKey: string; environment?: "sandbox" | "production"; clears?: boolean }>;
 };
 type FilesPlugin = {
   open(options: { name: string; type: string; data: string }): Promise<void>;
@@ -176,7 +176,7 @@ export function createCapacitorPlatform(capacitor: CapacitorGlobal): Platform {
   async function pushRegister() {
     const ios = capacitor.getPlatform?.() === "ios";
     // The server seals every notification to the device's key, so it is read before anything is asked.
-    const { publicKey, environment } = await plugin(PUSH_KEY_PLUGIN).get();
+    const { publicKey, environment, clears } = await plugin(PUSH_KEY_PLUGIN).get();
     const push = plugin("PushNotifications");
     const { receive } = await push.requestPermissions();
     if (receive !== "granted") {
@@ -191,9 +191,8 @@ export function createCapacitorPlatform(capacitor: CapacitorGlobal): Platform {
         );
         push.register().catch(reject);
       });
-      return ios
-        ? ({ kind: "native", platform: "apns", token, publicKey, environment } as const)
-        : ({ kind: "native", platform: "fcm", token, publicKey } as const);
+      const device = { kind: "native", token, publicKey, ...(clears ? { clears: true as const } : {}) } as const;
+      return ios ? { ...device, platform: "apns" as const, environment } : { ...device, platform: "fcm" as const };
     } finally {
       handles.forEach((handle) => void Promise.resolve(handle).then((h) => h.remove()));
     }
@@ -205,13 +204,14 @@ export function createCapacitorPlatform(capacitor: CapacitorGlobal): Platform {
     return receive === "prompt" ? "prompt" : receive === "granted" ? "granted" : "denied";
   }
 
-  async function clearChatNotifications(place: ChatPlace, upTo: ChatMessageId) {
+  /** Takes the delivered notifications that `pick` picks out of the tray. */
+  async function removeDelivered(pick: PickNotifications) {
     try {
       const push = plugin("PushNotifications");
       const { notifications } = await push.getDeliveredNotifications();
-      const read = notifications.filter((notification) => readChatNotification(place, upTo, notification));
-      if (read.length > 0) {
-        await push.removeDeliveredNotifications({ notifications: read.map(({ id, tag }) => ({ id, tag })) });
+      const done = await pick(notifications);
+      if (done.length > 0) {
+        await push.removeDeliveredNotifications({ notifications: done.map(({ id, tag }) => ({ id, tag })) });
       }
     } catch {
       // Best effort: iOS refuses both calls until push registered this session, and the tray keeps them then.
@@ -276,7 +276,8 @@ export function createCapacitorPlatform(capacitor: CapacitorGlobal): Platform {
           cb(notification.data ?? {}),
         ),
       ),
-    clearChatNotifications,
+    clearChatNotifications: (place, upTo) => removeDelivered(readChatNotifications(place, upTo)),
+    clearSettledNotifications: (settled) => removeDelivered(settledNotifications(settled)),
     onBackButton: (cb) => listen(plugin("App").addListener("backButton", ({ canGoBack }) => cb(canGoBack))),
     // Optional, unlike the other plugins: without it nothing replaces the bundle, so there is nothing to confirm.
     appReady: async () => {
