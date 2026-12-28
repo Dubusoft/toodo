@@ -1,6 +1,6 @@
 import { REPO_MISMATCH_FIX, taskContract, taskRepo } from "./autopilot-plan.ts";
 import type { FlowDeps } from "./done-flow.ts";
-import { laneReportFile, missingLaneFiles } from "./lane-files.ts";
+import { laneReportFile, missingLaneFiles, prerequisitePlans } from "./lane-files.ts";
 import { pendingBlockingDecisions, readDecisions } from "./decision-store.ts";
 import { LaunchError, type TaskLaunch } from "./launch.ts";
 import type { LaneMode } from "./registry.ts";
@@ -71,7 +71,7 @@ export const taskLaunch = async (deps: TaskLaunchDeps, request: TaskLaunchReques
   const reportFile = laneReportFile(deps.config.stateDir, key);
   const planned = taskContract({
     task, tasks: new Map(tasks.map((t) => [t.id, t])), config: deps.config.autopilot, workspaceRepository, reportFile,
-    ...(repoFacts ? { repoFacts } : {}),
+    plans: prerequisitePlans(deps.config.stateDir, tasks), ...(repoFacts ? { repoFacts } : {}),
   }, {
     autopilot: false, ...(request.done !== undefined ? { done: request.done } : {}), ...(request.mode ? { mode: request.mode } : {}),
     ...(request.model ? { model: request.model } : {}), ...(request.machine ? { machine: request.machine } : {}),

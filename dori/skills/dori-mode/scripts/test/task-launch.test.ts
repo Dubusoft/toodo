@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { existsSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import type { ToodoTask } from "../src/autopilot.ts";
+import { laneOutputDir, prepareLaneBrief } from "../src/lane-files.ts";
 import { laneBriefPath } from "../src/launch.ts";
 import { type OwnerDecision, updateDecisions } from "../src/decision-store.ts";
 import { doneSyntaxErrors } from "../src/signals.ts";
@@ -43,6 +44,30 @@ test("a task renders its brief in memory with the policy from its refs, and noth
   expect(launch.done).toBe(`file ${JSON.stringify(join(state.dir, "..", "research", "work-5", "report.md"))}`);
   expect(base).toBeUndefined();
   expect(existsSync(laneBriefPath(state.dir, "work-5"))).toBe(false);
+});
+
+test("a finished prerequisite's plan.md ships with the brief, from its newest lane that wrote one; nothing else of a prerequisite does", async () => {
+  const stateDir = join(state.dir, "state");
+  const leave = (key: string, name: string) => {
+    mkdirSync(laneOutputDir(stateDir, key), { recursive: true });
+    writeFileSync(join(laneOutputDir(stateDir, key), name), `${key} ${name}`);
+  };
+  for (const key of ["ap-2-1", "ap-2-2", "ap-4-1", "ap-5-1"]) leave(key, "plan.md");
+  for (const key of ["ap-2-2", "ap-2-3", "ap-3-1"]) leave(key, "report.md");
+  const done = { status: "done", resolution: "completed" } as const;
+  const prerequisites = [
+    task(2, { ...done, refs: ["lane:ap-2-1", "lane:ap-2-2", "lane:ap-2-3", "lane:../escape"] }),
+    task(3, { ...done, refs: ["lane:ap-3-1"] }),
+    task(4, { status: "done", resolution: "not_adopted", refs: ["lane:ap-4-1"] }),
+    task(5, { status: "in_review", refs: ["lane:ap-5-1"] }),
+  ];
+  const base = deps([task(6, { dependsOn: [2, 3, 4, 5] }), ...prerequisites], "acme/app");
+  const { launch } = await taskLaunch({ ...base, config: { ...base.config, stateDir } }, { key: "work-6", task: 6 });
+  const { files, notes } = prepareLaneBrief({ key: "work-6", stateDir, briefText: launch.briefText, requiredReport: false });
+  expect(files.tree.files.map((f) => Buffer.from(f.base64, "base64").toString())).toEqual(["ap-2-2 plan.md"]);
+  expect(files.references.map((r) => launch.briefText.slice(r.start, r.end))).toEqual([join(laneOutputDir(stateDir, "ap-2-2"), "plan.md")]);
+  expect(notes).toEqual([]);
+  expect(launch.briefText).toContain("- #3 Task 3 (done, completed)\n- #4 Task 4 (done, not_adopted)\n- #5 Task 5 (in_review)\n");
 });
 
 test("an issue: ref on a repo task gives ghIssue and a Done that closes the issue too", async () => {

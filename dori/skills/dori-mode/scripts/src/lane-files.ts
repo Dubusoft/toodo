@@ -4,7 +4,8 @@ import { closeSync, constants, existsSync, fstatSync, fsyncSync, linkSync, lstat
 import { homedir } from "node:os";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { bytes, checkLaneFilesBody, compare, FILE_LIMITS, hash, invalidFiles, LaneFileError, limit, MARKER, portableComponent, portablePath, treeDigest, validateFileKey, validateLaneTree } from "./lane-file-contract.ts";
-import type { Lane } from "./registry.ts";
+import type { ToodoTask } from "./autopilot.ts";
+import { type Lane, LANE_KEY } from "./registry.ts";
 import { acquireStateLock, StateLockError } from "./state-lock.ts";
 import { syncDir } from "./durable-write.ts";
 import { saveJsonFile } from "./store.ts";
@@ -467,6 +468,19 @@ export const laneReportFile = (stateDir: string, key: string): string => install
 export const LANE_NOT_ADOPTED_NAME = "not-adopted.md";
 /** Where a lane's `not-adopted.md` lands on the lead host: it closes the lane not adopted instead of on its PR (done-flow.ts). */
 export const laneNotAdoptedFile = (stateDir: string, key: string): string => installedLaneFile(laneOutputDir(stateDir, key), key, LANE_NOT_ADOPTED_NAME);
+/** The plan a planning lane writes in DORI_LANE_OUT for the tasks that depend on its task. */
+const LANE_PLAN_NAME = "plan.md";
+/**
+ * The plan file each of `prerequisites` left on the lead host, by task id: the `plan.md` of its newest lane (the last
+ * `lane:` ref) that wrote one. Only that name counts, so a prerequisite's report and other outputs never reach the next
+ * lane. A prerequisite that is open or was not adopted has no plan to follow.
+ */
+export const prerequisitePlans = (stateDir: string, prerequisites: readonly ToodoTask[]): ReadonlyMap<number, string> =>
+  new Map(prerequisites.filter((t) => t.status === "done" && t.resolution !== "not_adopted").flatMap((t) => {
+    const path = t.refs.filter((ref) => ref.startsWith("lane:")).map((ref) => ref.slice("lane:".length).trim()).reverse()
+      .filter((key) => LANE_KEY.test(key)).map((key) => installedLaneFile(laneOutputDir(stateDir, key), key, LANE_PLAN_NAME)).find(existsSync);
+    return path === undefined ? [] : [[t.id, path] as const];
+  }));
 /**
  * The three summary lines a lane writes in DORI_LANE_OUT for the owner (`what:`, `how:`, `result:`), shown in every
  * result post about it once they pass the owner post checks (lane-toodo.ts laneSummary).
