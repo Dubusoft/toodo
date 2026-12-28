@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { ChevronLeft, ChevronRight, Download } from "lucide-react";
 import { Badge } from "@astryxdesign/core/Badge";
@@ -10,9 +10,10 @@ import { ToggleButton, ToggleButtonGroup } from "@astryxdesign/core/ToggleButton
 import { TaskTypeBadge } from "@/components/task-type-badge";
 import { Button, IconButton } from "@/components/button";
 import { CollapseChevron } from "@/components/collapse";
-import { EmptyState, MissingPlanMark, TaskLabels } from "@/components/task-common";
-import { PullRequestLink } from "@/components/pull-request-link";
-import { TaskEditForm } from "@/components/task-edit-form";
+import { useDoriConnected } from "@/components/dori-config-panel";
+import { OutcomeBadge, TaskRow, oneHour, type Folds, type PlanEdit, type RecapContext, type Shown } from "@/components/review-rows";
+import { RecapSummary, TopicSections, type SummaryAsk } from "@/components/review-summary";
+import { EmptyState } from "@/components/task-common";
 import { inputClass } from "@/components/workspace-list";
 import { When } from "@/components/when";
 import {
@@ -21,12 +22,10 @@ import {
   type ReviewEntry,
   type ReviewReport,
   type ReviewSnapshotId,
+  type ReviewSummaryTopic,
   type ReviewTimeZone,
-  type Task,
   type TaskId,
-  type Timestamp,
   type Workspace,
-  type WorkspaceId,
 } from "@/lib/bindings";
 import {
   unwrap,
@@ -35,13 +34,13 @@ import {
   useReview,
   useReviewSnapshot,
   useReviewSnapshots,
+  useReviewSummary,
   useReviewTimeZone,
   useSaveReviewSnapshot,
   useSetReviewTimeZone,
   useWorkspaces,
 } from "@/lib/queries";
 import {
-  commitSubject,
   completedSections,
   durationKeys,
   filterEntries,
@@ -54,16 +53,16 @@ import {
   formatReviews,
   lateDetails,
   noReviewFilter,
-  noteLead,
   periodContaining,
   periodLabel,
   planVsActual,
-  pullRequestRef,
   pullRequestStats,
   remainingEntries,
   reviewLabels,
   shiftPeriod,
   summarize,
+  summaryRequest,
+  topicGroups,
   weekStarting,
   yearInReview,
   type PeriodKind,
@@ -71,13 +70,13 @@ import {
   type ReviewPeriod,
   type ReviewSummary,
 } from "@/lib/review";
-import { type MissingPlanField, missingPlan } from "@/lib/plan";
 import { toneFill, toneText } from "@/lib/status-styles";
 import { useI18n, useMessages } from "@/lib/i18n";
 import type { Messages } from "@/locales/en";
-import { activeSeconds, formatDate, formatFull, waitingSeconds, workSegments } from "@/lib/timeline";
+import { formatDate, formatFull } from "@/lib/timeline";
 import { cn } from "@/lib/utils";
 import { platform } from "@/platform";
+import { useAskReviewSummary, useReviewSummaryStatus } from "@/web/review-summary";
 import { breakAtHyphens } from "@/components/break-at-hyphens";
 
 /** Selector values for the choices the review state keeps as `null`. */
@@ -91,8 +90,8 @@ const periodKinds = ["week", "month", "quarter", "year", "custom"] as const sati
 const listedCompleted = 10;
 /** The threads a section shows before its Show more button. */
 const sectionThreads = 3;
-/** An hour in seconds: shorter medians and task times are left out. */
-const oneHour = 3600;
+/** No fold open, as in a view that is no longer shown. */
+const noFolds: ReadonlySet<string> = new Set();
 
 /**
  * Whether the page is being printed. Printing opens every fold of the recap, so the printout holds all of it; the
@@ -216,42 +215,18 @@ function TimeZoneForm({ timeZone, onClose }: { timeZone: ReviewTimeZone; onClose
   );
 }
 
-/** What the review shows: the live review of a period or a saved one. */
-interface Shown {
-  period: ReviewPeriod;
-  entries: ReviewEntry[];
-  /** The period as `[start, end)`, as the server judged it. */
-  start: Timestamp;
-  end: Timestamp;
-  timeZone: string;
-  /** The time durations and due dates are judged at: now, or when the review was saved. */
-  now: Timestamp;
-}
-
-/** What the review shows that a caller can keep: the period, the filters, and the open saved review. */
+/**
+ * What the review shows that a caller can keep, so the page comes back as it was left: the period, the filters, the
+ * open saved review, the folds open in it, and how far the page was scrolled.
+ */
 export interface ReviewView {
   period: ReviewPeriod;
   filter: ReviewFilter;
   snapshotId: ReviewSnapshotId | null;
-}
-
-/** The task whose edit form a missing-plan mark opened, and the field it focuses. */
-type PlanEdit = { id: TaskId; field: MissingPlanField };
-
-/** What every task row of the recap shares. */
-interface RecapContext {
-  shown: Shown;
-  /** Workspace names by ID, deleted workspaces included. */
-  names: ReadonlyMap<WorkspaceId, string>;
-  /** The period's noun, such as `week`, which names the commits made in it. */
-  noun: string;
-  /** Whether the tasks can be edited, which those of a saved review cannot. */
-  editable: boolean;
-  editingPlan: PlanEdit | null;
-  onEditPlan: (edit: PlanEdit | null) => void;
-  onShowTask?: (id: TaskId) => void;
-  /** Whether the page is being printed, which opens every fold. */
-  printing: boolean;
+  /** The keys of the open folds (see `Folds`). */
+  folds: string[];
+  /** The scroll position of the page's scroller, the `<main>` the page is in. */
+  scrollTop: number;
 }
 
 export function Review({
@@ -262,6 +237,7 @@ export function Review({
   onShowTask?: (id: TaskId) => void;
   /** The view to start from, as `onViewChange` last reported it; this week with no filter when null. */
   view?: ReviewView | null;
+  /** Receives the view when the page goes, such as when a task is opened from it. */
   onViewChange?: (view: ReviewView) => void;
 }) {
   const { m, locale } = useI18n();
@@ -274,7 +250,40 @@ export function Review({
   const [editingPlan, setEditingPlan] = useState<PlanEdit | null>(null);
   // The saved review on screen; null for the live review of `period`.
   const [snapshotId, setSnapshotId] = useState<ReviewSnapshotId | null>(view?.snapshotId ?? null);
-  useEffect(() => onViewChange?.({ period, filter, snapshotId }), [period, filter, snapshotId, onViewChange]);
+  // Every fold starts closed again, and a scroll position still to bring back is dropped, for another period, saved
+  // review, or filter.
+  const foldKey = JSON.stringify([period, snapshotId, filter]);
+  // The open folds with the view they belong to: at first those the view to start from left open.
+  const [openFolds, setOpenFolds] = useState<{ of: string; keys: ReadonlySet<string> }>(() => ({
+    of: foldKey,
+    keys: new Set(view?.folds),
+  }));
+  const open = openFolds.of === foldKey ? openFolds.keys : noFolds;
+  const folds: Folds = {
+    isOpen: (key) => open.has(key),
+    toggle: (key) =>
+      setOpenFolds((current) => {
+        const keys = new Set(current.of === foldKey ? current.keys : noFolds);
+        if (!keys.delete(key)) keys.add(key);
+        return { of: foldKey, keys };
+      }),
+  };
+  // The page, whose scroller is the <main> it is in.
+  const page = useRef<HTMLElement>(null);
+  // The view as last shown, which goes to `onViewChange` when the page goes, with how far the page was scrolled.
+  const shownView = useRef<Omit<ReviewView, "scrollTop"> | null>(null);
+  useLayoutEffect(() => {
+    shownView.current = { period, filter, snapshotId, folds: [...open] };
+  });
+  useLayoutEffect(() => {
+    const scroller = page.current?.closest("main");
+    // A layout cleanup runs while the page is still in the scroller, before what replaces it limits the scroll.
+    return () => {
+      if (shownView.current) onViewChange?.({ ...shownView.current, scrollTop: scroller?.scrollTop ?? 0 });
+    };
+  }, [onViewChange]);
+  // The scroll position of the view to start from, brought back once its data has rendered from the cache.
+  const restoring = useRef(view && view.scrollTop > 0 ? { of: foldKey, top: view.scrollTop } : null);
   // Whether Delete of the saved review on screen asks for confirmation, in place of its button.
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   // Whether the form that changes the time zone is open; the Export menu of the live review opens it.
@@ -333,8 +342,35 @@ export function Review({
     .filter(Boolean)
     .join(", ");
   const noun = m.review.periodNouns[shownPeriod.kind];
-  // Every fold starts closed again for another period, saved review, or filter.
-  const foldKey = JSON.stringify([period, snapshotId, filter]);
+  const doriConnected = useDoriConnected();
+  // Only the live recap of unfiltered work shows a summary, which covers the tasks of every label.
+  const summaryShown = !viewing && filter.label === null && !nothingRecorded && !nothingMatches;
+  const summaryOf = summaryRequest(period, filter.workspaceId);
+  const written = useReviewSummary(summaryOf, summaryShown);
+  const summaryStatus = useReviewSummaryStatus(summaryOf, summaryShown && doriConnected === true);
+  const asking = useAskReviewSummary(summaryOf);
+  // Asking for a summary takes Dori set up and the status of a request: until both are known, nothing offers it.
+  const ask: SummaryAsk | null =
+    summaryShown && doriConnected === true && summaryStatus.data ? { status: summaryStatus.data, ...asking } : null;
+  const context: RecapContext | undefined = shown && {
+    shown,
+    names,
+    noun,
+    editable: !viewing,
+    editingPlan,
+    onEditPlan: setEditingPlan,
+    onShowTask,
+    printing,
+    folds,
+  };
+  const settled = review.data !== undefined && !written.isLoading && !summaryStatus.isLoading;
+  useLayoutEffect(() => {
+    const target = restoring.current;
+    if (target === null || (target.of === foldKey && !settled)) return;
+    restoring.current = null;
+    const scroller = page.current?.closest("main");
+    if (target.of === foldKey && scroller) scroller.scrollTop = target.top;
+  });
 
   function moveTo(next: ReviewPeriod) {
     setNotice(null);
@@ -430,7 +466,7 @@ export function Review({
   }
 
   return (
-    <section aria-labelledby="review-heading" className="flex flex-col gap-4 print:pb-0">
+    <section ref={page} aria-labelledby="review-heading" className="flex flex-col gap-4 print:pb-0">
       <header className="flex flex-col gap-1">
         <h2 id="review-heading" className="text-xl font-semibold tracking-tight">
           {viewing && snapshot.data ? keepDatesWhole(snapshot.data.summary.title) : m.review.periodTitles[shownPeriod.kind]}
@@ -621,6 +657,16 @@ export function Review({
                     ? []
                     : [
                         { type: "divider" as const },
+                        // With ten or fewer completed tasks the page has no button for the summary; this asks instead.
+                        ...(ask && summary && summary.completed <= listedCompleted
+                          ? [
+                              {
+                                label: m.review.writeSummary,
+                                isDisabled: !ask.status.connected || ask.asking || ask.status.pending?.state === "writing",
+                                onClick: ask.ask,
+                              },
+                            ]
+                          : []),
                         {
                           label: m.review.changeTimeZone,
                           isDisabled: !entries || !timeZone.data,
@@ -736,26 +782,26 @@ export function Review({
           }
         />
       )}
-      {shown && entries && summary && entries.length > 0 && (
+      {shown && entries && summary && context && entries.length > 0 && (
         <>
-          <ReviewSummaryPanel summary={summary} />
-          <TimeAndPlanPanel shown={shown} entries={entries} summary={summary} />
-          {shownPeriod.kind === "year" && <YearInReviewPanel entries={entries} />}
+          <CountsPanel summary={summary} />
+          {summaryShown && (
+            <RecapSummary
+              summary={written.data ?? null}
+              entries={entries}
+              inPage={summary.completed > listedCompleted}
+              ask={ask}
+              context={context}
+            />
+          )}
           <RecapWork
-            key={foldKey}
             entries={entries}
             completed={summary.completed}
-            context={{
-              shown,
-              names,
-              noun,
-              editable: !viewing,
-              editingPlan,
-              onEditPlan: setEditingPlan,
-              onShowTask,
-              printing,
-            }}
+            topics={summaryShown ? (written.data?.topics ?? []) : []}
+            context={context}
           />
+          <TimeAndPlanPanel shown={shown} entries={entries} summary={summary} />
+          {shownPeriod.kind === "year" && <YearInReviewPanel entries={entries} />}
         </>
       )}
     </section>
@@ -773,57 +819,22 @@ function keepDatesWhole(text: string): ReactNode {
     .map((part, index) => (index % 2 === 1 ? <span key={index} className="whitespace-nowrap">{part}</span> : part));
 }
 
-/** `formatDuration`, with no time at all as `0h` rather than `<1h`. */
-function formatSpan(seconds: number, m: Messages): string {
-  return seconds === 0 ? m.review.hours(0) : formatDuration(seconds, m);
-}
-
 /**
- * The time a started task took, as of the time the review is judged at: its active against waiting time when either
- * reached an hour, and its waits in the shown period. Null when it has neither, or never started.
+ * The completed tasks, then the work still open. More than ten completed tasks fold into the topics of the written
+ * summary when it has any, or else into sections by what they meant, each showing its first threads, and the remaining
+ * work folds away after them; fewer make one list, in the order given, each with the first sentence of its note.
  */
-function timeOf(task: Task, { start, end, now }: Shown) {
-  const active = activeSeconds(task.timeline, now);
-  const waiting = waitingSeconds(task.timeline, now);
-  if (active === null || waiting === null) return null;
-  const spent = Math.max(active, waiting) >= oneHour ? { active, waiting } : null;
-  const waits = workSegments(task.timeline).filter(
-    (segment) => segment.state === "paused" && segment.start < end && (segment.end ?? now) > start,
-  );
-  return spent === null && waits.length === 0 ? null : { spent, waits };
-}
-
-/** A task's time as `timeOf` found it, each wait with the reason recorded when it began. */
-function TaskTime({ id, time: { spent, waits }, now }: { id: TaskId; time: NonNullable<ReturnType<typeof timeOf>>; now: Timestamp }) {
-  const { m, locale } = useI18n();
-  return (
-    <div role="group" aria-label={m.review.taskTime(id)} className="flex flex-col gap-0.5 text-xs text-muted-foreground">
-      {spent && <p>{m.review.activeAndWaiting(formatSpan(spent.active, m), formatSpan(spent.waiting, m))}</p>}
-      {waits.length > 0 && (
-        <ul aria-label={m.review.taskWaits(id)} className="flex flex-col gap-0.5">
-          {waits.map((wait) => (
-            <li key={wait.start} className="break-words-keep">
-              {breakAtHyphens(
-                (wait.end === null ? m.review.ongoingWait : m.review.endedWait)(
-                  formatSpan(Math.max((wait.end ?? now) - wait.start, 0), m),
-                  formatReviewDay(formatDate(wait.start), locale),
-                  wait.reason ?? m.review.noWaitReason,
-                ),
-              )}
-            </li>
-          ))}
-        </ul>
-      )}
-    </div>
-  );
-}
-
-/**
- * The completed tasks, then the work still open. More than ten completed tasks fold into sections by what they meant,
- * each showing its first threads, and the remaining work folds away after them; fewer make one list, in the order
- * given, each with the first sentence of its note. The folds keep their state while this stays mounted.
- */
-function RecapWork({ entries, completed, context }: { entries: ReviewEntry[]; completed: number; context: RecapContext }) {
+function RecapWork({
+  entries,
+  completed,
+  topics,
+  context,
+}: {
+  entries: ReviewEntry[];
+  completed: number;
+  topics: ReviewSummaryTopic[];
+  context: RecapContext;
+}) {
   const m = useMessages();
   const sectioned = completed > listedCompleted;
   const remaining = remainingEntries(entries);
@@ -831,18 +842,22 @@ function RecapWork({ entries, completed, context }: { entries: ReviewEntry[]; co
     <>
       {completed === 0 ? (
         <p className="text-sm text-muted-foreground">{m.review.nothingFinished(context.noun)}</p>
+      ) : sectioned && topics.length > 0 ? (
+        <TopicSections groups={topicGroups(entries, topics)} context={context} />
       ) : sectioned ? (
         completedSections(entries).map(({ section, tasks, threads }) => (
           <TaskSection
             key={section}
+            fold={`section:${section}`}
             title={m.review.sections[section]}
             count={tasks}
             foldedAt={sectionThreads}
-            printing={context.printing}
+            context={context}
             rows={threads.map(({ entry, followUps }) => (
               <TaskRow
                 key={entry.task.id}
                 entry={entry}
+                place={`section:${section}`}
                 followUps={followUps}
                 lead={section === "unchanged"}
                 context={context}
@@ -852,17 +867,19 @@ function RecapWork({ entries, completed, context }: { entries: ReviewEntry[]; co
         ))
       ) : (
         <TaskSection
+          fold="section:completed"
           title={m.review.outcomes.completed}
           count={completed}
-          printing={context.printing}
+          context={context}
           rows={entries
             .filter(({ outcome }) => outcome === "completed")
             .map((entry) => (
               <TaskRow
                 key={entry.task.id}
                 entry={entry}
+                place="section:completed"
                 lead
-                badge={entry.task.resolution === "not_adopted" && <Badge className="shrink-0" label={m.review.notAdopted} />}
+                badge={<OutcomeBadge entry={entry} />}
                 context={context}
               />
             ))}
@@ -870,15 +887,17 @@ function RecapWork({ entries, completed, context }: { entries: ReviewEntry[]; co
       )}
       {remaining.length > 0 && (
         <TaskSection
+          fold="section:remaining"
           title={m.review.remainingWork}
           count={remaining.length}
           foldedAt={sectioned ? 0 : undefined}
-          printing={context.printing}
+          context={context}
           rows={remaining.map((entry) => (
             <TaskRow
               key={entry.task.id}
               entry={entry}
-              badge={<Badge className="shrink-0" label={m.review.outcomes[entry.outcome]} />}
+              place="section:remaining"
+              badge={<OutcomeBadge entry={entry} />}
               context={context}
             />
           ))}
@@ -890,26 +909,29 @@ function RecapWork({ entries, completed, context }: { entries: ReviewEntry[]; co
 
 /**
  * Task rows under a heading with their count, as a region named by the heading. Folded, it lists the first `foldedAt`
- * rows and a button that lists the rest; it lists every row without `foldedAt`, and while printing.
+ * rows and a button that lists the rest; it lists every row without `foldedAt`, and while printing. `fold` is its key
+ * among the page's folds.
  */
 function TaskSection({
   title,
   count,
   rows,
   foldedAt,
-  printing,
+  fold,
+  context,
 }: {
   title: string;
   count: number;
   rows: ReactNode[];
   foldedAt?: number;
-  printing: boolean;
+  fold: string;
+  context: RecapContext;
 }) {
   const m = useMessages();
-  const [expanded, setExpanded] = useState(false);
+  const expanded = context.folds.isOpen(fold);
   const toggle = useRef<HTMLButtonElement>(null);
   const hidden = foldedAt === undefined ? 0 : Math.max(rows.length - foldedAt, 0);
-  const listed = hidden === 0 || expanded || printing ? rows : rows.slice(0, foldedAt);
+  const listed = hidden === 0 || expanded || context.printing ? rows : rows.slice(0, foldedAt);
   return (
     <section aria-label={title} className="flex flex-col gap-2">
       <h3 className="text-sm font-semibold">
@@ -926,162 +948,13 @@ function TaskSection({
           label={expanded ? m.review.showLess : m.review.showMore(hidden)}
           aria-expanded={expanded}
           onClick={() => {
-            flushSync(() => setExpanded(!expanded));
+            flushSync(() => context.folds.toggle(fold));
             // Folding a long list carries the button far up; it keeps focus and is brought back into view.
             if (expanded) toggle.current?.scrollIntoView?.({ block: "nearest" });
           }}
         />
       )}
     </section>
-  );
-}
-
-/**
- * One task of the recap: its type, number, title (which opens it), pull request, workspace, and time on one line,
- * with toggles under it for the completed tasks that followed up on it, which open as rows nested under it, and for
- * its details. `lead` shows the first sentence of its note while the details are closed; `badge` follows the title.
- */
-function TaskRow({
-  entry,
-  followUps = [],
-  lead = false,
-  badge,
-  context,
-}: {
-  entry: ReviewEntry;
-  followUps?: ReviewEntry[];
-  lead?: boolean;
-  badge?: ReactNode;
-  context: RecapContext;
-}) {
-  const m = useMessages();
-  const { task, at, commits, archived, pullRequest } = entry;
-  const [detailsOpen, setDetailsOpen] = useState(false);
-  const [followUpsOpen, setFollowUpsOpen] = useState(false);
-  // Archived tasks and saved reviews cannot be edited, so only live tasks offer to add a missing plan.
-  const editable = context.editable && !archived;
-  const planEdit = editable && context.editingPlan?.id === task.id ? context.editingPlan : null;
-  const planMissing = editable && missingPlan(task).length > 0;
-  const time = timeOf(task, context.shown);
-  const hasDetails =
-    task.labels.length > 0 ||
-    planMissing ||
-    planEdit !== null ||
-    Boolean(task.completionNote) ||
-    time !== null ||
-    commits.length > 0;
-  const detailsShown = hasDetails && (detailsOpen || context.printing);
-  const followUpsShown = followUps.length > 0 && (followUpsOpen || context.printing);
-  const leadShown = lead && !detailsShown ? noteLead(task) : null;
-  const pullRequestUrl = pullRequestRef(task);
-  const workspace = context.names.get(task.workspaceId) ?? m.review.unnamedWorkspaceTitle(task.workspaceId);
-  return (
-    <li className="flex flex-col gap-1 px-3 py-2">
-      <div className="flex min-w-0 items-center gap-2 max-md:flex-wrap">
-        <TaskTypeBadge type={task.taskType} />
-        <span className="shrink-0 text-xs text-muted-foreground">#{task.id}</span>
-        <button
-          type="button"
-          aria-label={m.review.openTask(task.id, task.title)}
-          title={task.title}
-          onClick={() => context.onShowTask?.(task.id)}
-          // A phone gives the title a line of its own, after the badges, and shows two lines of it,
-          // since a touch cannot show the title tooltip. The span clamps them: WebKit does not clamp the
-          // lines of a button itself.
-          className="min-w-0 flex-1 text-left text-sm font-medium hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring md:truncate max-md:order-last max-md:min-h-11 max-md:basis-full"
-        >
-          <span className="break-words-keep max-md:line-clamp-2">{breakAtHyphens(task.title)}</span>
-        </button>
-        {badge}
-        {archived && <Badge className="shrink-0" label={m.review.archived} />}
-        {pullRequestUrl && <PullRequestLink url={pullRequestUrl} stats={pullRequest} />}
-        {/* A long workspace name gives way before the title does, and the time stays whole. */}
-        <span className="flex min-w-0 max-w-[30%] items-center gap-1 text-xs text-muted-foreground max-md:hidden print:flex">
-          <span className="truncate" title={workspace}>
-            {workspace}
-          </span>{" "}
-          <span className="shrink-0">
-            &middot; <When at={at} />
-          </span>
-        </span>
-      </div>
-      {leadShown && (
-        <p className="line-clamp-2 break-words-keep text-xs text-muted-foreground">{breakAtHyphens(leadShown)}</p>
-      )}
-      {(followUps.length > 0 || hasDetails) && (
-        // The negative margin cancels the first button's padding, lining its chevron up with the row's text.
-        <div className="-ms-3 flex flex-wrap items-center gap-x-1 print:hidden">
-          {followUps.length > 0 && (
-            <Button
-              size="sm"
-              variant="ghost"
-              className="max-md:min-h-11"
-              icon={<CollapseChevron open={followUpsOpen} className="size-3.5 text-muted-foreground" />}
-              label={m.review.taskFollowUps(task.id, followUps.length)}
-              aria-expanded={followUpsOpen}
-              onClick={() => setFollowUpsOpen(!followUpsOpen)}
-            >
-              {m.review.followUps(followUps.length)}
-            </Button>
-          )}
-          {hasDetails && (
-            <Button
-              size="sm"
-              variant="ghost"
-              className="max-md:min-h-11"
-              icon={<CollapseChevron open={detailsOpen} className="size-3.5 text-muted-foreground" />}
-              label={m.review.taskDetails(task.id)}
-              aria-expanded={detailsOpen}
-              onClick={() => setDetailsOpen(!detailsOpen)}
-            >
-              {m.review.details}
-            </Button>
-          )}
-        </div>
-      )}
-      {detailsShown && (
-        <div className="flex flex-col gap-1.5">
-          <TaskLabels task={task} />
-          {planEdit ? (
-            <TaskEditForm task={task} focusPlan={planEdit.field} onDone={() => context.onEditPlan(null)} />
-          ) : (
-            planMissing && (
-              // On a phone the mark's tap area reaches 12px above it; the margin keeps that off the toggles.
-              <p className="text-xs text-muted-foreground print:hidden max-md:mt-3">
-                <MissingPlanMark task={task} onEdit={(field) => context.onEditPlan({ id: task.id, field })} />
-              </p>
-            )
-          )}
-          {task.completionNote && (
-            <p aria-label={m.review.completionNote(task.id)} className="whitespace-pre-line break-words-keep text-xs">
-              {breakAtHyphens(task.completionNote)}
-            </p>
-          )}
-          {time && <TaskTime id={task.id} time={time} now={context.shown.now} />}
-          {commits.length > 0 && (
-            <ul aria-label={m.review.taskCommits(task.id, context.noun)} className="flex flex-col gap-0.5">
-              {commits.map((commit) => (
-                <li key={commit.sha} className="flex gap-2 text-xs" title={commit.author}>
-                  <code className="shrink-0 text-muted-foreground">{commit.sha.slice(0, 7)}</code>
-                  <span className="truncate">{commitSubject(commit.message)}</span>
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
-      )}
-      {followUpsShown && (
-        // A rule down the side nests the follow-ups under this task; they reach the row's end, as its line does.
-        <ul
-          aria-label={m.review.taskFollowUps(task.id, followUps.length)}
-          className="-me-3 ms-1 flex flex-col divide-y border-s-2"
-        >
-          {followUps.map((followUp) => (
-            <TaskRow key={followUp.task.id} entry={followUp} context={context} />
-          ))}
-        </ul>
-      )}
-    </li>
   );
 }
 
@@ -1247,7 +1120,7 @@ function TimeAndPlanPanel({ shown, entries, summary }: { shown: Shown; entries: 
  * The counts above zero on one line, then the size of the merged pull requests of the completed tasks and the
  * completions per month, each when there is one; nothing when no count is above zero.
  */
-function ReviewSummaryPanel({ summary }: { summary: ReviewSummary }) {
+function CountsPanel({ summary }: { summary: ReviewSummary }) {
   const { m, locale } = useI18n();
   const counts = [
     { label: m.review.outcomes.completed, count: summary.completed },
@@ -1260,7 +1133,7 @@ function ReviewSummaryPanel({ summary }: { summary: ReviewSummary }) {
   const perMonth = summary.completed > 0 ? summary.completedPerMonth : null;
   const busiestMonth = Math.max(1, ...(perMonth ?? []).map(({ count }) => count));
   return (
-    <section aria-label={m.review.summary} className="flex flex-col gap-2">
+    <section aria-label={m.review.counts} className="flex flex-col gap-2">
       <dl className="flex flex-wrap gap-x-5 gap-y-1 text-sm">
         {counts.map(({ label, count }) => (
           <div key={label} className="flex items-baseline gap-1.5">

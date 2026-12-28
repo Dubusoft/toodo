@@ -10,6 +10,7 @@ import type {
 } from "../../src/lib/lane-conversation.ts";
 import type { MachineJob, MachineReply, MachineRequest } from "../../src/lib/machines.ts";
 import type { GitHubEvent } from "../../src/lib/remote-access.ts";
+import type { ReviewSummaryOrder, ReviewSummaryOrderReply } from "../../src/lib/review-summary-request.ts";
 import type { ScheduleReply, ScheduleRequest } from "../../src/lib/supervisor-schedules.ts";
 
 /** How often the Worker reports that its event loop still runs. */
@@ -29,14 +30,16 @@ export type ServerUpdateReply =
   | { readonly ok: false; readonly error: string };
 
 /**
- * Host to Worker: shut down and post `stopped` once done; or apply a scheduled-jobs, machines, manual-lane or web terminal
- * request and answer with its `id`. `github-events` is unanswered: one page of the GitHub event queue the host read, sent
- * after every successful read, an empty one included, so the Worker also learns that the queue is being followed.
+ * Host to Worker: shut down and post `stopped` once done; or apply a scheduled-jobs, review summary, machines,
+ * manual-lane or web terminal request and answer with its `id`. `github-events` is unanswered: one page of the GitHub
+ * event queue the host read, sent after every successful read, an empty one included, so the Worker also learns that
+ * the queue is being followed.
  */
 export type HostToWorker =
   | { readonly type: "stop" }
   | { readonly type: "github-events"; readonly events: readonly GitHubSignal[] }
   | { readonly type: "schedules"; readonly id: number; readonly request: ScheduleRequest }
+  | { readonly type: "review-summary"; readonly id: number; readonly order: ReviewSummaryOrder }
   | { readonly type: "machines"; readonly id: number; readonly request: MachineRequest }
   | { readonly type: "server-update"; readonly id: number; readonly request: ServerUpdateRequest }
   | LaneHostToWorker;
@@ -63,6 +66,7 @@ export type WorkerToHost =
   | { readonly type: "heartbeat" }
   | { readonly type: "stopped" }
   | { readonly type: "schedules"; readonly id: number; readonly reply: ScheduleReply }
+  | { readonly type: "review-summary"; readonly id: number; readonly reply: ReviewSummaryOrderReply }
   | { readonly type: "machines"; readonly id: number; readonly reply: MachineReply }
   | { readonly type: "machine-job"; readonly job: MachineJob }
   | { readonly type: "server-update"; readonly id: number; readonly reply: ServerUpdateReply }

@@ -19,6 +19,7 @@ import type { ServerUpdateBridge } from "./http/server-update.ts";
 import { createHandler } from "./http/server.ts";
 import type { RemoteBridge } from "./http/remote.ts";
 import { loopbackOrigin } from "./http/sign-in.ts";
+import type { ReviewSummaryBridge } from "./http/review-summary-request.ts";
 import type { ScheduleBridge } from "./http/supervisor-schedules.ts";
 import { Services } from "./http/services.ts";
 import { readPasswordHash, WEB_PASSWORD_FILE } from "./http/password.ts";
@@ -146,11 +147,13 @@ export async function stopServing(server: Server<undefined>, name: string): Prom
 }
 
 /**
- * What the host adds to the core it serves: the supervisor's scheduled jobs, its Settings > Dori machine requests and its
- * manual lanes, Dori's config file and secret store for the Settings page, and remote access through toodo.dev.
+ * What the host adds to the core it serves: the supervisor's scheduled jobs, its orders for review summaries, its
+ * Settings > Dori machine requests and its manual lanes, Dori's config file and secret store for the Settings page, and
+ * remote access through toodo.dev.
  */
 export type CoreOptions = {
   readonly schedules?: ScheduleBridge;
+  readonly reviewSummary?: ReviewSummaryBridge;
   readonly machines?: MachineBridge;
   readonly lanes?: LaneBridge;
   /** The server's own update, started from the app and run by the supervisor. */
@@ -229,6 +232,7 @@ export async function openCore(config: Config, options: CoreOptions = {}): Promi
     webDir: config.webDir,
     clientMetadata: httpClientMetadataFetcher(),
     ...(options.schedules ? { schedules: options.schedules } : {}),
+    ...(options.reviewSummary ? { reviewSummary: options.reviewSummary } : {}),
     ...(options.doriConfig ? { doriConfig: options.doriConfig } : {}),
     ...(options.doriSecrets ? { doriSecrets: options.doriSecrets } : {}),
     ...(options.machines ? { machines: options.machines } : {}),

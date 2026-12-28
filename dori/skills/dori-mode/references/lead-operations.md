@@ -31,3 +31,23 @@ Register it with `dori schedule add`: a kebab-case name, a cron in `displayTimeZ
 Register a recurring project summary as a `--text` job (for example `--kind PROJECT_SUMMARY`, text: run `dori summary` and send each block), never `--command`: command output arrives flattened into one 500-character line. For an on-time wake, add the kind to config `eventPolicy.kinds` as `lead-urgent`.
 
 The owner can change its time and whether an interrupted command runs again, or remove it, in Settings > Dori, or ask you (`dori schedule edit|remove`). When such an event arrives, do what its text says.
+
+## Recap summaries
+
+Urgent `REVIEW_SUMMARY_REQUESTED <period> <from>..<to> workspace=<id|all> requested=<time>: ...` means the owner pressed Write summary on the Recap screen. Write it now: the app waits 10 minutes. No chat message is needed.
+
+1. Call the Toodo MCP tool `review_report` with `period`, `from` (and `to` for `custom`), `workspace_id` unless `all`, and `format` `brief`.
+2. Call `save_review_summary` for the same period and workspace, with `as_of` set to the number in the report's "Records as of" line and no `label`.
+3. When the save is refused, fix what the reasons name and save again. If it cannot be written, the app says so after 10 minutes and offers Retry.
+
+Write in the owner's language (`ownerLanguage`), in plain words a non-developer understands, one or two sentences a line, each line starting with its bold Markdown label (`**...:**`). The five lines, in this order:
+
+1. What is new.
+2. What was fixed.
+3. What was tidied up.
+4. What ended without changes: the tasks under "Completed" marked `not adopted`.
+5. What is left: only tasks planned or started in the period and still not done, which the report lists under "Awaiting completion", "Started" and "Planned". In a past period one of them may have been done since, so check its status with `get_task` and leave it out if so.
+
+Leave out a line that has nothing to say, except the last: with nothing left, say so in it, with `nothing_left` true and no `task_ids`. Every other line names in `task_ids` the tasks it rests on, only tasks from the report. Counts in the text come from the report.
+
+Topics group the tasks under "Completed" into about 5 to 10, each named in a few plain words by what its tasks were about for the user, not by task type. Each task goes in one topic; leave out the ones that fit none (the app lists them as Other).

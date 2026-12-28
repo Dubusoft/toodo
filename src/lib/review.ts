@@ -1,11 +1,15 @@
 import type {
   PullRequestSnapshot,
   ReviewEntry,
+  ReviewSummaryRequest,
+  ReviewSummaryTopic,
   Task,
+  TaskId,
   TaskType,
   Timestamp,
   WorkspaceId,
 } from "@/lib/bindings";
+import type { ReviewSummaryStatus } from "@/lib/review-summary-request";
 import { activeSeconds, formatDate } from "@/lib/timeline";
 import {
   dueEnd,
@@ -586,4 +590,59 @@ export function filterEntries(entries: ReviewEntry[], filter: ReviewFilter): Rev
 /** The labels of the reviewed tasks, sorted, to filter them by. */
 export function reviewLabels(entries: ReviewEntry[]): string[] {
   return [...new Set(entries.flatMap(({ task }) => task.labels))].sort();
+}
+
+/** The summary of `period` to read or ask for: `to` only for a custom period, `workspaceId` only for one workspace. */
+export function summaryRequest(period: ReviewPeriod, workspaceId: WorkspaceId | null): ReviewSummaryRequest {
+  return {
+    period: period.kind,
+    from: period.from,
+    ...(period.kind === "custom" ? { to: period.to } : {}),
+    ...(workspaceId === null ? {} : { workspaceId }),
+  };
+}
+
+/** How often the status of a summary request is read again while the recap shows it, in milliseconds. */
+const summaryStatusRefreshMs = 30_000;
+
+/**
+ * When to read the status of a summary request again, in milliseconds: every 30 seconds, and a second after a request
+ * the lead is still writing runs out, when that comes sooner, so its failure shows by itself. It counts on the
+ * server's `secondsLeft`, never on this device's clock.
+ */
+export function summaryStatusRefresh(status: ReviewSummaryStatus | undefined): number {
+  const pending = status?.pending;
+  if (pending?.state !== "writing") return summaryStatusRefreshMs;
+  return Math.min(summaryStatusRefreshMs, (Math.max(pending.secondsLeft, 0) + 1) * 1000);
+}
+
+/** The entries of the tasks `ids`, in that order and each once; a task no longer among `entries` is left out. */
+export function entriesOf(ids: readonly TaskId[], entries: readonly ReviewEntry[]): ReviewEntry[] {
+  const byId = new Map(entries.map((entry) => [entry.task.id, entry]));
+  return [...new Set(ids)].flatMap((id) => byId.get(id) ?? []);
+}
+
+/** A topic of a written summary with its completed entries; `name` is null for the completed tasks no topic has. */
+export interface TopicGroup {
+  name: string | null;
+  entries: ReviewEntry[];
+}
+
+/**
+ * The completed entries by the topics of a written summary, each in the order of `entries`: the topics in their order,
+ * leaving out those with no completed entry, then the completed entries no topic has.
+ */
+export function topicGroups(entries: readonly ReviewEntry[], topics: readonly ReviewSummaryTopic[]): TopicGroup[] {
+  const topicOf = new Map<TaskId, number>();
+  topics.forEach(({ taskIds }, index) => {
+    for (const id of taskIds) if (!topicOf.has(id)) topicOf.set(id, index);
+  });
+  const groups: TopicGroup[] = topics.map(({ name }) => ({ name, entries: [] }));
+  const other: TopicGroup = { name: null, entries: [] };
+  for (const entry of entries) {
+    if (entry.outcome !== "completed") continue;
+    const index = topicOf.get(entry.task.id);
+    (index === undefined ? other : groups[index]).entries.push(entry);
+  }
+  return [...groups, other].filter((group) => group.entries.length > 0);
 }

@@ -247,6 +247,10 @@ export const runHost = async (): Promise<void> => {
       remote,
       ...(mode === "off" ? {} : {
         schedules: (request) => supervisor?.schedules(request) ?? Promise.reject(new Error("the supervisor has not started")),
+        reviewSummary: {
+          connected: () => supervisor?.snapshot().state === "running",
+          request: (order) => supervisor?.reviewSummary(order) ?? Promise.reject(new Error("the supervisor has not started")),
+        },
         machines: (request) => supervisor?.machines(request) ?? Promise.reject(new Error("the supervisor has not started")),
         lanes: {
           stage: (request) => supervisor?.manualStart(request) ?? Promise.reject(new Error("the supervisor has not started")),

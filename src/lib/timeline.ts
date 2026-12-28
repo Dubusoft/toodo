@@ -48,6 +48,11 @@ export function formatWhen(at: Timestamp, now: Timestamp = Date.now() / 1000, lo
       age < 3600 ? [Math.trunc(diff / 60), "minute"] : age < 86400 ? [Math.trunc(diff / 3600), "hour"] : [Math.trunc(diff / 86400), "day"];
     return new Intl.RelativeTimeFormat(locale, { numeric: "auto", style: "short" }).format(value, unit);
   }
+  return formatDay(at, now, locale);
+}
+
+/** The day of `at` without the time ("Oct 12", with the year when it is not the year of `now`). */
+export function formatDay(at: Timestamp, now: Timestamp = Date.now() / 1000, locale: Locale = "en"): string {
   const date = new Date(at * 1000);
   const sameYear = date.getFullYear() === new Date(now * 1000).getFullYear();
   return date.toLocaleDateString(locale, { month: "short", day: "numeric", timeZone: displayTimeZone, ...(sameYear ? {} : { year: "numeric" }) });
