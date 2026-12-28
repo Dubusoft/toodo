@@ -7,7 +7,7 @@ import { claimDone, type FlowDeps, objectDone } from "../src/done-flow.ts";
 import { answerLane } from "../src/lane-answer.ts";
 import { laneOps, LaneOpsError } from "../src/lane-ops.ts";
 import { ackLaneMessage, openLaneMessages } from "../src/lane-messages.ts";
-import { openOperations, operationId, plan, settleOperation } from "../src/operations.ts";
+import { openOperations, operationId, plan } from "../src/operations.ts";
 import {
   decisionTargetOf, type OwnerDecision, patchOne, readDecisions, updateDecisions,
 } from "../src/decision-store.ts";
@@ -159,29 +159,26 @@ test("a steering message sent while the lane's runner is disconnected is typed a
   expect(t.cmdIds).toEqual([`op:demo-lane/lane-message/${ID}:2`]);
 });
 
-test("a send that may have been typed before a crash is never typed again: left alone while in flight, ambiguous once stale", async () => {
+test("a send a crash interrupted is left alone while in flight, then sent again once under its own cmdId", async () => {
   const t = await setup();
   t.control.pane = "take";
   queueSteering(t.messages, T0, lane, { id: ID, subject: "demo-lane done status", text: "[system] not done" });
-  const opId = operationId({ lane: lane.key, action: "lane-message", target: ID });
-  plan(t.ops, T0, { lane: lane.key, action: "lane-message", target: ID });
-  settleOperation(t.ops, T0, opId, "attempted", "attempted");
+  const spec = { lane: lane.key, action: "lane-message", target: ID };
+  t.ops.put({ ...plan(t.ops, T0, spec), state: "attempted", attempts: 1 });
 
   // Another process's attempt still within ATTEMPT_IN_FLIGHT_MS: not reconciled under it, nothing typed.
   await t.pass();
-  expect(t.ops.get(opId)?.state).toBe("attempted");
+  expect(t.ops.get(operationId(spec))?.state).toBe("attempted");
   expect(t.cmdIds).toEqual([]);
 
-  // Past it the attempt was interrupted: its read-back cannot tell, so the message is never retyped.
+  // Past it the attempt was interrupted: this runner has no record of its cmdId, so it types the text now, once.
   t.clock.at += ATTEMPT_IN_FLIGHT_MS;
   await t.pass();
-  expect(t.ops.get(opId)?.state).toBe("ambiguous");
-  expect(t.messages.get(ID)).toMatchObject({ state: "queued", blocked: "an interrupted delivery may or may not have been typed; not retyped" });
-  t.clock.at += 30 * MIN;
   await t.pass();
-  expect(t.cmdIds).toEqual([]);
-  expect(t.typed).toEqual([]);
-  expect(t.events).toEqual([`LANE_MESSAGE_UNCONFIRMED demo-lane ${ID} not delivered: an interrupted delivery may or may not have been typed; not retyped after 20 min; about demo-lane done status`]);
+  expect(t.ops.get(operationId(spec))?.state).toBe("verified");
+  expect(t.messages.get(ID)?.state).toBe("delivered");
+  expect(t.cmdIds).toEqual([`op:demo-lane/lane-message/${ID}:1`]);
+  expect(t.typed).toHaveLength(1);
 });
 
 test("a pane that never shows a prompt gets one LANE_MESSAGE_UNCONFIRMED naming the message, the pane and the refusal; the message stays queued", async () => {

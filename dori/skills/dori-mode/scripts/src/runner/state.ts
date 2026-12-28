@@ -9,9 +9,9 @@ import { COMMAND_RETENTION_MS } from "./durability.ts";
  * - `gen`: bumped by `boot()` in one committed transaction before the first hello of a process;
  * - `maxEpoch`: the highest supervisor epoch seen; a command whose epoch is lower is stale and is refused right
  *   before its effect;
- * - `commands`: `{cmdId, cmdSeq, type, key, epoch, state, result, result_json}`; the intent row is committed before
- *   the effect, the result after it. `result` is the detail text, `result_json` (nullable)
- *   the effect's structured result, so a resent cmdId can be answered again in full;
+ * - `commands`: a start or recovery keeps its original frame only while at intent, for bounded restart retries.
+ *   The intent is committed before the effect, the result after it. `result` holds the detail text and
+ *   `result_json` the optional structured result, so a resent cmdId can be answered again in full;
  * - `cmdAck`: the highest `cmdSeq` such that no `cmdSeq` up to it is still at intent. A `cmdSeq` below the highest one
  *   recorded that has no row at all never arrives later (the supervisor issues them in order on one connection at a
  *   time and never reuses one, and every row is recorded when its frame is read), so it does not hold the cursor
@@ -30,6 +30,8 @@ export type CommandRecord = {
   readonly key?: string;
   readonly epoch: number;
   readonly state: CommandRowState;
+  /** Rechecked by the dispatcher before a restart retry, including policy and epoch. */
+  readonly frame?: unknown;
   readonly result?: string;
   /** The structured result stored with the final state (`result_json`); absent on old rows and detail-only results. */
   readonly resultValue?: JsonValue;
@@ -37,7 +39,7 @@ export type CommandRecord = {
   readonly updatedAt: number;
 };
 
-export type CommandIntent = Pick<CommandRecord, "cmdId" | "cmdSeq" | "type" | "key" | "epoch">;
+export type CommandIntent = Pick<CommandRecord, "cmdId" | "cmdSeq" | "type" | "key" | "epoch" | "frame">;
 
 type RunnerStateOptions = { readonly now: () => number };
 
@@ -50,20 +52,22 @@ type CommandRow = {
   state: string;
   result: string | null;
   result_json: string | null;
+  frame_json: string | null;
   at: number;
   updated_at: number;
 };
 
-const COLUMNS = "cmdId, cmdSeq, type, key, epoch, state, result, result_json, at, updated_at";
+const COLUMNS = "cmdId, cmdSeq, type, key, epoch, state, result, result_json, frame_json, at, updated_at";
 
-/** A stored structured result; a value that does not parse reads as absent rather than breaking the record. */
-const parseResult = (text: string | null): JsonValue | undefined => {
+/** A stored result or frame that does not parse reads as absent rather than breaking the record. */
+const parseStored = (text: string | null): JsonValue | undefined => {
   if (text === null) return undefined;
   try { return JSON.parse(text) as JsonValue; } catch { return undefined; }
 };
 
 const toRecord = (row: CommandRow): CommandRecord => {
-  const resultValue = parseResult(row.result_json);
+  const resultValue = parseStored(row.result_json);
+  const frame = parseStored(row.frame_json);
   return {
     cmdId: row.cmdId,
     cmdSeq: row.cmdSeq,
@@ -71,6 +75,7 @@ const toRecord = (row: CommandRow): CommandRecord => {
     ...(row.key === null ? {} : { key: row.key }),
     epoch: row.epoch,
     state: row.state as CommandRowState,
+    ...(frame === undefined ? {} : { frame }),
     ...(row.result === null ? {} : { result: row.result }),
     ...(resultValue === undefined ? {} : { resultValue }),
     at: row.at,
@@ -107,9 +112,13 @@ export class RunnerState {
         result TEXT,
         at INTEGER NOT NULL,
         updated_at INTEGER NOT NULL,
-        result_json TEXT
+        result_json TEXT,
+        frame_json TEXT
       );
     `);
+    if (!this.db.query("SELECT 1 FROM pragma_table_info('commands') WHERE name = 'frame_json'").get()) {
+      this.db.exec("ALTER TABLE commands ADD COLUMN frame_json TEXT");
+    }
   }
 
   private meta(name: string): number {
@@ -150,15 +159,17 @@ export class RunnerState {
     return epoch < this.maxEpoch();
   }
 
-  /** Commits the intent row. `existing` when that cmdId is already recorded: the command is not run again. */
+  /** A duplicate delivery returns the existing record without resetting the original intent time. */
   recordIntent(intent: CommandIntent): { readonly fresh: true } | { readonly fresh: false; readonly existing: CommandRecord } {
     return this.db.transaction(() => {
       const existing = this.command(intent.cmdId);
       if (existing) return { fresh: false as const, existing };
       const at = this.now();
       this.db
-        .query("INSERT INTO commands (cmdId, cmdSeq, type, key, epoch, state, result, at, updated_at) VALUES (?, ?, ?, ?, ?, 'intent', NULL, ?, ?)")
-        .run(intent.cmdId, intent.cmdSeq, intent.type, intent.key ?? null, intent.epoch, at, at);
+        .query(`INSERT INTO commands (cmdId, cmdSeq, type, key, epoch, state, at, updated_at, frame_json)
+                VALUES (?, ?, ?, ?, ?, 'intent', ?, ?, ?)`)
+        .run(intent.cmdId, intent.cmdSeq, intent.type, intent.key ?? null, intent.epoch, at, at,
+          intent.frame === undefined ? null : JSON.stringify(intent.frame));
       return { fresh: true as const };
     }).immediate();
   }
@@ -166,7 +177,8 @@ export class RunnerState {
   /** Commits the final state, the detail and (optionally) the structured result of a recorded command. */
   recordResult(cmdId: string, state: CommandOutcome, result: string, value?: JsonValue): void {
     const changes = this.db
-      .query("UPDATE commands SET state = ?, result = ?, result_json = ?, updated_at = ? WHERE cmdId = ?")
+      .query(`UPDATE commands SET state = ?, result = ?, result_json = ?, updated_at = ?, frame_json = NULL
+              WHERE cmdId = ?`)
       .run(state, result, value === undefined ? null : JSON.stringify(value), this.now(), cmdId).changes;
     if (changes === 0) throw new Error(`RUNNER_STATE no intent recorded for ${cmdId}`);
   }
@@ -176,7 +188,7 @@ export class RunnerState {
     return row ? toRecord(row) : undefined;
   }
 
-  /** Rows still in `intent`: after a restart they are judged by observation, never re-run. */
+  /** Rows still in `intent`: boot reconciles launches before deciding which effects can safely resume. */
   pendingIntents(): CommandRecord[] {
     const rows = this.db.query(`SELECT ${COLUMNS} FROM commands WHERE state = 'intent' ORDER BY cmdSeq`).all() as CommandRow[];
     return rows.map(toRecord);

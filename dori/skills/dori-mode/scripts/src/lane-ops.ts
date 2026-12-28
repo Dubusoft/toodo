@@ -46,6 +46,8 @@ export type SendOptions = {
    * caller may treat the answer as confirmed by the lane. The send still returns "delivered".
    */
   readonly onAnsweredOnScreen?: () => void;
+  /** The request went out but no verdict came back. Only the same cmdId may be sent again. */
+  readonly onPending?: () => void;
   /** Hears why a "failed" send failed: the runner's refusal (input line busy, no prompt, ...) or why the runner could not be reached. */
   readonly onFailed?: (detail: string) => void;
 };
@@ -609,9 +611,11 @@ export const laneOps = (call: RunnerCall, deps: { readonly now: () => number; re
         if (sentResult.answeredOnScreen === true) opts.onAnsweredOnScreen?.();
         return sentResult.delivery;
       } catch (e) {
-        // A timeout means the command reached the runner and its result never came back: it may have typed the text,
-        // so it is uncertain like an ambiguous result, never a definite failure that would authorize a retry.
-        if (asUnavailable(e)?.why === "timeout") return "unconfirmed";
+        const why = asUnavailable(e)?.why;
+        if (why === "timeout" || why === "lost") {
+          opts.onPending?.();
+          return "unconfirmed";
+        }
         return sendFailed(lane.key, label, toOpsError(e, label).message, opts.onFailed);
       }
     },

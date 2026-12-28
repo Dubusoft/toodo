@@ -25,12 +25,14 @@ import type { OmoAnswer, OmoDismissal, OmoResponse } from "./omo-watch.ts";
 import { SESSION_RESOLUTION_TIMEOUT_MS } from "./queries.ts";
 import { askTick, sampleQuestions, toolAsking, type AskTickContext, type QuestionSample } from "./lane-question-report.ts";
 import {
-  answer, laneSession, requiresRpc, send, sendRpc, webManualRefusal, type LaneSendContext, type LaneSendOptions,
+  answer, laneSession, openQuestionCall, requiresRpc, send, sendRpc, webManualRefusal, type LaneSendContext,
+  type LaneSendOptions,
 } from "./lane-send.ts";
 import { hcPaneAbsent } from "../runtime/hc.ts";
 import { addInput, captureOutput, laneFilePaths, prepareInput, removeLaneTree, validateBriefFiles, type FileReaders } from "./lane-files.ts";
 import { checkLaneFilesBody, LaneFileError, treeDigest } from "../lane-file-contract.ts";
 import { laneProcessAlive, turnStop } from "./observe.ts";
+import type { SendReadiness } from "./durability.ts";
 import { STARTUP_GRACE_MS } from "./serve.ts";
 import type {
   CommandResults, InventoryLane, LaneDeadReason, LaneStatus, PauseStep, RunnerEventBodies, RunnerEventType, StartupVerdict, SupervisorCommandBodies,
@@ -52,8 +54,9 @@ export { laneSendRpc, type LaneQuestionAnswer } from "./lane-send.ts";
  * `LANE_SANDBOX_REPOS` / `LANE_SANDBOX_WORKTREES` when the policy has a repos or worktree root) in front of it,
  * so the token itself is never on a command line (shell history, process listings). Only the token's sha256 is kept,
  * in `lanes.json` (0600) with the lane's pane, tab and cwd; that file is the hello inventory. The agent runs inside
- * the hc terminal, not as a child of the runner, so a runner restart does not end it. After the agent is admitted the
- * startup poll (lane-control.ts) judges whether it came up.
+ * the hc terminal, not as a child of the runner, so a runner restart does not end it. The record precedes the
+ * launch line: a restart can take over the agent or prove its terminal gone before retrying. After admission
+ * the startup poll (lane-control.ts) judges whether it came up.
  *
  * `lane.adopt` takes an existing pane as a lane and issues it a token file; `lane.notify` stores the status the
  * supervisor holds for the lane (`notice`), which the lane reads with `dori lane status` over the lane socket
@@ -85,6 +88,8 @@ export type LaneNotice = {
 };
 
 export type LaneRecord = {
+  /** Until hc accepts the launch line, keep the replaced generation for rollback. */
+  readonly launching?: { readonly previous?: Omit<LaneRecord, "launching"> };
   readonly sandbox?: boolean;
   /** POSIX env and wrapper before the agent argv; absent in records written before pane run support. */
   readonly sandboxPrefix?: string;
@@ -255,6 +260,18 @@ export class RunnerLanes {
   toolAsking(key: string): boolean {
     const record = this.records()[key];
     return record !== undefined && toolAsking(this.questionSamples, record);
+  }
+
+  /**
+   * Whether an interrupted send may run again. The activity pass samples a session only after resolving the current
+   * launch's owned terminal; until then it is `waiting`. For a send that answers `questions`, `unasked` means the
+   * sampled session shows no open call asking them: it closed, or the watch has not read omo's open calls yet.
+   */
+  sendReady(key: string, questions?: readonly string[]): SendReadiness {
+    const record = this.records()[key];
+    if (!record || record.webManual || !requiresRpc(this.deps, record)) return "unsafe";
+    if (this.questionSamples.get(key)?.record.tokenHash !== record.tokenHash) return "waiting";
+    return questions && !openQuestionCall(this.questionSamples, record, questions) ? "unasked" : "ready";
   }
 
   /**
@@ -478,6 +495,7 @@ export class RunnerLanes {
       : agentArgv(this.deps.policy, input.profile, agentValues, session, outside, resumeFlag), installOmoDagBridge(this.deps.runnerDir));
     const resumed = resumeFlag !== undefined && resumeArgv(this.deps.policy.agents[input.profile] ?? [], session, resumeFlag) !== undefined;
     const runtime = sessionRuntime(this.deps.run);
+    if (this.records()[key]?.launching) throw new Error(`RUNNER_LANE_LAUNCHING ${key}`);
     const { pane, terminalId, shellPid } = await runtime.open({ key, cwd });
     await (this.deps.legacyMcp ?? removeLegacyLaneMcp)(cwd);
     const token = this.newToken();
@@ -496,31 +514,33 @@ export class RunnerLanes {
       await runtime.close(pane);
       throw e;
     }
-    input.mayStart?.(true);
-    const ran = await runtime.run(pane, command);
-    if (ran.code !== 0) {
-      input.mayStart?.(false);
-      rmSync(tokenFile, { force: true });
-      await runtime.close(pane);
-      throw new Error(`hc send failed: ${(ran.err || ran.out).trim()}`);
-    }
     this.save({
       ...this.records(),
       [key]: {
-        key, pane, tab: "", cwd, tokenHash: hash(token), profile: input.profile, mode: input.mode, model: input.model, startedAt: this.deps.clock.now(), gen,
+        key, pane, tab: "", cwd, tokenHash: hash(token), profile: input.profile, mode: input.mode,
+        model: input.model, startedAt: this.deps.clock.now(), gen, launching: { previous },
+        ...(previous?.notice ? { notice: previous.notice } : {}),
         ...(input.fileRun ? { fileRun: input.fileRun } : {}),
         ...(input.sandbox !== undefined ? { sandbox: input.sandbox } : {}),
         ...(sandboxPrefix !== undefined ? { sandboxPrefix } : {}),
         hcInstance, ...(terminalId ? { terminalId } : {}), ...(shellPid ? { shellPid } : {}),
         ...(input.keywords !== undefined ? { keywords: input.keywords } : {}),
-        ...(input.heavySlots !== undefined ? { heavySlots: input.heavySlots } : {}), ...(input.heavyMaxLoad !== undefined ? { heavyMaxLoad: input.heavyMaxLoad } : {}),
+        ...(input.heavySlots !== undefined ? { heavySlots: input.heavySlots } : {}),
+        ...(input.heavyMaxLoad !== undefined ? { heavyMaxLoad: input.heavyMaxLoad } : {}),
         ...(input.grants?.length ? { grants: input.grants } : {}),
         ...(input.webManual ? { webManual: true as const } : {}),
       },
     });
-    // The replaced generation's token is forgotten (its hash went with the old record) and its file deleted.
-    if (previous) rmSync(this.tokenFileOf(key, previous.gen), { force: true });
-    this.deps.publish("lane.started", { key, pane, tab: "", session: "", ...(input.fileRun ? { fileRun: input.fileRun } : {}) });
+    input.mayStart?.(true);
+    const ran = await runtime.run(pane, command);
+    if (ran.code !== 0) {
+      input.mayStart?.(false);
+      this.finishLaunch(key, false);
+      await runtime.close(pane);
+      throw new Error(`hc send failed: ${(ran.err || ran.out).trim()}`);
+    }
+    this.finishLaunch(key, true);
+    this.publishStarted(key);
     // What the last failed web-manual process probe saw, appended to an unconfirmed verdict so the owner sees why.
     let probed = "";
     const polled = await (this.deps.startup?.(pane) ?? (input.webManual
@@ -532,6 +552,26 @@ export class RunnerLanes {
     const startup = polled.verdict === "unconfirmed" && probed ? { ...polled, detail: `${polled.detail}; process probe saw: ${probed}` } : polled;
     const model = argvModel(argv);
     return { pane, resumed, startup, cwd, ...(model ? { model } : {}) };
+  }
+
+  /** Commit or roll back the marked generation, preserving changes made while hc answered. */
+  private finishLaunch(key: string, keep: boolean): void {
+    const records = this.records();
+    const current = records[key];
+    if (!current?.launching) return;
+    const { launching: { previous }, ...record } = current;
+    if (keep) records[key] = record;
+    else if (previous) records[key] = previous;
+    else delete records[key];
+    this.save(records);
+    const retired = keep ? previous : record;
+    if (retired) rmSync(this.tokenFileOf(key, retired.gen), { force: true });
+  }
+
+  /** Also sent on takeover: a crash after saving the record can precede the original event. */
+  publishStarted(key: string): void {
+    const { pane, tab, fileRun } = this.record(key);
+    this.deps.publish("lane.started", { key, pane, tab, session: "", ...(fileRun ? { fileRun } : {}) });
   }
 
   /**
@@ -715,7 +755,7 @@ export class RunnerLanes {
       this.update(record.key, (r) => ({ ...r, tokenHash: hash(token) }));
       detail += "; token reissued";
     }
-    this.deps.publish("lane.started", { key: record.key, pane: record.pane, tab: record.tab, session: "", ...(record.fileRun ? { fileRun: record.fileRun } : {}) });
+    this.publishStarted(record.key);
     return { detail, result: { pane: record.pane, tab: record.tab, tokenFile } };
   }
 
@@ -736,6 +776,53 @@ export class RunnerLanes {
     return { detail: `attached files=${body.tree.files.length} dir=${dir}`, result: { dir } };
   }
 
+  /** Before hello, settle each launch line whose acceptance was lost. Only a proven absence permits rollback. */
+  async reconcileLaunches(intents: readonly { type: string; key?: string }[]): Promise<void> {
+    const keys = new Set(intents.flatMap(({ type, key }) =>
+      key && (type === "lane.start" || type === "lane.recover") ? [key] : []));
+    const records = Object.values(this.records());
+    const marked = records.filter((r) => r.launching);
+    if (!marked.length && !keys.size) return;
+    const instance = await this.instance().catch(() => undefined);
+    const panes = instance ? await listPanes(this.deps.run).catch(() => undefined) : undefined;
+    for (const record of marked) {
+      let gone = false;
+      if (instance && panes) {
+        const pane = await this.currentPane(record, panes, instance);
+        if (!pane) {
+          // listPanes omits terminals whose individual hc get failed. Check the raw list before trusting a miss.
+          gone = record.hcInstance !== instance || panes.some((p) => p.pane_id === record.pane)
+            || await hcPaneAbsent(this.deps.run, record.pane).catch(() => false);
+        } else if (await this.emptyLaunchPane(record.key, pane)) {
+          gone = (await this.closePane(pane.pane_id).catch(() => ({ gone: false }))).gone;
+        }
+      }
+      this.finishLaunch(record.key, !gone);
+    }
+    // A stop between open and the marked save leaves only the name. Never take a recorded or busy terminal.
+    for (const pane of panes ?? []) {
+      if (!pane.label || !keys.has(pane.label) || records.some((r) => r.pane === pane.pane_id)) continue;
+      if (await this.emptyLaunchPane(pane.label, pane)) {
+        await this.closePane(pane.pane_id).catch(() => ({ gone: false }));
+      }
+    }
+  }
+
+  /** An unknown process or an unreadable terminal is not an empty shell. */
+  private async emptyLaunchPane(key: string, pane: Pane): Promise<boolean> {
+    if (paneAlive(pane) || await this.processAlive(key, pane).catch(() => true)) return false;
+    const info = await sessionRuntime(this.deps.run).processInfo(pane.pane_id).then(infoOf).catch(() => undefined);
+    return !!info && !info.foreground_processes?.length;
+  }
+
+  /** Read the tree while parentage is known, then reap only after hc confirms the terminal is gone. */
+  private async closePane(pane: string): Promise<{ gone: boolean; reaped?: string }> {
+    const tree = await laneTree(this.deps.run, pane, this.deps.platform ?? process.platform).catch(() => []);
+    await sessionRuntime(this.deps.run).close(pane);
+    const gone = await hcPaneAbsent(this.deps.run, pane).catch(() => false);
+    return { gone, reaped: gone ? await this.reap(tree) : undefined };
+  }
+
   /**
    * Closes the lane's terminal and reads the pane list back (`gone`); only once the pane is gone are its brief and token
    * file deleted and its token forgotten. A pane still listed keeps the lane's record.
@@ -744,22 +831,14 @@ export class RunnerLanes {
     const record = this.record(key);
     const current = await this.currentPane(record);
     const closed: "pane" | "none" = current ? "pane" : "none";
-    // The lane's process tree is only known by parentage while its TUI lives, so it is read before the pane closes.
-    const tree = current ? await laneTree(this.deps.run, record.pane, this.deps.platform ?? process.platform).catch(() => []) : [];
-    if (current) await sessionRuntime(this.deps.run).close(record.pane);
-    let gone = !current;
-    try {
-      if (record.webManual) gone = await hcPaneAbsent(this.deps.run, record.pane);
-      else if (current) gone = !(await sessionRuntime(this.deps.run).listPanes()).some((p) => p.pane_id === record.pane);
-    }
-    catch { gone = false; }
+    const { gone, reaped } = current ? await this.closePane(record.pane)
+      : { gone: !record.webManual || await hcPaneAbsent(this.deps.run, record.pane).catch(() => false) };
     // A pane still listed (or a list that cannot be read) may still run the agent: its record and token stay, so it can
     // still report and a later close can reach it.
     if (!gone) return { detail: `close left pane=${record.pane} listed; lane kept`, result: { closed, gone } };
     this.forgetLaneFiles(key, record.gen, record.fileRun !== undefined);
     const { [key]: _gone, ...rest } = this.records();
     this.save(rest);
-    const reaped = await this.reap(tree);
     const sandbox = await this.removeSandbox(key);
     const detail = [current ? `closed pane=${record.pane}` : "closed none", reaped, sandbox].filter(Boolean).join("; ");
     return { detail, result: { closed, gone } };
@@ -892,12 +971,19 @@ export class RunnerLanes {
   async recover(key: string, session?: string, briefText?: string, files?: LaneBriefFiles, conversation?: "c"): Promise<Effect<"lane.recover">> {
     const record = this.record(key);
     if ((briefText === undefined) !== (files === undefined)) throw new LaneFileError("LANE_FILES_INVALID", key, "invalid file payload (recover-pair); regenerate the brief or report and retry");
-    const pane = await this.currentPane(record);
+    const instance = await this.instance();
+    if (!instance) throw new Error("RUNNER_HC_INSTANCE_UNKNOWN cannot identify the hc server");
+    const panes = await listPanes(this.deps.run);
+    const pane = await this.currentPane(record, panes, instance);
+    if (!pane && instance === record.hcInstance && !panes.some((p) => p.pane_id === record.pane)
+      && !await hcPaneAbsent(this.deps.run, record.pane)) {
+      throw new Error(`RUNNER_LANE_UNREADABLE ${key} pane ${record.pane} is still listed`);
+    }
     // A pane still in its startup window whose agent has not reported yet is starting, not dead: closing its terminal would
     // kill the launch in progress, so it is left alone like a live one. So is a pane whose agent process still runs.
     const alive = paneAlive(pane) || await this.processAlive(key, pane);
     if (alive || (pane && this.starting(record))) {
-      this.deps.publish("lane.started", { key, pane: record.pane, tab: record.tab, session: "", ...(record.fileRun ? { fileRun: record.fileRun } : {}) });
+      this.publishStarted(key);
       return { detail: `${alive ? "alive" : "starting"} pane=${record.pane}`, result: { pane: record.pane, tab: record.tab, relaunched: false, resumed: false } };
     }
     if (record.adopted) throw new Error(`RUNNER_LANE_ADOPTED ${key} was adopted, not started here; it has no brief or profile to relaunch from`);
@@ -913,8 +999,6 @@ export class RunnerLanes {
       key, cwd: record.cwd, profile: record.profile, mode: record.mode, model: record.model,
       ...(record.webManual ? { ...launchOptions({ ...record, keywords: undefined }), webManual: true as const } : launchOptions({ ...record, session })),
     });
-    // The relaunch replaced the record; a notice the supervisor pushed stays with the lane.
-    if (record.notice) this.update(key, (r) => ({ ...r, notice: record.notice as LaneNotice }));
     return {
       detail: `started pane=${launched.pane}`,
       result: { pane: launched.pane, tab: "", relaunched: true, resumed: launched.resumed, startup: launched.startup, ...(launched.model ? { model: launched.model } : {}) },

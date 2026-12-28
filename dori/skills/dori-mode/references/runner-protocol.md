@@ -1064,25 +1064,46 @@ The urgent runner events are `LANE_RUNNER_LOST`, `LANE_ORPHAN`, `RUNNER_LAUNCH_F
 
 ## Command durability
 
-The runner commits a command's intent before the effect and its result after it. A runner that stops between the two
-never runs the command again on restart. It settles it from what hc shows:
+The runner commits a command's intent before the effect and its result after it. For `lane.start`, `lane.recover`
+and replayable `lane.send` it keeps the frame with the intent until the result is recorded. Before typing the
+launch line it saves the new lane record with a `launching` marker and any previous generation.
+Before hello, a restarted runner keeps a running
+agent, or closes an empty terminal and rolls back only once it is gone. If hc cannot confirm absence the record
+stays. An unowned empty terminal named for a pending launch is also closed.
 
-- **`lane.start`:** a pane whose process carries `DORI_LANE_KEY=<key>` makes it `verified`, with the `lane.start`
-  result naming that pane and tab and an `unconfirmed` startup, so the launch still waiting on it records the lane. No
-  such pane makes it `failed`, and hc not answering leaves it `ambiguous`. The supervisor takes a `verified`
+- **`lane.start`:** a pane attributed to the lane makes it `verified`, with the `lane.start` result naming that
+  pane and tab and an `unconfirmed` startup. The runner republishes `lane.started` from its record before the result.
+  Unknown observation or an absent lane still recorded is `ambiguous`. Proven absence without a record retries
+  the stored frame if eligible, otherwise it is `failed`. The supervisor takes a `verified`
   `lane.start` whose result it cannot read (an older runner sent none) as ambiguous, never failed: the launch keeps
   the lane reserved for the runner's answer instead of forgetting an agent that runs.
+- **`lane.recover`:** retry if eligible, otherwise `ambiguous`. Recovery leaves a live or starting lane alone.
+- **`lane.send`:** retry only RPC text, once the activity pass resolves the lane's session and the lane still
+  requires RPC. The omo key hashes the lane key and message id (the operation id with its `op:` prefix but
+  without the attempt number, or the whole command id for other sends). A retry uses the same key even if omo
+  already took the text. Typed sends stay `ambiguous`. A send with an `answer` is retried once the sampled session
+  shows an open call asking exactly its questions, which proves the first try did not get in. With no such call for
+  30 seconds, the time the new watch gets to read omo's open calls, the call counts as closed. The answer is then
+  `ambiguous`: it may have closed the call as a comment or through keys on screen, neither deduplicated against
+  steered text. A dismissal (`cancelled`) is retried even then, as its only text goes under the omo key.
 - **Other commands:** they are `ambiguous`.
 
-Each outcome goes out as `cmd.result` (`RUNNER_CMD_RECOVERED` in the runner's log).
+Retries require a stored frame less than ten minutes from the original intent, so repeated crashes cannot loop
+forever. They run in the background under the original `cmdId` and `cmdSeq`, with normal policy and epoch checks.
+`cmd.status` reports `intent` until the dispatcher finishes. Each outcome goes out as `cmd.result`.
 
 A command whose `cmdId` already has a final record is not checked or run again: the runner answers it once more with
 that record's `cmd.result` (state, detail and stored `result`, with the record's `cmdSeq`) and logs
 `RUNNER_CMD_REPLAYED`, so a supervisor that resends an operation gets its answer. A `cmdId` still at `intent` (its
 effect is running, or a restart will settle it as above) is left alone.
 
-After its own restart the supervisor reads an attempted command back with `cmd.status`. A runner with no record of
-it (`unknown`, for example after its state was lost) is not sent the same command again. The supervisor asks
+For lane messages a timeout or a relay loss after sending leaves the operation `attempted` and the message queued.
+After two minutes the supervisor resends the same `cmdId` within the command retention window. A missing record
+then runs the command, a pending one waits for the original result, and only a definite refusal permits a new
+attempt. A runner's own `unconfirmed` or `ambiguous` verdict is not a missing reply.
+
+For launches after its own restart the supervisor reads an attempted command back with `cmd.status`. A runner
+with no record of it (`unknown`, for example after its state was lost) is not sent the same command again. It asks
 `lane.observe` instead:
 
 - the lane present makes the command `verified`;
@@ -1127,8 +1148,9 @@ for the bundle). In a lane that CLI takes only `report`, `claim-done` and `heavy
 other command exits 2 with `DORI_CLI_UNSUPPORTED_ON_RUNNER <cmd>`. A report goes over `~/.toodo/runner/sock/lane.d/lane`
 with the lane's token. The socket has a directory of its own so the Linux lane sandbox can bind the directory rather
 than the socket file: a restarted runner binds a new socket at the same path, and a lane started before the restart
-reaches it. The runner refuses a token that is not that key's own (`RUNNER_LANE_AUTH_FAILED`) and puts an
-accepted report in its outbox as `lane.report`. `heavy` takes the host's `~/.toodo/heavy/slot.N`, the same slots
+reaches it. A call the runner did not answer is sent again for up to 10 minutes, a report under the same `requestId`, so
+the outbox stores it once; a `secret-run` that may have run is not. The runner refuses a token that is not that key's
+own (`RUNNER_LANE_AUTH_FAILED`) and puts an accepted report in its outbox as `lane.report`. `heavy` takes the host's `~/.toodo/heavy/slot.N`, the same slots
 the supervisor's scheduled heavy jobs use, so there's one heavy count per machine.
 
 **Secrets.** The lane socket also takes `secret`: `{"kind": "secret", "key": "<key>", "token": "<token>"}`,
