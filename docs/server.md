@@ -744,7 +744,8 @@ The MCP server has 44 tools:
   is refused with code `rejected`. The owner edits them in Settings > AI guidelines.
 - Review: `review_report`.
 - Chat (see [Chat](#chat)): `peek_pending`, `take_pending`, `peek_deleted_chat`,
-  `take_deleted_chat`, `ack_chat`, `reply_in_chat`, `close_chat_actions`, `mark_chat_handled`, `list_chat`, `search_chat`, `set_typing`, `list_channels`,
+  `take_deleted_chat`, `ack_chat`, `reply_in_chat`, `close_chat_actions`,
+  `set_form_notice`, `mark_chat_handled`, `list_chat`, `search_chat`, `set_typing`, `list_channels`,
   `create_channel`, `list_threads`, `create_thread`, `update_thread`.
 - Sticky notes (see [Sticky notes](#sticky-notes)): `peek_sticky_notes`,
   `take_sticky_notes`, `list_sticky_notes`, `get_sticky_note`, `ask_sticky_note`, `close_sticky_note`.
@@ -906,6 +907,11 @@ that replaces it, until the agent calls `close_chat_actions` on the message, whi
 the form as it closes actions. A person may also close the form without answering
 (`dismiss_chat_form`): that reaches the agent as a person's message whose `formOf` has no
 answers, and it closes the form's actions at once.
+While the form takes answers, the agent may set a notice on it with `set_form_notice`
+(`id`, `notice`: 1 to 500 characters, or `null` to clear it), such as that it went on without
+the answer: the message carries it in `form.notice`, and the app shows it as plain text above
+the questions until the form closes. It announces `chat-changed` but sends no notification
+and closes nothing; on a closed form it is refused like a late answer.
 
 **Attachments.** People attach files in the app and the agent with
 `POST /mcp/attachments?name=<file name>` (the file as the body, its `Content-Type`, and the

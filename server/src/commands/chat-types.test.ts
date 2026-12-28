@@ -131,6 +131,12 @@ describe("chat shapes", () => {
       choiceOf: null,
       attachments: [{ id: 7, name: "log.txt", contentType: "text/plain", size: 12 }],
     });
+
+    const form = { title: "Plan", items: [] };
+    for (const notice of ["Went on without it.", null]) {
+      const asked = { ...stored, form: { form, draft: [], draftAt: null, submitted: null, notice } };
+      expect(message(asked, 5).form).toEqual({ form, draft: [], draftAt: null, submitted: null, notice });
+    }
   });
 
   test("actions are limited single lines with unique keys", () => {

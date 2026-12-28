@@ -595,6 +595,9 @@ export type ChatFormState = {
 	draftAt: Timestamp | null,
 	/**  The newest submission and the person's message recording it. */
 	submitted: ChatFormSubmission | null,
+	/**  What the agent tells people while the form takes answers, as plain text, such as that it went on without
+	 * them; `null` when nothing. Older servers send none. */
+	notice?: string | null,
 };
 
 /**  A person's message that submitted a form: the agent's message and the answers. */

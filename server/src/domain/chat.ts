@@ -97,7 +97,7 @@ export type ChatFormAnswer = {
   readonly text: string | null;
 };
 
-/** The form on the agent's message, with the draft people saved and their newest submission. */
+/** The form on the agent's message, with the draft people saved, their newest submission, and the agent's notice. */
 export type ChatFormState = {
   readonly form: ChatForm;
   readonly draft: readonly ChatFormAnswer[];
@@ -110,6 +110,8 @@ export type ChatFormState = {
     /** What the person added to the whole submission, or `null` when nothing. */
     readonly note: string | null;
   } | null;
+  /** What the agent tells people while the form takes answers, or `null` when nothing. */
+  readonly notice: string | null;
 };
 
 /** The agent's message a person's message submitted a form on, the answers, and what the person added to the whole

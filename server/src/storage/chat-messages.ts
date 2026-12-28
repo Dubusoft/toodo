@@ -160,8 +160,11 @@ function decorate(db: Database, messages: ChatMessage[]): ChatMessage[] {
     }
   }
   const forms = db
-    .query<{ message_id: number; form: string; draft: string | null; draft_at: number | null }, [string]>(
-      `SELECT message_id, form, draft, draft_at FROM chat_forms
+    .query<
+      { message_id: number; form: string; draft: string | null; draft_at: number | null; notice: string | null },
+      [string]
+    >(
+      `SELECT message_id, form, draft, draft_at, notice FROM chat_forms
        WHERE message_id IN (SELECT value FROM json_each(?1))`,
     )
     .all(ids);
@@ -173,6 +176,7 @@ function decorate(db: Database, messages: ChatMessage[]): ChatMessage[] {
         draft: row.draft === null ? [] : stored<ChatFormAnswer[]>(row.draft, "form draft"),
         draftAt: row.draft_at,
         submitted: null,
+        notice: row.notice,
       };
     }
   }

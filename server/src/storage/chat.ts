@@ -391,6 +391,27 @@ export function saveChatFormDraft(
   })();
 }
 
+/** The longest notice, in UTF-16 code units, the agent may set on its form. */
+const FORM_NOTICE_LIMIT = 500;
+
+/**
+ * Sets what the form on the agent's message `id` tells people while it takes answers, such as that the agent went on
+ * without them, replacing the earlier notice; `null` clears it. Refused once the form is closed, and unless the
+ * notice, trimmed, is 1 to `FORM_NOTICE_LIMIT` code units long. Returns the agent's message.
+ */
+export function setChatFormNotice(db: Database, id: ChatMessageId, notice: string | null): ChatMessage {
+  return db.transaction(() => {
+    openForm(db, id);
+    const trimmed = notice === null ? null : notice.trim();
+    if (trimmed !== null && (trimmed.length === 0 || trimmed.length > FORM_NOTICE_LIMIT)) {
+      const problem = `it must be 1 to ${FORM_NOTICE_LIMIT} characters, not ${trimmed.length}`;
+      throw new StorageError({ kind: "chat_form_notice_invalid", message: id, problem });
+    }
+    db.run("UPDATE chat_forms SET notice = ?2 WHERE message_id = ?1", [id, trimmed]);
+    return storedMessage(db, id);
+  })();
+}
+
 /** A person's submission of a form on the agent's message. */
 export interface FormSubmission {
   /** The agent's message. */

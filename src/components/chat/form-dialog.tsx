@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
-import { Circle, CircleAlert, CircleCheck, Lock } from "lucide-react";
+import { Circle, CircleAlert, CircleCheck, Clock, Lock } from "lucide-react";
 import { Badge } from "@astryxdesign/core/Badge";
 import { RadioList, RadioListItem } from "@astryxdesign/core/RadioList";
 import { Tab, TabList } from "@astryxdesign/core/TabList";
@@ -279,7 +279,9 @@ function ReviewPanel({
  * content stays at the review, which then says when they were. While the form takes answers, a button under every tab
  * closes it without answering, as a submission of no answers and no note that closes it too, and the content goes to
  * the review, which then says so. Until the agent closes it, the submit button reads "Submitted" and stays disabled
- * while the answers and note are those submitted, and "Submit changes" once either changes.
+ * while the answers and note are those submitted, and "Submit changes" once either changes. While the form takes
+ * answers, the agent's notice, when it set one, shows as plain text under the title and progress on every tab, such as
+ * that it went on without the answers; a closed form shows none.
  */
 export function FormContent({ message, state }: { message: ChatMessage; state: ChatFormState }) {
   const m = useMessages();
@@ -290,6 +292,8 @@ export function FormContent({ message, state }: { message: ChatMessage; state: C
   const panelId = useId();
   const { form, submitted } = state;
   const closed = message.actionsClosed !== null;
+  // A server older than the notice sends none.
+  const notice = closed ? "" : (state.notice?.trim() ?? "");
   const [given, setGiven] = useState<Answers>(() => byItem(state.draft));
   // Closed, the form shows the answers submitted, even when it closed while the content showed others.
   const answers = closed ? byItem(submitted?.answers ?? state.draft) : given;
@@ -387,6 +391,12 @@ export function FormContent({ message, state }: { message: ChatMessage; state: C
       <div className="flex flex-col gap-0.5 pb-1">
         <p className="font-medium break-words-keep">{breakAtHyphens(form.title)}</p>
         <div className="text-xs text-muted-foreground">{progress}</div>
+        {notice !== "" && (
+          <p role="status" className={cn("flex items-start gap-1.5 text-xs", toneText.attention)}>
+            <Clock aria-hidden className="mt-px size-3.5 shrink-0" />
+            <span className="min-w-0 whitespace-pre-wrap break-words-keep">{breakAtHyphens(notice)}</span>
+          </p>
+        )}
       </div>
       <TabList
         role="tablist"

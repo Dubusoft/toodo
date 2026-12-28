@@ -425,6 +425,36 @@
     }
   },
   {
+    "name": "set_form_notice",
+    "description": "Set a notice on the open form of your chat message by ID, shown in the app above the form's questions while the form takes answers: what people should know before they answer, such as that you went on without their answer and will still take it. It replaces the earlier notice; null clears it. It sends no notification, posts no message, and closes nothing; it is refused once the form is closed. Returns the message with form.notice.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "description": "The ID of your message that asks the form, e.g. from reply_in_chat.",
+          "pattern": "^[0-9]+$",
+          "type": [
+            "integer",
+            "string"
+          ]
+        },
+        "notice": {
+          "description": "The notice as plain text, 1 to 500 characters after trimming, in the language of the form; null clears it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "notice"
+      ],
+      "type": "object"
+    }
+  },
+  {
     "name": "close_sticky_note",
     "description": "Close a sticky note you took: with task_ids, the tasks you created for it (put sticky:<id> in their refs), it is registered; without them it is dismissed, and note must say why, such as a duplicate. A chat thread it was asked about in before questions moved to the board, if any, is closed with it. Returns the note with its tasks.",
     "inputSchema": {
