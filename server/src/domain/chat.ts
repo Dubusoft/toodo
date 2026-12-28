@@ -293,6 +293,12 @@ export type ChatDecided = {
   readonly note: string | null;
 };
 
+/** The message a person's message replies to, with what it says; `original` is `null` once it was deleted. */
+export type ChatReplyTo = {
+  readonly messageId: ChatMessageId;
+  readonly original: { readonly author: ChatAuthor; readonly body: string } | null;
+};
+
 /** How long the agent has to acknowledge or handle a person's message before it is overdue,
  * in seconds. */
 export const ANSWER_WITHIN = 10 * 60;
@@ -336,6 +342,8 @@ export type ChatMessage = {
   readonly formOf: ChatFormOf | null;
   /** On a person's message that records a choice: what it chose. */
   readonly choiceOf: ChoiceOf | null;
+  /** On a person's message that replies to another: that message. */
+  readonly replyTo: ChatReplyTo | null;
   readonly attachments: readonly ChatAttachment[];
 };
 

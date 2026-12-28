@@ -105,6 +105,7 @@ describe("chat shapes", () => {
       form: null,
       formOf: null,
       choiceOf: null,
+      replyTo: null,
       attachments: [{
         id: chatAttachmentId(7),
         uploader: "agent",
@@ -129,6 +130,7 @@ describe("chat shapes", () => {
       form: null,
       formOf: null,
       choiceOf: null,
+      replyTo: null,
       attachments: [{ id: 7, name: "log.txt", contentType: "text/plain", size: 12 }],
     });
 

@@ -449,6 +449,9 @@ export const MIGRATIONS: readonly string[] = [
     raised_at INTEGER NOT NULL,
     settled_at INTEGER
   );`,
+  // 88: the message a person's message replies to. It refers to no row by constraint, since the reply outlives the
+  // message it names; ids are never used again, so a deleted one stays missing.
+  "ALTER TABLE chat_messages ADD COLUMN reply_to_id INTEGER CHECK (reply_to_id IS NULL OR author = 'user')",
 ];
 
 /** The schema version this server reads and writes. */

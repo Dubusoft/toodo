@@ -116,7 +116,7 @@ export function useOwnWords(decision: string, place: ChatPlace) {
     mutationFn: (body: string) => {
       const clientId = sent.current?.body === body ? sent.current.clientId : randomId();
       sent.current = { body, clientId };
-      return unwrap(commands.sendChatMessage(place, body, clientId, []));
+      return unwrap(commands.sendChatMessage(place, body, clientId, [], null));
     },
     onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.chat }),
   });

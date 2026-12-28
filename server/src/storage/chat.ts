@@ -120,6 +120,8 @@ export interface UserPost {
   clientId: string;
   /** The person's free uploads. */
   attachments: readonly ChatAttachmentId[];
+  /** The message it replies to, stored before it and maybe deleted since; `null` when it is no reply. */
+  replyTo: ChatMessageId | null;
 }
 
 /**
@@ -132,6 +134,13 @@ export function postUserMessage(db: Database, post: UserPost, at: number): ChatM
     let id = messageWithClientId(db, post.clientId);
     if (id === null) {
       id = insert(db, openPlace(db, post.place), "user", post.body, at);
+      if (post.replyTo !== null) {
+        // An id not given out yet would later name a message that did not exist when this one was sent.
+        if (post.replyTo >= id) {
+          throw new StorageError({ kind: "chat_message_not_found", message: post.replyTo });
+        }
+        db.run("UPDATE chat_messages SET reply_to_id = ?2 WHERE id = ?1", [id, post.replyTo]);
+      }
       setClientId(db, id, post.clientId);
       attach(db, id, "user", post.attachments);
     }

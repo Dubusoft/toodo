@@ -91,7 +91,7 @@ describe("Dori's cards in the chat", () => {
     expect(clientId).toMatch(/^[0-9a-f-]{36}$/);
   });
 
-  it("keeps the menu, with Copy and Copy link, on a plain message of the agent", async () => {
+  it("keeps the menu, with Copy and Reply, on a plain message of the agent", async () => {
     serve([message(2, "agent", "Merged the cache change.")]);
     renderChat();
     fireEvent.click(await screen.findByRole("button", { name: "Open chat" }));
@@ -99,7 +99,7 @@ describe("Dori's cards in the chat", () => {
 
     fireEvent.click(within(row(2)).getByRole("button", { name: "Message actions" }));
     const menu = await screen.findByRole("menu");
-    expect(within(menu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Copy", "Copy link"]);
+    expect(within(menu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Copy", "Reply"]);
   });
 
   it("shows a request's text under its heading without a menu", async () => {

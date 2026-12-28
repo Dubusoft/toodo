@@ -33,7 +33,7 @@ describe("chat", () => {
     expect(attachment).toMatchObject({ name: "screen.png", contentType: "image/png", size: png.length });
     postUserMessage(
       server.services.storage.db,
-      { place: { kind: "channel", id: FIRST_CHANNEL }, body: "See", clientId: "c1", attachments: [chatAttachmentId(attachment.id)] },
+      { place: { kind: "channel", id: FIRST_CHANNEL }, body: "See", clientId: "c1", attachments: [chatAttachmentId(attachment.id)], replyTo: null },
       server.services.storage.now(),
     );
 

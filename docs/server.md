@@ -849,6 +849,14 @@ reopens it.
 Earlier versions could also archive a thread; such threads became closed, read up to
 their latest message.
 
+**Replies.** A message's menu (its "More" button, a right-click, or a long-press on a touch
+screen) has Copy and, where a message can be sent, Reply, which quotes the message above the
+input until the reply is sent or cancelled. The reply shows the quote above its own text, and
+a press on it moves to the original. It carries `replyTo: { messageId, original }`, where
+`original` is the `author` and `body` of the message it answers, or `null` once that message
+was deleted; the reply itself stays and still reaches the agent. A reply goes to the channel
+or thread its original is in.
+
 An agent works through the chat tools:
 
 1. `take_pending` returns the people's messages it has not received yet and marks them
