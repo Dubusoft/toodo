@@ -1,4 +1,4 @@
-import { type FormEvent, useState } from "react";
+import { type FormEvent, type ReactNode, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { Badge } from "@astryxdesign/core/Badge";
 import { Dialog, DialogHeader } from "@astryxdesign/core/Dialog";
@@ -19,7 +19,6 @@ import {
   HOST_MACHINE,
   MACHINE_TOOLS,
   type MachineAccount,
-  type MachineGit,
   type MachineJob,
   type MachineRow,
   type MachineTool,
@@ -45,6 +44,8 @@ type Texts = Messages["settings"]["machines"];
 
 /** Where git is downloaded on an OS whose install command the hints do not name. */
 const GIT_DOWNLOADS = "https://git-scm.com/downloads";
+/** gh's own page, which installs it on every OS. */
+const GH_DOWNLOADS = "https://cli.github.com";
 
 const machineName = (row: MachineRow, t: Texts) => row.name ?? (row.label === HOST_MACHINE ? t.host : row.label);
 /** The machine inside a sentence: "this server" or the runner's label. */
@@ -56,25 +57,59 @@ function PageLink({ href }: { href: string }) {
 }
 
 /**
- * What is wrong with git on a machine, which lanes commit and push their GitHub work with: that it is missing, why it
- * matters, and the command (or the page) that installs it on that machine. Nothing when git is installed, and nothing
- * of gh, whatever an older runner reports of it: Dori reaches GitHub through its GitHub App.
+ * What keeps Dori's GitHub work from running on a machine: git missing, or without the GitHub sign-in lanes' work is
+ * pushed with, and, on the Toodo host alone, where Dori reads and writes GitHub, gh missing or signed out. A sign-in
+ * that could not be checked (`null`) or that an older runner does not report is no problem.
  */
-function GitHubProblems({ git, os, machine, t }: { git: MachineGit; os: string | null; machine: string; t: Texts }) {
-  if (git.git !== null) return null;
+function githubProblems({ label, git }: MachineRow) {
+  const host = label === HOST_MACHINE;
+  return {
+    gitMissing: git?.git === null,
+    pushSignedOut: git != null && git.git !== null && git.pushAuth === false,
+    ghMissing: host && git?.gh === null,
+    ghSignedOut: host && git?.ghAuth === false,
+  };
+}
+
+/** Each of a machine's GitHub problems: what is wrong, why it matters, and the command (or the page) that fixes it. */
+function GitHubProblems({ problems, os, machine, t }: { problems: ReturnType<typeof githubProblems>; os: string | null; machine: string; t: Texts }) {
   const g = t.github;
   const here = machineHere(machine, t);
   // A runner's label breaks after its hyphens rather than inside a word; "this server" keeps the section's rules.
   const where = here === machine ? <span className="[word-break:normal]">{here}</span> : here;
+  const login = <code>gh auth login</code>;
+  return (
+    <>
+      {problems.gitMissing && (
+        <GitHubProblem title={t.notInstalled(t.toolNames.git)} why={g.why}>
+          {os === "darwin" ? fill(g.installGit.darwin, { machine: where, xcode: <code>xcode-select --install</code>, brew: <code>brew install git</code> })
+            : os === "linux" ? fill(g.installGit.linux, { machine: where, command: <code>sudo apt install git</code> })
+            : fill(g.installGit.other, { machine: where, link: <PageLink href={GIT_DOWNLOADS} /> })}
+        </GitHubProblem>
+      )}
+      {problems.ghMissing && (
+        <GitHubProblem title={t.notInstalled(t.toolNames.gh)} why={g.ghWhy}>
+          {fill(g.installGh, { machine: where, link: <PageLink href={GH_DOWNLOADS} />, login })}
+        </GitHubProblem>
+      )}
+      {problems.ghSignedOut && (
+        <GitHubProblem title={g.signedOut(t.toolNames.gh)} why={g.ghWhy}>{fill(g.signInGh, { machine: where, login })}</GitHubProblem>
+      )}
+      {problems.pushSignedOut && (
+        <GitHubProblem title={g.signedOut(t.toolNames.git)} why={g.pushWhy}>
+          {fill(g.signInGit, { machine: where, login, setup: <code>gh auth setup-git</code> })}
+        </GitHubProblem>
+      )}
+    </>
+  );
+}
+
+function GitHubProblem({ title, why, children }: { title: string; why: string; children: ReactNode }) {
   return (
     <div className="flex flex-col gap-1">
-      <span className="text-muted-foreground">{t.notInstalled(t.toolNames.git)}</span>
-      <p className="text-muted-foreground">{g.why}</p>
-      <p className="text-muted-foreground">
-        {os === "darwin" ? fill(g.installGit.darwin, { machine: where, xcode: <code>xcode-select --install</code>, brew: <code>brew install git</code> })
-          : os === "linux" ? fill(g.installGit.linux, { machine: where, command: <code>sudo apt install git</code> })
-          : fill(g.installGit.other, { machine: where, link: <PageLink href={GIT_DOWNLOADS} /> })}
-      </p>
+      <span className="text-muted-foreground">{title}</span>
+      <p className="text-muted-foreground">{why}</p>
+      <p className="text-muted-foreground">{children}</p>
     </div>
   );
 }
@@ -554,9 +589,9 @@ function OmoModelsDetails({ row, t }: { row: MachineRow; t: Texts }) {
 
 /**
  * One machine: its name, state and OS, then only what needs the owner (tools that could not be asked, a missing tool
- * with its Install button, git missing, tool jobs this runner cannot run), the AI sign-ins, and, where its omo.jsonc
- * can be reached (the host, a connected runner, or one over ssh), its AI models by category. The runner and tool
- * versions and the Update buttons are folded into Technical details.
+ * with its Install button, git or gh missing or signed out of GitHub, tool jobs this runner cannot run), the AI
+ * sign-ins, and, where its omo.jsonc can be reached (the host, a connected runner, or one over ssh), its AI models by
+ * category. The runner and tool versions and the Update buttons are folded into Technical details.
  */
 function MachineCard({ row, jobs, t }: { row: MachineRow; jobs: readonly MachineJob[]; t: Texts }) {
   const host = row.label === HOST_MACHINE;
@@ -565,8 +600,10 @@ function MachineCard({ row, jobs, t }: { row: MachineRow; jobs: readonly Machine
   const runsJobs = tools !== null && row.jobsUnavailable === null;
   const missing = MACHINE_TOOLS.filter((tool) => tools?.[tool] === null);
   const installed = MACHINE_TOOLS.filter((tool) => tools?.[tool] != null);
+  const problems = githubProblems(row);
   const toolAttention =
-    (tools === null && row.toolsError !== null) || missing.length > 0 || git?.git === null || (tools !== null && row.jobsUnavailable !== null);
+    (tools === null && row.toolsError !== null) || missing.length > 0 || Object.values(problems).includes(true) ||
+    (tools !== null && row.jobsUnavailable !== null);
   const versions = [
     ...installed.map((tool) => `${t.toolNames[tool]} ${tools?.[tool]}`),
     ...(git?.git == null ? [] : [`${t.toolNames.git} ${git.git}`]),
@@ -589,7 +626,7 @@ function MachineCard({ row, jobs, t }: { row: MachineRow; jobs: readonly Machine
               {runsJobs && <InstallButton machine={row.label} tool={tool} installed={false} busy={busy(tool)} t={t} />}
             </div>
           ))}
-          {git !== null && <GitHubProblems git={git} os={row.os} machine={row.label} t={t} />}
+          <GitHubProblems problems={problems} os={row.os} machine={row.label} t={t} />
           {tools && row.jobsUnavailable !== null && <p className="text-muted-foreground">{t.jobsUnavailable[row.jobsUnavailable]}</p>}
         </div>
       )}

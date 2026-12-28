@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "@/lib/i18n";
 import { MachinesPanel } from "@/components/machines-panel";
@@ -8,14 +8,14 @@ import type { MachineAccount, MachineGit, MachineJob, MachineRequest, MachineRow
 const TOKEN_KEY = "toodo-server-token";
 
 const host: MachineRow = {
-  label: "local", name: null, state: "connected", version: "137aa4c", os: "linux", tools: { hc: "0.1.22", omo: null }, toolsError: null, git: { git: "2.47.1", gh: null, ghAuth: null }, jobsUnavailable: null,
+  label: "local", name: null, state: "connected", version: "137aa4c", os: "linux", tools: { hc: "0.1.22", omo: null }, toolsError: null, git: { git: "2.47.1", gh: "2.63.0", ghAuth: true, pushAuth: true }, jobsUnavailable: null,
   accounts: null, config: true, omo: true,
 };
 const mini: MachineRow = {
   label: "mac-mini", name: null, state: "connected", version: "1e37e35", os: "darwin", tools: null,
   toolsError: "the runner does not report tool versions yet; update it (dori update)", git: null, jobsUnavailable: null, accounts: null, config: false, omo: false,
 };
-/** A connected runner on `os` with hc alone, and git (and gh, as an older runner reports it) as `git` says. */
+/** A connected runner on `os` with hc alone, and git and gh as `git` says. */
 const runner = (label: string, os: string, git: MachineGit): MachineRow => ({ ...mini, label, os, tools: { hc: "0.1.22", omo: null }, toolsError: null, git });
 const account = (id: string, name: string, authType: MachineAccount["authType"], more: Partial<MachineAccount> = {}): MachineAccount => ({
   id, name, authType, configured: false, source: null, envName: null, accounts: null, blocked: null, ...more,
@@ -333,11 +333,11 @@ describe("MachinesPanel", () => {
     ]));
   });
 
-  it("keeps git's version in the details and shows nothing of gh, whatever an older runner still reports of it", async () => {
+  it("keeps git's version in the details and says nothing of a sign-in that works, is unknown or matters only on the server", async () => {
     serve([
-      { ...host, git: { git: "2.47.1", gh: "2.63.0", ghAuth: true } },
+      { ...host, git: { git: "2.47.1", gh: "2.63.0", ghAuth: null, pushAuth: null } },
       runner("studio", "darwin", { git: "2.39.5", gh: "2.63.0", ghAuth: false }),
-      runner("air", "darwin", { git: "2.39.5", gh: null, ghAuth: null }),
+      runner("air", "darwin", { git: "2.39.5", gh: null, ghAuth: null, pushAuth: true }),
       mini,
     ]);
     renderPanel();
@@ -345,7 +345,7 @@ describe("MachinesPanel", () => {
     const server = await screen.findByRole("listitem", { name: "Work computer This server" });
     const details = within(server).getByText("Technical details").closest("details")!;
     expect(within(details).getByText("git 2.47.1")).toBeInTheDocument();
-    // Signed in, signed out or missing, gh gets no version, badge or guidance: Dori reaches GitHub through its App.
+    // Only the server runs gh for Dori, so a runner's missing or signed-out gh is no problem, and neither is an unknown sign-in.
     for (const name of ["This server", "studio", "air"]) {
       const card = screen.getByRole("listitem", { name: `Work computer ${name}` });
       expect(within(card).queryAllByText(/GitHub|\bgh\b/)).toEqual([]);
@@ -374,6 +374,37 @@ describe("MachinesPanel", () => {
       expect(within(card).queryAllByText(/GitHub|\bgh\b/)).toEqual([]);
       // git's download page, where the hints name no install command, is the only page a card links to.
       expect(within(card).queryAllByRole("link").map((link) => link.getAttribute("href"))).toEqual(card === pc ? ["https://git-scm.com/downloads"] : []);
+    }
+  });
+
+  it("says where to get gh when the server lacks it, and how to sign in when it is signed out", async () => {
+    serve([{ ...host, git: { git: "2.47.1", gh: null, ghAuth: null, pushAuth: true } }]);
+    renderPanel();
+    const missing = await screen.findByRole("listitem", { name: "Work computer This server" });
+    expect(within(missing).getByText("GitHub CLI (gh) not installed")).toBeInTheDocument();
+    expect(within(missing).getByRole("link", { name: "cli.github.com" })).toHaveAttribute("href", "https://cli.github.com");
+    cleanup();
+
+    serve([{ ...host, git: { git: "2.47.1", gh: "2.63.0", ghAuth: false, pushAuth: true } }]);
+    renderPanel();
+    const signedOut = await screen.findByRole("listitem", { name: "Work computer This server" });
+    expect(within(signedOut).getByText("GitHub CLI (gh) not signed in to GitHub")).toBeInTheDocument();
+    expect(within(signedOut).getByText("gh auth login").closest("p")).toHaveTextContent("this server");
+    expect(within(signedOut).queryByRole("link", { name: "cli.github.com" })).not.toBeInTheDocument();
+  });
+
+  it("says on the server and on runners that agents cannot push without a git sign-in, with the commands that add one", async () => {
+    serve([
+      { ...host, git: { git: "2.47.1", gh: "2.63.0", ghAuth: true, pushAuth: false } },
+      runner("studio", "darwin", { git: "2.39.5", gh: null, ghAuth: null, pushAuth: false }),
+    ]);
+    renderPanel();
+    for (const [name, where] of [["This server", "this server"], ["studio", "studio"]]) {
+      const card = await screen.findByRole("listitem", { name: `Work computer ${name}` });
+      expect(within(card).getByText("git not signed in to GitHub")).toBeInTheDocument();
+      expect(within(card).getByText("gh auth login").closest("p")).toHaveTextContent(where!);
+      expect(within(card).getByText("gh auth setup-git")).toBeInTheDocument();
+      expect(within(card).queryByText(/^GitHub CLI/)).not.toBeInTheDocument();
     }
   });
 
