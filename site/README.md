@@ -74,7 +74,8 @@ operator sets it up once:
 3. Apply migration `0012_github_events.sql` to the remote database:
    `npx --yes wrangler@4 d1 migrations apply toodo-remote --remote`.
 
-A Cron trigger (`*/15 * * * *`) deletes expired events and asks GitHub to redeliver webhooks that failed.
+A Cron trigger (`*/15 * * * *`) deletes expired events, deletes the handles and audit rows of accounts
+deleted 90 days ago or longer, and asks GitHub to redeliver webhooks that failed.
 
 The account page connects GitHub by installing the App, lists the installations bound to the account
 with the repositories they reach, and disconnects them. `GITHUB_APP_SLUG` in `wrangler.jsonc` names

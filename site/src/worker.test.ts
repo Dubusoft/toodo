@@ -954,6 +954,88 @@ test("an account deletes itself: its sign-ins, sessions, and machines go, and it
   expect(await handleOf(f, (await f.signIn({ subject: "later", email: `${handle}@example.com` })).cookie ?? {})).toBe(handle);
 });
 
+/** Every row toodo.dev keeps under a handle's name, in full. */
+const rowsOf = (f: Fixture, handle: string) => ({
+  handles: f.db.query("SELECT * FROM handles WHERE handle = ?").all(handle),
+  audit: f.db.query("SELECT * FROM audit_log WHERE handle = ? ORDER BY id").all(handle),
+  requests: f.db.query("SELECT * FROM connect_requests WHERE handle = ? ORDER BY id").all(handle),
+});
+const noRows = { handles: [], audit: [], requests: [] };
+const deleteAccountOf = async (f: Fixture, cookie: Record<string, string>) =>
+  expect((await f.request("/account", { method: "DELETE", headers: cookie })).status).toBe(200);
+
+test("a deleted account's handle and audit log are deleted 90 days after the deletion", async () => {
+  using f = fixture();
+  const { cookie, handle, auth } = await machine(f);
+  await f.post("/remote/enable", {}, auth);
+  // A live account whose audit entries are older than the deletion, one of them with the reason a deletion writes.
+  const live = await f.signUp("live");
+  await f.post("/remote/enable", {}, await authorize(f, live));
+  expect((await f.post("/admin/handles/live/suspend", { reason: "Account deleted" }, adminHeader)).status).toBe(200);
+  expect((await f.post("/admin/handles/live/unsuspend", undefined, adminHeader)).status).toBe(200);
+  const kept = rowsOf(f, "live");
+  expect(kept.audit).toHaveLength(3);
+  await deleteAccountOf(f, cookie);
+  const deleted = rowsOf(f, handle);
+  expect([deleted.handles.length, deleted.audit.length, deleted.requests.length]).toEqual([1, 2, 1]);
+  // A machine whose approval landed after the deletion does not keep the handle.
+  f.db.run("INSERT INTO machine_links (handle, name, request_id) VALUES (?, 'late', 'late')", [handle]);
+
+  f.advance(90 * 86400 - 1);
+  await f.scheduled();
+  expect(rowsOf(f, handle)).toEqual(deleted);
+
+  f.advance(1);
+  await f.scheduled();
+  expect(rowsOf(f, handle)).toEqual(noRows);
+  expect(rowsOf(f, "live")).toEqual(kept);
+});
+
+test("expiring a deleted account keeps the handle and entries of the account that took its name", async () => {
+  using f = fixture();
+  const { cookie, handle, auth } = await machine(f);
+  await f.post("/remote/enable", {}, auth);
+  await deleteAccountOf(f, cookie);
+  const old = rowsOf(f, handle);
+  f.advance(30 * 86400);
+  const later = (await f.signIn({ subject: "later", email: `${handle}@example.com` })).cookie ?? {};
+  expect(await handleOf(f, later)).toBe(handle);
+  await f.post("/remote/enable", {}, await authorize(f, later));
+  const current = rowsOf(f, handle);
+  expect(current.audit).toHaveLength(old.audit.length + 1);
+
+  f.advance(60 * 86400);
+  await f.scheduled();
+  expect(rowsOf(f, handle)).toEqual({ ...current, audit: current.audit.slice(old.audit.length) });
+});
+
+test("a handle released without an account deletion keeps its rows, also once its next account is deleted", async () => {
+  using f = fixture();
+  const { handle, auth } = await machine(f);
+  await f.post("/remote/enable", {}, auth);
+  // A release with no reason, as an older feature wrote it: no request makes one now.
+  await f.store.db.batch([
+    f.store.sql("DELETE FROM machine_links WHERE handle = ?", handle),
+    f.store.sql(`UPDATE handles SET status = 'released', user_id = NULL, enabled = 0, quarantine_until = ?
+      WHERE handle = ?`, f.now(), handle),
+    f.store.audit(handle, "release"),
+  ]);
+  const released = rowsOf(f, handle);
+
+  f.advance(90 * 86400);
+  await f.scheduled();
+  expect(rowsOf(f, handle)).toEqual(released);
+
+  const later = (await f.signIn({ subject: "later", email: `${handle}@example.com` })).cookie ?? {};
+  expect(await handleOf(f, later)).toBe(handle);
+  await f.post("/remote/enable", {}, await authorize(f, later));
+  await deleteAccountOf(f, later);
+  expect(rowsOf(f, handle).audit).toHaveLength(released.audit.length + 2);
+  f.advance(90 * 86400);
+  await f.scheduled();
+  expect(rowsOf(f, handle).audit).toEqual(released.audit);
+});
+
 const refreshTokens = (f: Fixture) => f.db.query("SELECT provider, subject, refresh_token FROM identities ORDER BY subject").all();
 const deleteWith = (f: Fixture, headers: Record<string, string>) => f.request("/account", { method: "DELETE", headers });
 

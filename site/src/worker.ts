@@ -2,7 +2,7 @@ import { HOST_ID_PATTERN } from "../../src/lib/relay/wire.ts";
 import { isRelayApp, MACHINE_ROLES, SIGN_IN_PROVIDERS } from "../../src/lib/remote-access.ts";
 import type { AccountSessionReply, ConnectApproveReply, MachineRole, RelayMachinesReply, SignInProvider } from "../../src/lib/remote-access.ts";
 import { githubSetupPath, grantLink, issueLinkCode, nativeNoMachine, nativeOpenPath, nativeServerOffline, redeemGrant, takeLinkCode } from "./account-links.ts";
-import { account, deleteAccount, disconnect, linkedMachine, logout, renew, session, signedIn } from "./accounts.ts";
+import { account, deleteAccount, disconnect, expireDeletedAccounts, linkedMachine, logout, renew, session, signedIn } from "./accounts.ts";
 import type { MachineRow } from "./accounts.ts";
 import type { RevokeApple, User } from "./accounts.ts";
 import { equalDigest, hash } from "./crypto.ts";
@@ -169,9 +169,13 @@ export function worker({ send = fetch, now = () => Math.floor(Date.now() / 1000)
   readonly now?: () => number;
 } = {}) {
   return {
-    /** The Cron trigger: drops events past their retention, then asks GitHub to redeliver webhooks that failed. */
+    /**
+     * The Cron trigger: drops events and deleted accounts' handles and audit entries past their retention, then asks
+     * GitHub to redeliver webhooks that failed.
+     */
     async scheduled(_controller: ScheduledController, env: Env): Promise<void> {
       await expireGitHubEvents(new Store(env.DB, now));
+      await expireDeletedAccounts(new Store(env.DB, now));
       await redeliverFailed(env, send, now() * 1000);
     },
     async fetch(request: Request, env: Env): Promise<Response> {
