@@ -16,14 +16,14 @@ import { MAX_FRAME_BYTES } from "./protocol.ts";
  * output and, when asked, one-line title and how long each assistant message thought ever leave it. The title is read
  * from a few descriptive arguments only (TITLE_KEYS); what the assistant thought, every other tool call argument, and
  * system items are dropped before anything is answered. Live reads leave out the messages delivered to the
- * session (`omo thread send`: the owner's and the lead's), so they are read from the tail of the session's JSONL file
- * and put back at their place in the window (`withDeliveries`). omo's CLI counts image data against its byte budget,
- * so its window is extended back into that file with image data left out (`extendedWindow`). A session too long for
- * omo's live read window (`message_too_large`), read while the omo host is down (`host_unavailable`, as on an idle
- * machine) or no omo host can be reached (`device_unavailable`), or whose live read timed out (the host stalls:
- * after OMO_READ_FALLBACK_TIMEOUT_MS when the file can answer) is read from that file alone (`sessionWindow`), as are
- * closed lanes and pages of older entries, each page ending at the byte offset where the newer one's oldest message
- * starts (LaneConversation `older`).
+ * session (`omo thread send`, or a `steer` on Windows: the owner's and the lead's), so they are read from the tail of
+ * the session's JSONL file and put back at their place in the window (`withDeliveries`). omo's CLI counts image data
+ * against its byte budget, so its window is extended back into that file with image data left out
+ * (`extendedWindow`). A session too long for omo's live read window (`message_too_large`), read while the omo host is
+ * down (`host_unavailable`, as on an idle machine) or no omo host can be reached (`device_unavailable`),
+ * or whose live read timed out (the host stalls: after OMO_READ_FALLBACK_TIMEOUT_MS when the file can answer) is read
+ * from that file alone (`sessionWindow`), as are closed lanes and pages of older entries, each page ending at the byte
+ * offset where the newer one's oldest message starts (LaneConversation `older`).
  */
 
 /** How long each CLI attempt may take without a transcript, after any terminal read. */
@@ -312,10 +312,21 @@ const ITEM_ROLES: Readonly<Record<string, string>> = { user: "user", assistant: 
 /** The `From <workspace> / <project>` line omo puts before a delivered message's text. */
 const DELIVERY_HEADER = /^From [^\n]+ \/ [^\n]+$/;
 
-/** A delivered message's text: its `display_text` without the sender header line, or undefined when it has none. */
-const deliveryText = (details: Obj | undefined): string | undefined => {
-  const shown = details?.display_text;
-  if (typeof shown !== "string") return undefined;
+/** The start of what `omo thread send` has the model read: the header line with the gateway's provenance in it. */
+const GATEWAY_CONTENT = /^From [^\n]+ \/ [^\n]+ \[OMO_GATEWAY /;
+
+/**
+ * The text of a delivered message (a `session_control_delivery`): its `display_text` without the sender header line.
+ * One steered through the terminal's endpoint, as every message to a Windows lane is (omo-watch.ts `OmoWatch.steer`),
+ * has no `display_text` (omo's terminal labels it "remote message"): its content is the text as it was sent. Undefined
+ * when it has neither, as a `display_text`-less one whose content is the gateway's wrapped text.
+ */
+const deliveryText = (message: Obj): string | undefined => {
+  const shown = record(message.details)?.display_text;
+  if (typeof shown !== "string") {
+    const sent = textOf(message.content);
+    return sent === "" || GATEWAY_CONTENT.test(sent) ? undefined : sent;
+  }
   const at = shown.indexOf("\n");
   const first = at < 0 ? shown : shown.slice(0, at);
   return DELIVERY_HEADER.test(first) ? (at < 0 ? "" : shown.slice(at + 1)) : shown;
@@ -349,18 +360,33 @@ const itemKey = (item: OmoItem): string => `${item.role}\0${comparedContent(item
 /**
  * One line of a session's JSONL file that may give entries, with the byte offset where it starts and the `timestamp`
  * the file recorded: a message (user, assistant and toolResult lines, by the role `omo thread read` names it, its
- * content as `comparableContent`), or a message delivered to the session (`session_control_delivery`) by its text.
+ * content as `comparableContent`), or a message delivered to the session (`deliveriesOf`) by its text.
  */
 type SessionLine = { readonly offset: number; readonly timestamp?: string } & (
   | { readonly role: string; readonly content: string } | { readonly delivery: string }
 );
 
 /**
+ * The messages delivered to the session that a line of its file records: a `session_control_delivery` entry, or the
+ * held ones of a `session-notice`, which omo writes when a message reaches a session its user stopped. When the session
+ * goes on, omo either writes a held message again as its own entry or only folds it into a `session-resumed` one.
+ */
+const deliveriesOf = (entry: Obj): Obj[] => {
+  if (entry.type === "custom_message") return entry.customType === "session_control_delivery" ? [entry] : [];
+  const notices = entry.type === "custom" && entry.customType === "session-notice" ? record(entry.data)?.notices : undefined;
+  return !Array.isArray(notices) ? [] : notices.flatMap((notice) => {
+    const message = record(record(notice)?.message);
+    return message?.customType === "session_control_delivery" ? [message] : [];
+  });
+};
+
+/**
  * The messages and deliveries of `slice`, oldest first; other lines (bookkeeping, custom entries, a cut line) give
- * none.
+ * none. A delivery the file records more than once (`delivery_id`) is given where it came first.
  */
 const sessionLines = (slice: SessionSlice): SessionLine[] => {
   const lines: SessionLine[] = [];
+  const delivered = new Set<string>();
   let next = slice.from;
   for (const line of slice.text.split("\n")) {
     const offset = next;
@@ -375,8 +401,15 @@ const sessionLines = (slice: SessionSlice): SessionLine[] => {
       if (role !== undefined && message?.content !== undefined) {
         lines.push({ offset, ...timestamp, role, content: comparableContent(message.content) });
       }
-    } else if (entry?.type === "custom_message" && entry.customType === "session_control_delivery") {
-      const text = deliveryText(record(entry.details));
+      continue;
+    }
+    for (const message of entry === undefined ? [] : deliveriesOf(entry)) {
+      const id = record(message.details)?.delivery_id;
+      if (typeof id === "string") {
+        if (delivered.has(id)) continue;
+        delivered.add(id);
+      }
+      const text = deliveryText(message);
       if (text !== undefined) lines.push({ offset, ...timestamp, delivery: text });
     }
   }
@@ -436,10 +469,10 @@ const extendedWindow = (
 };
 
 /**
- * The window `items` with the messages delivered to the session (`session_control_delivery` entries of its JSONL file,
- * whose tail `lines` holds) put back as `user` items, each right after the item it follows in the file. The file's
- * messages (user, assistant and toolResult lines, their `content` as JSON) are matched to the window's items to find
- * where the window sits; the newest place that matches wins, since the file may have grown since the read. A live
+ * The window `items` with the messages delivered to the session (`deliveriesOf` its JSONL file, whose tail `lines`
+ * holds) put back as `user` items, each right after the item it follows in the file. The file's messages (user,
+ * assistant and toolResult lines, their `content` as JSON) are matched to the window's items to find where the window
+ * sits; the newest place that matches wins, since the file may have grown since the read. A live
  * session's read differs from its file: it also lists the session's other custom messages as `system` items, which
  * the file's messages do not include, and its tool call blocks lack the file's bookkeeping properties
  * (`FILE_ONLY_BLOCK_PROPERTIES`). So only the non-system items are placed, compared without those properties; every

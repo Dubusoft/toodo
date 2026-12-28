@@ -350,6 +350,41 @@ test("delivered messages are put back as user entries at their place in the wind
   expect(JSON.stringify(read)).not.toContain("OMO_GATEWAY");
 });
 
+/** A message steered through the terminal's endpoint as omo 5.1.199 records it: its text as `content`, no `display_text`. */
+const steered = (content: string, id: string) => ({
+  customType: "session_control_delivery", content, display: true,
+  details: { delivery_id: id, source: "session_control", deliverAs: "steer", sender: { kind: "external", platform: "rpc" } },
+});
+
+test("a message steered through the terminal's endpoint is put back by its content, live and from the file", async () => {
+  const items = [user("brief"), assistant(text("one")), assistant(text("two"))];
+  const transcript = file(
+    fileLine(items[0]!), fileLine(items[1]!), JSON.stringify({ type: "custom_message", ...steered("say \"hi\"\n\nthere", "d1") }),
+    fileLine(items[2]!),
+  );
+  const live = await readWith(items, transcript);
+  expect(said(live)).toEqual(["user:brief", "assistant:one", "user:say \"hi\"\n\nthere", "assistant:two"]);
+  expect(sessionWindow(whole(transcript), { cwd: "/repo" }).entries).toEqual(live.entries);
+});
+
+test("messages held while the session is stopped show once, where they arrived, before and after it goes on", async () => {
+  const notice = (message: object) => JSON.stringify({
+    type: "custom", customType: "session-notice", data: { notices: [{ producer: "session_control_delivery", message: { role: "custom", ...message } }] },
+  });
+  const sent = JSON.parse(delivery("From a / b\nheld one"));
+  sent.details.delivery_id = "d1";
+  const items = [user("brief"), assistant(text("stopped")), assistant(text("going on"))];
+  const held = [fileLine(items[0]!), fileLine(items[1]!), notice(sent), notice(steered("held two", "d2"))];
+  const shown = ["user:brief", "assistant:stopped", "user:held one", "user:held two"];
+  expect(said(await readWith(items.slice(0, 2), file(...held)))).toEqual(shown);
+  // A typed message releases each as an entry of its own; /resume folds them into one entry of omo's.
+  const released = [JSON.stringify(sent), JSON.stringify({ type: "custom_message", ...steered("held two", "d2") })];
+  const folded = [JSON.stringify({ type: "custom_message", customType: "session-resumed", content: [text("raw")], details: { folded_delivery_ids: ["d1", "d2"] } })];
+  for (const lines of [released, folded]) {
+    expect(said(await readWith(items, file(...held, ...lines, fileLine(items[2]!))))).toEqual([...shown, "assistant:going on"]);
+  }
+});
+
 test("a live read's window, with system items and tool calls lacking the file's runtimeItemKey, is placed too", async () => {
   const system = { role: "system", content: JSON.stringify([text(SECRET_SYSTEM)]) };
   const [brief, a1, done, a2] = [user("brief"), assistant(text("one"), call("bash")), tool("ok"), assistant(text("two"))];
