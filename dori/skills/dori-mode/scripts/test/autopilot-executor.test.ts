@@ -16,7 +16,7 @@ import { SqliteOperations, type Observed, type Operation, type OperationStore, p
 import type { Lane } from "../src/registry.ts";
 import { type RepoFacts, repoBase } from "../src/repo-facts.ts";
 import { dequeueLaunch, enqueueLaunch, launchQueue } from "../src/routing.ts";
-import { ToodoClient, type ToodoFetch, type ToodoGuideline, type ToodoTaskRecord, ToodoUnreadable } from "../src/toodo-client.ts";
+import { ToodoClient, type ToodoFetch, type ToodoTaskRecord, ToodoUnreadable } from "../src/toodo-client.ts";
 import { HUB_FILE, RunnerHub } from "../src/runner/hub.ts";
 import { PROTO } from "../src/runner/protocol.ts";
 import { RUNNER_JOURNAL_RETENTION_MS } from "../src/runner/serve.ts";
@@ -62,7 +62,6 @@ const harness = (initial = task(), attempt = 1) => {
   const logs: string[] = [];
   const inputs: LaunchInput[] = [];
   const placements: PlacedLaunch[] = [];
-  let guidelines: ToodoGuideline[] = [];
   let dependencies: ToodoTask[] = [];
   let workspaceRepository: string | null = "owner/repo";
   let ownerRefFailures = new Map<string, string>();
@@ -82,7 +81,6 @@ const harness = (initial = task(), attempt = 1) => {
       task: async () => { checkpoint(); return current; },
       tasksByIds: async (ids) => { checkpoint(); return [current, ...dependencies].filter((t) => ids.includes(t.id)); },
       flaggedTasks: async () => { checkpoint(); calls.reserve++; return current.status === "planned" ? [current] : []; },
-      guidelines: async () => { checkpoint(); return guidelines; },
       workspaceRepository: async () => { checkpoint(); return workspaceRepository; },
       ownerRefFailures: async (refs) => { checkpoint(); return new Map([...ownerRefFailures].filter(([ref]) => refs.includes(ref))); },
     }),
@@ -164,7 +162,7 @@ const harness = (initial = task(), attempt = 1) => {
     observe: (value: Observed) => { observed = value; }, startup: (value: string) => { startup = value; },
     failAdmission: (error: Error | undefined) => { admissionError = error; }, failValidation: () => { validationError = new Error("checkout is shared"); },
     crashAfter: (step: string) => { crashAfter = step; }, crashed: () => crashed,
-    changeOnStart: () => { mutateOnStart = true; }, guidelines: (value: ToodoGuideline[]) => { guidelines = value; },
+    changeOnStart: () => { mutateOnStart = true; },
     dependencies: (value: ToodoTask[]) => { dependencies = value; },
     workspaceRepository: (value: string | null) => { workspaceRepository = value; },
     ownerRefFailures: (value: Map<string, string>) => { ownerRefFailures = value; },
@@ -461,7 +459,7 @@ test("a pause that lands while the launch is placed stops before admission, and 
   expect([h.calls.admit, h.calls.launch]).toEqual([1, 1]);
 });
 
-test("scope or guideline changes while held require review and remove the queued launch", async () => {
+test("a scope change while held requires review and removes the queued launch", async () => {
   const h = harness(); h.held(true);
   await runExecutor(h.fresh(), [12]);
   h.task({ description: "A different feature" }); h.held(false);
@@ -471,13 +469,24 @@ test("scope or guideline changes while held require review and remove the queued
   expect(launchQueue(dir)).toEqual([]);
 });
 
-test("guideline changes and a changed merge gate are checked again before HOLD drains", async () => {
+test("a changed merge gate is checked again before HOLD drains", async () => {
   const h = harness(); h.held(true);
   await runExecutor(h.fresh(), [12]);
-  h.guidelines([{ id: 1, workspaceId: 7, kind: "rule", effect: "unrated", body: "New rule", updatedAt: 1 }]);
   h.held(false);
-  expect((await reconcileExecutions(h.fresh(freshStore())))[0]).toMatchObject({ kind: "review", reasons: ["contract-changed"] });
+  expect((await reconcileExecutions({ ...h.fresh(freshStore()), ciMergeBase: "main" }))[0]).toMatchObject({ kind: "review", reasons: ["merge-base-mismatch"] });
   expect(h.calls.launch).toBe(0);
+});
+
+test("a held execution whose stored contract has a guidelines snapshot launches once HOLD is lifted", async () => {
+  const h = harness(); h.held(true);
+  await runExecutor(h.fresh(), [12]);
+  const row = store.get("toodo:12/autopilot-execute/1")!;
+  const data = JSON.parse(row.data!) as { contract: object };
+  const guidelines = { workspaceId: 7, guidelines: [{ id: 1, workspaceId: 7, kind: "rule", effect: "unrated", body: "A rule", updatedAt: 1 }], hash: "0123456789ab" };
+  store.put({ ...row, data: JSON.stringify({ ...data, contract: { ...data.contract, guidelines } }) });
+  h.held(false);
+  expect(await reconcileExecutions(h.fresh(freshStore()))).toEqual([{ taskId: 12, laneKey: KEY, kind: "launched" }]);
+  expect(h.calls.launch).toBe(1);
 });
 
 test("scope changing during start-task stops before admission", async () => {
@@ -544,10 +553,9 @@ const overRpc = (h: ReturnType<typeof harness>) => {
       sent.push(url.split("/").pop()!);
       const status = failures.get(sent.length);
       if (status) return new Response("{}", { status });
-      const args = JSON.parse(init.body as string) as { id?: number; workspaceId?: number; filter?: { ids?: number[] } };
+      const args = JSON.parse(init.body as string) as { id?: number; filter?: { ids?: number[] } };
       const reader = base.toodo();
       const reply = url.endsWith("/get_task") ? await reader.task(args.id!)
-        : url.endsWith("/list_guidelines") ? await reader.guidelines(args.workspaceId!)
         : url.endsWith("/get_workspace") ? { repository: await reader.workspaceRepository(args.id!) }
         : args.filter?.ids ? await reader.tasksByIds(args.filter.ids) : await reader.flaggedTasks();
       return new Response(JSON.stringify(reply), { status: 200 });
@@ -557,10 +565,10 @@ const overRpc = (h: ReturnType<typeof harness>) => {
   return { deps, sent, fail: (n: number, status: number) => { failures.set(n, status); } };
 };
 
-// One launch reads the contract (get_task, list_tasks for prerequisites, list_guidelines, get_workspace) four times:
+// One launch reads the contract (get_task, list_tasks for prerequisites, get_workspace) four times:
 // once to plan it and again before start-task, before placement and before admission. The reservation reads
 // list_tasks twice and start-task reads get_task back before and after its write. All of it runs under the launch lock.
-const LAUNCH_READS_MAX = 4 * 4 + 2 + 2;
+const LAUNCH_READS_MAX = 4 * 3 + 2 + 2;
 
 test("one launch reads Toodo at most LAUNCH_READS_MAX times", async () => {
   const h = harness(task({ dependsOn: [3] }));
@@ -568,7 +576,6 @@ test("one launch reads Toodo at most LAUNCH_READS_MAX times", async () => {
   const rpc = overRpc(h);
   expect(await runExecutor(rpc.deps(), [12])).toEqual([{ taskId: 12, laneKey: KEY, kind: "launched" }]);
   expect(rpc.sent.length).toBeLessThanOrEqual(LAUNCH_READS_MAX);
-  expect(rpc.sent.filter((c) => c === "list_guidelines")).toHaveLength(4);
 });
 
 test("one 5xx from Toodo under the launch lock is read again and the launch goes on", async () => {

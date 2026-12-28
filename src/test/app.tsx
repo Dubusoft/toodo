@@ -31,11 +31,6 @@ vi.mock("@/lib/bindings", () => ({
     updateWorkspace: vi.fn(),
     deleteWorkspace: vi.fn(),
     listArchive: vi.fn(),
-    listEffectiveGuidelines: vi.fn(),
-    addGuideline: vi.fn(),
-    addGlobalGuideline: vi.fn(),
-    updateGuideline: vi.fn(),
-    deleteGuideline: vi.fn(),
     listTasks: vi.fn(),
     createTask: vi.fn(),
     updateTask: vi.fn(),
@@ -80,7 +75,6 @@ vi.mock("@/lib/bindings", () => ({
   events: {
     tasksChanged: { listen: vi.fn() },
     workspacesChanged: { listen: vi.fn() },
-    guidelinesChanged: { listen: vi.fn() },
     chatChanged: { listen: vi.fn() },
     chatTyping: { listen: vi.fn() },
     chatActivity: { listen: vi.fn() },
@@ -350,7 +344,6 @@ beforeEach(async () => {
   mocked.getBackupStatus.mockResolvedValue({ lastFailure: null });
   mockedEvents.tasksChanged.listen.mockResolvedValue(() => {});
   mockedEvents.workspacesChanged.listen.mockResolvedValue(() => {});
-  mockedEvents.guidelinesChanged.listen.mockResolvedValue(() => {});
   mockedEvents.chatChanged.listen.mockResolvedValue(() => {});
   mockedEvents.chatTyping.listen.mockResolvedValue(() => {});
   mockedEvents.chatActivity.listen.mockResolvedValue(() => {});
@@ -366,6 +359,5 @@ beforeEach(async () => {
   mocked.listChatThreads.mockResolvedValue({ status: "ok", data: [] });
   mocked.listTaskAttachments.mockResolvedValue({ status: "ok", data: [] });
   mocked.markChatRead.mockResolvedValue({ status: "ok", data: null });
-  mocked.listEffectiveGuidelines.mockResolvedValue({ status: "ok", data: [] });
 });
 }

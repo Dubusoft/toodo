@@ -9,12 +9,12 @@ import { ToodoClient } from "./toodo-client.ts";
 
 /**
  * The shared core of every launch on a Toodo task (`dori launch --task`, `dori adopt --task`): it reads the task, its
- * dependencies, its workspace's guidelines and repository, reads the contract from the task's refs (taskContract) and
+ * dependencies and its workspace's repository, reads the contract from the task's refs (taskContract) and
  * renders the brief in memory. Nothing is written here: the brief snapshot is written by launchLane (or adoptLane) once
  * the lane's key is reserved, so a refused launch never touches an open lane's snapshot.
  */
 
-type TaskReader = Pick<ToodoClient, "task" | "tasksByIds" | "guidelines" | "workspaceRepository">;
+type TaskReader = Pick<ToodoClient, "task" | "tasksByIds" | "workspaceRepository">;
 
 export type TaskLaunchDeps = Pick<FlowDeps, "config" | "tunables" | "run" | "github"> & {
   /** The Toodo reader; default a ToodoClient over `tunables.toodoEvents`. */
@@ -56,21 +56,21 @@ export const taskLaunch = async (deps: TaskLaunchDeps, request: TaskLaunchReques
     }
     const open = pendingBlockingDecisions(readDecisions(deps.config.stateDir).decisions, { task: id });
     if (open.length) throw new LaunchError(`LAUNCH_TASK_DECISION_OPEN ${key}: task #${id} has blocking owner decision ${open.map((d) => d.id).join(", ")} still waiting on the owner; launch again once it is answered or closed (dori decision list shows it; the lead closes it with dori decision close <id> --text TEXT)`);
-    const [tasks, guidelines, workspaceRepository] = await Promise.all([
-      reader.tasksByIds(task.dependsOn), reader.guidelines(task.workspaceId), reader.workspaceRepository(task.workspaceId),
+    const [tasks, workspaceRepository] = await Promise.all([
+      reader.tasksByIds(task.dependsOn), reader.workspaceRepository(task.workspaceId),
     ]);
-    read = { task, tasks, guidelines, workspaceRepository };
+    read = { task, tasks, workspaceRepository };
   } catch (e) {
     if (e instanceof LaunchError) throw e;
     throw new LaunchError(`LAUNCH_TASK_UNREADABLE ${key}: task #${id} could not be read from Toodo (${e instanceof Error ? e.message : String(e)}); check toodo-server with dori doctor and launch again`);
   }
-  const { task, tasks, guidelines, workspaceRepository } = read;
+  const { task, tasks, workspaceRepository } = read;
   const repo = taskRepo(workspaceRepository);
   // Unreadable facts keep the configured merge base, as the autopilot executor does.
   const repoFacts = repo ? await readRepoFacts(repo, deps.config.autopilot.mergeBase, deps.github).catch(() => undefined) : undefined;
   const reportFile = laneReportFile(deps.config.stateDir, key);
   const planned = taskContract({
-    task, tasks: new Map(tasks.map((t) => [t.id, t])), guidelines, config: deps.config.autopilot, workspaceRepository, reportFile,
+    task, tasks: new Map(tasks.map((t) => [t.id, t])), config: deps.config.autopilot, workspaceRepository, reportFile,
     ...(repoFacts ? { repoFacts } : {}),
   }, {
     autopilot: false, ...(request.done !== undefined ? { done: request.done } : {}), ...(request.mode ? { mode: request.mode } : {}),

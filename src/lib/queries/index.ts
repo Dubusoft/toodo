@@ -51,10 +51,6 @@ export {
   useCreateWorkspace,
   useUpdateWorkspace,
   useDeleteWorkspace,
-  useGuidelines,
-  useAddGuideline,
-  useUpdateGuideline,
-  useDeleteGuideline,
 } from "./workspaces";
 export {
   listTasks,

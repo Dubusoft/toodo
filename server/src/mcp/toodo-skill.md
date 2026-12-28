@@ -7,15 +7,13 @@ description: Record task plans, notes, dependencies, references, and status in T
 
 Call list_workspaces and search_tasks before creating records. Read get_task for the task description, notes, references, status history, dependencies, dependents, and related tasks. current_task finds a task by ref, such as lane:search; use get_task with id when the task id is known.
 
-move_task moves a task, in any status, into another live workspace when it was filed in the wrong one. Only its workspace changes; its refs stay as recorded, and it follows the guidelines of its new workspace along with the global ones.
+move_task moves a task, in any status, into another live workspace when it was filed in the wrong one. Only its workspace changes; its refs stay as recorded.
 
 When you change a task's criteria, especially to narrow its scope, reread the description and revise it in the same update_task call. An executor's brief is built from the description, so a stale one sends it after work the criteria dropped; the reply's notice says when criteria changed and the description didn't. When update_task changes the text, kind, or target of an existing criterion or leaves one out, pass criteria_reason with why, and pass reason to remove_criterion; the task keeps the old wording and the reason as a decision note.
 
 {{task-description}}
 
-# Work and memory
-
-{{guidelines}}
+# Work
 
 {{other-tasks}}
 

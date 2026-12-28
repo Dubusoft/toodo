@@ -23,7 +23,6 @@ type Json = Record<string, any>;
  * `publicUrl` if one is given. */
 function endpoint(storage: Storage, publicUrl: string | null = null) {
   const changed: number[] = [];
-  const guidelines: (number | null)[] = [];
   const chat: string[] = [];
   const summaries: B.ReviewSummaryChanged[] = [];
   let workspaces = 0;
@@ -39,7 +38,6 @@ function endpoint(storage: Storage, publicUrl: string | null = null) {
       changes();
     },
     workspacesChanged: () => workspaces++,
-    guidelinesChanged: (id) => guidelines.push(id),
     reviewSummaryChanged: ({ workspaceId, from, to }) => summaries.push({ workspaceId, from, to }),
     chatChanged: () => chat.push("changed"),
     agentPosted: (message: B.ChatMessage, notice) => chat.push(`posted ${message.body} in ${notice?.channel ?? "quiet"}`),
@@ -55,7 +53,6 @@ function endpoint(storage: Storage, publicUrl: string | null = null) {
     served,
     backend,
     changed,
-    guidelines,
     summaries,
     chat,
     workspaces: () => workspaces,
@@ -109,7 +106,7 @@ test("The tool list is the Rust server's, every tool of it served", async () => 
   const listed = (await rpc(served, "tools/list")).result.tools as Array<{ name: string; inputSchema: Json }>;
   expect(listed).toEqual(TOOL_LIST as never);
   expect(listed.map((tool) => tool.name).sort()).toEqual(Object.keys(TOOLS).sort());
-  expect(listed).toHaveLength(57);
+  expect(listed).toHaveLength(53);
   const start = listed.find((tool) => tool.name === "start_task");
   expect(start?.inputSchema.properties.agent_command).toBeUndefined();
 });
@@ -162,7 +159,6 @@ test("A ready start records reason and refs and announces the change", async () 
   const { served, changed } = endpoint(storage);
   const started = await value(served, "start_task", { id: task.id, reason: "Ready", refs: ["lane:test"], verbose: true });
   expect(started.status).toBe("in_progress");
-  expect(started.guidelines).toEqual([]);
   expect(started.refs).toEqual(["lane:test"]);
   expect(started.timeline[1].reason).toBe("Ready");
   for (const field of ["panes", "ranIn", "paneError", "worktreePath"]) expect(started[field]).toBeUndefined();
@@ -194,7 +190,7 @@ test("Task changes reply with a receipt, and with the whole task when verbose", 
   const id = task.id;
   const full = async () => (await value(served, "get_task", { id })).task;
 
-  expect(await value(served, "start_task", { id })).toEqual({ id, status: "in_progress", ready: false, guidelines: [] });
+  expect(await value(served, "start_task", { id })).toEqual({ id, status: "in_progress", ready: false });
   const noted = await value(served, "add_progress_note", { task_id: id, note: "Plan: log in" });
   const blocked = await value(served, "report_blocker", { task_id: id, note: "Needs a key" });
   const notes = (await full()).notes;
@@ -339,51 +335,6 @@ test("The skill tool returns the skill text", async () => {
   expect(result).toEqual({ content: [{ type: "text", text: SKILL }], isError: false });
   expect(SKILL.split(/\r?\n/).slice(0, 2)).toEqual(["---", "name: toodo"]);
   expect(TOOLS.import_chat_message).toBeUndefined();
-});
-
-test("Guideline tools announce changes and start_task returns the guidelines", async () => {
-  const [storage, task] = storageWithTask();
-  const { served, guidelines } = endpoint(storage);
-  const ws = task.workspaceId;
-  const rule = await value(served, "add_guideline", { workspace_id: ws, kind: "rule", body: "Write English" });
-  const memory = await value(served, "add_guideline", { workspace_id: ws, body: "Tests take a minute" });
-  expect(memory.kind).toBe("memory");
-  const updated = await value(served, "update_guideline", { id: memory.id, body: "Tests take two minutes" });
-  expect(updated.kind).toBe("memory");
-  const started = await value(served, "start_task", { id: task.id });
-  expect(started.status).toBe("in_progress");
-  expect(started.guidelines).toEqual([rule, updated]);
-  await value(served, "remove_guideline", { id: rule.id });
-  const listed = await value(served, "get_guidelines", { workspace_id: ws });
-  expect(listed.workspace).toEqual({ id: ws, name: "Tasks" });
-  expect(listed.guidelines).toEqual([updated]);
-  expect(guidelines).toEqual([ws, ws, ws, ws]);
-});
-
-test("get_guidelines reads the global guidelines or a workspace's with them, never both at once", async () => {
-  const [storage, task] = storageWithTask();
-  const { served, guidelines } = endpoint(storage);
-  const ws = task.workspaceId;
-  const local = await value(served, "add_guideline", { workspace_id: ws, kind: "rule", body: "Write English" });
-  const global = storage.addGuideline({ workspaceId: null, kind: "rule", body: "Never push to main" });
-  const shown = { ...global, workspaceId: null };
-
-  expect(await value(served, "get_guidelines", { scope: "global" })).toEqual({ workspace: null, guidelines: [shown] });
-  expect(await value(served, "get_guidelines", { workspace_id: String(ws) })).toEqual({
-    workspace: { id: ws, name: "Tasks" }, guidelines: [shown, local],
-  });
-  expect((await value(served, "start_task", { id: task.id })).guidelines).toEqual([shown, local]);
-  for (const args of [{}, { scope: "global", workspace_id: ws }]) {
-    const refused = await call(served, "get_guidelines", args);
-    expect(refused.isError).toBe(true);
-    expect(refused.content[0].text).toContain('get_guidelines {"scope": "global"}');
-  }
-  for (const [tool, args] of [["update_guideline", { id: global.id, body: "x" }], ["remove_guideline", { id: String(global.id) }]] as const) {
-    const refused = await call(served, tool, args);
-    expect(refused.structuredContent.error.code).toBe("rejected");
-  }
-  expect(storage.listGlobalGuidelines()).toEqual([global]);
-  expect(guidelines).toEqual([ws]);
 });
 
 test("The agent offers actions, receives the choice, and searches the chat", async () => {
@@ -960,7 +911,7 @@ test("In public mode chat apps reach the tools their OAuth grant allows from any
   const names = async (token: string) =>
     new Set(((await rpcAs(token, "tools/list")).tools as Json[]).map((tool) => tool.name as string));
   const read = await names("read-access");
-  const READ = ["read_toodo_skill", "list_workspaces", "list_tasks", "search_tasks", "get_task", "get_guidelines", "review_report", "get_review_summary"];
+  const READ = ["read_toodo_skill", "list_workspaces", "list_tasks", "search_tasks", "get_task", "review_report", "get_review_summary"];
   expect(read).toEqual(new Set(READ));
   const all = await names("secret");
   expect(all).toEqual(new Set(TOOL_LIST.map((tool) => tool.name)));
@@ -971,7 +922,7 @@ test("In public mode chat apps reach the tools their OAuth grant allows from any
       ...["create_workspace", "create_task", "create_plan", "update_task", "move_task", "add_dependency"],
       ...["remove_dependency", "add_related", "remove_related", "add_criterion", "remove_criterion"],
       ...["check_criterion", "add_progress_note", "report_blocker", "pause_task", "wait_task"],
-      ...["add_guideline", "update_guideline", "remove_guideline", "save_review_summary"],
+      "save_review_summary",
     ]),
   );
   const localOnly = ["current_task", "start_task", "resume_task", "end_wait", "update_workspace", "archive_workspace", "complete_task", "conclude_task", "delete_task", "delete_done_tasks", "reopen_task"];

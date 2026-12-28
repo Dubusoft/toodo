@@ -1205,15 +1205,15 @@ command's output. Past 1 MiB the file moves to `secret-audit.jsonl.1`, replacing
 
 ### Toodo reads over the link
 
-Protocol 10. A lane reads Toodo read-only with `dori toodo get [<id>] | search <query> | guidelines` (lane socket
+Protocol 10. A lane reads Toodo read-only with `dori toodo get [<id>] | search <query>` (lane socket
 verb `toodo {key, token, op, id?, query?}`). Toodo's token lives only on the supervisor host, so the local runner
 reads there itself and a remote runner sends `toodo.read {rid, key, op, id?, query?}`; the supervisor checks the link
 and lane ownership (not `allowUnsandboxed`: no secret is handed out) and answers `toodo.read.result`, shaped like
-`secret.value`, whose sealed box opens to `{text, truncated}`. Both sides check `op` again: only `get`, `search` and
-`guidelines` exist, each mapped to toodo-server's read commands (`get_task`, `list_tasks`, `list_task_relations`,
-`list_guidelines`), so no lane request can reach a Toodo write. The scope is the lane's recorded task (its registry
-`task`, else `parentTask`): that task, the tasks it depends on or is related to, the tasks of its workspace and that workspace's
-guidelines. Anything else is refused with `TOODO_LANE_OUT_OF_SCOPE`; a lane without a task gets `TOODO_LANE_NO_TASK`.
+`secret.value`, whose sealed box opens to `{text, truncated}`. Both sides check `op` again: only `get` and `search`
+exist, each mapped to toodo-server's read commands (`get_task`, `list_tasks`, `list_task_relations`), so no lane
+request can reach a Toodo write; the supervisor answers any other `op` with `TOODO_LANE_BAD_REQUEST`. The scope is the
+lane's recorded task (its registry `task`, else `parentTask`): that task, the tasks it depends on or is related to and
+the tasks of its workspace. Anything else is refused with `TOODO_LANE_OUT_OF_SCOPE`; a lane without a task gets `TOODO_LANE_NO_TASK`.
 The text goes through `redactSecrets` and is cut at 256 KiB. A runner whose supervisor is below protocol 10 answers
 `RUNNER_SECRET_OUTDATED`.
 

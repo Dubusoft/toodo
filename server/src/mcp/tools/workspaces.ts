@@ -1,13 +1,10 @@
-// Workspaces and their guidelines, with the global ones every workspace follows.
+// Workspaces, and the lookups of a workspace or task that the other tools share.
 
 import type * as B from "../../../../src/lib/api.ts";
 import { CommandError, rejected } from "../../commands/errors.ts";
-import * as guidelines from "../../commands/guidelines.ts";
-import { guideline, workspace } from "../../commands/types.ts";
+import { workspace } from "../../commands/types.ts";
 import * as workspaces from "../../commands/workspaces.ts";
-import {
-  guidelineId, isPrunedGuideline, taskId, workspaceId, type Guideline, type Task, type Workspace,
-} from "../../domain/model.ts";
+import { taskId, workspaceId, type Task, type Workspace } from "../../domain/model.ts";
 import { StorageError } from "../../storage/errors.ts";
 import type { Storage } from "../../storage/storage.ts";
 import type * as R from "./requests.ts";
@@ -82,15 +79,6 @@ export function updateWorkspace(storage: Storage, request: ReturnType<typeof R.u
   });
 }
 
-/** The reply of get_guidelines. */
-export type WorkspaceGuidelines = {
-  /** The workspace asked for; `null` for the global guidelines. */
-  workspace: { id: number; name: string } | null;
-  /** Global rules, the workspace's rules, global memories, then the workspace's memories,
-   * each in the order they were added; global ones have `workspaceId` `null`. */
-  guidelines: B.Guideline[];
-};
-
 export function liveWorkspace(storage: Storage, id: number): Workspace {
   const found = storage.getWorkspace(workspaceId(id));
   if (found === null) {
@@ -100,82 +88,6 @@ export function liveWorkspace(storage: Storage, id: number): Workspace {
     );
   }
   return found;
-}
-
-function storedGuideline(storage: Storage, id: number): Guideline {
-  const found = storage.getGuideline(guidelineId(id));
-  if (found === null) {
-    throw new CommandError(
-      "guidelineNotFound",
-      `guideline ${id} does not exist; call get_guidelines with the workspace_id of your task and take the guideline id from its result`,
-    );
-  }
-  return found;
-}
-
-/** Guideline `id`, which an agent may change: global guidelines are the owner's alone. */
-function workspaceGuideline(storage: Storage, id: number): Guideline {
-  const found = storedGuideline(storage, id);
-  if (found.workspaceId === null) {
-    throw rejected(
-      `guideline ${id} is a global guideline, which only the owner changes, in Settings > AI guidelines of the Toodo app; ask the user to change it there, or record what you learned for your workspace with add_guideline {"workspace_id": <the workspaceId of your task>, "body": "..."}`,
-    );
-  }
-  return found;
-}
-
-/** The guidelines a task of the workspace follows, global ones included; the global ones
- * alone once the workspace is archived. Memories rated `no_effect` or `harmful` are left out:
- * they stay in get_guidelines for review. */
-export function taskGuidelines(storage: Storage, workspace: number): B.Guideline[] {
-  return followedGuidelines(storage, workspace).filter((g) => !isPrunedGuideline(g)).map(guideline);
-}
-
-function followedGuidelines(storage: Storage, workspace: number): Guideline[] {
-  try {
-    return storage.listEffectiveGuidelines(workspaceId(workspace));
-  } catch (error) {
-    if (error instanceof StorageError && error.failure.kind === "workspace_not_found") {
-      return storage.listGlobalGuidelines();
-    }
-    throw error;
-  }
-}
-
-export function getGuidelines(storage: Storage, request: ReturnType<typeof R.getGuidelines>): WorkspaceGuidelines {
-  if (request.workspace_id === null) {
-    return { workspace: null, guidelines: storage.listGlobalGuidelines().map(guideline) };
-  }
-  const found = liveWorkspace(storage, request.workspace_id);
-  return {
-    workspace: { id: found.id, name: found.name },
-    guidelines: storage.listEffectiveGuidelines(found.id).map(guideline),
-  };
-}
-
-export function addGuideline(storage: Storage, request: ReturnType<typeof R.addGuideline>): B.Guideline {
-  liveWorkspace(storage, request.workspace_id);
-  return guidelines.addGuideline(storage, {
-    workspaceId: request.workspace_id,
-    kind: request.kind ?? "memory",
-    body: request.body,
-  });
-}
-
-/** Changes the supplied kind, body, and effect of a guideline, keeping omitted values. */
-export function updateGuideline(storage: Storage, request: ReturnType<typeof R.updateGuideline>): B.Guideline {
-  const current = workspaceGuideline(storage, request.id);
-  return guidelines.updateGuideline(storage, {
-    id: request.id,
-    kind: request.kind ?? current.kind,
-    body: request.body ?? current.body,
-    ...(request.effect === null ? {} : { effect: request.effect }),
-  });
-}
-
-export function removeGuideline(storage: Storage, request: ReturnType<typeof R.removeGuideline>): B.Guideline {
-  workspaceGuideline(storage, request.id);
-  return guidelines.deleteGuideline(storage, request.id);
 }
 
 /** Task `id`, or a not-found error. */

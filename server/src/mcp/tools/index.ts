@@ -77,11 +77,6 @@ function criterionState(task: B.Task, id: number) {
   return { criterionId: id, state: task.criteria.find((criterion) => criterion.id === id)!.state };
 }
 
-function guidelineChanged<T extends { workspaceId: number | null }>(context: ToolContext, guideline: T): T {
-  context.notifier.guidelinesChanged(guideline.workspaceId === null ? null : workspaceId(guideline.workspaceId));
-  return guideline;
-}
-
 function chatChanged<T>(context: ToolContext, value: T): T {
   context.notifier.chatChanged();
   return value;
@@ -107,13 +102,6 @@ export const TOOLS: Readonly<Record<string, Tool>> = {
   list_tasks: tool(R.listTasks, ({ reader }, args) => queries.listTasks(reader, args)),
   search_tasks: tool(R.searchTasks, ({ reader }, args) => queries.searchTasks(reader, args)),
   get_task: tool(R.getTask, ({ reader }, args) => queries.taskDetails(reader, args.id)),
-  get_guidelines: tool(R.getGuidelines, ({ reader }, args) => workspaces.getGuidelines(reader, args)),
-  add_guideline: tool(R.addGuideline, (context, args) =>
-    guidelineChanged(context, workspaces.addGuideline(context.storage, args))),
-  update_guideline: tool(R.updateGuideline, (context, args) =>
-    guidelineChanged(context, workspaces.updateGuideline(context.storage, args))),
-  remove_guideline: tool(R.removeGuideline, (context, args) =>
-    guidelineChanged(context, workspaces.removeGuideline(context.storage, args))),
   add_related: tool(R.related, (context, args) => {
     const details = queries.addRelated(context.storage, args);
     return changed(context, details.task, details);
@@ -205,9 +193,7 @@ export const TOOLS: Readonly<Record<string, Tool>> = {
     return change.confirmed ? changed(context, change.task, change) : change;
   }),
   start_task: tool(R.startTask, (context, args) =>
-    changedTask(context, args.verbose, lifecycle.startTask(context.storage, args), (started) => ({
-      guidelines: started.guidelines,
-    }))),
+    changedTask(context, args.verbose, lifecycle.startTask(context.storage, args))),
   complete_task: tool(R.completeTask, async (context, args) =>
     changedTask(context, args.verbose, await lifecycle.completeTask(context.storage, args), (task) => ({
       resolution: task.resolution,

@@ -5,14 +5,15 @@ import { isRecord } from "./guards.ts";
 import { OWNER_REF_INVALID, ownerMessageWhy, type OwnerRefMessage, ownerRefTarget, type ToodoTask } from "./autopilot.ts";
 
 /**
- * The toodo-server clients. ToodoClient reads for autopilot: `list_tasks`, `get_task` and `list_guidelines` over `POST <url>/api/rpc/<command>` with
- * the bearer token read from `tokenFile` (the same url and token file as the toodo event stream). A read that gets no
- * answer (network error, timeout) or a 429 or 5xx is sent again after TOODO_RETRY_DELAY_MS, TOODO_READ_ATTEMPTS times in
- * all: every command is a read, so repeating one is safe. Every failure left (token file missing or empty, the last
- * attempt failing, another non-200, a reply that is not a task list) throws ToodoUnreadable, so a caller maps any of
- * them to `toodo-unreadable`. A missing task on `get_task` (404) is undefined, not an error. In a task list, a task not
- * marked for autopilot whose shape the predicate cannot read is left out with a TOODO_TASK_SKIPPED log line instead (it
- * reads as absent, and an absent prerequisite is not satisfied); a marked one still throws.
+ * The toodo-server clients. ToodoClient reads for autopilot: `list_tasks`, `get_task` and `get_workspace` over
+ * `POST <url>/api/rpc/<command>` with the bearer token read from `tokenFile` (the same url and token file as the toodo
+ * event stream). A read that gets no answer (network error, timeout) or a 429 or 5xx is sent again after
+ * TOODO_RETRY_DELAY_MS, TOODO_READ_ATTEMPTS times in all: every command is a read, so repeating one is safe. Every
+ * failure left (token file missing or empty, the last attempt failing, another non-200, a reply that is not a task
+ * list) throws ToodoUnreadable, so a caller maps any of them to `toodo-unreadable`. A missing task on `get_task` (404)
+ * is undefined, not an error. In a task list, a task not marked for autopilot whose shape the predicate cannot read is
+ * left out with a TOODO_TASK_SKIPPED log line instead (it reads as absent, and an absent prerequisite is not
+ * satisfied); a marked one still throws.
  * ToodoWriter (below) writes to a task over the MCP endpoint and reads every write back.
  */
 
@@ -34,7 +35,7 @@ export type ToodoFetch = (url: string, init: RequestInit) => Promise<Response>;
 
 /** The read commands of toodo-server's `/api/rpc` that ToodoClient sends (all in toodo's read-only device scope). */
 export type ToodoReadCommand =
-  | "list_tasks" | "get_task" | "list_guidelines" | "get_workspace" | "list_task_relations" | "get_chat_message" | "list_chat";
+  | "list_tasks" | "get_task" | "get_workspace" | "list_task_relations" | "get_chat_message" | "list_chat";
 
 export class ToodoUnreadable extends Error {
   constructor(message: string, readonly status?: number) {
@@ -173,33 +174,6 @@ const toTasks = (reply: readonly unknown[], log: (line: string) => void): ToodoT
     }
   }
   return out;
-};
-
-/** A workspace guideline as `list_guidelines` returns it: a `rule` agents follow or a `memory` recorded for the workspace. */
-export type GuidelineEffect = "unrated" | "helped" | "no_effect" | "harmful";
-
-export type ToodoGuideline = {
-  readonly id: number;
-  readonly workspaceId: number;
-  readonly kind: "rule" | "memory";
-  /** How the memory worked out; a server that predates effects reads as `unrated`. */
-  readonly effect: GuidelineEffect;
-  /** Markdown. */
-  readonly body: string;
-  /** Seconds since the epoch. */
-  readonly updatedAt: number;
-};
-
-const toGuideline = (raw: unknown): ToodoGuideline => {
-  const bad = (what: string): never => { throw new ToodoUnreadable(`toodo-server returned a guideline with ${what}`); };
-  if (!isRecord(raw) || !isId(raw.id)) return bad("no id");
-  if (!isId(raw.workspaceId)) return bad(`no workspaceId (${raw.id})`);
-  if (raw.kind !== "rule" && raw.kind !== "memory") return bad(`kind ${JSON.stringify(raw.kind)} (${raw.id})`);
-  const effect = raw.effect ?? "unrated";
-  if (effect !== "unrated" && effect !== "helped" && effect !== "no_effect" && effect !== "harmful") return bad(`effect ${JSON.stringify(effect)} (${raw.id})`);
-  if (typeof raw.body !== "string") return bad(`no body (${raw.id})`);
-  if (typeof raw.updatedAt !== "number") return bad(`no updatedAt (${raw.id})`);
-  return { id: raw.id, workspaceId: raw.workspaceId, kind: raw.kind, effect, body: raw.body, updatedAt: raw.updatedAt };
 };
 
 /** A chat message of `get_chat_message` or `list_chat`, as an owner ref check reads it. */
@@ -366,13 +340,6 @@ export class ToodoClient {
     }
   }
 
-  /** The guidelines (rules and memories) of one workspace, for the autopilot contract's snapshot. */
-  async guidelines(workspaceId: number): Promise<ToodoGuideline[]> {
-    const reply = await this.call("list_guidelines", { workspaceId });
-    if (!Array.isArray(reply)) throw new ToodoUnreadable("toodo-server list_guidelines did not answer a guideline list");
-    return reply.map(toGuideline);
-  }
-
   /**
    * A workspace's optional `repository` (free text toodo does not interpret), the default repo of its autopilot tasks;
    * null when it has none or toodo-server has no such workspace.
@@ -423,7 +390,10 @@ export type ToodoTaskRecord = {
 /** A confirmed write: `wrote` is false when the task already was in the wanted state and nothing was sent. */
 export type ToodoWrite = { readonly wrote: boolean; readonly task: ToodoTaskRecord };
 
-/** The task of a `get_task` reply: toodo-server's MCP wraps it with its links (`{task, dependsOn, dependents, related, guidelines, ...}`); a bare task is read as is. */
+/**
+ * The task of a `get_task` reply: toodo-server's MCP wraps it with its links (`{task, dependsOn, dependents, related,
+ * ...}`); a bare task is read as is.
+ */
 const toTaskRecord = (reply: unknown): ToodoTaskRecord => {
   const raw = isRecord(reply) && isRecord(reply.task) ? reply.task : reply;
   const bad = (what: string): never => { throw new ToodoWriteFailed(`toodo-server get_task returned a task with ${what}`); };

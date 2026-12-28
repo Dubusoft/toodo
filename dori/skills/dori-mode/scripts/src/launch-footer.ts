@@ -202,7 +202,7 @@ export const footer = (lane: Lane, ownerLanguage?: string, laneRules?: readonly 
   ...(lane.fileRun?.requiredReport ? ["- This lane declares deliverable: report. Write at least one regular report file in DORI_LANE_OUT before claiming done."] : []),
   ...(lane.machine
     ? [
-      `- Runs on machine ${lane.machine} under its runner. Report only with: ${RUNNER_LANE_CLI} report ${lane.key} <milestone|progress|request|blocked> --text "<what, with links>" (never type into a pane). ${REPORT_KINDS_TEXT} That CLI takes only report, claim-done, report ack, lane status, heavy, secret names|env|exec|run (run alias host) and toodo get|search|guidelines, and only for this lane's key. A runner still on the legacy ~/.dori root uses ~/.dori/runner/bin/dori.`,
+      `- Runs on machine ${lane.machine} under its runner. Report only with: ${RUNNER_LANE_CLI} report ${lane.key} <milestone|progress|request|blocked> --text "<what, with links>" (never type into a pane). ${REPORT_KINDS_TEXT} That CLI takes only report, claim-done, report ack, lane status, heavy, secret names|env|exec|run (run alias host) and toodo get|search, and only for this lane's key. A runner still on the legacy ~/.dori root uses ~/.dori/runner/bin/dori.`,
       ...(lane.webManual ? [] : [`- When done: ${RUNNER_LANE_CLI} report ${lane.key} done --text "<one line>" --evidence "<PR link and head SHA, closed issue, version>".`]),
     ]
     : [

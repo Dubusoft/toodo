@@ -13,8 +13,7 @@ export const TASKS = [
   { id: 30, workspaceId: 9, title: "Private alpha", description: "personal workspace", status: "planned", resolution: null, dependsOn: [], refs: [] },
 ];
 export const RELATIONS = [{ taskId: 10, relatedId: 20 }];
-export const GUIDELINES: Record<number, unknown[]> = { 1: [{ id: 1, workspaceId: 1, kind: "rule", body: "Reply in Korean", createdAt: 1, updatedAt: 1 }], 9: [{ id: 2, workspaceId: 9, kind: "memory", body: "private", createdAt: 1, updatedAt: 1 }] };
-const READS = new Set(["get_task", "list_tasks", "list_task_relations", "list_guidelines"]);
+const READS = new Set(["get_task", "list_tasks", "list_task_relations"]);
 
 /** `tokenFile` must hold a non-empty token: ToodoClient reads it before every request. */
 export const fakeToodo = (tokenFile: string) => {
@@ -28,7 +27,6 @@ export const fakeToodo = (tokenFile: string) => {
     if (!READS.has(command)) return json({ error: "not a read" }, 400);
     if (command === "get_task") { const t = TASKS.find((x) => x.id === args.id); return t ? json(t) : json({ error: "taskNotFound" }, 404); }
     if (command === "list_task_relations") return json(RELATIONS);
-    if (command === "list_guidelines") return json(GUIDELINES[args.workspaceId as number] ?? []);
     const filter = (args.filter ?? {}) as { workspaceId?: number; ids?: number[]; before?: number; limit?: number };
     return json(TASKS.filter((t) => (filter.workspaceId === undefined || t.workspaceId === filter.workspaceId)
       && (filter.ids === undefined || filter.ids.includes(t.id)) && (filter.before === undefined || t.id < filter.before)).sort((a, b) => b.id - a.id));

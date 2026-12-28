@@ -51,7 +51,6 @@ import { ListTaskGraph, TaskRow } from "@/components/task-row";
 import { useDoriConnected } from "@/components/dori-config-panel";
 import { TaskWithLane } from "@/components/task-with-lane";
 import { WorkspaceDetails } from "@/components/workspace-settings";
-import { Guidelines } from "@/components/workspace-guidelines";
 import { type TaskDraft, emptyDraft, NewTaskForm } from "@/components/new-task-form";
 import { PlanView } from "@/components/plan-view";
 import { TimelineSkeleton } from "@/components/timeline-skeleton";
@@ -434,8 +433,6 @@ export function TaskList({
           </p>
         )}
       </header>
-
-      {workspace && <Guidelines key={workspace.id} scope={workspace} />}
 
       {workspace && onDraftChange && <NewTaskForm workspace={workspace} draft={draft} onChange={onDraftChange} />}
 

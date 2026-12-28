@@ -76,7 +76,6 @@ const READ_TOOLS = new Set([
   "list_tasks",
   "search_tasks",
   "get_task",
-  "get_guidelines",
   "review_report",
   "get_review_summary",
 ]);
@@ -97,9 +96,6 @@ const WRITE_TOOLS = new Set([
   "report_blocker",
   "pause_task",
   "wait_task",
-  "add_guideline",
-  "update_guideline",
-  "remove_guideline",
   "save_review_summary",
 ]);
 

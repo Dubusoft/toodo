@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 
 import { changesData, COMMANDS, READ_COMMANDS } from "./rpc.ts";
@@ -23,11 +23,12 @@ describe("commands", () => {
   });
 
   test("read commands are served and leave out the MCP token", () => {
-    for (const command of READ_COMMANDS) expect(COMMANDS.has(command)).toBe(true);
+    // The two outside the bindings answer older clients with an empty list.
+    expect([...READ_COMMANDS].filter((command) => !COMMANDS.has(command))).toEqual(["list_guidelines", "list_effective_guidelines"]);
     expect(READ_COMMANDS.has("mcp_server_info")).toBe(false);
     expect(changesData("list_tasks")).toBe(false);
+    expect(changesData("list_guidelines")).toBe(false);
     expect(changesData("list_effective_guidelines")).toBe(false);
-    expect(changesData("add_global_guideline")).toBe(true);
     expect(changesData("mcp_server_info")).toBe(false);
     expect(changesData("get_backup_status")).toBe(false);
     expect(changesData("create_task")).toBe(true);
@@ -59,30 +60,23 @@ describe("arguments", () => {
     });
   });
 
-  test("global guidelines are added on their own, listed with a workspace's, and announced without one", async () => {
-    const announced = spyOn(server.services, "guidelinesChanged");
+  test("older clients that list guidelines get an empty list, whatever the table holds", async () => {
     const workspace = (await rpc("create_workspace", { workspace: { name: "guides", description: null, repository: null } })).body;
-    const local = (await rpc("add_guideline", { guideline: { workspaceId: workspace.id, kind: "memory", body: "Local" } })).body;
-    const global = (await rpc("add_global_guideline", { guideline: { kind: "rule", body: " Global " } })).body;
-    expect(global).toMatchObject({ workspaceId: null, kind: "rule", body: "Global" });
-    expect(announced.mock.calls).toEqual([[workspace.id], [null]]);
-
-    expect((await rpc("list_guidelines", { workspaceId: workspace.id })).body).toEqual([local]);
-    expect((await rpc("list_effective_guidelines", { workspaceId: workspace.id })).body).toEqual([global, local]);
-    expect((await rpc("list_effective_guidelines", {})).body).toEqual([global]);
-
-    const updated = (await rpc("update_guideline", { guideline: { id: global.id, kind: "memory", body: "Changed" } })).body;
-    expect(updated).toMatchObject({ id: global.id, workspaceId: null, kind: "memory", effect: "unrated", body: "Changed" });
-    const rated = (await rpc("update_guideline", { guideline: { id: global.id, kind: "memory", body: "Changed", effect: "no_effect" } })).body;
-    expect(rated).toEqual({ ...updated, effect: "no_effect" });
-    const ratedRule = await rpc("update_guideline", { guideline: { id: global.id, kind: "rule", body: "Changed", effect: "helped" } });
-    expect(ratedRule.body).toMatchObject({ code: "rejected" });
-    // Without an effect, the stored one stays.
-    expect((await rpc("update_guideline", { guideline: { id: global.id, kind: "memory", body: "Changed" } })).body).toEqual(rated);
-    expect((await rpc("delete_guideline", { id: global.id })).body).toEqual(rated);
-    expect((await rpc("list_effective_guidelines", { workspaceId: null })).body).toEqual([]);
-    expect(announced.mock.calls.slice(2)).toEqual([[null], [null], [null], [null]]);
-    announced.mockRestore();
+    server.services.storage.db.run(
+      `INSERT INTO workspace_guidelines (workspace_id, kind, body, created_at, updated_at) VALUES
+         (?1, 'memory', 'Local', 1, 1), (NULL, 'rule', 'Global', 2, 2)`,
+      [workspace.id],
+    );
+    for (const [command, args] of [
+      ["list_guidelines", { workspaceId: workspace.id }],
+      ["list_effective_guidelines", { workspaceId: workspace.id }],
+      ["list_effective_guidelines", { workspaceId: null }],
+    ] as const) {
+      const answer = await rpc(command, args);
+      expect([answer.status, answer.body]).toEqual([200, []]);
+    }
+    const add = await rpc("add_guideline", { guideline: { workspaceId: workspace.id, kind: "memory", body: "New" } });
+    expect([add.status, add.body.code]).toEqual([404, "unknownCommand"]);
   });
 
   test("arguments of the wrong type are refused as serde words it", async () => {

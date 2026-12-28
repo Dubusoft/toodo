@@ -11,7 +11,7 @@ export type ServedTask = {
 
 /**
  * A toodo-server `/api/rpc` stand-in over HTTP for the CLI, which reads Toodo in its own process: `get_task`,
- * `list_tasks` (by ids), `list_guidelines` (none) and `get_workspace` answer from `tasks` and `workspaces`; any other
+ * `list_tasks` (by ids) and `get_workspace` answer from `tasks` and `workspaces`; any other
  * command answers 400. Every command is recorded (an MCP call as `mcp:<tool>`), so a test sees whether a write was attempted.
  */
 export const serveToodo = (tasks: readonly ServedTask[], workspaces: Readonly<Record<number, { readonly repository: string | null }>>) => {
@@ -32,7 +32,6 @@ export const serveToodo = (tasks: readonly ServedTask[], workspaces: Readonly<Re
         const ids = (args.filter as { ids?: number[] } | undefined)?.ids;
         return Response.json(tasks.filter((t) => ids === undefined || ids.includes(t.id)));
       }
-      if (command === "list_guidelines") return Response.json([]);
       if (command === "get_workspace") {
         const workspace = workspaces[args.id as number];
         return workspace ? Response.json({ id: args.id, machine: null, ...workspace }) : Response.json({ error: "workspaceNotFound" }, { status: 404 });

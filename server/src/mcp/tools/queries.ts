@@ -17,7 +17,7 @@ import { StorageError } from "../../storage/errors.ts";
 import type { Storage } from "../../storage/storage.ts";
 import type { TaskSummary } from "../../storage/task-query.ts";
 import type * as R from "./requests.ts";
-import { storedTask, taskGuidelines } from "./workspaces.ts";
+import { storedTask } from "./workspaces.ts";
 
 export function reviewReport(storage: Storage, request: ReturnType<typeof R.reviewReport>): B.ReviewReport {
   return renderReport(storage, {
@@ -321,9 +321,6 @@ export type TaskDetails = {
   dependents: TaskLink[];
   /** Related tasks, which neither wait on this task nor block it. */
   related: TaskLink[];
-  /** The global guidelines and those of the task's workspace, to read before working on it:
-   * global rules, the workspace's rules, global memories, then the workspace's memories. */
-  guidelines: B.Guideline[];
   /** The files attached to the task, such as the outputs of the work on it; read each at
    * `/mcp/attachments/<id>`. */
   attachments: B.ChatAttachment[];
@@ -461,7 +458,6 @@ export function taskDetails(storage: Storage, id: number): TaskDetails {
     blockedBy,
     dependents: links.links(links.dependents(task.id)),
     related: links.links(links.related(task.id)),
-    guidelines: taskGuidelines(storage, task.workspaceId),
     attachments: taskAttachments(storage.db, task.id).map(attachment),
   };
 }

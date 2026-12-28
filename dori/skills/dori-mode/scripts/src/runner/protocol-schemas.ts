@@ -318,7 +318,7 @@ export const RUNNER_CONTROL_SCHEMAS = {
   "secret.run": { rid: req("string"), key: req("string"), op: req("string"), repo: opt("string") },
   /** Since proto 9: ask for the lanes of this runner the registry records as closed (the cleanup sweep's closedNodeModules). */
   "lanes.closed": { rid: req("string") },
-  /** Since proto 10: a read-only Toodo read (`op` get, search or guidelines) for lane `key`, answered sealed. */
+  /** Since proto 10: a read-only Toodo read (`op` get or search) for lane `key`, answered sealed. */
   "toodo.read": { rid: req("string"), key: req("string"), op: req("string"), id: opt("int"), query: opt("string") },
 } satisfies Readonly<Record<string, Shape>>;
 

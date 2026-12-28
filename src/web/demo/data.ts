@@ -1,12 +1,11 @@
 /**
- * The sample data the demo starts from: two workspaces whose tasks depend on each other, in every status, with notes,
- * criteria, and guidelines. Times are relative to `now`, so the timeline shows the work around today.
+ * The sample data the demo starts from: two workspaces whose tasks depend on each other, in every status, with notes
+ * and criteria. Times are relative to `now`, so the timeline shows the work around today.
  */
 import type {
   ChatChannel,
   ChatMessage,
   Criterion,
-  Guideline,
   Task,
   TaskEvent,
   TaskNote,
@@ -22,7 +21,6 @@ export type DemoData = {
   workspaces: Workspace[];
   tasks: Task[];
   relations: TaskRelation[];
-  guidelines: Guideline[];
   channels: ChatChannel[];
   messages: ChatMessage[];
 };
@@ -251,26 +249,6 @@ export function sampleData(now: Timestamp): DemoData {
     ],
     tasks: SAMPLES.map((sample) => sampleTask(sample, now)),
     relations: [{ taskId: 5, relatedId: 10 }],
-    guidelines: [
-      {
-        id: 1,
-        workspaceId: null,
-        kind: "rule",
-        effect: "unrated",
-        body: "Leave a progress note whenever you stop working on a task.",
-        createdAt: now - 20 * DAY,
-        updatedAt: now - 20 * DAY,
-      },
-      {
-        id: 2,
-        workspaceId: 1,
-        kind: "memory",
-        effect: "unrated",
-        body: "The newsletter goes out on Tuesdays at 9:00.",
-        createdAt: now - 10 * DAY,
-        updatedAt: now - 10 * DAY,
-      },
-    ],
     channels: [{ id: 1, name: "general", push: false, createdAt: now - 20 * DAY, unread: 0 }],
     messages: [
       {

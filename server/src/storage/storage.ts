@@ -1,6 +1,5 @@
 import type { Database } from "bun:sqlite";
 import * as criteria from "./criteria.ts";
-import * as guidelines from "./guidelines.ts";
 import * as search from "./search.ts";
 import * as archive from "./task-archive.ts";
 import * as dependencies from "./task-dependencies.ts";
@@ -43,14 +42,6 @@ export class Storage {
   readonly archiveWorkspace = workspaces.archiveWorkspace.bind(null, this);
   readonly restoreWorkspace = workspaces.restoreWorkspace.bind(null, this);
   readonly purgeWorkspace = workspaces.purgeWorkspace.bind(null, this);
-
-  readonly addGuideline = guidelines.addGuideline.bind(null, this);
-  readonly getGuideline = guidelines.getGuideline.bind(null, this);
-  readonly listGuidelines = guidelines.listGuidelines.bind(null, this);
-  readonly listGlobalGuidelines = guidelines.listGlobalGuidelines.bind(null, this);
-  readonly listEffectiveGuidelines = guidelines.listEffectiveGuidelines.bind(null, this);
-  readonly updateGuideline = guidelines.updateGuideline.bind(null, this);
-  readonly deleteGuideline = guidelines.deleteGuideline.bind(null, this);
 
   readonly criterionTask = criteria.criterionTask.bind(null, this);
   readonly setCriteria = criteria.setCriteria.bind(null, this);

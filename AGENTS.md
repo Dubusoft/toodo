@@ -149,7 +149,7 @@ Layout:
     database from `BASELINE_SCHEMA_VERSION` up to `SCHEMA_VERSION` with `MIGRATIONS`, and
     the reader opens only `SCHEMA_VERSION` (see **Schema Changes** below).
   - `server/src/storage/storage.ts`: `Storage`, the storage operations on one connection
-    (workspaces, guidelines, tasks and their dependencies, status history, waits, notes,
+    (workspaces, tasks and their dependencies, status history, waits, notes,
     criteria, search, and related links), each module beside its tests.
     Failures are a `StorageError` (`errors.ts`).
   - `server/src/storage/` chat, device, push, decision notification (`decision-alerts.ts`), OAuth, review,
@@ -157,7 +157,7 @@ Layout:
     backup migrates it to `SCHEMA_VERSION` first.
   - `server/src/storage/schema.sql`: the baseline schema (version 56), never edited;
     `server/src/storage/testing.ts` creates the storage tests' databases from it.
-  - `server/src/commands/`: the commands over `Storage`: workspaces, guidelines, tasks,
+  - `server/src/commands/`: the commands over `Storage`: workspaces, tasks,
     issues, chat, backups, the update check, completion, and reviews (`review.ts`, saved
     reviews in `snapshots.ts`, summaries of periods in `review-summaries.ts`, and the
     Markdown and CSV reports in `report/`, which reads

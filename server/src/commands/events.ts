@@ -12,7 +12,6 @@ export type {
   ChatActivityChanged,
   ChatChanged,
   ChatTyping,
-  GuidelinesChanged,
   ReviewSummaryChanged,
   TaskReady,
   TaskStatusChanged,
@@ -24,7 +23,6 @@ export type {
 export const EVENT_NAMES = {
   tasksChanged: "tasks-changed",
   workspacesChanged: "workspaces-changed",
-  guidelinesChanged: "guidelines-changed",
   taskStatusChanged: "task-status-changed",
   taskReady: "task-ready",
   chatChanged: "chat-changed",
@@ -37,8 +35,6 @@ export const EVENT_NAMES = {
 export interface Notifier {
   tasksChanged(workspace: WorkspaceId): void;
   workspacesChanged(): void;
-  /** The guidelines of `workspace` changed, or the global ones for `null`. */
-  guidelinesChanged(workspace: WorkspaceId | null): void;
   /** The summary of a reviewed period was written. */
   reviewSummaryChanged(summary: B.ReviewSummaryChanged): void;
   /** A person's message or a receipt of the agent was stored. */

@@ -26,21 +26,6 @@ An agent gets two texts from Toodo:
   any role.
 - `read_toodo_skill` returns the skill (`server/src/mcp/toodo-skill.md`).
 
-Both texts tell the agent to read the guidelines of a task's workspace before working on
-it: rules the owner sets, which the agent follows, and memories, durable lessons recorded
-for the workspace. When it starts, the agent also reads the global guidelines, which apply
-to every workspace, with `get_guidelines` `{"scope": "global"}`. `start_task` and
-`get_task` include the effective list in `guidelines` (the global ones, with
-`workspaceId: null`, and the workspace's own) without pruned memories, and
-`get_guidelines` with `workspace_id` lists them all. An agent records a new lesson with
-`add_guideline` (kind `memory`, the default) and keeps memories current with
-`update_guideline` and `remove_guideline`; it leaves rules to the user. When it finishes a
-task, it rates each memory that bore on the work with `update_guideline` `effect`
-(`helped`, `no_effect`, or `harmful`); a memory rated `no_effect` or `harmful` is pruned,
-no longer handed out with tasks, until it is rewritten and rated again, or removed. It
-can't add, change, or remove a global guideline: the owner edits those in Settings > AI
-guidelines.
-
 Rules both texts state, such as the task description format, how completion criteria are
 checked, and how tasks are concluded, live once in `server/src/mcp/shared/`. A template
 marks where one goes with `{{name}}`, and the server fills it in from `shared/<name>.md`
@@ -104,10 +89,6 @@ that every fragment appears in both texts and that no placeholder is left.
    ```json
    { "id": 42, "reason": "Picked up by the search lane", "refs": ["lane:search", "branch:feat/push-blockers"] }
    ```
-
-   The reply carries `guidelines`, the global rules and memories and those of the task's
-   workspace. Read
-   them before the first edit and follow every rule.
 
 3. A worker finds its task again with `current_task` and one of those refs, e.g.
    `{"ref": "lane:search"}`, or with `get_task` when it knows the id.
@@ -193,9 +174,8 @@ shared fragments the agents read:
   deleted task is archived: it stays in reviews, and only the user restores or purges it in the app.
 - Move a task filed in the wrong workspace with `move_task`, e.g.
   `{"id": 42, "workspace_id": 3}`. Only its workspace changes: its history, notes,
-  criteria, refs, and links stay, and it follows the new workspace's guidelines. Refs
-  such as `branch:` keep naming what they named; update them if the work moves too. An
-  archived workspace is rejected.
+  criteria, refs, and links stay. Refs such as `branch:` keep naming what they named;
+  update them if the work moves too. An archived workspace is rejected.
 - Archive a workspace that's no longer used with `archive_workspace`. Its tasks are
   archived with it and stay in reviews.
 - When a call is rejected, read the error: it names the argument or step that succeeds.

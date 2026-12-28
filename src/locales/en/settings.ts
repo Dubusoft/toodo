@@ -20,7 +20,6 @@ export const settings = {
     connections: "External AI connections",
     dori: "Dori",
     machines: "Work computers",
-    guidelines: "AI guidelines",
     backups: "Backup & restore",
     trash: "Trash",
     advanced: "Advanced",
@@ -271,9 +270,6 @@ export const settings = {
       skipped: (count: number) => count === 1 ? "Skipped 1 missed run" : `Skipped ${count} missed runs`,
     },
     resultDetail: (raw: string) => `Details: ${raw}`,
-  },
-  guidelinesPanel: {
-    intro: "Rules and memory for the AI agents you connect: they read these, with a workspace's own guidelines, before working on its tasks. Agents can read them but not change them; you change them here.",
   },
   archivePanel: {
     intro: "Deleted workspaces and tasks wait here with their history and still count in the Review page's records and stats. Restore one to bring it back, or delete it permanently.",
