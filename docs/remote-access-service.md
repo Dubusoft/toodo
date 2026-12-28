@@ -30,7 +30,7 @@ with no documented result return `{ "ok": true }`.
 | `GET /account` | Account | `identities` (each `provider`, `email` or `null`, `name` or `null`) and `remote`, `null` until the account holds machine links, else `status`, `enabled`, `machine` (the account's server, the primary machine's name, or `null` while no server is connected), `machines` (each `id`, `name`, `hostId` or `null`, `primary`, `runner`), and `online` (whether a sign-in opens a machine now). The handle stays the account's internal key and is not in the reply. Renews the session. |
 | `DELETE /account/machines/:id` | Account owner | Signs that machine out of the handle. Signing out the primary machine disconnects the account's server: remote access goes off, no runner takes its place, and its data stays on that machine. A sign-in then opens nothing until a new server connects. |
 | `DELETE /account/identities/:provider` | Account | Disconnects the provider; 409 when it is the account's last one. Disconnecting Apple also revokes its stored refresh token at Apple, best effort: the sign-in is gone even when Apple does not confirm. |
-| `DELETE /account` | Account | `{}` or no body; deletes the account and everything toodo.dev keeps for it. A stored Sign in with Apple refresh token (migration 0009) is revoked at Apple first; when Apple does not confirm it the reply is 502 and nothing is deleted, and an Apple sign-in that has not signed in since 0009 has no token to revoke. The rest goes in one batch. Its handle, under the handle's lock, signs every linked machine out (their tokens stop working), denies the machine requests still pending or approved for it, and is released with remote access off and a `release` audit entry (`Account deleted`); it stays quarantined for 30 days, so no other account takes the name at once. The account's sessions, sign-in methods, link codes, grants, and sign-in states go with it. Expires the session cookie. The account page's Delete account section (`/account/#delete`, also `/account/?mode=delete`) calls it after a confirmation; opened signed out, that link asks to sign in first and returns to the section. |
+| `DELETE /account` | Account | `{}` or no body; deletes the account. A stored Sign in with Apple refresh token (migration 0009) is revoked at Apple first; when Apple does not confirm it the reply is 502 and nothing is deleted, and an Apple sign-in that has not signed in since 0009 has no token to revoke. The rest goes in one batch. Its handle, under the handle's lock, signs every linked machine out (their tokens stop working), denies the machine requests still pending or approved for it, and is released with remote access off and a `release` audit entry (`Account deleted`); the handle and its audit trail stay for 90 days, then are deleted automatically. This covers the 30-day name quarantine and allows late abuse reports to be checked against the audit log. The account's sessions, sign-in methods, link codes, grants, and sign-in states go with it. Expires the session cookie. The account page's Delete account section (`/account/#delete`, also `/account/?mode=delete`) calls it after a confirmation; opened signed out, that link asks to sign in first and returns to the section. |
 | `POST /connect` | Machine, no bearer yet | `machine`, optional `role` (`server` or `runner`; 400 for anything else), and optional `linkCode`; returns `deviceCode`, `userCode`, `verificationUrl`, `expiresAt` (Unix seconds), `interval` (5 seconds). Codes expire in 10 minutes. With a `linkCode` from `POST /account/link-code` the request is approved for that code's account at once, as `POST /connect/approve` would, and the code is used up; 401 for a code that is unknown, used, or expired. |
 | `POST /connect/token` | Device code | `deviceCode`; returns `status` (`pending`, `approved`, `denied`, or `expired`). Only the first approved exchange returns `machineToken`, `handle`, and `hostname` (deprecated). |
 | `GET /connect/:userCode` | Account | `machine`, `expiresAt` for a pending request. |
@@ -124,6 +124,8 @@ tokens outside the host's credential store.
   where `<base>` is the owner's email local part and no handle, released ones included,
   holds it, with the hostname and every row that names the handle; machines keep their
   tokens and host ids, and a host learns the new name from its next reply.
+  The Cron trigger deletes a deleted account's handle 90 days after the deletion, unless
+  another account has taken the name since.
 - `machine_links`: the machines of a handle, each with a token digest once the machine
   claims it, its relay host id once it has uplinked, and whether it is the primary one
   (at most one per handle, by a partial unique index). Migration `0003` copied the rows of
@@ -135,7 +137,11 @@ tokens outside the host's credential store.
   the `role` the machine asked to link as (`server`, `runner`, or null from older machines).
 - `rate_limits`: D1 fixed windows keyed by `CF-Connecting-IP`. 20 sign-in starts per
   15 minutes, 30 connect starts per 10 minutes, and ten admin failures per 15 minutes.
-- `audit_log`: handle, action, optional reason, and Unix timestamp.
+- `audit_log`: handle, action, optional reason, and Unix timestamp. The Cron trigger
+  deletes a deleted account's rows 90 days after the deletion; rows written after that
+  deletion belong to the account that took the name next and stay. A `release` row without a
+  reason dates from when an account could give up its handle; it, the rows before it, and
+  the handle stay.
 
 ## Deployment
 
@@ -217,6 +223,7 @@ the main site uses or may use (`www`, `api`, `app`, `mail`, `admin`, `account`, 
    npx --yes wrangler@4 d1 execute toodo-remote --remote \
      --command "SELECT datetime(created_at, 'unixepoch') AS utc, action, reason FROM audit_log WHERE handle = 'example' ORDER BY id DESC"
    ```
+   The audit trail of a deleted account is available for 90 days after deletion.
 
 5. Require operator approval to restore access. Unsuspend does not turn
    remote access back on; the retained machine must enable it again. Handles released before the

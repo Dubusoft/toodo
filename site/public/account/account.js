@@ -393,7 +393,7 @@ element("logout").addEventListener("click", () => void run(async () => {
 }));
 element("choose-continue").addEventListener("click", () => location.replace(query.get("next")));
 element("delete-account").addEventListener("click", () => {
-  if (!confirm("Delete your Toodo account? Your sign-ins and handle are deleted and every linked machine is signed out. This cannot be undone.")) return;
+  if (!confirm("Delete your Toodo account? Your sign-ins are deleted and every linked machine is signed out. This cannot be undone.")) return;
   void run(async () => {
     await api("/account", "DELETE");
     account = null;
