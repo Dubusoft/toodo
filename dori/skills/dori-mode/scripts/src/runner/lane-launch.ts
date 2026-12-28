@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { CREDENTIAL_DENY, ROOT_DENY, RUNNER_DENY } from "../lane-sandbox-install.ts";
+import { LEGACY_SERVER_DENY, ROOT_DENY, RUNNER_DENY } from "../lane-sandbox-install.ts";
 import { resumeArgv, type ResumeFlag } from "./lane-control.ts";
 import type { RunnerPolicy } from "./policy.ts";
 
@@ -41,7 +41,7 @@ export const powershellLaunchLine = (
     throw new Error("RUNNER_LANE_ARGV_UNSAFE Windows PowerShell 5.1 cannot pass an argument containing a double quote");
   }
   const script = [
-    // Inherited variables the lane must not have (the GitHub tokens), removed before anything runs.
+    // Inherited variables the lane must not have (LANE_WITHHELD_ENV), removed before anything runs.
     ...unset.map((name) => `Remove-Item -LiteralPath Env:${name} -ErrorAction SilentlyContinue`),
     ...env.map(([name, value]) => `$env:${name}=${psQuote(value)}`),
     "$env:PSExecutionPolicyPreference='Bypass'",
@@ -95,14 +95,14 @@ type JoinPath = (...parts: string[]) => string;
 type LaneSecretDirs = { readonly home: string; readonly roots: readonly string[]; readonly runnerDir: string };
 
 /**
- * The absolute paths the lane sandbox templates hide, joined with `join`: CREDENTIAL_DENY and the ~/.ssh private keys
- * (`id_*`) under the home, ROOT_DENY under each root name and RUNNER_DENY under the runner dir. The lists' `/`
+ * Hide only old server data under the home, ROOT_DENY under each root name and RUNNER_DENY in the runner.
+ * Git and gh use the host's credentials, including SSH keys. The lists' `/`
  * separators become the host's, and their globs are kept as omo wildcards.
  */
 export const laneSecretPaths = (dirs: LaneSecretDirs, join: JoinPath): string[] => {
   const under = (dir: string, entry: string): string => join(dir, ...entry.split("/"));
   return [
-    ...[...CREDENTIAL_DENY, ".ssh/id_*"].map((entry) => under(dirs.home, entry)),
+    ...LEGACY_SERVER_DENY.map((entry) => under(dirs.home, entry)),
     ...dirs.roots.flatMap((root) => ROOT_DENY.map((entry) => under(root, entry))),
     ...RUNNER_DENY.map((entry) => under(dirs.runnerDir, entry)),
   ];

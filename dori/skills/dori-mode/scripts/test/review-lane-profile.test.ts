@@ -1,5 +1,5 @@
 import { afterAll, afterEach, expect, test } from "bun:test";
-import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -8,7 +8,7 @@ import { LANE_SANDBOX_MACOS_TEMPLATE, LANE_SANDBOX_TEMPLATE } from "../src/lane-
 import { RunnerLanes } from "../src/runner/lanes.ts";
 import { localPolicy } from "../src/runner/local-policy.ts";
 import { fakeClock } from "./fakes.ts";
-import { LINUX_TEMPLATE_BASH } from "./linux-template-bash.ts";
+import { LINUX_TEMPLATE_BASH, recordingWrapper } from "./linux-template-bash.ts";
 import { hcAnswer, newHcWorld, sentTo } from "./runner-hc-world.ts";
 
 // The review lane profile (LANE_SANDBOX_PROFILE=review): the snapshot worktree, its git common dir, the worktree root
@@ -20,10 +20,9 @@ afterEach(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, f
 /** Keep the Linux template's Landlock guard beside a temporary wrapper instead of in the repository. */
 const wrapperDir = realpathSync(mkdtempSync(join(tmpdir(), "lane-sandbox-wrapper-")));
 const linuxWrapper = join(wrapperDir, "lane-sandbox");
-copyFileSync(LANE_SANDBOX_TEMPLATE, linuxWrapper);
+recordingWrapper(LANE_SANDBOX_TEMPLATE, linuxWrapper);
 afterAll(() => rmSync(wrapperDir, { recursive: true, force: true }));
-/** The Linux template's profile tests need a bash able to run it (see LINUX_TEMPLATE_BASH). */
-const linuxTest = test.skipIf(LINUX_TEMPLATE_BASH === undefined);
+const linuxTest = test.skipIf(LINUX_TEMPLATE_BASH === undefined && process.platform !== "darwin");
 
 const scratch = (): string => {
   const d = realpathSync(mkdtempSync(join(tmpdir(), "review-lane-")));
@@ -41,10 +40,10 @@ const fixture = () => {
   const root = scratch();
   const home = join(root, "home");
   const repos = join(root, "repos"), worktrees = join(root, "worktrees"), grantRw = join(root, "grant-rw"), grantRo = join(root, "grant-ro");
-  for (const d of [".omo", ".cache", ".npm", ".bun/install/cache", ".cargo/registry", ".cargo/git", ".config/gh", ".config/git", ".config/ssh-agent", ".dori/runner/briefs/lane-a.files"]) {
+  for (const d of [".omo", ".cache", ".npm", ".bun/install/cache", ".cargo/registry", ".cargo/git", ".config/gh", ".config/git", ".config/ssh-agent", ".dori/runner/briefs/lane-a.files", ".dori/runner/briefs/lane-a.out", ".ssh"]) {
     mkdirSync(join(home, d), { recursive: true });
   }
-  for (const f of [".gitconfig", ".git-credentials", ".config/ssh-agent/socket"]) writeFileSync(join(home, f), "x");
+  for (const f of [".gitconfig", ".git-credentials", ".ssh/known_hosts", ".config/gh/hosts.yml", ".config/ssh-agent/socket"]) writeFileSync(join(home, f), "x");
   for (const d of [worktrees, grantRw, grantRo, repos]) mkdirSync(d, { recursive: true });
   const repo = join(repos, "app");
   git("init", "-q", repo);
@@ -66,6 +65,7 @@ const runLinux = async (home: string, cwd: string, args: string[], env: Record<s
   writeFileSync(join(bin, "bwrap"), `#!/bin/sh\nprintf '%s\\n' "$@" > "${out}"\n`);
   chmodSync(join(bin, "bwrap"), 0o755);
   rmSync(out, { force: true });
+  writeFileSync(join(bin, "bun"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
   const child = Bun.spawn([LINUX_TEMPLATE_BASH ?? "bash", linuxWrapper, ...args], { cwd, env: { PATH: `${bin}:${process.env.PATH ?? ""}`, HOME: home, ...env }, stdout: "pipe", stderr: "pipe" });
   const [code, stdout, err] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
   let argv: string[] = [];
@@ -114,7 +114,9 @@ linuxTest("default profile still binds the snapshot, its .git, the worktree root
   expect({ code: r.code, err: r.err }).toEqual({ code: 0, err: "" });
   const rw = rwTargets(r.argv);
   for (const p of [f.snap, f.gitDir, f.worktrees, f.grantRw, "/tmp", join(f.home, ".npm")]) expect(rw).toContain(p);
-  expect(r.argv).toContain(join(f.home, ".config", "gh"));
+  for (const p of [".config", ".gitconfig", ".git-credentials", ".ssh/known_hosts"]) expect(rw).toContain(join(f.home, p));
+  expect(r.argv).not.toContain(join(f.home, ".config/gh/hosts.yml"));
+  expect(singles(r.argv, "--unsetenv")).not.toContain("GH_TOKEN");
   expect(pairs(r.argv, "--setenv")).not.toContain("GIT_CONFIG_GLOBAL=/dev/null");
 });
 
@@ -126,8 +128,9 @@ linuxTest("lane-sandbox --explain comparison: default lists the snapshot, its .g
   expect({ code: rev.code, err: rev.err }).toEqual({ code: 0, err: "" });
   const defRows = def.stdout.trim().split("\n");
   const revRows = rev.stdout.trim().split("\n");
-  expect(defRows[0]).toBe(`# lane-sandbox --explain (bwrap) for lane lane-a in ${f.snap}: a later line wins at and below its path`);
-  expect(revRows[0]).toBe(`# lane-sandbox --explain (bwrap) for lane lane-a in ${f.snap} (profile review): a later line wins at and below its path`);
+  expect(defRows[0]).toBe(`# lane-sandbox --explain (bwrap) for lane lane-a in ${f.snap}: a later line wins at and below its path; deletion guard is on; w allows writes but refuses deletes and renames away; rw allows both`);
+  expect(revRows[0]).toBe(`# lane-sandbox --explain (bwrap) for lane lane-a in ${f.snap} (profile review): a later line wins at and below its path; deletion guard is on; w allows writes but refuses deletes and renames away; rw allows both`);
+  for (const p of [".config", ".gitconfig", ".git-credentials", ".ssh"]) expect(revRows).toContain(`hide ${join(f.home, p)}`);
   for (const p of [f.worktrees, f.gitDir, f.snap, f.grantRw]) {
     expect(defRows).toContain(`rw ${p}`);
     expect(revRows).not.toContain(`rw ${p}`);
