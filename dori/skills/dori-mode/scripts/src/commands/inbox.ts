@@ -1,14 +1,16 @@
 import { parseArgs } from "node:util";
 
 import { realClock } from "../run.ts";
-import { checklistLine, InboxError, pausedLaneNotices, take, takeCarriedReminders, takeOutput, unackedOwnerMessages } from "../inbox.ts";
+import { checklistLine, InboxError, ownerMessages, pausedLaneNotices, pendPlacesShown, take, takeCarriedReminders, takeOutput, unackedOwnerMessages } from "../inbox.ts";
 import { BUILT_IN } from "../tunables.ts";
 import { type CliCommand, die } from "./context.ts";
 
 /**
  * `dori inbox take [--max-bytes N] [--peek]`: the lead's read path. A take (not a peek) acks the owner chat messages it
  * prints that are not acked yet, as `dori ack` does, with their `ACKED <ref> <id>` lines first; when Toodo refuses the
- * ack, one ACK_FAILED line on stderr names the `dori ack` to run and the take is printed all the same.
+ * ack, one ACK_FAILED line on stderr names the `dori ack` to run and the take is printed all the same. Above the events
+ * it prints the earlier conversation the owner's messages belong to (chat-history.ts); when Toodo cannot be read, one
+ * HISTORY_FAILED line on stderr says how to read it.
  */
 export const inboxCommand: CliCommand = {
   options: {},
@@ -31,6 +33,20 @@ export const inboxCommand: CliCommand = {
           console.error(`ACK_FAILED toodo: ${toodoErrorText(e)}; the owner messages below are not acked: run dori ack ${pairs} yourself`);
         }
       }
+      let history: string[] = [];
+      if (result.token && ownerMessages(result.events).length) {
+        const { chatHistoryLines } = await import("../chat-history.ts");
+        const { toodoChat, toodoErrorText } = await import("../messenger/toodo-chat.ts");
+        try {
+          const earlier = await chatHistoryLines(toodoChat(deps.tunables.toodoWriter), config.stateDir, result.events, {
+            id: process.env.PI_SESSION_ID, file: process.env.PI_SESSION_FILE,
+          });
+          history = earlier.lines;
+          pendPlacesShown(config.stateDir, result.token, earlier.places);
+        } catch (e) {
+          console.error(`HISTORY_FAILED toodo: ${toodoErrorText(e)}; before you answer an owner message below that refers to earlier ones, read them with the Toodo MCP tool list_chat {"channel_id" or "thread_id": N, "before": <its message id>}`);
+        }
+      }
       // What the last cold start carried over, finished lanes still owed to the owner and open decisions are listed every
       // time, before the INBOX_MORE / INBOX_END / INBOX_EMPTY sentinel, which stays the very last line.
       const { takeReminders } = await import("../lane-outcomes.ts");
@@ -44,7 +60,7 @@ export const inboxCommand: CliCommand = {
       const decisionLines = takeOwnerDecisionLines(config.stateDir, realClock.now());
       // Owner chat in a paused lane's thread: say so next to it, so "go on" is answered by resuming the lane.
       const pausedNotices = pausedLaneNotices(result.events, await deps.registry.open());
-      for (const line of [...(checklist ? [checklist] : []), ...pausedNotices, ...lines, ...reminders, ...decisionLines, ...sentinel]) console.log(line);
+      for (const line of [...(checklist ? [checklist] : []), ...pausedNotices, ...history, ...lines, ...reminders, ...decisionLines, ...sentinel]) console.log(line);
     } catch (e) {
       if (e instanceof InboxError) die(e.message, 2);
       throw e;
