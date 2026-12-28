@@ -46,9 +46,6 @@ export type GitHubRollupItem =
   }
   | { readonly __typename: "StatusContext"; readonly context: string; readonly state: string };
 
-/** A newly opened or found pull request, as `dori pr create|status` prints it. */
-export type GitHubPullReceipt = { readonly repo: string; readonly number: number; readonly url: string; readonly head: string; readonly headSha: string; readonly base: string };
-
 /** The result of a merge request: `sha` is the merge commit GitHub reports. */
 export type GitHubMergeResult = { readonly merged: boolean; readonly sha: string; readonly message: string };
 
@@ -92,7 +89,6 @@ export type GitHubApi = {
   /** GET /repos/{repo}/git/matching-refs/heads/{ref}: whether exactly that branch exists. */
   readonly branchExists: (repo: string, ref: string) => Promise<GitHubResult<boolean>>;
   /** POST /repos/{repo}/pulls. */
-  readonly createPull: (repo: string, request: { readonly head: string; readonly base: string; readonly title: string; readonly body: string }) => Promise<GitHubResult<GitHubPull>>;
   /** PUT /repos/{repo}/pulls/{n}/merge with merge_method "merge" and `sha` as the expected head (409 when it moved). */
   readonly mergePull: (repo: string, number: number, sha: string) => Promise<GitHubResult<GitHubMergeResult>>;
   /** GET /repos/{repo}/issues/{n}: OPEN or CLOSED. */

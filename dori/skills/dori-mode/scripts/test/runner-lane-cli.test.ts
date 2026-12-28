@@ -8,7 +8,6 @@ import { serveLaneSocket } from "../src/runner/lanes.ts";
 import type { RunnerEventType } from "../src/runner/protocol.ts";
 import type { Connector, Listener, Transport } from "../src/runner/transport.ts";
 import { Outbox } from "../src/runner/outbox.ts";
-import type { Runner } from "../src/run.ts";
 import { memoryNetwork, memoryPair } from "./support/memory-transport.ts";
 import { connectUnix, listenUnix } from "../src/runner/unix-transport.ts";
 import { parseRequestText } from "../src/runner/decision-text.ts";
@@ -390,7 +389,6 @@ test.each([
   ["toodo get", ["toodo", "get"], { ok: true, text: "task" }],
   ["secret names", ["secret", "names"], { ok: true, values: {} }],
   ["secret exec", ["secret", "exec", "--", "/usr/bin/true"], { ok: true, values: {}, revoked: [] }],
-  ["pr create", ["pr", "create", "--repo", "a/b", "--head", "x", "--title", "t"], { ok: true, result: {} }],
 ])("%s is sent again after an unanswered close and after RUNNER_STOPPING", async (_name, args, reply) => {
   const requests: object[] = [];
   const clock = steppingClock();
@@ -659,118 +657,23 @@ test("a request is sent as a question in the fixed REQUEST v1 text; a long-lived
   expect(sock.requests).toHaveLength(2);
 });
 
-
-test("pr create and pr status send a github request for the lane's own key and print the receipt", async () => {
-  const receipt = { repo: "acme/app", number: 9, url: "https://github.com/acme/app/pull/9", head: "feat/x", headSha: "a".repeat(40), base: "dev" };
-  const requests: object[] = [];
-  const made = io();
-  expect(await laneCliMain(["pr", "create", "--repo", "acme/app", "--head", "feat/x", "--base", "dev", "--title", "Add x", "--body-file", "/b.md"], {
-    env, connect: scripted({ ok: true, result: receipt }, requests), ...made.deps,
-    readFile: (path) => { if (path === "/b.md") return "The body\n"; throw new Error("ENOENT"); },
-  })).toBe(0);
-  expect(requests).toEqual([{ kind: "github", op: "pr-create", repo: "acme/app", head: "feat/x", base: "dev", title: "Add x", body: "The body\n", key: "lane-a", token: "tok-a" }]);
-  expect(JSON.parse(made.out[0] as string)).toEqual(receipt);
-
-  const status = { repo: "acme/app", number: 9, url: receipt.url, state: "OPEN", headSha: "a".repeat(40), checks: "pending" };
-  const read = io();
-  expect(await laneCliMain(["pr", "status", "--repo", "acme/app", "--head", "feat/x"], { env, connect: scripted({ ok: true, result: status }, requests), ...read.deps })).toBe(0);
-  expect(requests.at(-1)).toEqual({ kind: "github", op: "pr-status", repo: "acme/app", head: "feat/x", key: "lane-a", token: "tok-a" });
-  expect(JSON.parse(read.out[0] as string)).toEqual(status);
-
-  const refused = io();
-  expect(await laneCliMain(["pr", "status", "--repo", "acme/app", "--head", "feat/x"], {
-    env, connect: scripted({ ok: false, code: "GITHUB_AUTH_REQUIRED", detail: "run gh auth login" }, requests), ...refused.deps,
-  })).toBe(1);
-  expect(refused.err).toEqual(["GITHUB_AUTH_REQUIRED run gh auth login"]);
-});
-
-test("a malformed pr command exits 2 with its usage and connects nowhere", async () => {
+test("a removed GitHub command names the plain one and how to get the current sandbox, and never contacts the runner", async () => {
   let connects = 0;
-  const counting: Connector = async () => { connects += 1; throw new Error("unused"); };
-  const big = "x".repeat(60 * 1024 + 1);
-  for (const args of [
-    ["pr"],
-    ["pr", "merge", "--repo", "acme/app", "--head", "feat/x"],
-    ["pr", "create", "--repo", "acme/app", "--head", "feat/x"],
-    ["pr", "create", "--repo", "acme", "--head", "feat/x", "--title", "t"],
-    ["pr", "status", "--repo", "acme/app"],
-    ["pr", "status", "--repo", "acme/app", "--head", "feat/x", "--title", "t"],
-    ["pr", "status", "--repo", "acme/app", "--head", "feat/x", "--draft"],
-    ["pr", "create", "--repo", "acme/app", "--head", "feat/x", "--title", "t", "--body-file", "/missing.md"],
-    ["pr", "create", "--repo", "acme/app", "--head", "feat/x", "--title", "t", "--body-file", "/big.md"],
-  ]) {
+  const connect: Connector = async () => { connects += 1; throw new Error("unused"); };
+  const lane = async (...args: string[]) => {
     const r = io();
-    expect(await laneCliMain(args, {
-      env, connect: counting, ...r.deps, readFile: (path) => { if (path === "/big.md") return big; throw new Error("ENOENT"); },
-    })).toBe(2);
-    expect(r.err.join("\n")).toMatch(/usage: dori pr|--body-file/);
-  }
-  expect(connects).toBe(0);
-  const help = io();
-  expect(await laneCliMain(["pr", "--help"], { env, connect: counting, ...help.deps })).toBe(0);
-  expect(help.out[0]).toStartWith("usage: dori pr create");
-  const credentialHelp = io();
-  expect(await laneCliMain(["git-credential", "--help"], { env, connect: counting, ...credentialHelp.deps })).toBe(0);
-  expect(credentialHelp.out[0]).toStartWith("usage: dori git-credential");
-});
-
-test("git-credential never gives a credential: get for github.com names the dori commands, anything else is silent", async () => {
-  const connect: Connector = async () => { throw new Error("unused"); };
-  const input = (host: string) => `protocol=https\r\nhost=${host}\r\npath=acme/app.git\r\n\r\n`;
-  const said = io();
-  expect(await laneCliMain(["git-credential", "get"], { env, connect, ...said.deps, readStdin: async () => input("GitHub.com"), cli: "/r/bin/dori" })).toBe(0);
-  expect(said.out).toEqual([]);
-  expect(said.err).toHaveLength(1);
-  for (const text of ["/r/bin/dori git push", "/r/bin/dori git fetch", "--force-with-lease"]) expect(said.err[0]).toContain(text);
-  for (const [action, host] of [["store", "github.com"], ["erase", "github.com"], ["fill", "github.com"], ["get", "gitlab.com"]] as const) {
-    const r = io();
-    expect(await laneCliMain(["git-credential", action], { env, connect, ...r.deps, readStdin: async () => input(host) })).toBe(0);
-    expect(r).toMatchObject({ out: [], err: [] });
-  }
-});
-
-/** Answers the lane CLI's git reads from `answers`, keyed by the arguments after `git`; anything else fails. */
-const gitReads = (answers: Readonly<Record<string, string>>): Runner => async (argv) => {
-  const out = answers[argv.slice(1).join(" ")];
-  return out === undefined ? { code: 1, out: "", err: "" } : { code: 0, out, err: "" };
-};
-const TIP = "a".repeat(40);
-const SEEN = "b".repeat(40);
-const CHECKOUT = {
-  "rev-parse --show-toplevel": "/w/app", "config --get remote.origin.url": "git@github.com:acme/app.git",
-  "symbolic-ref --quiet --short HEAD": "feat/x", "rev-parse --verify --quiet HEAD": TIP,
-};
-
-test("git push and fetch take the repo, branch, commit and lease from the checkout, and flags override", async () => {
-  const requests: object[] = [];
-  const lane = async (args: string[], answers: Readonly<Record<string, string>> = CHECKOUT) => {
-    const r = io();
-    const code = await laneCliMain(["git", ...args], { env, connect: scripted({ ok: true, result: { repo: "acme/app" } }, requests), run: gitReads(answers), ...r.deps });
-    return { code, ...r };
+    return { code: await laneCliMain(args, { env, connect, ...r.deps }), out: r.out, err: r.err };
   };
-  const sent = { kind: "github", repo: "acme/app", dir: "/w/app", key: "lane-a", token: "tok-a" };
-  expect(await lane(["push"])).toMatchObject({ code: 0, out: ['{"repo":"acme/app"}'], err: [] });
-  expect(requests.at(-1)).toEqual({ ...sent, op: "push", head: "feat/x", sha: TIP });
-  await lane(["push", "--force-with-lease"], { ...CHECKOUT, "rev-parse --verify --quiet refs/remotes/origin/feat/x": SEEN });
-  expect(requests.at(-1)).toEqual({ ...sent, op: "push", head: "feat/x", sha: TIP, lease: SEEN });
-  await lane(["push", "--force-with-lease", "--repo", "acme/lib", "--head", "feat/y"]);
-  expect(requests.at(-1)).toEqual({ ...sent, op: "push", repo: "acme/lib", head: "feat/y", sha: TIP, lease: "" });
-  await lane(["fetch"]);
-  expect(requests.at(-1)).toEqual({ ...sent, op: "fetch" });
-  expect(requests).toHaveLength(4);
-});
-
-test("a git command that is malformed or names no repo or branch exits 2 and connects nowhere", async () => {
-  const connect: Connector = async () => { throw new Error("unused"); };
-  const { "symbolic-ref --quiet --short HEAD": _branch, ...detached } = CHECKOUT;
-  for (const [args, answers, said] of [
-    [["pull"], CHECKOUT, "usage: dori git"], [["push", "origin"], CHECKOUT, "usage: dori git"], [["push", "--force"], CHECKOUT, "usage: dori git"],
-    [["fetch", "--head", "feat/x"], CHECKOUT, "usage: dori git"], [["push", "--repo", "acme"], CHECKOUT, "repo must be owner/name"],
-    [["push"], {}, "not in a git checkout"], [["push"], detached, "--head <branch>"],
-    [["fetch"], { ...CHECKOUT, "config --get remote.origin.url": "https://gitlab.com/acme/app.git" }, "--repo <owner/repo>"],
+  for (const [args, code, plain] of [
+    [["git", "push", "--force-with-lease"], 2, "git push or git fetch"], [["git", "--help"], 2, "git push or git fetch"], [["git"], 2, "git push or git fetch"],
+    [["pr", "create", "--repo", "acme/app"], 2, "gh pr create or gh pr view"], [["pr", "-h"], 2, "gh pr create or gh pr view"],
+    [["git-credential", "--help"], 2, "git push or git fetch"], [["git-credential", "get"], 0, "git push or git fetch"],
   ] as const) {
-    const r = io();
-    expect(await laneCliMain(["git", ...args], { env, connect, run: gitReads(answers), ...r.deps })).toBe(2);
-    expect(r.err.join("\n")).toContain(said);
+    const r = await lane(...args);
+    expect(r).toMatchObject({ code, out: [] });
+    expect(r.err).toHaveLength(1);
+    expect(r.err[0]).toStartWith(`DORI_CLI_REMOVED dori ${args[0]} was removed: use plain ${plain}. `);
   }
+  for (const action of ["store", "erase"]) expect(await lane("git-credential", action)).toEqual({ code: 0, out: [], err: [] });
+  expect(connects).toBe(0);
 });

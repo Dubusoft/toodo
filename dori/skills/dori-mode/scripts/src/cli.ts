@@ -25,9 +25,8 @@ import { StoreError } from "./store.ts";
 import { convertJsonState } from "./store-convert.ts";
 
 // The lane-mode gate runs before anything else (help, setup, runner *, loadConfig): inside a lane dori takes only the
-// lane commands (runner/lane-cli.ts LANE_CLI_COMMANDS: report, claim-done, lane status, heavy, secret, host, toodo, pr,
-// git and git-credential), all over the runner's lane socket, and opens no registry, store, journal, inbox or state-dir
-// file.
+// lane commands (runner/lane-cli.ts LANE_CLI_COMMANDS: report, claim-done, lane status, heavy, secret, host and toodo),
+// all over the runner's lane socket, and opens no registry, store, journal, inbox or state-dir file.
 {
   if (resolveLaneContext(process.env) !== undefined) {
     process.exit(await laneCliMain(process.argv.slice(2), {

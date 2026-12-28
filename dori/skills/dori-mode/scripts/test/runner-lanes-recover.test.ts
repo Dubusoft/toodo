@@ -24,7 +24,7 @@ import { STARTUP_GRACE_MS } from "../src/runner/serve.ts";
 import type { Connector, Transport } from "../src/runner/transport.ts";
 import { memoryNetwork, memoryPair } from "./support/memory-transport.ts";
 import { fakeClock } from "./fakes.ts";
-import { closes, GITHUB_UNSET, gitCredentialExports, hcAnswer, type HcPane, launchLines, newHcWorld, opens, sentTo } from "./runner-hc-world.ts";
+import { closes, hcAnswer, type HcPane, launchLines, newHcWorld, opens, sentTo } from "./runner-hc-world.ts";
 
 const T0 = 1_800_000_000_000;
 /** The DAG bridge a runner at `runnerDir` starts omo lanes with. */
@@ -66,7 +66,7 @@ const setup = (over: Partial<RunnerLanesDeps> = {}) => {
         if (control.checkThrows) throw new Error("probe failed");
         return { code: control.checkCode, out: control.checkOut, err: control.checkCode ? "probe unavailable" : "" } as Ran;
       }
-      if (argv[0] === "hc" && argv[2] === "send" && /^unset [^;]*; export /.test(argv[5] ?? "")) {
+      if (launchLines([argv]).length !== 0) {
         control.beforeRun();
         if (control.runThrows) throw new Error("lost run reply");
       }
@@ -603,7 +603,7 @@ test("the lane token is never on the hc command line; the lane CLI authenticates
   const t = setup();
   await t.lanes.start(START);
   const file = t.lanes.tokenPath("lane-a");
-  expect(launchLines(t.calls)[0]).toStartWith(`unset ${GITHUB_UNSET}; export DO_NOT_TRACK=1 DORI_LANE_KEY=lane-a DORI_LANE_DAG=${laneDagFile("lane-a")} DORI_LANE_TOKEN_FILE=${file} DORI_LANE_OUT=${join(t.runnerDir, "briefs", "lane-a.out")} ${gitCredentialExports()}; eval "$(DORI_SECRET_ENV_LOAD=1 dori secret env)"; omo --extension ${bridgeOf(t.runnerDir)} --model m1 `);
+  expect(launchLines(t.calls)[0]).toStartWith(`export DO_NOT_TRACK=1 DORI_LANE_KEY=lane-a DORI_LANE_DAG=${laneDagFile("lane-a")} DORI_LANE_TOKEN_FILE=${file} DORI_LANE_OUT=${join(t.runnerDir, "briefs", "lane-a.out")}; eval "$(DORI_SECRET_ENV_LOAD=1 dori secret env)"; omo --extension ${bridgeOf(t.runnerDir)} --model m1 `);
   expect(t.calls.flat().join("\n")).not.toContain("tok-1");
   expect(readFileSync(file, "utf8")).toBe("tok-1");
   expect(statSync(file).mode & 0o777).toBe(0o600);
@@ -689,13 +689,13 @@ test("lane.start carries keywords and heavy env into the launch line, and a reco
   expect(started.detail).toBe("started pane=hc:t1");
   expect(started.result.startup.verdict).toBe("unconfirmed");
   const first = launchLines(t.calls)[0] ?? "";
-  expect(first).toStartWith(`unset ${GITHUB_UNSET}; export DO_NOT_TRACK=1 DORI_LANE_KEY=lane-a DORI_LANE_DAG=${laneDagFile("lane-a")} DORI_LANE_TOKEN_FILE=${t.lanes.tokenPath("lane-a")} DORI_LANE_OUT=${join(t.runnerDir, "briefs", "lane-a.out")} DORI_HEAVY_SLOTS=2 DORI_HEAVY_MAX_LOAD=40 ${gitCredentialExports()}; eval "$(DORI_SECRET_ENV_LOAD=1 dori secret env)"; omo --extension ${bridgeOf(t.runnerDir)} --model m1 --permission-preset full-access --tui-mode fullscreen 'ulw set goal and work. Read and execute`);
+  expect(first).toStartWith(`export DO_NOT_TRACK=1 DORI_LANE_KEY=lane-a DORI_LANE_DAG=${laneDagFile("lane-a")} DORI_LANE_TOKEN_FILE=${t.lanes.tokenPath("lane-a")} DORI_LANE_OUT=${join(t.runnerDir, "briefs", "lane-a.out")} DORI_HEAVY_SLOTS=2 DORI_HEAVY_MAX_LOAD=40; eval "$(DORI_SECRET_ENV_LOAD=1 dori secret env)"; omo --extension ${bridgeOf(t.runnerDir)} --model m1 --permission-preset full-access --tui-mode fullscreen 'ulw set goal and work. Read and execute`);
   t.world.panes = [];
   writeSession(t.sessionsDir, "/repo", SESSION_A);
   const recovered = await t.lanes.recover("lane-a", SESSION_A, "# fresh brief\n", FILES);
   expect(recovered.result).toMatchObject({ pane: "hc:t2", tab: "", relaunched: true, resumed: true });
   const second = launchLines(t.calls).at(-1) ?? "";
-  expect(second).toContain(`DORI_HEAVY_SLOTS=2 DORI_HEAVY_MAX_LOAD=40 ${gitCredentialExports()}; eval "$(DORI_SECRET_ENV_LOAD=1 dori secret env)"; omo --extension ${bridgeOf(t.runnerDir)} --model m1 --permission-preset full-access --tui-mode fullscreen --session ${SESSION_A} 'ulw set goal and work.`);
+  expect(second).toContain(`DORI_HEAVY_SLOTS=2 DORI_HEAVY_MAX_LOAD=40; eval "$(DORI_SECRET_ENV_LOAD=1 dori secret env)"; omo --extension ${bridgeOf(t.runnerDir)} --model m1 --permission-preset full-access --tui-mode fullscreen --session ${SESSION_A} 'ulw set goal and work.`);
 });
 
 test("a recover resumes a session of the lane's cwd, forks one of another cwd, and starts fresh without a session file", async () => {
@@ -763,15 +763,16 @@ test("an unsandboxed Windows lane may reach every outside path but the secrets t
   expect(WIN_RULES).not.toContain("/");
   for (const secret of [
     "C:\\Users\\u\\.toodo\\secrets", "C:\\Users\\u\\.toodo\\runner\\keys", "C:\\Users\\u\\.toodo\\runner\\briefs\\*.token",
-    "C:\\Users\\u\\.ssh\\id_*", "C:\\Users\\u\\.aws", "C:\\Users\\u\\.config\\gh\\hosts.yml",
+    "C:\\Users\\u\\.local\\share\\toodo-server",
   ]) expect(WIN_RULES.split(",")).toContain(`external_directory:${secret}=deny`);
   for (const allowed of [
+    "C:\\Users\\u\\.ssh\\id_ed25519", "C:\\Users\\u\\.aws", "C:\\Users\\u\\.config\\gh\\hosts.yml",
     "C:\\Users\\u\\.toodo\\runner\\bin\\dori.ps1", "C:\\Users\\u\\.toodo\\runner\\briefs\\k.md", "C:\\Users\\u\\.toodo\\runner\\briefs\\k.files\\a.png",
     "C:\\Users\\u\\.toodo\\runner\\briefs\\k.out\\report.md", "C:\\Users\\u\\.agents\\skills\\x\\SKILL.md", "D:\\src\\other\\README.md",
   ]) expect([allowed, omoDecision(WIN_RULES, allowed)]).toEqual([allowed, "allow"]);
   for (const denied of [
     "C:\\Users\\u\\.toodo\\secrets\\gh", "C:\\Users\\u\\.toodo\\runner\\keys\\id", "C:\\Users\\u\\.toodo\\runner\\briefs\\k.1.token",
-    "C:\\Users\\u\\.ssh\\id_ed25519",
+    "C:\\Users\\u\\.local\\share\\toodo-server\\data",
   ]) expect([denied, omoDecision(WIN_RULES, denied)]).toEqual([denied, "deny"]);
 });
 
@@ -784,7 +785,7 @@ test("a lane.start without a sandbox may reach every outside path but the secret
     .filter((path) => /[*?]/.test(path) || existsSync(path));
   const rules = ["external_directory=allow", ...[...new Set(secrets)]
     .flatMap((path) => [`external_directory:${path}=deny`, `external_directory:${path}/*=deny`])];
-  expect(rules).toContain(`external_directory:${join(homedir(), ".ssh", "id_*")}=deny`);
+  expect(rules).not.toContain(`external_directory:${join(homedir(), ".ssh", "id_*")}=deny`);
   expect(rules).toContain(`external_directory:${join(bare.runnerDir, "briefs", "*.token")}=deny`);
   expect(line).toContain(` omo --extension ${bridgeOf(bare.runnerDir)} --permission-preset full-access --permission '${rules.join(",")}' --tui-mode fullscreen 'ulw`);
   const boxed = setup({ policy });
@@ -796,10 +797,10 @@ test("lane.start hands the policy's repos and worktree roots to the lane sandbox
   const policy = { agents: { omo: ["omo", "--model", "{model}", "{prompt}"] }, allowedRoots: ["/repo"], sandbox: "optional", jobs: "allow", sandboxCheck: ["lane-sandbox", "--check"] } as const;
   const both = setup({ policy: { ...policy, reposRoot: "/Users/u/work/repos", worktreeRoot: "/Users/u/work/worktrees" } });
   await both.lanes.start(START);
-  expect(launchLines(both.calls)[0]).toContain(` LANE_SANDBOX_REPOS=/Users/u/work/repos LANE_SANDBOX_WORKTREES=/Users/u/work/worktrees ${gitCredentialExports()}; eval "$(DORI_SECRET_ENV_LOAD=1 dori secret env)"; omo --extension ${bridgeOf(both.runnerDir)} --model m1 `);
+  expect(launchLines(both.calls)[0]).toContain(` LANE_SANDBOX_REPOS=/Users/u/work/repos LANE_SANDBOX_WORKTREES=/Users/u/work/worktrees; eval "$(DORI_SECRET_ENV_LOAD=1 dori secret env)"; omo --extension ${bridgeOf(both.runnerDir)} --model m1 `);
   const repos = setup({ policy: { ...policy, reposRoot: "/Users/u/work/repos" } });
   await repos.lanes.start(START);
-  expect(launchLines(repos.calls)[0]).toContain(` LANE_SANDBOX_REPOS=/Users/u/work/repos LANE_SANDBOX_WORKTREES=/Users/u/work/repos/worktrees ${gitCredentialExports()}; eval "$(DORI_SECRET_ENV_LOAD=1 dori secret env)"; omo --extension ${bridgeOf(repos.runnerDir)} --model m1 `);
+  expect(launchLines(repos.calls)[0]).toContain(` LANE_SANDBOX_REPOS=/Users/u/work/repos LANE_SANDBOX_WORKTREES=/Users/u/work/repos/worktrees; eval "$(DORI_SECRET_ENV_LOAD=1 dori secret env)"; omo --extension ${bridgeOf(repos.runnerDir)} --model m1 `);
 });
 
 test("lane.adopt takes an existing hc terminal with a token file; keyForPane maps it; recover refuses to relaunch it", async () => {
@@ -1029,7 +1030,7 @@ test("lane.start hands a lane's grants to the sandbox as LANE_SANDBOX_RW/RO and 
   } as const;
   const granted = setup({ policy });
   await granted.lanes.start({ ...START, grants: ["blog-topic"] });
-  expect(launchLines(granted.calls)[0]).toContain(` LANE_SANDBOX_RW=/srv/blog-writer/runs LANE_SANDBOX_RO=/srv/notes:/srv/more ${gitCredentialExports()}; eval "$(DORI_SECRET_ENV_LOAD=1 dori secret env)"; omo --extension ${bridgeOf(granted.runnerDir)} --model m1 `);
+  expect(launchLines(granted.calls)[0]).toContain(` LANE_SANDBOX_RW=/srv/blog-writer/runs LANE_SANDBOX_RO=/srv/notes:/srv/more; eval "$(DORI_SECRET_ENV_LOAD=1 dori secret env)"; omo --extension ${bridgeOf(granted.runnerDir)} --model m1 `);
   expect(granted.lanes.records()["lane-a"]?.grants).toEqual(["blog-topic"]);
 
   const plain = setup({ policy });

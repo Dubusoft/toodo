@@ -30,7 +30,6 @@ import { type GuardMachine, listGuardMachines, machineKind, type MachineKind } f
 import { doriBun, type Runner } from "./run.ts";
 import { SupervisorAuth } from "./runner/auth.ts";
 import { readRunnerLinks, removeRunnerEndpoint } from "./runner/endpoints.ts";
-import { RUNNER_PATHS } from "./runner/fs-safety.ts";
 import { forgetRunner, readRunnerRows } from "./runner/hub.ts";
 import { buildBundle } from "./runner/install.ts";
 import { PLACEMENT_ONLY_KEYS } from "./runner/local-policy.ts";
@@ -231,7 +230,7 @@ export class MachineAdmin {
       let git: MachineGit | null = null;
       let omoConfig = false;
       if (host) {
-        [tools, accounts, git] = await Promise.all([toolVersions(this.#run), readProviderAccounts(this.#run), gitTools(this.#deps.run, join(this.#deps.runnerDir, RUNNER_PATHS.git))]);
+        [tools, accounts, git] = await Promise.all([toolVersions(this.#run), readProviderAccounts(this.#run), gitTools(this.#deps.run)]);
       } else if (view.state !== "connected") toolsError = `the runner is ${view.state}`;
       else {
         try {

@@ -51,7 +51,6 @@ const fakeApi = (fake: Fake): GitHubApi => {
       return { ok: true, value: { ...fake.pull, ...(opts?.checks ? { statusCheckRollup: ROLLUP } : {}) } };
     },
     pullsByHead: async () => refused("not used here"),
-    createPull: async () => refused("not used here"),
     mergePull: async (repo, number, sha) => {
       fake.merges.push([repo, number, sha]);
       if (fake.merge) return refused(fake.merge.error, fake.merge.status);

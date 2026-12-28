@@ -158,14 +158,6 @@ test("pullsByHead asks for owner:branch newest first and keeps only same-repo PR
   expect(r.value.map((p) => [p.number, p.state])).toEqual([[12, "OPEN"], [5, "MERGED"]]);
 });
 
-test("createPull POSTs the request on gh's stdin and returns the new PR", async () => {
-  const { gh, sent } = api(() => json(restPull(), 201));
-  const r = await gh.createPull(REPO, { head: "autopilot/1", base: "dev", title: "Add it", body: "Body" });
-  expect(sent[0]).toMatchObject({ method: "POST", url: `${API}/pulls`, body: { title: "Add it", head: "autopilot/1", base: "dev", body: "Body" } });
-  expect(sent[0]!.argv.slice(-3)).toEqual(["repos/Dubusoft/toodo/pulls", "--input", "-"]);
-  expect(r).toMatchObject({ ok: true, value: { number: 12, headRefName: "autopilot/1" } });
-});
-
 test("mergePull PUTs a merge pinned to the head sha", async () => {
   const { gh, sent } = api(() => json({ merged: true, sha: "c".repeat(40), message: "Pull Request successfully merged" }));
   const r = await gh.mergePull(REPO, 12, SHA);
@@ -212,9 +204,6 @@ test("a write refused with 401 is never sent again", async () => {
   const merge = api(() => json({ message: "Bad credentials" }, 401));
   expect(await merge.gh.mergePull(REPO, 12, SHA)).toMatchObject({ ok: false, status: 401 });
   expect(merge.sent).toHaveLength(1);
-  const create = api(() => json({ message: "Bad credentials" }, 401));
-  expect(await create.gh.createPull(REPO, { head: "a", base: "dev", title: "t", body: "" })).toMatchObject({ ok: false, status: 401 });
-  expect(create.sent).toHaveLength(1);
 });
 
 test("issueState reads the issue", async () => {
@@ -392,7 +381,7 @@ test("a malformed repository, number, sha or branch is refused before gh runs", 
   const { gh, sent } = api(() => json(restPull()));
   const answers = await Promise.all([
     gh.pull("Dubusoft/toodo/../x", 12), gh.pull("../toodo", 12), gh.pull("toodo", 12), gh.pull(REPO, 0), gh.pull(REPO, 1.5),
-    gh.mergePull(REPO, 12, "abc"), gh.pullsByHead(REPO, "a b", "open"), gh.createPull(REPO, { head: "x", base: "", title: "t", body: "" }),
+    gh.mergePull(REPO, 12, "abc"), gh.pullsByHead(REPO, "a b", "open"),
   ]);
   for (const r of answers) expect(r).toMatchObject({ ok: false, code: 1 });
   expect(sent).toHaveLength(0);

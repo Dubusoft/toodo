@@ -5,8 +5,8 @@
  * - runner -> supervisor events carry `seq` (per runner, durable, never reset by a new `gen`) and go through the outbox;
  * - supervisor -> runner commands carry `cmdSeq` (per runner, issued by the supervisor) and a `cmdId` in the body;
  * - control frames (hello, heartbeat, acks, command status, the `q.*` queries and their `q.result`, and since proto 6
- *   the secret frames `secret.get`/`secret.run` and `secret.value`/`secret.run.result`, since proto 10
- *   `toodo.read`/`toodo.read.result`, and with GITHUB_OP_FEATURE `github.op`/`github.op.result`)
+ *   the secret frames `secret.get`/`secret.run` and `secret.value`/`secret.run.result`, and since proto 10
+ *   `toodo.read`/`toodo.read.result`)
  *   carry neither and are never queued or journaled. A secret value travels only inside an AEAD `sealed` box (auth.ts),
  *   never in clear: supervisor to runner in an answer.
  *
@@ -126,13 +126,6 @@ export const LANE_ASKING_FEATURE = "lane-asking-v1";
 /** Only a supervisor answering with `trackActivity` receives live, unjournaled lane activity. */
 export const LANE_ACTIVITY_FEATURE = "lane-activity-v1";
 /**
- * The hello feature of a runner that sends `github.op` (a lane's `dori pr` or `dori git`, github-op.ts). A
- * supervisor that serves it answers `hello.ok` with `githubOps`, and only then does the runner send the frame: an older
- * supervisor would close the link on the unknown type, and an older runner never sees the new `hello.ok` field. A
- * feature rather than a proto bump, so runners of MIN_PROTO stay admitted.
- */
-export const GITHUB_OP_FEATURE = "github-op-v1";
-/**
  * The hello feature of a runner that takes `lane.answer`: it answers the question or approval prompt a lane's screen
  * shows with the prompt's keys. A feature rather than a proto bump; the supervisor sends the command only to a live
  * connection that announced it, since an older runner refuses it `RUNNER_CMD_REJECTED unknown-type`.
@@ -189,7 +182,7 @@ export const RUNNER_FEATURES: readonly string[] = [
   LANE_CONVERSATION_THINKING_TIME_FEATURE, LANE_CONVERSATION_STATUS_FEATURE, LANE_CONVERSATION_LIVE_THOUGHT_FEATURE,
   LANE_CONVERSATION_THINKING_TEXT_FEATURE, LANE_CONVERSATION_OLDER_FEATURE, LANE_ASKING_FEATURE,
   LANE_PROMPT_ANSWER_FEATURE, LANE_DIR_FEATURE, LANE_ACTIVITY_FEATURE,
-  GITHUB_OP_FEATURE, LANE_QUESTION_RESPONSE_FEATURE, LANE_QUESTION_DISMISS_FEATURE, LANE_QUESTION_CLOSED_FEATURE,
+  LANE_QUESTION_RESPONSE_FEATURE, LANE_QUESTION_DISMISS_FEATURE, LANE_QUESTION_CLOSED_FEATURE,
   LANE_QUESTION_TIMEOUT_FEATURE, LANE_SESSION_FEATURE, LANE_SESSION_FORK_FEATURE,
 ];
 /** The first protocol version with the secret frames (`secret.get`, `secret.value`, `secret.run`, `secret.run.result`). */

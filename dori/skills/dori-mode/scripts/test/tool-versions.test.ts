@@ -1,15 +1,7 @@
-import { afterEach, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { expect, test } from "bun:test";
 
 import type { Ran, Runner } from "../src/run.ts";
 import { gitTools } from "../src/tool-versions.ts";
-
-const dirs: string[] = [];
-afterEach(() => {
-  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
-});
 
 const ok = (out: string): Ran => ({ code: 0, out, err: "" });
 const failed: Ran = { code: 1, out: "", err: "boom" };
@@ -20,21 +12,19 @@ const git = { "git --version": ok("git version 2.47.1\n"), [CREDENTIAL]: ok("use
 const gh = { "gh --version": ok("gh version 2.63.0 (2024-11-27)\nhttps://github.com/cli/cli/releases/tag/v2.63.0\n"), [GH_USER]: ok("ana\n") };
 
 /**
- * gitTools over a runner answering each command by its argv joined with spaces (git's without its `-c` settings); a
- * command it has no answer for is not installed (throws). `ran` holds the commands in order.
+ * gitTools over a runner answering each command by its argv joined with spaces; a command it
+ * has no answer for is not installed (throws). `ran` holds the commands in order.
  */
-const read = async (answers: Readonly<Record<string, Ran>>, gitDir?: string) => {
-  const root = mkdtempSync(join(tmpdir(), "tool-versions-"));
-  dirs.push(root);
+const read = async (answers: Readonly<Record<string, Ran>>) => {
   const ran: string[] = [];
   const run: Runner = async (argv) => {
-    const key = argv.includes("credential") ? CREDENTIAL : argv.join(" ");
+    const key = argv.join(" ");
     ran.push(key);
     const answer = answers[key];
     if (!answer) throw new Error(`spawn ${key} ENOENT`);
     return answer;
   };
-  return { tools: await gitTools(run, gitDir ?? join(root, "git")), ran };
+  return { tools: await gitTools(run), ran };
 };
 
 test("reads git's and gh's versions and both GitHub sign-ins", async () => {
@@ -66,6 +56,3 @@ test("a refused sign-in is false, and one GitHub could not be asked about is nul
   expect(offline.tools).toMatchObject({ gh: "2.63.0", ghAuth: null });
 });
 
-test("without a usable runner directory git's sign-in is unknown", async () => {
-  expect((await read({ ...git, ...gh }, join(tmpdir(), "tool-versions-none", "missing", "git"))).tools).toMatchObject({ git: "2.47.1", pushAuth: null });
-});

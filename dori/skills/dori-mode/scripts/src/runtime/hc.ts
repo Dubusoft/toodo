@@ -192,7 +192,7 @@ const terminalName = (key: string): string | undefined =>
  * notes (`--no-parent --no-notify`: the supervisor is the only thing that types into a lane), and the launch line is
  * typed into that shell. Nothing but the shell is on the terminal's command line, so `hc get`, `hc ls` and `ps` show no
  * lane variable; the lane's secrets reach it only inside the shell over the lane socket, each through
- * `dori secret exec` for a single child; no GitHub token reaches it at all.
+ * `dori secret exec` for a single child.
  * On Windows the shell is Windows PowerShell, and the runner (a logon task in the user's desktop session) starts the
  * core itself: there `hc server status` never starts one.
  */

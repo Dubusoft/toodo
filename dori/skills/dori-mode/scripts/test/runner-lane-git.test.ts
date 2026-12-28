@@ -13,10 +13,8 @@ import { SQLITE_FILE, SqliteStore } from "../src/store.ts";
 import { depsFor, fakeClock, newWorld } from "./fakes.ts";
 
 const originalLocale = process.env.LC_ALL;
-const runnerDir = mkdtempSync(join(tmpdir(), "lane-runner-"));
 process.env.LC_ALL = "C";
 afterAll(() => {
-  rmSync(runnerDir, { recursive: true, force: true });
   if (originalLocale === undefined) delete process.env.LC_ALL;
   else process.env.LC_ALL = originalLocale;
 });
@@ -37,7 +35,7 @@ test("leftover-remove deletes a directory holding only omo's files (or nothing) 
     const omoOnly = dir("omo-only", { ".omo/omo.jsonc": "{}", ".omo/omo.jsonc.bak.1": "{}" });
     const empty = dir("empty");
     for (const path of [omoOnly, empty]) {
-      expect(await laneGit(unused, { key: "k", op: "leftover-remove", root: path, path }, runnerDir)).toEqual({ code: 0, out: "", err: "" });
+      expect(await laneGit(unused, { key: "k", op: "leftover-remove", root: path, path })).toEqual({ code: 0, out: "", err: "" });
       expect(existsSync(path)).toBe(false);
     }
     const report = dir("report", { ".omo/omo.jsonc": "{}", "report.md": "work" });
@@ -46,14 +44,14 @@ test("leftover-remove deletes a directory holding only omo's files (or nothing) 
     const linked = dir("linked");
     symlinkSync(omoExtra, join(linked, ".omo"));
     for (const [path, holds] of [[report, "report.md"], [checkout, ".git"], [omoExtra, ".omo/notes.md"], [linked, ".omo"]] as const) {
-      const r = await laneGit(unused, { key: "k", op: "leftover-remove", root: path, path }, runnerDir);
+      const r = await laneGit(unused, { key: "k", op: "leftover-remove", root: path, path });
       expect(r.code).toBe(1);
       expect(r.err).toBe(`RUNNER_LANE_GIT_REFUSED ${path} is no worktree and holds ${holds}`);
     }
     expect(readFileSync(join(report, "report.md"), "utf8")).toBe("work");
     expect(existsSync(join(report, ".omo/omo.jsonc"))).toBe(true);
     expect(existsSync(join(omoExtra, ".omo/notes.md"))).toBe(true);
-    expect((await laneGitEffect(unused, { key: "k", op: "leftover-remove", root: report, path: report }, runnerDir)).detail).toBe(`git leftover-remove ${report} exit 1`);
+    expect((await laneGitEffect(unused, { key: "k", op: "leftover-remove", root: report, path: report })).detail).toBe(`git leftover-remove ${report} exit 1`);
   } finally {
     rmSync(base, { recursive: true, force: true });
   }
@@ -86,12 +84,12 @@ const repo: Script = (argv) => {
   if (a.startsWith("git -C /repo/.wt/demo-lane-3 status")) return ok("");
   if (a.startsWith("git -C /repo/.wt/demo-lane-3 rev-list")) return ok("0\n");
   if (a === "git -C /repo rev-parse --show-toplevel") return ok("/repo\n");
-  if (a === "git -C /repo config --get remote.origin.url") return ok("git@github.com:o/r.git\n");
+  if (a === "git -C /repo remote get-url origin") return ok("git@github.com:o/r.git\n");
   if (a === "git -C /repo symbolic-ref --quiet --short HEAD") return ok("main\n");
   if (a === "git -C /repo rev-parse --verify --quiet refs/heads/demo-lane") return ok("2222\n");
   if (a === "git -C /repo rev-parse --verify --quiet refs/heads/gone") return { code: 1, out: "", err: "" };
-  if (a.endsWith(" ls-remote --heads git@github.com:o/r.git refs/heads/demo-lane")) return ok("2222\trefs/heads/demo-lane\n");
-  if (a.endsWith(" ls-remote --heads git@github.com:o/r.git refs/heads/gone")) return ok("");
+  if (a === "git -C /repo ls-remote --heads origin refs/heads/demo-lane") return ok("2222\trefs/heads/demo-lane\n");
+  if (a === "git -C /repo ls-remote --heads origin refs/heads/gone") return ok("");
   return undefined;
 };
 
@@ -111,7 +109,7 @@ test("discoverWorktrees finds the key's worktrees by branch or directory (a deta
 
 test("gitFacts: dirty/ahead per worktree, an unreadable one carries error, a missing one exists:false", async () => {
   const { run } = recording(repo);
-  const facts = await gitFacts(run, { runnerDir, key: "demo-lane", cwd: "/repo", branches: ["demo-lane", "gone"], exists: (p) => p !== "/repo/.wt/demo-lane-missing" });
+  const facts = await gitFacts(run, { key: "demo-lane", cwd: "/repo", branches: ["demo-lane", "gone"], exists: (p) => p !== "/repo/.wt/demo-lane-missing" });
   expect(facts).toEqual({
     toplevel: "/repo", origin: "git@github.com:o/r.git", branch: "main",
     worktrees: [
@@ -121,14 +119,14 @@ test("gitFacts: dirty/ahead per worktree, an unreadable one carries error, a mis
     ],
     branches: { "demo-lane": { local: true, remote: true }, gone: { local: false, remote: false } },
   });
-  const gone = await gitFacts(run, { runnerDir, key: "demo-lane", roots: ["/repo"], exists: () => false });
+  const gone = await gitFacts(run, { key: "demo-lane", roots: ["/repo"], exists: () => false });
   expect(gone.worktrees.every((w) => !w.exists && w.dirty === undefined)).toBe(true);
   expect(gone.toplevel).toBeUndefined();
 });
 
 test("branchPresence reads an option-like name as absent without running git", async () => {
   const { run, calls } = recording(repo);
-  expect(await branchPresence(run, "/repo", ["--all"], runnerDir)).toEqual({ "--all": { local: false, remote: false } });
+  expect(await branchPresence(run, "/repo", ["--all"])).toEqual({ "--all": { local: false, remote: false } });
   expect(calls).toEqual([]);
 });
 
@@ -136,7 +134,7 @@ test("gitOpArgv builds each op and refuses missing or option-like fields", () =>
   expect(gitOpArgv({ key: "k", op: "worktree-remove", root: "/repo", path: "/repo/.wt/k" })).toEqual(["git", "-C", "/repo", "worktree", "remove", "/repo/.wt/k"]);
   expect(gitOpArgv({ key: "k", op: "worktree-prune", root: "/repo" })).toEqual(["git", "-C", "/repo", "worktree", "prune"]);
   expect(gitOpArgv({ key: "k", op: "branch-delete", root: "/repo", branch: "k" })).toEqual(["git", "-C", "/repo", "branch", "-D", "k"]);
-  expect(gitOpArgv({ key: "k", op: "remote-branch-delete", root: "/repo", branch: "k", remote: "origin" })).toEqual(["git", "-C", "/repo", "config", "--get", "remote.origin.url"]);
+  expect(gitOpArgv({ key: "k", op: "remote-branch-delete", root: "/repo", branch: "k", remote: "origin" })).toEqual(["git", "-C", "/repo", "push", "origin", ":refs/heads/k"]);
   expect(() => gitOpArgv({ key: "k", op: "worktree-remove", root: "/repo" })).toThrow(LaneGitError);
   expect(() => gitOpArgv({ key: "k", op: "branch-delete", root: "/repo", branch: "--force" })).toThrow("looks like an option");
   expect(() => gitOpArgv({ key: "k", op: "remote-branch-delete", root: "/repo", branch: "k" })).toThrow("needs remote");
@@ -147,21 +145,11 @@ test("branch deletes with a sha compare and delete like branch-cleanup.ts; witho
   const sha = "0123456789abcdef0123456789abcdef01234567";
   expect(gitOpArgv({ key: "k", op: "branch-delete", root: "/repo", branch: "k-fix", sha }))
     .toEqual(["git", "-C", "/repo", "update-ref", "-d", "refs/heads/k-fix", sha]);
-  const push = async (at?: string) => {
-    const calls: string[][] = [];
-    const run: Runner = async (argv, opts) => {
-      if (argv.includes("init")) return realRun(argv, opts);
-      if (argv.includes("config")) return ok("/origin");
-      if (argv.includes("--git-common-dir")) return ok(runnerDir);
-      if (argv.includes("push")) calls.push(argv.slice(argv.indexOf("push")));
-      return ok();
-    };
-    await laneGit(run, { key: "k", op: "remote-branch-delete", root: "/repo", branch: "k-fix", remote: "origin", sha: at }, runnerDir);
-    return calls;
-  };
-  expect(await push(sha)).toEqual([["push", `--force-with-lease=refs/heads/k-fix:${sha}`, "/origin", ":refs/heads/k-fix"]]);
+  expect(gitOpArgv({ key: "k", op: "remote-branch-delete", root: "/repo", branch: "k-fix", remote: "origin", sha }))
+    .toEqual(["git", "-C", "/repo", "push", `--force-with-lease=refs/heads/k-fix:${sha}`, "origin", ":refs/heads/k-fix"]);
   expect(gitOpArgv({ key: "k", op: "branch-delete", root: "/repo", branch: "k-fix" })).toEqual(["git", "-C", "/repo", "branch", "-D", "k-fix"]);
-  expect(await push()).toEqual([["push", "/origin", ":refs/heads/k-fix"]]);
+  expect(gitOpArgv({ key: "k", op: "remote-branch-delete", root: "/repo", branch: "k-fix", remote: "origin" }))
+    .toEqual(["git", "-C", "/repo", "push", "origin", ":refs/heads/k-fix"]);
   // A short, option-like or non-hex sha is refused before git runs.
   for (const bad of ["0123abc", `--${sha}`, "z".repeat(40)]) {
     expect(() => gitOpArgv({ key: "k", op: "branch-delete", root: "/repo", branch: "k-fix", sha: bad })).toThrow("not a full commit id");
@@ -170,7 +158,7 @@ test("branch deletes with a sha compare and delete like branch-cleanup.ts; witho
   const { run, calls } = recording((argv) => argv.includes("worktree")
     ? ok("worktree /repo\nHEAD 1111\nbranch refs/heads/main\n")
     : { code: 1, out: "", err: `error: cannot lock ref 'refs/heads/k-fix': is at 89ab but expected ${sha}` });
-  const moved = await laneGit(run, { key: "k", op: "branch-delete", root: "/repo", branch: "k-fix", sha }, runnerDir);
+  const moved = await laneGit(run, { key: "k", op: "branch-delete", root: "/repo", branch: "k-fix", sha });
   expect(moved.code).toBe(1);
   expect(moved.err).toContain("expected");
   expect(calls).toEqual([["git", "-C", "/repo", "worktree", "list", "--porcelain"], ["git", "-C", "/repo", "update-ref", "-d", "refs/heads/k-fix", sha]]);
@@ -180,7 +168,6 @@ test("branchPresence reports a failed git read as unknown (omitted), never as ab
   const denied: Ran = { code: 128, out: "", err: "fatal: permission denied" };
   const { run } = recording((argv) => {
     const a = argv.join(" ");
-    if (argv.includes("config")) return ok("/origin");
     if (a.endsWith("refs/heads/gone") && a.includes("rev-parse")) return { code: 1, out: "", err: "" };
     if (a.endsWith("refs/heads/gone")) return ok("");
     if (a.includes("rev-parse") && a.endsWith("refs/heads/local-err")) return denied;
@@ -189,7 +176,7 @@ test("branchPresence reports a failed git read as unknown (omitted), never as ab
     if (a.includes("ls-remote") && a.endsWith("refs/heads/remote-timeout")) return { code: 124, out: "", err: "timed out", timedOut: true };
     return ok("2222\trefs/heads/x\n");
   });
-  expect(await branchPresence(run, "/repo", ["gone", "local-err", "remote-err", "remote-timeout", "here"], runnerDir)).toEqual({
+  expect(await branchPresence(run, "/repo", ["gone", "local-err", "remote-err", "remote-timeout", "here"])).toEqual({
     gone: { local: false, remote: false },
     here: { local: true, remote: true },
   });
@@ -241,11 +228,11 @@ test("the closed sweep removes a clean standalone lane clone and emits only WORK
           status: "missing",
           cwd: path,
           cwdExists: existsSync(path),
-          git: await gitFacts(realRun, { runnerDir, key: lane.key, cwd: input.cwd }),
+          git: await gitFacts(realRun, { key: lane.key, cwd: input.cwd }),
         }),
         git: async (_lane, body) => {
           expect(body).toEqual({ op: "worktree-remove", root: path, path });
-          const { result } = await laneGitEffect(realRun, { key: lane.key, ...body }, runnerDir, root);
+          const { result } = await laneGitEffect(realRun, { key: lane.key, ...body }, root);
           removals.push(result);
           return result;
         },
@@ -272,7 +259,7 @@ for (const [why, prepare] of [
   test(`worktree-remove keeps a lane clone with ${why} state`, async () => {
     await withLaneClone(async ({ dir, root, path }) => {
       await prepare(path, dir);
-      const result = await laneGit(realRun, removeOwn(path), runnerDir, root);
+      const result = await laneGit(realRun, removeOwn(path), root);
       expect(result.code).toBe(1);
       expect(result.err).toStartWith(LANE_GIT_REFUSED);
       expect(existsSync(join(path, ".git"))).toBe(true);
@@ -289,12 +276,12 @@ test("worktree-remove keeps a clone outside or equal to the worktree root, throu
     const escape = join(root, "escape");
     symlinkSync(dir, escape, "dir");
     for (const [target, allowed] of [[outside, root], [path, path], [link, root], [join(escape, "worktrees-sibling"), root]] as const) {
-      const result = await laneGit(realRun, removeOwn(target), runnerDir, allowed);
+      const result = await laneGit(realRun, removeOwn(target), allowed);
       expect(result.code).toBe(1);
       expect(result.err).toStartWith(LANE_GIT_REFUSED);
       expect(existsSync(join(target, ".git"))).toBe(true);
     }
-    const noRoot = await laneGit(realRun, removeOwn(path), runnerDir);
+    const noRoot = await laneGit(realRun, removeOwn(path));
     expect(noRoot.code).not.toBe(0);
     expect(noRoot.err).toContain("main working tree");
     expect(existsSync(join(path, ".git"))).toBe(true);
@@ -331,10 +318,10 @@ for (const [name, holder] of [
   test(`a branch checked out in ${name} is never deleted, locally or on the remote, even at the expected sha`, async () => {
     const { dir, repo, sha, at } = await heldBranch(holder);
     try {
-      const local = await laneGit(realRun, { key: "k", op: "branch-delete", root: repo, branch: "feat-x", sha }, runnerDir);
+      const local = await laneGit(realRun, { key: "k", op: "branch-delete", root: repo, branch: "feat-x", sha });
       expect(local.code).not.toBe(0);
       expect(local.err).toContain(`RUNNER_LANE_GIT_REFUSED branch feat-x is checked out in ${at}`);
-      const remote = await laneGit(realRun, { key: "k", op: "remote-branch-delete", root: repo, branch: "feat-x", remote: "origin", sha }, runnerDir);
+      const remote = await laneGit(realRun, { key: "k", op: "remote-branch-delete", root: repo, branch: "feat-x", remote: "origin", sha });
       expect(remote.code).not.toBe(0);
       expect(remote.err).toContain("RUNNER_LANE_GIT_REFUSED");
       expect(await realGit("-C", repo, "rev-parse", "--verify", "refs/heads/feat-x")).toBe(sha);
@@ -364,8 +351,8 @@ test("omo's config migration and its backups alone leave a worktree clean and re
       await change(wt);
       return wt;
     };
-    const dirty = async (wt: string) => (await worktreeState(realRun, { path: wt }, existsSync, runnerDir)).dirty;
-    const remove = (wt: string) => laneGit(realRun, { key: "k", op: "worktree-remove", root: repo, path: wt }, runnerDir, dir);
+    const dirty = async (wt: string) => (await worktreeState(realRun, { path: wt }, existsSync)).dirty;
+    const remove = (wt: string) => laneGit(realRun, { key: "k", op: "worktree-remove", root: repo, path: wt }, dir);
 
     const noise = await worktree("noise");
     expect(await dirty(noise)).toBe(false);
@@ -404,7 +391,7 @@ test("worktree-add names the repo's omo memory in every new worktree, excluded f
       if (origin) await realGit("-C", path, "remote", "add", "origin", origin);
       return path;
     };
-    const add = (root: string, name: string) => laneGit(realRun, { key: name, op: "worktree-add", root, path: join(dir, name), ref: "main" }, runnerDir);
+    const add = (root: string, name: string) => laneGit(realRun, { key: name, op: "worktree-add", root, path: join(dir, name), ref: "main" });
     const config = (wt: string) => readFileSync(join(wt, ".omo/omo.jsonc"), "utf8");
 
     const plain = await repo("plain", "git@github.com:Acme/Web-App.git", { a: "a" });
@@ -422,8 +409,8 @@ test("worktree-add names the repo's omo memory in every new worktree, excluded f
     const migrated = join(dir, "plain-k1");
     writeFileSync(join(migrated, ".omo/omo.jsonc.bak.2026-12-08T00-00-00-000Z"), config(migrated));
     writeFileSync(join(migrated, ".omo/omo.jsonc"), '{"memory":{"agent":"acme-web-app"},"_migrations":["m1"]}\n');
-    expect((await worktreeState(realRun, { path: migrated }, existsSync, runnerDir)).dirty).toBe(false);
-    expect((await laneGit(realRun, { key: "k", op: "worktree-remove", root: plain, path: migrated }, runnerDir, dir)).code).toBe(0);
+    expect((await worktreeState(realRun, { path: migrated }, existsSync)).dirty).toBe(false);
+    expect((await laneGit(realRun, { key: "k", op: "worktree-remove", root: plain, path: migrated }, dir)).code).toBe(0);
     expect(existsSync(migrated)).toBe(false);
 
     const ownConfig = '{ "memory": { "agent": "web" } }\n';
@@ -473,25 +460,41 @@ test("worktreeState refreshes origin before counting unpushed commits, so a merg
     // B's refs are stale: it never saw the merge, and its remote-tracking ref of the branch is gone.
     await realGit("-C", b, "update-ref", "-d", "refs/remotes/origin/lane");
     expect(await realGit("-C", b, "rev-list", "--count", "HEAD", "--not", "--remotes")).toBe("1");
-    expect((await worktreeState(realRun, { path: b }, existsSync, runnerDir)).ahead).toBe(0);
+    expect((await worktreeState(realRun, { path: b }, existsSync)).ahead).toBe(0);
 
     // A genuinely unpushed commit stays counted after the refresh.
     await realGit("clone", "-q", origin, c);
     await realGit("-C", c, "commit", "-qm", "local only", "--allow-empty");
-    expect((await worktreeState(realRun, { path: c }, existsSync, runnerDir)).ahead).toBe(1);
+    expect((await worktreeState(realRun, { path: c }, existsSync)).ahead).toBe(1);
 
     // No origin: the first count stands and nothing fails.
     await realGit("init", "-q", "-b", "main", noOrigin);
     await realGit("-C", noOrigin, "commit", "-qm", "first", "--allow-empty");
-    expect(await worktreeState(realRun, { path: noOrigin }, existsSync, runnerDir)).toMatchObject({ dirty: false, ahead: 1 });
+    expect(await worktreeState(realRun, { path: noOrigin }, existsSync)).toMatchObject({ dirty: false, ahead: 1 });
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }, 30_000);
+
+test("every git call that reaches a remote runs without prompts, and the local ones get no such environment", async () => {
+  const seen: (readonly [string, boolean])[] = [];
+  const run: Runner = async (argv, opts) => {
+    const quiet = opts?.env?.GIT_TERMINAL_PROMPT === "0" && opts.env.GCM_INTERACTIVE === "never" && opts.env.GIT_SSH_COMMAND === "ssh -oBatchMode=yes";
+    seen.push([argv[3] ?? "", quiet]);
+    return ok(argv.includes("rev-list") ? "1" : "");
+  };
+  await worktreeState(run, { path: "/repo" }, () => true);
+  await branchPresence(run, "/repo", ["k"]);
+  await laneGit(run, { key: "k", op: "fetch-branch", root: "/repo", branch: "k", remote: "origin" });
+  await laneGit(run, { key: "k", op: "remote-branch-delete", root: "/repo", branch: "k", remote: "origin" });
+  const remote = new Set(["fetch", "ls-remote", "push"]);
+  expect(seen.filter(([verb]) => remote.has(verb)).map(([verb]) => verb)).toEqual(["fetch", "ls-remote", "fetch", "push"]);
+  for (const [verb, quiet] of seen) expect([verb, quiet]).toEqual([verb, remote.has(verb)]);
+});
 
 test("a branch delete refuses when the worktree list cannot be read, without running the delete", async () => {
   const sha = "0123456789abcdef0123456789abcdef01234567";
   const { run, calls } = recording((argv) => argv.includes("worktree") ? { code: 128, out: "", err: "fatal: permission denied" } : ok());
   for (const op of ["branch-delete", "remote-branch-delete"] as const) {
-    const r = await laneGit(run, { key: "k", op, root: "/repo", branch: "k-fix", remote: "origin", sha }, runnerDir);
+    const r = await laneGit(run, { key: "k", op, root: "/repo", branch: "k-fix", remote: "origin", sha });
     expect(r.code).not.toBe(0);
     expect(r.err).toContain("RUNNER_LANE_GIT_REFUSED cannot read the worktree list of /repo");
   }
@@ -501,13 +504,13 @@ test("a branch delete refuses when the worktree list cannot be read, without run
 test("laneGit returns a git refusal as data with output capped at 4 KiB", async () => {
   const big = "x".repeat(GIT_OUTPUT_CAP * 2);
   const { run, calls } = recording(() => ({ code: 128, out: big, err: `fatal: contains modified files ${big}` }));
-  const r = await laneGit(run, { key: "k", op: "worktree-remove", root: "/repo", path: "/repo/.wt/k" }, runnerDir);
+  const r = await laneGit(run, { key: "k", op: "worktree-remove", root: "/repo", path: "/repo/.wt/k" });
   expect(r.code).toBe(128);
   expect(Buffer.byteLength(r.out)).toBe(GIT_OUTPUT_CAP);
   expect(Buffer.byteLength(r.err)).toBeLessThanOrEqual(GIT_OUTPUT_CAP);
   expect(r.err.startsWith("fatal: contains modified files")).toBe(true);
   expect(calls).toEqual([["git", "-C", "/repo/.wt/k", "diff", "--cached", "--name-only"], ["git", "-C", "/repo", "worktree", "remove", "/repo/.wt/k"]]);
-  const effect = await laneGitEffect(recording(() => ok("")).run, { key: "k", op: "branch-delete", root: "/repo", branch: "k" }, runnerDir);
+  const effect = await laneGitEffect(recording(() => ok("")).run, { key: "k", op: "branch-delete", root: "/repo", branch: "k" });
   expect(effect).toEqual({ detail: "git branch-delete k exit 0", result: { code: 0, out: "", err: "" } });
 });
 
@@ -523,21 +526,11 @@ test("fetch-branch and worktree-add build their argv, refuse option-shaped field
   const fetch = { key: "k", op: "fetch-branch" as const, root: "/repo", remote: "origin", branch: "feat/x" };
   const add = { key: "k", op: "worktree-add" as const, root: "/repo", path: "/wt/app/k", ref: "refs/remotes/origin/feat/x" };
   const big = "x".repeat(GIT_OUTPUT_CAP * 2);
-  const calls: string[][] = [];
-  const run: Runner = async (argv, opts) => {
-    if (argv.includes("init")) return realRun(argv, opts);
-    if (argv.includes("--git-common-dir")) return ok(runnerDir);
-    if (argv.includes("config")) return ok("/origin");
-    if (argv.includes("fetch") && opts?.cwd) return ok();
-    if (argv.includes("fetch")) expect(opts?.env?.GIT_ALLOW_PROTOCOL).toBe("file");
-    calls.push([...argv]);
-    return { code: 128, out: big, err: big };
-  };
-  const fetched = await laneGit(run, fetch, runnerDir);
-  const added = await laneGit(run, add, runnerDir);
+  const { run, calls } = recording(() => ({ code: 128, out: big, err: big }));
+  const fetched = await laneGit(run, fetch);
+  const added = await laneGit(run, add);
   expect(calls).toEqual([
-    ["git", "-C", "/repo", "fetch", "--quiet", "--no-tags", "--no-recurse-submodules", "--no-auto-maintenance",
-      expect.stringContaining(join(runnerDir, "git", "transfer-")), "+refs/heads/feat/x:refs/remotes/origin/feat/x"],
+    ["git", "-C", "/repo", "fetch", "--end-of-options", "origin", "+refs/heads/feat/x:refs/remotes/origin/feat/x"],
     ["git", "-C", "/repo", "worktree", "add", "--detach", "/wt/app/k", "refs/remotes/origin/feat/x"],
   ]);
   for (const r of [fetched, added]) {

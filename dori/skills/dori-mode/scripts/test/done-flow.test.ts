@@ -246,6 +246,19 @@ test("a done claim records the lane's open same-repo PRs at their live head SHA,
   expect((await base.registry.read("demo-lane"))?.claim?.pulls).toEqual([{ repo: "acme/app", number: 1, sha: HEAD }, { repo: "acme/app", number: 3, sha: "c".repeat(40) }]);
 });
 
+test("a PR the lane opened itself on the branch of its pr Done signal is bound to the claim and linked on the lane's task", async () => {
+  const sha = "a".repeat(40);
+  const own: Lane = { ...lane, task: 12, done: "pr acme/app feat/x" };
+  await at(T0).registry.write(own);
+  const { writer, calls } = fakeLaneTaskWriter();
+  const github = fakeGitHubApi({
+    pullsByHead: async (_repo, head) => ({ ok: true, value: head === "feat/x" ? [fakePull({ number: 9, headRefName: head, headRefOid: sha })] : [] }),
+  });
+  await claimDone({ ...at(T0), github, laneTaskWriter: writer }, own, "PR open");
+  expect((await at(T0).registry.read(own.key))?.claim?.pulls).toEqual([{ repo: "acme/app", number: 9, sha }]);
+  expect(calls).toEqual([["review", 12, ["pr:https://github.com/acme/app/pull/9", "lane:demo-lane"]]]);
+});
+
 test("sendVerified types nothing when the pane list cannot be read", async () => {
   const deps = at(T0);
   const run = async (argv: readonly string[]) => (argv[2] === "list" ? { code: 1, out: "", err: "server down" } : deps.run(argv));

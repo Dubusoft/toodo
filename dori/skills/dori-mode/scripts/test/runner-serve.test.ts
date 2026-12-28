@@ -184,6 +184,15 @@ test("prompt answers are supported only while the live runner announces lane-pro
   }
 });
 
+test("an older runner that still announces the removed GitHub relay is admitted, told of no such field, and keeps its connection", async () => {
+  const w = silenceWorld();
+  const link = await w.link(1, [...RUNNER_FEATURES, "github-op-v1"]);
+  // `link` decodes hello.ok against the schema, which refuses the githubOps the runner waits for before it asks.
+  expect(link.replies).toEqual(["hello.ok"]);
+  link.heartbeat();
+  expect(w.accept.connected("box")).toBe(true);
+});
+
 test("a tool status ask goes only to the live runner that announced it", async () => {
   const w = silenceWorld();
   const plain = { key: "lane", qid: "read", after: 0 };

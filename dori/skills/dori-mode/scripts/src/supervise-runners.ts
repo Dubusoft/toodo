@@ -23,7 +23,6 @@ import { closedLanesOf } from "./runner/cleanup.ts";
 import type { Listener } from "./runner/transport.ts";
 import { listenUnix } from "./runner/unix-transport.ts";
 import type { FlowDeps } from "./done-flow.ts";
-import { supervisorGitHubOpHandler } from "./lane-pr.ts";
 import { scrubForThread } from "./freshness.ts";
 import { listGuardMachines } from "./remote-guard.ts";
 import type { OperationStore } from "./operations.ts";
@@ -206,13 +205,6 @@ export class SupervisorRunners {
         },
         // A runner's cleanup sweep asks for its closed lanes (lanes.closed): local lanes carry no machine, a remote runner's carry its label.
         onClosedLanes: async (label) => closedLanesOf(await deps.registry.archived(), label === LOCAL_RUNNER ? undefined : label),
-        // A lane's dori pr and dori git, from the local runner and remote ones alike (lane-pr.ts).
-        onGitHubOp: supervisorGitHubOpHandler({
-          github: deps.github,
-          openLanes: () => deps.registry.open(),
-          mergeBase: () => deps.config.ciMergeBase,
-          log: (line) => { console.log(line); },
-        }),
         // A remote runner's secret.get: decided here with the registry, config and this host's store (secret-serve.ts).
         onSecret: supervisorSecretHandler({
           laneOwner: async (key) => { const lane = (await deps.registry.open()).find((l) => l.key === key); return lane && runnerOf(lane); },
@@ -260,8 +252,7 @@ export class SupervisorRunners {
       this.relayListener = listenUnix(cliSocketPath(runnerDir));
       this.stopRelay = serveCliRelay(this.relayListener, hub.calls, (line) => { console.error(line); });
       // The local runner: `dori runner serve` as this process's child, restarted with backoff, stopped with it. It
-      // gets none of the env file's entries this process loaded for the lead and no GitHub token, so its lanes never
-      // inherit them.
+      // gets none of the env file's entries this process loaded for the lead, so its lanes never inherit them.
       const child = this.localRunner = startLocalRunner({
         spawn: spawnRunner ?? spawnProcess, argv: localRunnerArgv(join(import.meta.dir, "cli.ts")),
         env: Object.fromEntries(Object.entries(process.env).filter((e): e is [string, string] => e[1] !== undefined)),

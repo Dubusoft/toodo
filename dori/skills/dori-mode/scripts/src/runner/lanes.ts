@@ -14,7 +14,6 @@ import { ensureRunnerSubdir, RUNNER_PATHS, writeRunnerFile } from "./fs-safety.t
 import { pause, resume, resumeArgv, startupPoll } from "./lane-control.ts";
 import { SECRET_ENV_LOAD } from "./lane-cli.ts";
 import { LANE_WITHHELD_ENV } from "./local-child.ts";
-import { GITHUB_TOKEN_NAMES, laneGitConfigEnv } from "./lane-secret-exec.ts";
 import { checkCwd, effectiveWorktreeRoot, laneCwd, laneRoot, rejectionText, resolveGrants, runnerPaths, runtimeDirOption, type RunnerPolicy } from "./policy.ts";
 import { infoOf, sessionRuntime } from "../runtime/index.ts";
 import { procTable, sessionFileHome, type Proc as PsProc } from "../session-id.ts";
@@ -614,14 +613,9 @@ export class RunnerLanes {
    * POSIX line. A web-manual lane runs only sandboxed on POSIX: its line checks the secret env loader's exit status
    * before evaluating its assignments (a failed loader ends the terminal) and `exec`s the agent argv, so the agent's exit
    * closes the terminal rather than leaving the owner a shell outside the lane's agent. When the runner's environment
-   * names withheld variables (LANE_WITHHELD_ENV, set by the supervisor for its local runner), the POSIX line unsets
-   * them first: hc may give the terminal the environment of its core, which the lead started with the env file's
-   * secrets.
+   * names withheld variables (LANE_WITHHELD_ENV, set by the supervisor for its local runner), both lines unset them
+   * first: hc may give the terminal the environment of its core, which the lead started with the env file's secrets.
    * The agent, its sandbox wrapper and anything typed into the shell later all run without them.
-   *
-   * Both lines unset every GitHub token name (GITHUB_TOKEN_NAMES, withheld or inherited). A lane that may push (not a
-   * review lane) also gets laneGitConfigEnv: a plain git push or fetch of GitHub that needs a sign-in, over https or
-   * SSH, is told to use this lane's `dori git push` and `dori git fetch`, which its runner runs.
    */
   private buildLaunchCommand(
     input: LaunchInput, argv: readonly string[], tokenFile: string, granted: ReturnType<typeof resolveGrants> | undefined,
@@ -636,7 +630,8 @@ export class RunnerLanes {
     }
     // The lane's `dori`: the runner bundle's own on a remote runner, the host's on the local one.
     const cli = quote(this.deps.remote ? join(this.deps.runnerDir, "bin", "dori") : "dori");
-    const gitEnv: readonly (readonly [string, string])[] = review ? [] : laneGitConfigEnv(cli);
+    const withheld = (process.env[LANE_WITHHELD_ENV] ?? "").split(",")
+      .filter((name) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(name));
     if ((this.deps.platform ?? process.platform) === "win32") {
       if (review) throw new Error(`RUNNER_LANE_REVIEW_UNSANDBOXED ${key}: a review lane runs only in the lane sandbox, which a Windows runner does not have`);
       return {
@@ -645,8 +640,7 @@ export class RunnerLanes {
           ...(input.fileRun ? [["DORI_LANE_OUT", laneFilePaths(this.deps.runnerDir, key).output] as const] : []),
           ...(input.heavySlots !== undefined ? [["DORI_HEAVY_SLOTS", String(input.heavySlots)] as const] : []),
           ...(input.heavyMaxLoad !== undefined ? [["DORI_HEAVY_MAX_LOAD", String(input.heavyMaxLoad)] as const] : []),
-          ...gitEnv,
-        ], argv, input.cwd, GITHUB_TOKEN_NAMES),
+        ], argv, input.cwd, withheld),
         sandboxPrefix: undefined,
       };
     }
@@ -669,7 +663,6 @@ export class RunnerLanes {
       // The lane's runner-config grants: the wrapper binds these on top of its own, under its hide list.
       ...(!review && granted?.write.length ? [`LANE_SANDBOX_RW=${quote(granted.write.join(":"))}`] : []),
       ...(granted?.read.length ? [`LANE_SANDBOX_RO=${quote(granted.read.join(":"))}`] : []),
-      ...gitEnv.map(([name, value]) => `${name}=${quote(value)}`),
     ];
     const wrapper = this.deps.policy.sandboxCheck?.slice(0, -1) ?? [];
     // A sandboxed lane gets the wrapper its start was checked with even when its profile names it another way
@@ -681,9 +674,7 @@ export class RunnerLanes {
     // Only the value of each assignment is quoted, so /bin/sh still reads KEY=value as an assignment.
     // The load marker prefixes only the one secret env call, so the agent's environment never carries it.
     const loader = `${SECRET_ENV_LOAD}=1 ${cli} secret env`;
-    const withheld = (process.env[LANE_WITHHELD_ENV] ?? "").split(",")
-      .filter((name) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(name));
-    const unset = `unset ${[...new Set([...withheld, ...GITHUB_TOKEN_NAMES])].join(" ")}; `;
+    const unset = withheld.length ? `unset ${withheld.join(" ")}; ` : "";
     const command = unset + (input.webManual
       ? `export ${env.join(" ")}; ${SECRET_ENV_VAR}="$(${loader})" || exit 1; eval "$${SECRET_ENV_VAR}"; unset ${SECRET_ENV_VAR}; exec ${argv.map(quote).join(" ")}`
       : `export ${env.join(" ")}; eval "$(${loader})"; ${argv.map(quote).join(" ")}`);

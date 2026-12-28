@@ -1,7 +1,6 @@
 import type { Runner } from "../run.ts";
 import { type SecretStore, SecretStoreError } from "../secret-store.ts";
 import type { SecretGrant } from "./lane-socket.ts";
-import { isGitHubTokenName } from "./lane-secret-exec.ts";
 
 /** Match the lanes or repositories allowed to run a host operation. */
 const laneMatches = (patterns: readonly string[], key: string): boolean =>
@@ -30,21 +29,17 @@ export type SecretGranterDeps = {
   readonly onGranted?: (values: readonly string[]) => void;
 };
 
-/**
- * Every store value; named requests from older remote runners read just those names. The GitHub token names
- * (lane-secret-exec.ts GITHUB_TOKEN_NAMES) are left out of both, as if they were not stored.
- */
+/** Every store value; named requests from older remote runners read just those names. */
 export const secretGranter = (deps: SecretGranterDeps) => async (_key: string, names: readonly string[] = []): Promise<SecretGrant> => {
   try {
     const values: Record<string, string> = {};
     if (names.length) {
       for (const name of names) {
-        if (isGitHubTokenName(name)) continue;
         const read = await readSecretValue(deps, name);
         if (!read.ok) return read;
         values[name] = read.value;
       }
-    } else Object.assign(values, Object.fromEntries([...await deps.store.readAll(true)].filter(([name]) => !isGitHubTokenName(name))));
+    } else Object.assign(values, Object.fromEntries(await deps.store.readAll(true)));
     deps.onGranted?.(Object.values(values));
     return { ok: true, values };
   } catch (e) { return { ok: false, code: "RUNNER_SECRET_FAILED", detail: e instanceof Error ? e.message : String(e) }; }

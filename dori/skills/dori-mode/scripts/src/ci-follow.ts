@@ -109,7 +109,7 @@ export const mergeLaneKey = (pull: Pick<OpenPull, "repo" | "number">): string =>
 export const rebaseMessageId = (pull: OpenPull): string => `rebase-${repoName(pull.repo)}-${pull.number}-${short(pull.sha)}`;
 
 const rebaseText = (pull: OpenPull, base: string, id: string): string =>
-  `[system] ${pull.repo}#${pull.number} conflicts with ${base} at ${short(pull.sha)} (${pull.url}). Your lane is live, so no merge lane is started: rebase your branch onto origin/${base} yourself, resolve every conflict keeping the intent of both sides, run the tests, push with dori git push --force-with-lease (your own branch only) and claim done again at the new head right away, without waiting for CI. Confirm you got this message: dori report ack ${id}`;
+  `[system] ${pull.repo}#${pull.number} conflicts with ${base} at ${short(pull.sha)} (${pull.url}). Your lane is live, so no merge lane is started: rebase your branch onto origin/${base} yourself, resolve every conflict keeping the intent of both sides, run the tests, push with git push --force-with-lease (your own branch only) and claim done again at the new head right away, without waiting for CI. Confirm you got this message: dori report ack ${id}`;
 
 /** A merged PR from the last pass (GitHubEvents.mergedPulls), for closing the issue its lane was bound to. */
 type MergedPull = Pick<OpenPull, "repo" | "number" | "url" | "headRepo"> & { readonly branch?: string };
@@ -1006,8 +1006,8 @@ export const mergeLaneBrief = (request: MergeLaneRequest, worktree: string): str
     "",
     "## Task",
     `The supervisor started this merge lane because the PR conflicts with ${base}. Lane ${source.key} owns the change; you only make it mergeable.`,
-    `1. Your worktree ${worktree} is a detached checkout of origin/${pull.branch}. Run dori git fetch, merge origin/${base} into it and resolve every conflict, keeping the intent of both sides. Run the repo's tests.`,
-    `2. Push to the PR branch: dori git push --head ${pull.branch}. Never force-push, never push to ${base} or main.`,
+    `1. Your worktree ${worktree} is a detached checkout of origin/${pull.branch}. Run git fetch origin, merge origin/${base} into it and resolve every conflict, keeping the intent of both sides. Run the repo's tests.`,
+    `2. Push to the PR branch: git push origin HEAD:${pull.branch}. Never force-push, never push to ${base} or main.`,
     "3. Right after the push, claim done at the head you pushed: dori claim-done with that head SHA. Do not wait for CI: the supervisor follows it.",
     "4. If a check fails later, the supervisor wakes you: fix it, push and claim done again at the new head. Never merge the PR yourself: the supervisor has it reviewed at the claimed head and merges it once its checks are green. Push nothing after your claim without claiming again.",
     "5. If a conflict needs a product decision, ask the owner with omo's question tool ask_user_question (without that tool, report blocked to the lead) instead of guessing.",
