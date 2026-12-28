@@ -11,13 +11,14 @@ const WEEK = { period: "week", from: "2026-11-02" } as const;
 
 const second = (at: string) => Temporal.Instant.from(at).epochMilliseconds / 1000;
 
-/** A storage whose clock is at noon of a November day, with the workspace `toodo`. */
+/** A storage whose clock is at noon of a November day, with the workspace `toodo`; day 0 is October 31, day 31
+ * December 1. */
 function week(): { storage: Storage; toodo: Workspace; on: (day: number) => number; done: (title: string, day: number) => TaskId } {
   const storage = memoryStorage();
   setReviewTimeZone(storage, "UTC");
   const toodo = workspace(storage, "toodo");
   const on = (day: number) => {
-    const at = second(`2026-11-${String(day).padStart(2, "0")}T12:00:00Z`);
+    const at = second("2026-11-01T12:00:00Z") + (day - 1) * 86_400;
     storage.setClock(() => at);
     return at;
   };
@@ -150,4 +151,81 @@ test("the brief report gives each task's ID, title, and first sentence of its no
       "- #3 [feat] Add filters", "",
     ].join("\n"),
   });
+});
+
+/** The sections of the brief report of `period`, by their headings. */
+function briefSections(storage: Storage, workspaceId: number, period: Pick<SaveReviewSummaryRequest, "period" | "from" | "to">): Record<string, string[]> {
+  const { contents } = reviewReport(storage, { ...period, workspaceId, format: "brief" });
+  return Object.fromEntries(contents.split("\n## ").slice(1).map((section) => {
+    const [heading, ...lines] = section.split("\n");
+    return [heading, lines.filter((text) => text.startsWith("- "))];
+  }));
+}
+
+test("the brief report of a month has its weeks' summaries, and titles only for the tasks none covers", () => {
+  const { storage, toodo, on, done } = week();
+  const [login, search] = [done("Add login", 3), done("Add search", 4)];
+  const open = storage.createTask(newTask(toodo, "Plan export")).id;
+  on(5);
+  saveReviewSummary(storage, summary(toodo.id, {
+    lines: [line("**New:** Sign-in\nworks.", [login]), line("**Left:** Export.", [open])],
+    topics: [{ name: "Finding things", taskIds: [search] }],
+  }));
+  // Completed in the week after its summary was written, reopened since, and in a week without a summary.
+  const later = done("Add filters", 6);
+  storage.reopenTask(login, "Fails on phones", "Reopened");
+  const next = done("Add sorting", 12);
+  expect(briefSections(storage, toodo.id, { period: "month", from: "2026-11-01" })).toEqual({
+    "Week 2026-11-02 to 2026-11-08 (1 completed, 1 still open)": [
+      `- **Left:** Export. (still open #${open})`,
+      `- Topics: Finding things (#${search})`,
+    ],
+    "Completed (2)": [`- #${later} [feat] Add filters`, `- #${next} [feat] Add sorting`],
+    "Awaiting completion (1)": [`- #${login} [feat] Add login`],
+  });
+  // Up to 31 days a period is read task by task, and so is a report no summary fits: one of another scope.
+  const headings = (days: Partial<SaveReviewSummaryRequest>, workspaceId = toodo.id as number | null) =>
+    reviewReport(storage, { period: "custom", from: "2026-11-01", ...days, workspaceId, format: "brief" }).contents;
+  expect(headings({ to: "2026-12-01" })).not.toContain("## Week");
+  expect(headings({ to: "2026-12-02" })).toContain("## Week");
+  expect(headings({ to: "2026-12-02" }, null)).not.toContain("## Week");
+});
+
+test("a task of a week in two months is material for the month it was completed in", () => {
+  const { storage, toodo, done } = week();
+  const [november, december] = [done("Add login", 30), done("Add search", 32)];
+  const straddling = { period: "week", from: "2026-11-30" } as const;
+  saveReviewSummary(storage, summary(toodo.id, { ...straddling, lines: [line("Sign-in and search work.", [november, december])] }));
+  const month = (from: string) => briefSections(storage, toodo.id, { period: "month", from });
+  const covered = (id: number) => [`- Sign-in and search work. (completed #${id}; 1 more not counted here)`];
+  expect(month("2026-11-01")).toEqual({ "Week 2026-11-30 to 2026-12-06 (1 completed, 0 still open)": covered(november) });
+  expect(month("2026-12-01")).toEqual({ "Week 2026-11-30 to 2026-12-06 (1 completed, 0 still open)": covered(december) });
+});
+
+test("the brief report of a year takes months' summaries, then weeks', then titles", () => {
+  const { storage, toodo, done } = week();
+  const [october, november, december, late] = [
+    done("Add login", 0), done("Add search", 3), done("Add filters", 32), done("Add sorting", 45),
+  ];
+  const save = (fields: Partial<SaveReviewSummaryRequest>) => saveReviewSummary(storage, summary(toodo.id, fields));
+  save({ lines: [line("The week had search.", [november])] });
+  save({ period: "month", from: "2026-11-01", lines: [line("The month had search.", [november])] });
+  save({ from: "2026-11-30", lines: [line("Filters work.", [december])] });
+  expect(briefSections(storage, toodo.id, { period: "year", from: "2026-01-01" })).toEqual({
+    "Month 2026-11-01 to 2026-11-30 (1 completed, 0 still open)": [`- The month had search. (completed #${november})`],
+    "Week 2026-11-30 to 2026-12-06 (1 completed, 0 still open)": [`- Filters work. (completed #${december})`],
+    "Completed (2)": [`- #${october} [feat] Add login`, `- #${late} [feat] Add sorting`],
+  });
+});
+
+test("a month without any week's summary is read by its titles and can be summarized", () => {
+  const { storage, toodo, on } = week();
+  on(3);
+  const { id } = storage.createTask(newTask(toodo, "Add login"));
+  storage.setTaskStatus(id, "in_progress");
+  storage.completeTask(id, "Signs in on phones.", []);
+  const month = { period: "month", from: "2026-11-01" } as const;
+  expect(briefSections(storage, toodo.id, month)).toEqual({ "Completed (1)": [`- #${id} [feat] Add login`] });
+  const saved = saveReviewSummary(storage, summary(toodo.id, { ...month, lines: [line("Sign-in works.", [id])] }));
+  expect(getReviewSummary(storage, { ...month, workspaceId: toodo.id })).toEqual(saved);
 });

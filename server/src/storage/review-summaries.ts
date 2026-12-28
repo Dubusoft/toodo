@@ -22,6 +22,8 @@ export interface StoredSummary extends SummaryKey {
 }
 
 interface SummaryRow {
+  from_day: string;
+  to_day: string;
   period: ReviewPeriodKind;
   lines: string;
   topics: string;
@@ -49,21 +51,37 @@ export function saveReviewSummary(db: Database, summary: StoredSummary): void {
   );
 }
 
-/** The summary of `key`, or `null` when none was written. */
-export function reviewSummary(db: Database, key: SummaryKey): StoredSummary | null {
-  const row = db
-    .query<SummaryRow, [number | null, string, string]>(
-      `SELECT period, lines, topics, as_of, written_at FROM review_summaries
-       WHERE coalesce(workspace_id, 0) = coalesce(?1, 0) AND from_day = ?2 AND to_day = ?3`,
-    )
-    .get(key.workspaceId, key.from, key.to);
-  if (row === null) return null;
+function storedSummary(workspaceId: number | null, row: SummaryRow): StoredSummary {
   return {
-    ...key,
+    workspaceId,
+    from: row.from_day,
+    to: row.to_day,
     period: row.period,
     lines: JSON.parse(row.lines) as ReviewSummaryLine[],
     topics: JSON.parse(row.topics) as ReviewSummaryTopic[],
     asOf: row.as_of,
     writtenAt: row.written_at,
   };
+}
+
+/** The summaries of the workspace of `key` that cover any of its days, by their first day. */
+export function reviewSummariesTouching(db: Database, { workspaceId, from, to }: SummaryKey): StoredSummary[] {
+  return db
+    .query<SummaryRow, [number | null, string, string]>(
+      `SELECT from_day, to_day, period, lines, topics, as_of, written_at FROM review_summaries
+       WHERE coalesce(workspace_id, 0) = coalesce(?1, 0) AND from_day <= ?3 AND to_day >= ?2 ORDER BY from_day, to_day`,
+    )
+    .all(workspaceId, from, to)
+    .map((row) => storedSummary(workspaceId, row));
+}
+
+/** The summary of `key`, or `null` when none was written. */
+export function reviewSummary(db: Database, key: SummaryKey): StoredSummary | null {
+  const row = db
+    .query<SummaryRow, [number | null, string, string]>(
+      `SELECT from_day, to_day, period, lines, topics, as_of, written_at FROM review_summaries
+       WHERE coalesce(workspace_id, 0) = coalesce(?1, 0) AND from_day = ?2 AND to_day = ?3`,
+    )
+    .get(key.workspaceId, key.from, key.to);
+  return row === null ? null : storedSummary(key.workspaceId, row);
 }

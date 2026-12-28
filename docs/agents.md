@@ -120,7 +120,8 @@ that every fragment appears in both texts and that no placeholder is left.
   for a weekly status update. Chat apps can call it with the `toodo.read` scope.
 - `save_review_summary` keeps an agent's summary of a period, and `get_review_summary` reads
   it: read `review_report` with `"format": "brief"` first, and name the tasks each line and
-  topic rests on (see [architecture.md](architecture.md#review-summaries)).
+  topic rests on. For a month or longer, that report gives the summaries saved of its weeks
+  and only the titles of the other tasks (see [architecture.md](architecture.md#review-summaries)).
 - A worker that finds a missing prerequisite creates the prerequisite tasks and adds
   them to its own task with `add_dependency`, which pauses it. Once they're done, the
   paused task is ready again and `resume_task` continues it.

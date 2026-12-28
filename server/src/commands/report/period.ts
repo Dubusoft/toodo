@@ -87,6 +87,13 @@ export class ReportPeriod {
     return `toodo-review-${this.label().replaceAll(" ", "-")}${ending}`;
   }
 
+  /** Whether the period is summarized from the summaries of its weeks or months rather than task by task: a month, a
+   * quarter, a year, or more than 31 days. */
+  isLong(): boolean {
+    if (this.kind === "week") return false;
+    return this.kind !== "custom" || this.from.until(this.to).days >= 31;
+  }
+
   /** The calendar months the period touches, as `YYYY-MM`. */
   months(): string[] {
     const months: string[] = [];

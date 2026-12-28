@@ -1111,7 +1111,9 @@ export type ReportFormat =
 "markdown" | 
 /**
  *  Markdown for an agent that summarizes the period: the ID, title, and first sentence of
- *  the completion note of each task, and the time of the records.
+ *  the completion note of each task, and the time of the records. A month, quarter, year, or
+ *  custom period of more than 31 days has the summaries written of its weeks, or of a year's
+ *  months, and the titles of the tasks none of them covers.
  */
 "brief" | 
 /**
