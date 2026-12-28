@@ -119,6 +119,11 @@ const stepHandles = (height: number) => [
 
 const edgeStyle = { strokeWidth: 2 };
 /**
+ * The edges out of a step that has yet to run are dashed, as its box's outline is, and never move. They are gray and
+ * thinner than the ones out of a running step, which tells the two apart when those stay still too.
+ */
+const waitingEdgeStyle = { strokeWidth: 1.5, strokeDasharray: 5 };
+/**
  * The edges out of a running or completed step stand out, as the timeline's chain of a selected task does: the
  * ones out of a running step are dashed, and move unless the user asks for less motion, and the ones out of a
  * completed step are solid. The dash is spelled out, as React Flow's own is drawn only while an edge moves.
@@ -160,6 +165,9 @@ const stepLooks: Record<StepState, StepLook> = {
   skipped: { box: cn(barStyles.blocked, "bg-muted text-muted-foreground"), text: toneText.neutral, icon: SkipForward },
 };
 const unknownLook: StepLook = { box: cn(toneOutline.neutral, "bg-card"), text: toneText.neutral, icon: CircleHelp };
+
+/** The states of a step that has yet to run: its box is outlined with dashes, and so are the edges out of it. */
+const waitingStates: ReadonlySet<string> = new Set<StepState>(["pending", "blocked", "scheduled"]);
 
 /** The states of a step that has run its course: the run is past a wave once each of its steps is in one of them. */
 const settledStates: ReadonlySet<string> = new Set<StepState>(["completed", "failed", "cancelled", "skipped"]);
@@ -998,14 +1006,17 @@ function routeEdges(
       ];
     const state = source.node.data.step.state;
     const running = state === "running";
-    const done = state === "completed";
+    const style = running ? runningEdgeStyle
+      : state === "completed" ? doneEdgeStyle
+      : waitingStates.has(state) ? waitingEdgeStyle
+      : edgeStyle;
     return {
       id,
       type: "dependency",
       source: source.node.id,
       target: target.node.id,
       animated: running && !still,
-      style: running ? runningEdgeStyle : done ? doneEdgeStyle : edgeStyle,
+      style,
       data: { start, end, legs },
     };
   });
@@ -1027,10 +1038,11 @@ function routeEdges(
  * of a run, and none before the first (`WaveView`). An edge leads into each step from each step it depends on, from
  * evenly spaced ports along the one's right side to ports along the other's left. Edges curve in the gaps between
  * columns and cross any intervening column horizontally, below its boxes or on a track of their own between them.
- * The edges out of a completed step are solid and stand out, and those out of a running step are dashed and, unless
- * the user asks for less motion, move. What a step runs after is said in its box's title and the screen reader's list
- * too. Nothing joins the steps of a wave, which run side by side, nor two
- * runs' boxes: omo reports no run as depending on another (`SupervisorDagRun`), and runs may go on side by side. A
+ * The edges out of a completed step are solid and stand out, those out of a running step are dashed and, unless the
+ * user asks for less motion, move, and those out of a step that has yet to run are dashed, gray, and still. What a
+ * step runs after is said in its box's title and the screen reader's list too. Nothing joins the steps of a wave,
+ * which run side by side, nor two runs' boxes: omo reports no run as depending on another (`SupervisorDagRun`), and
+ * runs may go on side by side. A
  * wave whose steps have all settled is done: its label starts with a check, and while its run goes on its steps are
  * dimmed, so that the steps still running stand out. The column of the steps no wave names is no wave: it gets no
  * label and no arrow. The subagents, which no edge joins, fill columns oldest first, each from the top down: their
