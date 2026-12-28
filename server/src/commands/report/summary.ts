@@ -1,7 +1,7 @@
-// The summary and year-in-review sections of the Markdown report.
+// The written summary, the numbers, and the year-in-review section of the Markdown report.
 
 import { displayFloat } from "../../domain/rust.ts";
-import type { PullRequestSnapshot, ReviewEntry, ReviewOutcome, Task } from "../../../../src/lib/api.ts";
+import type { PullRequestSnapshot, ReviewEntry, ReviewOutcome, ReviewSummary, Task } from "../../../../src/lib/api.ts";
 import {
   activeSeconds,
   countBy,
@@ -29,13 +29,24 @@ function pullRequests(entries: readonly ReviewEntry[]): PullRequestSnapshot[] {
   return entries.map((entry) => entry.pullRequest).filter(present);
 }
 
+/** The summary an agent wrote of the period: its lines, then the records it was written from and what changed since. */
+export function writtenLines(report: Report, lines: string[], written: ReviewSummary): void {
+  const { asOf, completedSince, reopenedSince } = written;
+  const notes = [
+    `Written from the records of ${report.dateTime(asOf)}`,
+    ...(completedSince > 0 ? [`${completedSince} more finished since`] : []),
+    ...(reopenedSince > 0 ? [`${reopenedSince} reopened since`] : []),
+  ];
+  lines.push("## Summary", "", ...written.lines.map(({ text }) => `- ${oneLine(text)}`), "", `${notes.join(", ")}.`, "");
+}
+
+/** The numbers of the period under the heading the report gave them, then its late tasks. */
 export function summaryLines(
   report: Report,
   lines: string[],
   groups: ReadonlyArray<readonly [ReviewOutcome, readonly ReviewEntry[]]>,
 ): void {
   const completed = report.completed();
-  lines.push("## Summary", "");
   lines.push(`- ${groups.map(([outcome, entries]) => `${outcomeLabel(outcome)}: ${entries.length}`).join(", ")}`);
   lines.push(`- Commits: ${report.entries.reduce((total, entry) => total + entry.commits.length, 0)}`);
   const notAdopted = completed.filter((entry) => entry.task.resolution === "not_adopted").length;

@@ -459,7 +459,8 @@ export function Review({
 
   return (
     <section ref={page} aria-labelledby="review-heading" className="flex flex-col gap-4 print:pb-0">
-      <header className="flex flex-col gap-1">
+      {/* The printout has the title, then the written summary (see `RecapSummary`), then the rest. */}
+      <header className="flex flex-col gap-1 print:-order-2">
         <h2 ref={heading} id="review-heading" tabIndex={-1} className="text-xl font-semibold tracking-tight outline-none">
           {viewing && snapshot.data ? keepDatesWhole(snapshot.data.summary.title) : m.review.periodTitles[shownPeriod.kind]}
         </h2>

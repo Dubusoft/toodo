@@ -52,9 +52,10 @@ rules.
 ## Recap
 
 **Recap** in the sidebar reports the work recorded in a week, month, quarter, year, or a
-custom range, across all workspaces or narrowed to one workspace or label. It is built only
-from recorded facts: status changes and their reasons, decision notes, references, and the
-completion notes you write. Commit and pull request figures recorded by earlier versions
+custom range, across all workspaces or narrowed to one workspace or label. Its numbers and
+lists come only from recorded facts: status changes and their reasons, decision notes,
+references, and the completion notes you write. An agent can write a summary of a period
+from them, shown in a section of its own. Commit and pull request figures recorded by earlier versions
 still show in the periods they cover.
 
 - One line of numbers counts completed tasks, tasks ended without changes, remaining
@@ -71,8 +72,9 @@ still show in the periods they cover.
   waits, and commits.
 - "Time and plan" shows median durations, estimates against active time, due dates met,
   and late tasks, when there are any. A year adds a "Year in review" section.
-- Export copies the recap as Markdown, saves it as Markdown, CSV, or a snapshot, prints
-  it, or changes the recap's time zone. Saved recaps are listed whenever there are some.
+- Export copies the recap as Markdown, saves it as Markdown or CSV, prints it, or changes
+  the recap's time zone. The Markdown and the printout start with the period's summary when
+  it has one. Recaps saved by earlier versions can still be opened and deleted.
 
 The recap is the source for status updates and a year-end report.
 [docs/architecture.md](docs/architecture.md#review) defines each number.

@@ -312,11 +312,12 @@ to one workspace, and the search, status, and type filters apply.
 ## Review
 
 A report of the work recorded in a period, across all workspaces, for status updates and
-for the year-end report. It's built only from recorded facts: the status history and its
-reasons, task types, labels, refs, completion notes, and decision notes, plus the
-read-only [historic records](#historic-records) of past periods. Nothing in it is generated
-or guessed by an agent; the [summary](#review-summaries) an agent may write of a period is
-kept apart from it.
+for the year-end report. Its numbers and task lists come only from recorded facts: the
+status history and its reasons, task types, labels, refs, completion notes, and decision
+notes, plus the read-only [historic records](#historic-records) of past periods. A period
+can also have a [summary](#review-summaries), which an agent writes from those records. The
+screen, the Markdown report, and the printout show it in a section of its own, with the time
+of the records it was written from.
 
 - The user picks a week (from any first day, by default the Monday of the current week),
   a calendar month, quarter, or year, or a custom range of days. The `review_period`
@@ -349,6 +350,11 @@ kept apart from it.
   | Worked on | No milestone, but a historic commit record |
   | Planned | `plannedAt` |
 
+- The Markdown report starts with the [summary](#review-summaries) of its workspace and days
+  when there is one: its lines, the time of the records it was written from, and how many
+  tasks were finished or reopened since. The numbers follow under "Counts". Without a summary
+  they come first, under "Summary". A report narrowed to a label, or in another time zone
+  than the review's, has none, and the CSV never does.
 - The Markdown report lists each task once, under its outcome, with its workspace, the
   day of the outcome, its completion note, its refs, and the notes left in the period. A
   started task also shows its active time (`in_progress` or `in_review`) against its
@@ -426,7 +432,8 @@ kept apart from it.
   `toodo review` (see [server.md](server.md)).
 - Printing the review (Export > Print or save as PDF, or the browser's print command)
   leaves out the sidebar, the controls, and banners, uses the light theme, and opens every
-  fold, so the page holds every task.
+  fold, so the page holds every task. The period's summary, when the screen shows one, comes
+  right under the title.
 
 ### Review Summaries
 

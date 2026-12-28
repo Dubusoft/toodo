@@ -3,7 +3,6 @@
 
 import type { ReviewSummary, ReviewSummaryLine, ReviewSummaryRequest, ReviewSummaryTopic } from "../../../src/lib/api.ts";
 import type { ReviewSummaryOrder } from "../../../src/lib/review-summary-request.ts";
-import { changesSince, Period } from "../domain/review.ts";
 import { debugString, trim } from "../domain/rust.ts";
 import * as summaries from "../storage/review-summaries.ts";
 import type { StoredSummary } from "../storage/review-summaries.ts";
@@ -11,7 +10,7 @@ import { setReviewSummaryRequest } from "../storage/review-summary-requests.ts";
 import type { Storage } from "../storage/storage.ts";
 import { command, invalidInput } from "./errors.ts";
 import type { Report } from "./report/report.ts";
-import { reviewed } from "./review.ts";
+import { reviewed, withChanges } from "./review.ts";
 import type { Command } from "./types.ts";
 
 /** A summary to save for the period and workspace it names. */
@@ -26,22 +25,6 @@ export type SaveReviewSummaryRequest = ReviewSummaryRequest & {
 function reviewOf(storage: Storage, request: ReviewSummaryRequest): Report {
   const { period, date, from, to, workspaceId } = request;
   return reviewed(storage, { period, date, from, to, workspaceId, format: "markdown" }).report;
-}
-
-/** `stored` with what `report`, the review of its period now, adds to it. */
-function shown(storage: Storage, stored: StoredSummary, { period, entries }: Report): ReviewSummary {
-  const { workspaceId, asOf } = stored;
-  const tasks = storage.reviewTasks().filter((task) => workspaceId === null || task.workspaceId === workspaceId);
-  const { completed, reopened } = changesSince(Period.of(period.start, period.end), tasks, asOf);
-  const inTopics = new Set(stored.topics.flatMap((topic) => topic.taskIds));
-  return {
-    ...stored,
-    otherTaskIds: entries
-      .filter(({ outcome, task }) => outcome === "completed" && !inTopics.has(task.id))
-      .map(({ task }) => task.id),
-    completedSince: completed,
-    reopenedSince: reopened,
-  };
 }
 
 /** Why the lines and topics cannot be saved as the summary of `report`'s period, all reasons at once so that one
@@ -131,7 +114,7 @@ export const saveReviewSummary = command((storage: Storage, request: SaveReviewS
     summaries.saveReviewSummary(storage.db, stored);
     setReviewSummaryRequest(storage.db, stored, null, now);
   }, "immediate");
-  return shown(storage, stored, report);
+  return withChanges(storage, stored, report);
 });
 
 /** The period and workspace a summary is asked for, its days in the review time zone. */
@@ -150,5 +133,5 @@ export const getReviewSummary: Command<"getReviewSummary"> = command((storage, r
     from: report.period.from.toString(),
     to: report.period.to.toString(),
   });
-  return stored === null ? null : shown(storage, stored, report);
+  return stored === null ? null : withChanges(storage, stored, report);
 });

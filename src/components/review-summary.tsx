@@ -27,7 +27,8 @@ export interface SummaryAsk {
  * The summary an agent wrote of the shown period: its lines, each with a toggle that opens the tasks it rests on as
  * rows under it, then when it was written and what changed since. With `inPage` it offers writing one, or writing it
  * again; otherwise the Export menu does, and this shows only a summary and the state of a request. It never asks by
- * itself, and without `ask` (Dori not set up, or not known yet) it shows only a summary.
+ * itself, and without `ask` (Dori not set up, or not known yet) it shows only a summary. A printout has the summary
+ * right under the page's title.
  */
 export function RecapSummary({
   summary,
@@ -98,7 +99,7 @@ export function RecapSummary({
     summary.reopenedSince > 0 && m.review.reopenedSince(summary.reopenedSince),
   ].filter((note) => note !== false);
   return (
-    <section aria-labelledby="recap-summary-heading" className="flex flex-col gap-3 rounded-lg border p-3">
+    <section aria-labelledby="recap-summary-heading" className="flex flex-col gap-3 rounded-lg border p-3 print:-order-1">
       <h3 id="recap-summary-heading" className="text-sm font-semibold">
         {m.review.summary}
       </h3>
