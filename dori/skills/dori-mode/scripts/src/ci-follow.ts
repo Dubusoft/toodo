@@ -11,6 +11,7 @@ import { RUNNER_LANE_CLI } from "./launch-footer.ts";
 import { machineRunner } from "./lane-ops.ts";
 import { COMMAND_RETENTION_MS } from "./runner/durability.ts";
 import { runnerWorktreeRoot } from "./runner/hub.ts";
+import { REPORTED_KEEP_MS } from "./lane-outcomes.ts";
 import {
   type LaneMessage, type LaneMessageStore, OPEN_MESSAGE_STATES, openLaneMessages, queueLaneMessage, updateLaneMessage,
 } from "./lane-messages.ts";
@@ -49,7 +50,8 @@ import { parseSignal, splitDone } from "./signals.ts";
  *   operation) as engine-only MERGE_VERIFIED with the merge SHA, or urgent MERGE_UNVERIFIED when it cannot be confirmed.
  *   The watcher then closes a done-claimed lane at once (done-flow.ts mergeConfirmed), with its worktree and branch.
  * - a merge the supervisor was killed in (its `merge` row still attempted) that GitHub did make: settled from the row
- *   and reported as any merge of its own, CI_MERGED, even when its lane closed meanwhile.
+ *   and reported as any merge of its own, CI_MERGED, even when its lane closed meanwhile; settled without a word when
+ *   the lead already heard of it (`merge-verify`) or its lane is closed and the attempt is as old as reports are kept.
  * - an open lane PR the supervisor cannot merge for a reason only a person fixes (claimed at its head but no checks, a
  *   required review, a draft; or green and clean while its lane never claimed at that head) for `mergeStallMin`: urgent
  *   MERGE_STALLED once per head. Pending CI is no stall: the claim's own merge wait (done-flow.ts mergeWait) bounds it.
@@ -697,9 +699,11 @@ export class CiFollowUp {
 
   /**
    * Settles every `merge` row a killed supervisor left attempted whose PR the last pass saw merged: follow() sees only
-   * open PRs. Merged at the row's own head is the supervisor's merge, reported as one (reportMerge); at another head
-   * someone else merged it, and the row goes back to planned. A failed read is tried again on the next pass. A PR
-   * verifyMerges already settled is left alone.
+   * open PRs. Merged at the row's own head is the supervisor's merge and the row is verified; at another head someone
+   * else merged it, and the row goes back to planned. A failed read is tried again on the next pass. The supervisor's
+   * merge is reported as one (reportMerge) unless verifyMerges already told the lead of it, or its lane is closed and
+   * the merge was attempted REPORTED_KEEP_MS or longer ago: within that time a late CI_MERGED joins the lane's report
+   * record; past it, it would open a new obligation for a lane reported long ago.
    */
   private async settleMerges(merged: readonly MergedPull[], emit: CiEmit): Promise<void> {
     const deps = this.deps;
@@ -710,13 +714,14 @@ export class CiFollowUp {
       const verify = { lane: row.lane, action: MERGE_VERIFY, target: `${found.repo}#${found.number}` };
       const told = this.ops.get(operationId(verify));
       const lane = await deps.registry.read(row.lane);
-      if (!lane || (told && FINAL_STATES.has(told.state))) continue;
+      if (!lane) continue;
       const pull: OpenPull = { ...found, sha: head, branch: found.branch ?? "", conflicting: false, checks: "green" };
       try {
         const view = await viewPull(deps, pull, false);
         const own = view.state === "MERGED" && view.headRefOid === head;
         await reconcile(this.ops, deps.clock.now, row, async () => (own ? "done" : "not-done"));
-        if (!own) continue;
+        const stale = statusOf(lane) === "closed" && deps.clock.now() - row.updatedAt >= REPORTED_KEEP_MS;
+        if (!own || stale || (told && FINAL_STATES.has(told.state))) continue;
         const { lane: claimant } = await this.claimant(lane, pull);
         await this.reportMerge(lane, claimant, pull, view.mergeCommit?.oid ?? "unknown", emit);
       } catch (e) {

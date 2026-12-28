@@ -5,6 +5,7 @@ import type { FlowDeps } from "../src/done-flow.ts";
 import type { OpenPull } from "../src/github-events.ts";
 import type { GitHubPull } from "../src/github-types.ts";
 import { laneOps } from "../src/lane-ops.ts";
+import { REPORTED_KEEP_MS } from "../src/lane-outcomes.ts";
 import { ackLaneMessage, openLaneMessages, queueLaneMessage } from "../src/lane-messages.ts";
 import { openOperations, plan, settleOperation } from "../src/operations.ts";
 import type { Lane } from "../src/registry.ts";
@@ -16,6 +17,7 @@ import { DEFAULT_POLICY } from "../src/runner/policy.ts";
 import { runnerEvent, type RunnerEventBodies } from "../src/runner/protocol.ts";
 import { commandDispatcher } from "../src/runner/serve.ts";
 import { type CommandRecord, RunnerState } from "../src/runner/state.ts";
+import { RETENTION } from "../src/store.ts";
 import { fakeGitHubApi } from "./fake-github.ts";
 import { depsFor, fakeClock, newWorld, withState } from "./fakes.ts";
 
@@ -455,7 +457,7 @@ const mergeSetup = async (kill: boolean) => {
     return ci;
   };
   const emit = (id: string, line: string): void => { followed.push([id, line]); };
-  return { deps, gh, setView, calledMerge, followed, boot, emit };
+  return { deps, clock, gh, setView, calledMerge, followed, boot, emit };
 };
 
 for (const closed of [false, true]) {
@@ -498,4 +500,57 @@ test("an attempted merge is not claimed when the PR merged at another head or wa
   settleOperation(ci.ops, T0, row.id, "attempted", "attempted");
   await ci.tick([], t.emit, [openPull]);
   expect(t.followed).toHaveLength(1);
+});
+
+/** A supervisor killed in its merge, `age` ago by now, whose lane is closed or still open. */
+const interruptedMerge = async (closed: boolean, age: number) => {
+  const t = await mergeSetup(true);
+  void t.boot().tick([openPull], t.emit);
+  await t.calledMerge.promise;
+  if (closed) await t.deps.registry.patch(lane.key, { status: "closed" });
+  t.clock.at += age;
+  return t;
+};
+
+test("an interrupted merge of a lane closed for as long as reports are kept is settled without a word", async () => {
+  const t = await interruptedMerge(true, REPORTED_KEEP_MS);
+  const restarted = t.boot();
+  await restarted.tick([], t.emit, [openPull]);
+  expect(restarted.ops.get(`demo-lane/merge/${TARGET}`)?.state).toBe("verified");
+  await restarted.tick([], t.emit, [openPull]);
+  await t.boot().tick([], t.emit, [openPull]);
+  expect(t.followed).toEqual([]);
+});
+
+for (const [when, closed, age] of [
+  ["a lane closed just within the time reports are kept", true, REPORTED_KEEP_MS - 1],
+  ["a lane still open three weeks later", false, 3 * REPORTED_KEEP_MS],
+] as const) {
+  test(`an interrupted merge of ${when} is announced like any merge`, async () => {
+    const normal = await mergeSetup(false);
+    await normal.boot().tick([openPull], normal.emit);
+    const t = await interruptedMerge(closed, age);
+    await t.boot().tick([], t.emit, [openPull]);
+    expect(t.followed).toEqual(normal.followed);
+  });
+}
+
+test("an attempted merge already told to the lead is settled quietly and stays so once that telling is pruned", async () => {
+  const t = await mergeSetup(false);
+  t.setView({ state: "MERGED", mergeCommit: { oid: "m3rge5ha" } });
+  const ci = t.boot();
+  const row = plan(ci.ops, T0, { lane: lane.key, action: "merge", target: TARGET });
+  settleOperation(ci.ops, T0, row.id, "attempted", "attempted");
+  const told = plan(ci.ops, T0, { lane: lane.key, action: MERGE_VERIFY, target: "acme/app#7" });
+  settleOperation(ci.ops, T0, told.id, "verified", "merge m3rge5ha");
+  await t.deps.registry.patch(lane.key, { status: "closed" });
+  await ci.tick([], t.emit, [openPull]);
+  expect(ci.ops.get(row.id)?.state).toBe("verified");
+  expect(t.followed).toEqual([]);
+
+  t.clock.at = T0 + RETENTION.statusHistoryMs + 24 * 60 * 60_000;
+  ci.ops.prune(t.clock.at);
+  expect(ci.ops.get(told.id)).toBeUndefined();
+  await t.boot().tick([], t.emit, [openPull]);
+  expect(t.followed).toEqual([]);
 });
