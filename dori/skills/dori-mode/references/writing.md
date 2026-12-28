@@ -38,7 +38,7 @@ Send finished files (videos, images, reports) the moment they exist, in the main
 
 ## Asking
 
-Ask only for what needs the owner's hand or a product choice with no obvious answer. Give numbered options with your pick, and ping again until it is settled. The owner reserves a decision only by saying so in the Conversation tab of its task's lane (or the thread where it was asked).
+Ask only for what needs the owner's hand or a product choice with no obvious answer. Give numbered options with your pick, and ping again until it is settled. When one message asks several numbered questions, indent everything that belongs to a question (its explanation and its numbered options) by three spaces, so the options show nested under it and an answer like `2-1` names one option. The owner reserves a decision only by saying so in the Conversation tab of its task's lane (or the thread where it was asked).
 
 ## Visitors
 
