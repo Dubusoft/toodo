@@ -24,8 +24,8 @@
     }
   ],
   "workers_dev": false,
-  // Ends the uplinks of unlinked machines the relay has not ended yet, expires old GitHub events and what is left of
-  // deleted accounts, and asks GitHub to redeliver failed webhooks.
+  // Ends the uplinks of unlinked machines and suspended handles the relay has not ended yet, expires old GitHub events
+  // and what is left of deleted accounts, and asks GitHub to redeliver failed webhooks.
   "triggers": { "crons": ["*/15 * * * *"] },
   "d1_databases": [{
     "binding": "DB",
@@ -33,7 +33,8 @@
     "database_id": "73ca1acd-1d54-4d3b-ac0c-a69a4bbf755c",
     "migrations_dir": "./migrations"
   }],
-  // The relay's Durable Object of each host, told to end the uplink of a machine that was unlinked.
+  // The relay's Durable Object of each host, told to end the uplink of a machine that was unlinked or
+  // whose handle was suspended.
   "durable_objects": {
     "bindings": [{ "name": "HOSTS", "class_name": "HostRelay", "script_name": "toodo-relay" }]
   },
