@@ -40,7 +40,7 @@ with no documented result return `{ "ok": true }`.
 | `POST /remote/enable` | Machine | `{ app }`, the asking machine's app for its channel, `https://app.toodo.dev` or `https://dev.toodo.dev`, which links to it then open; older hosts send `{}`, which stands for `https://app.toodo.dev` (a `port` they may send is ignored), and any other `app` is refused with `400`. From the primary machine, turns remote access on. Returns `handle`, `hostname` (deprecated), `primary` (whether the asking machine is the one a sign-in opens), and `connector: null`, which older hosts read as "reached through the relay alone". |
 | `POST /remote/disable` | Machine | From the primary machine, turns remote access off; keeps the handle and machine bearer. From another machine it changes nothing here. |
 | `POST /remote/forget` | Machine | Revokes this machine's bearer and ends its relay uplink and client sessions; keeps the handle and the other machines. When it was the primary one, the account is left without a server as with `DELETE /account/machines/:id`. |
-| `POST /relay/host` | Machine (relay.toodo.dev) | `hostId`; the relay's link check for an uplink it has already proven the host key of. Returns `handle`, and records the host id as this machine's (a host id belongs to the machine that proved it last). 401 for an unknown token, also one whose machine is unlinked during the check, 403 for a suspended handle. |
+| `POST /relay/host` | Machine (relay.toodo.dev) | `hostId`; the relay's link check for an uplink it has already proven the host key of. Returns `handle`, and records the host id as this machine's (a host id belongs to the machine that proved it last). 401 for an unknown token, also one whose machine is unlinked during the check, 403 for a suspended handle, also one suspended during the check. |
 | `POST /relay/grant` | Machine | `grant`, which a browser brought from `GET /account/open`; uses it up when it was issued to the account holding this machine's handle for this machine's host id, and returns `handle`. 403 for any other grant, which stays usable where it belongs; 401 for an unknown token. |
 | `POST /relay/link-code` | Machine | `{}`; returns `linkCode` and `expiresAt`, a link code for the account that holds this machine's handle, as `POST /account/link-code` makes one (once, for an hour, at most 30 an hour per account). A Toodo host asks for one when the navigation's Add machine makes a pasted command, so the Dori runner it adds links to the same account and the supervisor reaches it through the relay when no private address does. 403 for a suspended handle. |
 | `GET /relay/machines` | Machine | `handle` and `machines` (each `id`, `name`, `hostId` or `null`, `primary`, `runner`, `self`): how a machine finds the relay host id of another machine of its handle. |
@@ -53,8 +53,8 @@ with no documented result return `{ "ok": true }`.
 | `POST /github/events/ack` | Machine (the account's server) | `{ cursor }`; deletes the account's events up to that id and answers `{ ok: true }`. 403 for a runner. |
 | `POST /github/installation-token` | Machine (the account's server) | Stays only for servers not yet updated: a current server reads and writes GitHub with its own `gh` sign-in and never asks for a token. Exactly `{ repo, purpose }`: `repo` is `owner/name`, `purpose` one of `observe`, `pr-create`, `merge`, `issue-close`, `push`. Asks GitHub, as the App, for the repository's installation (`GET /repos/{owner}/{repo}/installation`), which must be one the account bound, then mints an installation token for that one repository with the purpose's permissions only (`observe`: metadata, pull requests, issues, checks, statuses, and actions read; `pr-create`: pull requests write and contents read; `merge`: contents and pull requests write; `issue-close`: issues write; `push`: contents write; each with metadata read). The token is handed on only when GitHub returned one with an expiry in the future, no permission beyond the profile, and no other repository. Answers `{ token, expiresAt, installationId, repo, purpose, botLogin }` (`expiresAt` in Unix milliseconds as GitHub reported it; `botLogin` is `<GITHUB_APP_SLUG>[bot]`), always `Cache-Control: no-store`. Failures are `{ error, message }` with a fixed code: 400 `invalid`, 401 `sign-in`, 403 `not-primary` (a runner), `suspended`, or `permissions` (the installation has not granted them), 404 `not-installed` (no installation there, or one another account bound), 429 `throttled` (120 per repository and account per 10 minutes), 502 `upstream`. Nothing is stored. |
 | `GET /admin/handles/:handle` | Admin | `handle`, `hostname` (deprecated), `status` (including `released`), `enabled`, `quarantineUntil`, `reason`. |
-| `POST /admin/handles/:handle/suspend` | Admin | `reason`; blocks enable and turns remote access off. |
-| `POST /admin/handles/:handle/unsuspend` | Admin | Restores eligibility; does not turn remote access back on. |
+| `POST /admin/handles/:handle/suspend` | Admin | `reason`; blocks enable, turns remote access off, and ends the relay uplinks and client sessions of the handle's machines, which stay linked. |
+| `POST /admin/handles/:handle/unsuspend` | Admin | Restores eligibility: the handle's machines uplink again with the tokens they hold. Does not turn remote access back on. |
 
 ### Signing In on Any Device
 
@@ -135,8 +135,9 @@ tokens outside the host's credential store.
   that was not the primary then as a runner.
   `connect_requests`: pending and terminal device requests, keyed by device-code hash, with
   the `role` the machine asked to link as (`server`, `runner`, or null from older machines).
-- `relay_unlinks`: the token digest and relay host id of each unlinked machine whose uplink the
-  relay has still to end. The batch that deletes the machine writes the row; the Worker then
+- `relay_unlinks`: the token digest and relay host id of each machine that was unlinked, or whose
+  handle was suspended, and whose uplink the relay has still to end. The batch that deletes the
+  machine or suspends the handle writes the row, and lifting the suspension drops it; the Worker then
   calls `unlink` on the host's Durable Object through the `HOSTS` binding and deletes the row
   once that succeeded. A failure is logged and does not fail the request; the Cron trigger
   tries the row again.
@@ -219,7 +220,9 @@ the main site uses or may use (`www`, `api`, `app`, `mail`, `admin`, `account`, 
    ```
 
 3. Suspend blocks new enables and turns remote access off: from then on a sign-in
-   opens no machine, and the relay refuses the handle's uplinks. A `409` means a conflicting
+   opens no machine, and the relay ends the handle's open uplinks and client
+   sessions and refuses new ones. An uplink the relay could not be told to end is
+   ended by the Cron trigger within 15 minutes. A `409` means a conflicting
    operation may be in progress; repeat the call. Check `status: suspended` and
    `enabled: false`.
 4. From `site/`, inspect the audit trail using a verified handle in the SQL
@@ -231,7 +234,8 @@ the main site uses or may use (`www`, `api`, `app`, `mail`, `admin`, `account`, 
    ```
    The audit trail of a deleted account is available for 90 days after deletion.
 
-5. Require operator approval to restore access. Unsuspend does not turn
+5. Require operator approval to restore access. After an unsuspend the handle's machines
+   uplink to the relay again on their own, within five minutes. Unsuspend does not turn
    remote access back on; the retained machine must enable it again. Handles released before the
    account page stopped offering release stay quarantined for 30 days. Do not
    shorten quarantine or reuse a reported handle as a remediation step.

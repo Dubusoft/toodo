@@ -22,7 +22,7 @@ import type { OAuthConfig } from "./oauth.ts";
 import { endUplinks } from "./relay.ts";
 import type { RelayHosts } from "./relay.ts";
 import { status, Store } from "./store.ts";
-import type { D1 } from "./store.ts";
+import type { D1, HandleRow } from "./store.ts";
 
 type Env = OAuthConfig & GitHubWebhookConfig & GitHubAppConfig & {
   readonly DB: D1;
@@ -173,8 +173,9 @@ export function worker({ send = fetch, now = () => Math.floor(Date.now() / 1000)
 } = {}) {
   return {
     /**
-     * The Cron trigger: ends the uplinks of unlinked machines the relay could not end before, drops events and deleted
-     * accounts' handles and audit entries past their retention, then asks GitHub to redeliver webhooks that failed.
+     * The Cron trigger: ends the uplinks of unlinked machines and suspended handles the relay could not end before,
+     * drops events and deleted accounts' handles and audit entries past their retention, then asks GitHub to redeliver
+     * webhooks that failed.
      */
     async scheduled(_controller: ScheduledController, env: Env): Promise<void> {
       await endUplinks(new Store(env.DB, now), env.HOSTS);
@@ -251,18 +252,23 @@ export function worker({ send = fetch, now = () => Math.floor(Date.now() / 1000)
           // relay.toodo.dev asks this for each host uplink: only a machine linked to an active handle may use the relay.
           // The relay checked the host's key proof first, so the host id it names is the machine's own.
           const { row, digest } = await machineHandle(store, bearer(request));
-          if (row.status === "suspended") throw new ApiError("suspended", "Remote access for this handle is suspended.");
           const hostId = text(await body(request), "hostId", 26);
           if (!HOST_ID_PATTERN.test(hostId)) throw new ApiError("bad_request", "Invalid hostId.");
-          // The machine may have been unlinked since its token was read. Then it is refused here and takes no host id
-          // from another machine; unlinked after this batch, it has the host id its uplink is ended by.
-          const [linked] = await store.db.batch([
-            store.sql("SELECT 1 FROM machine_links WHERE token_hash = ?", digest),
-            store.sql(`UPDATE machine_links SET host_id = NULL WHERE host_id = ? AND token_hash IS NOT ?
-              AND EXISTS (SELECT 1 FROM machine_links WHERE token_hash = ?)`, hostId, digest, digest),
-            store.sql("UPDATE machine_links SET host_id = ? WHERE token_hash = ? AND host_id IS NOT ?", hostId, digest, hostId),
+          // The machine may have been unlinked, or its handle suspended, since its token was read. Then it is refused
+          // here and takes no host id from another machine; when that happens after this batch, it has the host id its
+          // uplink is ended by.
+          const allowed = `EXISTS (SELECT 1 FROM machine_links JOIN handles USING (handle)
+            WHERE token_hash = ? AND status = 'active')`;
+          const [linked] = await store.db.batch<Pick<HandleRow, "status">>([
+            store.sql("SELECT status FROM machine_links JOIN handles USING (handle) WHERE token_hash = ?", digest),
+            store.sql(`UPDATE machine_links SET host_id = NULL WHERE host_id = ? AND token_hash IS NOT ? AND ${allowed}`,
+              hostId, digest, digest),
+            store.sql(`UPDATE machine_links SET host_id = ? WHERE token_hash = ? AND host_id IS NOT ? AND ${allowed}`,
+              hostId, digest, hostId, digest),
           ]);
-          if (!linked?.results.length) throw new ApiError("unauthorized", "A valid machine token is required.");
+          const handle = linked?.results[0];
+          if (!handle) throw new ApiError("unauthorized", "A valid machine token is required.");
+          if (handle.status === "suspended") throw new ApiError("suspended", "Remote access for this handle is suspended.");
           return json({ handle: row.handle });
         }
 
@@ -333,6 +339,7 @@ export function worker({ send = fetch, now = () => Math.floor(Date.now() / 1000)
               case "POST /suspend": {
                 const reason = text(await body(request), "reason", 512);
                 await store.lock(name, row => handles.suspend(row, reason));
+                await endUplinks(store, env.HOSTS);
                 return json(ok);
               }
               case "POST /unsuspend":

@@ -774,16 +774,57 @@ test("an uplink the relay fails to end holds up neither the reply nor the others
   expect(pendingUnlinks(f)).toEqual([]);
 });
 
-test("a machine unlinked during its link check is refused and takes no host id", async () => {
+test("suspending a handle ends the uplinks of its machines only, which uplink again as they are once it is lifted", async () => {
+  using f = fixture();
+  const cookie = await f.signUp("workshop");
+  const server = await uplinked(f, cookie, hostA);
+  const runner = await uplinked(f, cookie, hostB);
+  const stranger = await uplinked(f, await f.signUp("stranger"), "ccccccccccccccccccccccccca");
+  const machines = (await accountOf(f, cookie)).remote?.machines;
+  const check = async ({ auth, unlink }: typeof server) => (await f.post("/relay/host", { hostId: unlink.hostId }, auth)).status;
+  expect((await f.post("/admin/handles/workshop/suspend", { reason: "Abuse report" }, adminHeader)).status).toBe(200);
+  expect(f.relay.unlinks.toSorted((a, b) => a.hostId.localeCompare(b.hostId))).toEqual([server.unlink, runner.unlink]);
+  expect(pendingUnlinks(f)).toEqual([]);
+  expect([await check(server), await check(runner), await check(stranger)]).toEqual([403, 403, 200]);
+  expect((await f.post("/admin/handles/workshop/unsuspend", undefined, adminHeader)).status).toBe(200);
+  expect([await check(server), await check(runner)]).toEqual([200, 200]);
+  expect((await accountOf(f, cookie)).remote?.machines).toEqual(machines ?? []);
+});
+
+test("an uplink the relay fails to end at a suspension is left alone once the suspension is lifted", async () => {
+  using f = fixture();
+  const cookie = await f.signUp("workshop");
+  const server = await uplinked(f, cookie, hostA);
+  f.relay.failing.add(hostA);
+  const log = spyOn(console, "error").mockImplementation(() => {});
+  try {
+    const suspend = async (reason: string) => (await f.post("/admin/handles/workshop/suspend", { reason }, adminHeader)).status;
+    expect(await suspend("Abuse report")).toBe(200);
+    // A second change records the same machine while the first is still pending.
+    expect(await suspend("Confirmed abuse")).toBe(200);
+    expect(pendingUnlinks(f)).toEqual([hostA]);
+    expect((await f.post("/admin/handles/workshop/unsuspend", undefined, adminHeader)).status).toBe(200);
+  } finally {
+    log.mockRestore();
+  }
+  f.relay.failing.clear();
+  await f.scheduled();
+  expect(f.relay.unlinks).toEqual([]);
+  expect((await f.post("/relay/host", { hostId: hostA }, server.auth)).status).toBe(200);
+});
+
+test.each([["unlinked", 401], ["suspended", 403]] as const)("a machine %s during its link check is refused and takes no host id", async (change, status) => {
   using f = fixture();
   const cookie = await f.signUp("workshop");
   await uplinked(f, cookie, hostA);
   const runner = await authorize(f, cookie);
-  // The link check reads its body after the token, so the machine is unlinked between the token and the batch.
-  const unlinked: number[] = [];
+  // The link check reads its body after the token, so the change lands between the token and the batch.
+  const changed: number[] = [];
   const checked = new ReadableStream<Uint8Array>({
     async pull(controller) {
-      unlinked.push((await f.post("/remote/forget", undefined, runner)).status);
+      changed.push((await (change === "unlinked"
+        ? f.post("/remote/forget", undefined, runner)
+        : f.post("/admin/handles/workshop/suspend", { reason: "Abuse report" }, adminHeader))).status);
       controller.enqueue(new TextEncoder().encode(JSON.stringify({ hostId: hostA })));
       controller.close();
     },
@@ -791,9 +832,10 @@ test("a machine unlinked during its link check is refused and takes no host id",
   const refused = await f.fetch(new Request(`${origin}/api/v1/relay/host`, {
     method: "POST", headers: { "Content-Type": "application/json", ...runner }, body: checked,
   }));
-  expect(unlinked).toEqual([200]);
-  expect(refused.status).toBe(401);
-  expect((await accountOf(f, cookie)).remote?.machines.map(linked => linked.hostId)).toEqual([hostA]);
+  expect(changed).toEqual([200]);
+  expect(refused.status).toBe(status);
+  expect(f.db.query("SELECT host_id FROM machine_links WHERE host_id IS NOT NULL").values().flat()).toEqual([hostA]);
+  expect(f.db.query("SELECT is_primary FROM machine_links WHERE host_id = ?").values(hostA).flat()).toEqual([1]);
 });
 
 test("a handle links at most 16 machines, and an approval whose token was never collected does not count", async () => {

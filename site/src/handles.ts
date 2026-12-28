@@ -3,7 +3,7 @@ import { grantLink } from "./account-links.ts";
 import type { AdminHandleReply, EnableReply, RelayApp } from "../../src/lib/remote-access.ts";
 import { hash, secretPattern } from "./crypto.ts";
 import { ApiError } from "./http.ts";
-import { unlinkMachines } from "./relay.ts";
+import { recordUplinks, unlinkMachines } from "./relay.ts";
 import { registered } from "./store.ts";
 import type { HandleRow, Store } from "./store.ts";
 
@@ -176,21 +176,31 @@ export class Handles {
     return hostId ? await grantLink(this.store, userId, hostId, native) : null;
   }
 
+  /**
+   * Turns remote access off and has the relay refuse the handle's machines, which stay linked. The caller ends their
+   * uplinks with `endUplinks` afterwards.
+   */
   async suspend(row: HandleRow, reason: string): Promise<void> {
     if (!registered(row)) throw new ApiError("not_found", "Handle not found.");
     if (row.status === "suspended" && row.reason === reason && !row.enabled) return;
     await this.store.db.batch([
       this.store.sql("UPDATE handles SET status = 'suspended', reason = ?, enabled = 0 WHERE handle = ?", reason, row.handle),
       this.store.audit(row.handle, "suspend", reason),
+      recordUplinks(this.store, "handle", row.handle),
     ]);
   }
 
+  /**
+   * Lets the handle's machines uplink again with the tokens they hold. An uplink the relay has not ended yet is no
+   * longer to be ended: the Cron trigger would cut off a machine that is allowed again.
+   */
   async unsuspend(row: HandleRow): Promise<void> {
     if (!registered(row)) throw new ApiError("not_found", "Handle not found.");
     if (row.status === "active") return;
     await this.store.db.batch([
       this.store.sql("UPDATE handles SET status = 'active', reason = NULL WHERE handle = ?", row.handle),
       this.store.audit(row.handle, "unsuspend"),
+      this.store.sql("DELETE FROM relay_unlinks WHERE token_hash IN (SELECT token_hash FROM machine_links WHERE handle = ?)", row.handle),
     ]);
   }
 }

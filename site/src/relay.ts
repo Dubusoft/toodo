@@ -8,25 +8,31 @@ export type RelayHosts = {
 };
 
 /**
+ * The statement that records the uplinks of one machine, by its id, or of every machine of a handle as still to end.
+ * Run it in the batch that takes their access away and call {@link endUplinks} after it. A machine may still be
+ * recorded from a suspension the relay did not hear of.
+ */
+export function recordUplinks(store: Store, by: "id" | "handle", value: number | string): D1PreparedStatement {
+  return store.sql(`INSERT OR REPLACE INTO relay_unlinks (token_hash, host_id)
+    SELECT token_hash, host_id FROM machine_links WHERE ${by} = ? AND token_hash IS NOT NULL AND host_id IS NOT NULL`, value);
+}
+
+/**
  * The statements that sign out one machine, by its id, or every machine of a handle. They record the uplinks this
  * leaves open at the relay, so run them in one batch and call {@link endUplinks} after it.
  */
 export function unlinkMachines(store: Store, by: "id" | "handle", value: number | string): D1PreparedStatement[] {
-  return [
-    store.sql(`INSERT INTO relay_unlinks (token_hash, host_id) SELECT token_hash, host_id FROM machine_links
-      WHERE ${by} = ? AND token_hash IS NOT NULL AND host_id IS NOT NULL`, value),
-    store.sql(`DELETE FROM machine_links WHERE ${by} = ?`, value),
-  ];
+  return [recordUplinks(store, by, value), store.sql(`DELETE FROM machine_links WHERE ${by} = ?`, value)];
 }
 
 /**
- * Has the relay end every uplink still recorded for an unlinked machine, and the client sessions on it. It never
- * throws, since the unlink is already committed: a failure is logged, without the token digest or host id, and leaves
- * the row for the next call, at the latest the Cron trigger's.
+ * Has the relay end every uplink still recorded for an unlinked machine or a suspended handle, and the client sessions
+ * on it. It never throws, since the change is already committed: a failure is logged, without the token digest or host
+ * id, and leaves the row for the next call, at the latest the Cron trigger's.
  */
 export async function endUplinks(store: Store, hosts: RelayHosts): Promise<void> {
   const failed = (error: unknown) =>
-    console.error(`relay: ending an unlinked uplink: ${error instanceof Error ? error.message : String(error)}`);
+    console.error(`relay: ending an uplink: ${error instanceof Error ? error.message : String(error)}`);
   try {
     const pending = await store.sql("SELECT token_hash, host_id FROM relay_unlinks")
       .all<{ readonly token_hash: string; readonly host_id: string }>();
@@ -38,7 +44,7 @@ export async function endUplinks(store: Store, hosts: RelayHosts): Promise<void>
         failed(error);
       }
     }));
-  } catch (error) { // no-excuse-ok: catch (the machines are already unlinked; the Cron trigger tries again)
+  } catch (error) { // no-excuse-ok: catch (the change is already committed; the Cron trigger tries again)
     failed(error);
   }
 }
