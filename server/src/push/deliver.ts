@@ -16,7 +16,7 @@ import {
   recordNativePushFailure,
   recordPushFailure,
 } from "../storage/push.ts";
-import { type Alert, testAlert } from "./alerts.ts";
+import { type Alert, type Signal, testAlert } from "./alerts.ts";
 import type { Push } from "./push.ts";
 import { type SendError, describeSendError, errorMessage, isTransient } from "./transport.ts";
 
@@ -65,21 +65,25 @@ export type DeliverOptions = {
   readonly hold?: (target: PushTarget, alert: Alert) => boolean;
 };
 
-/** Sends the alerts `target` allows and `hold` does not take, one after another, within
- * the deadline. */
+/** Sends the alerts `target` allows and `hold` does not take, and the clear signals when it
+ * handles them, one after another, within the deadline. */
 async function deliverTo(
   push: Push,
   target: PushTarget,
-  alerts: readonly Alert[],
+  signals: readonly Signal[],
   hold: DeliverOptions["hold"],
 ): Promise<Delivery> {
   const delivery: Delivery = { target, sent: 0, latest: undefined, gone: false };
   const deadline = new AbortController();
   const sending = (async () => {
-    for (const alert of alerts) {
-      if (alert.kind !== null && !allows(target.settings, alert.kind)) continue;
-      if (hold?.(target, alert) === true) continue;
-      const error = await push.sendWithRetry(target, alert, deadline.signal);
+    for (const signal of signals) {
+      if (signal.kind === "clear") {
+        if (target.kind === "web" || !target.clears) continue;
+      } else {
+        if (signal.kind !== null && !allows(target.settings, signal.kind)) continue;
+        if (hold?.(target, signal) === true) continue;
+      }
+      const error = await push.sendWithRetry(target, signal, deadline.signal);
       if (deadline.signal.aborted) return;
       if (error === null) {
         delivery.sent += 1;
@@ -131,19 +135,20 @@ async function eachLimited<T, R>(items: readonly T[], limit: number, work: (item
 
 /**
  * Sends every alert to every target (or the one of `options.device`) whose settings allow
- * it, unless `options.hold` takes it, records the outcome of each target's latest message,
- * and drops the targets their push service or the gateway reports gone. Native devices get
- * nothing while native notifications are off. Targets get their alerts side by side,
+ * it, unless `options.hold` takes it, and every clear signal to the apps that handle it,
+ * whatever their settings. Records the outcome of each target's latest message, and drops the
+ * targets their push service or the gateway reports gone. Native devices get nothing while
+ * native notifications are off. Targets get their messages side by side,
  * `CONCURRENT_DELIVERIES` at a time; a target whose push service stays unreachable or
- * misses the deadline gets no further alerts this time. Returns how many messages were sent.
+ * misses the deadline gets no further ones this time. Returns how many messages were sent.
  */
 export async function deliver(
   db: Database,
   push: Push,
-  alerts: readonly Alert[],
+  signals: readonly Signal[],
   options: DeliverOptions = {},
 ): Promise<number> {
-  if (alerts.length === 0) return 0;
+  if (signals.length === 0) return 0;
   let targets: PushTarget[];
   try {
     targets = activePushTargets(db, push.now());
@@ -157,7 +162,7 @@ export async function deliver(
       (options.device === undefined || target.device === options.device),
   );
   const deliveries = await eachLimited(targets, CONCURRENT_DELIVERIES, (target) =>
-    deliverTo(push, target, alerts, options.hold),
+    deliverTo(push, target, signals, options.hold),
   );
   let sent = 0;
   for (const delivery of deliveries) {

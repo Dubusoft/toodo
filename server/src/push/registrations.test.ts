@@ -96,7 +96,7 @@ test("a registration keeps the handle whose removal was pending", async () => {
     const again = await gateway.register({ platform: "fcm", token: "a" });
     answered.resolve();
     await save.promise;
-    saveNativePushDevice(db, device, { platform: "fcm", handle: again, publicKey: new AppDevice().publicKey }, NOW);
+    saveNativePushDevice(db, device, { platform: "fcm", handle: again, publicKey: new AppDevice().publicKey, clears: false }, NOW);
     return again;
   });
   await answered.promise;

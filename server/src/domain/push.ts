@@ -9,8 +9,8 @@ import { byteLength, isControl, isWhitespace } from "./rust.ts";
  * The kinds of notification the settings turn on and off.
  *
  * Chat, from the agent connected over MCP:
- * - `important_message`: a message that waits on the people: it offers choices, or its
- *   thread waits on their answer. Sent when either `important` or `messages` is on.
+ * - `important_message`: a message that waits on the people: it offers choices or a
+ *   form, or its thread waits on their answer. Sent when either `important` or `messages` is on.
  * - `agent_message`: any other message. Sent when `messages` is on.
  * - `awaiting_answer`: a thread started waiting on the people's answer, e.g. the agent
  *   asked for something without offering choices, or the lead asked about a sticky note on
@@ -102,6 +102,8 @@ export type NativePushDevice = {
   readonly handle: string;
   /** The device's X25519 public key, `NATIVE_KEY_LEN` bytes. */
   readonly publicKey: Uint8Array;
+  /** Whether the app handles the signal that clears a notification (`ClearSignal`). */
+  readonly clears: boolean;
   readonly settings: PushSettings;
   /** Unix seconds. */
   readonly createdAt: number;

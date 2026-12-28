@@ -11,6 +11,7 @@ import { Backups } from "../commands/backup.ts";
 import { ChatState } from "../commands/chat.ts";
 import type { ClientMetadataFetcher } from "../oauth/clients.ts";
 import { FakeGateway, FakeTransport, testGateway, testPush } from "../push/testing.ts";
+import { PushWorker } from "../push/worker.ts";
 import { openConnections } from "../storage/database.ts";
 import { Storage } from "../storage/storage.ts";
 import { createDatabase } from "../storage/testing.ts";
@@ -71,6 +72,8 @@ export type TestServerOptions = {
   /** Whether native notifications go through the fake gateway; on unless `false`
    * (`TOODO_PUSH_GATEWAY=off`). */
   nativePush?: boolean;
+  /** Whether announced chat and sticky note changes notify the devices; not unless `true`. */
+  notify?: boolean;
   /** `Config.passwordOverPrivateHttp`; on unless given. */
   passwordOverPrivateHttp?: boolean;
 };
@@ -109,6 +112,7 @@ export async function startTestServer(options: TestServerOptions = {}): Promise<
   const transport = new FakeTransport();
   const gateway = new FakeGateway();
   let url = "";
+  const push = await testPush(transport, undefined, options.nativePush === false ? null : await testGateway(gateway));
   const services = new Services({
     storage: new Storage(connections.writer),
     reader: new Storage(connections.reader),
@@ -116,8 +120,8 @@ export async function startTestServer(options: TestServerOptions = {}): Promise<
     backups: Backups.load(dir),
     events: new EventLog("ab12"),
     mcp: { url: "http://127.0.0.1:0/mcp", token: null, error: null, instance: "0123456789ab", lastRejection: null, lastAgentAt: null },
-    push: await testPush(transport, undefined, options.nativePush === false ? null : await testGateway(gateway)),
-    pushWorker: null,
+    push,
+    pushWorker: options.notify === true ? new PushWorker(connections.writer, push, () => []) : null,
     chat: new ChatState({ name: "Agent", avatarUrl: null }),
     attachmentDir: join(dir, "attachments"),
     restoreLimit: options.restoreLimit,

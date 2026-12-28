@@ -308,7 +308,7 @@ test("revoking a superseded device drops its push subscription", () => {
 
 test("revoking, superseding and signing in again queue the app's handle for removal", () => {
   const register = (device: Device, handle: string) =>
-    saveNativePushDevice(db, device.id, { platform: "apns", handle, publicKey: new Uint8Array(32) }, 1_000);
+    saveNativePushDevice(db, device.id, { platform: "apns", handle, publicKey: new Uint8Array(32), clears: false }, 1_000);
   register(signIn("old", TOKENS[0]!, 1_000), "superseded".padEnd(22, "0"));
   const fresh = signIn("new", TOKENS[1]!, 2_000);
   retireSupersededDevices(db, SUPERSEDED_AT);

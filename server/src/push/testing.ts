@@ -203,17 +203,19 @@ function testDevice(db: Database, label: string): DeviceId {
   ).id;
 }
 
-/** Creates a device named `label` whose app is registered at the gateway `handle` with `settings`. */
+/** Creates a device named `label` whose app is registered at the gateway `handle` with `settings`, and
+ * `clears` when it handles the signal that clears a notification. */
 export function registered(
   db: Database,
   label: string,
   handle: string,
   settings: PushSettings = DEFAULT_PUSH_SETTINGS,
   platform: NativePlatform = "apns",
+  clears = false,
 ): AppDevice {
   const app = new AppDevice();
   const device = testDevice(db, label);
-  saveNativePushDevice(db, device, { platform, handle, publicKey: app.publicKey }, NOW);
+  saveNativePushDevice(db, device, { platform, handle, publicKey: app.publicKey, clears }, NOW);
   setPushSettings(db, device, settings);
   return app;
 }
