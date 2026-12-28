@@ -276,6 +276,15 @@ const chatPlace: Decoder<B.ChatPlace> = (value) => {
   throw new ArgumentError("expected a map with exactly one of `channel` or `thread`");
 };
 
+/** Which summary to read, or to ask for (`review-summary-request.ts`). */
+export const reviewSummaryRequest: Decoder<B.ReviewSummaryRequest> = struct("ReviewSummaryRequest", {
+  period: required(reviewPeriodKind),
+  date: optional(string),
+  from: optional(string),
+  to: optional(string),
+  workspaceId: optional(i64),
+}, false);
+
 /** How each `object:<Type>` parameter is read, field by field, as the Rust command's
  * `Deserialize` read it: a field of the wrong type, an unknown variant, or a missing
  * required field is refused as invalid arguments naming the field, and a missing `Option` is
@@ -336,13 +345,7 @@ const STRUCTS: Readonly<Record<string, Decoder<unknown>>> = {
     workspaceId: optional(i64),
     label: optional(string),
   }, false),
-  ReviewSummaryRequest: struct("ReviewSummaryRequest", {
-    period: required(reviewPeriodKind),
-    date: optional(string),
-    from: optional(string),
-    to: optional(string),
-    workspaceId: optional(i64),
-  }, false),
+  ReviewSummaryRequest: reviewSummaryRequest,
   SaveReviewSnapshotRequest: struct("SaveReviewSnapshotRequest", {
     period: required(reviewPeriodKind),
     from: required(string),

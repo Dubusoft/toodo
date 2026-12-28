@@ -4,6 +4,7 @@ import {
   addDays,
   completedSections,
   dayIn,
+  entriesOf,
   filterEntries,
   formatDuration,
   noteLead,
@@ -16,6 +17,9 @@ import {
   shiftPeriod,
   startOfWeek,
   summarize,
+  summaryRequest,
+  summaryStatusRefresh,
+  topicGroups,
   weekStarting,
   yearInReview,
 } from "@/lib/review";
@@ -586,5 +590,73 @@ describe("filterEntries", () => {
 
   it("offers the labels of the reviewed tasks once each, sorted", () => {
     expect(reviewLabels(entries)).toEqual(["q4-goal", "search"]);
+  });
+});
+
+describe("summaryRequest", () => {
+  it("names the last day only for a custom period and the workspace only when one is chosen", () => {
+    expect(summaryRequest(weekStarting("2026-12-21"), null)).toEqual({ period: "week", from: "2026-12-21" });
+    expect(summaryRequest({ kind: "custom", from: "2026-12-01", to: "2026-12-10" }, 2)).toEqual({
+      period: "custom",
+      from: "2026-12-01",
+      to: "2026-12-10",
+      workspaceId: 2,
+    });
+  });
+});
+
+describe("summaryStatusRefresh", () => {
+  const writing = (secondsLeft: number) => ({
+    connected: true,
+    pending: { requestedAt: 1_800_000_000, state: "writing" as const, secondsLeft },
+  });
+
+  it("reads the status every 30 seconds while nothing is being written, or once a request failed", () => {
+    expect(summaryStatusRefresh(undefined)).toBe(30_000);
+    expect(summaryStatusRefresh({ connected: false, pending: null })).toBe(30_000);
+    expect(
+      summaryStatusRefresh({ connected: true, pending: { requestedAt: 1_800_000_000, state: "failed", secondsLeft: 0 } }),
+    ).toBe(30_000);
+    expect(summaryStatusRefresh(writing(600))).toBe(30_000);
+  });
+
+  it("reads it a second after a request runs out on the server's clock, when that comes sooner", () => {
+    expect(summaryStatusRefresh(writing(12))).toBe(13_000);
+    expect(summaryStatusRefresh(writing(0))).toBe(1_000);
+  });
+});
+
+describe("entriesOf", () => {
+  it("finds the tasks in the order named, each once, leaving out those the recap no longer shows", () => {
+    const entries = [entry(1, "completed"), entry(2, "started"), entry(3, "completed")];
+    expect(entriesOf([3, 9, 1, 3], entries).map(({ task }) => task.id)).toEqual([3, 1]);
+    expect(entriesOf([], entries)).toEqual([]);
+  });
+});
+
+describe("topicGroups", () => {
+  it("groups the completed tasks by topic in the order of the entries, skips empty topics, and puts the rest last", () => {
+    const entries = [
+      entry(1, "completed"),
+      entry(2, "completed"),
+      entry(3, "started"),
+      entry(4, "completed"),
+      entry(5, "completed"),
+    ];
+    const groups = topicGroups(entries, [
+      { name: "Sign-in", taskIds: [4, 1] },
+      { name: "Planning", taskIds: [3] },
+      { name: "Export", taskIds: [2] },
+    ]);
+    expect(groups.map(({ name, entries }) => [name, entries.map(({ task }) => task.id)])).toEqual([
+      ["Sign-in", [1, 4]],
+      ["Export", [2]],
+      [null, [5]],
+    ]);
+  });
+
+  it("leaves out the other group when every completed task has a topic", () => {
+    const groups = topicGroups([entry(1, "completed"), entry(2, "planned")], [{ name: "Sign-in", taskIds: [1] }]);
+    expect(groups.map(({ name }) => name)).toEqual(["Sign-in"]);
   });
 });

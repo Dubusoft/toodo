@@ -5,6 +5,7 @@ import type {
   ChatPlace,
   ChatThreadFilter,
   ReviewSnapshotId,
+  ReviewSummaryRequest,
   TaskId,
 } from "@/lib/bindings";
 
@@ -47,6 +48,13 @@ export const queryKeys = {
   review: (from: string, to: string) => ["review", from, to] as const,
   /** Under "review", so changing it refetches every review. */
   reviewTimeZone: ["review", "time-zone"] as const,
+  /**
+   * The summaries agents wrote of reviewed periods, and whether Dori's lead was asked for one: under "review", so a
+   * tasks-changed event refetches them, as `review-summary-changed` does.
+   */
+  reviewSummaries: ["review", "summary"] as const,
+  reviewSummary: (request: ReviewSummaryRequest) => ["review", "summary", "text", request] as const,
+  reviewSummaryStatus: (request: ReviewSummaryRequest) => ["review", "summary", "status", request] as const,
   /** Not under "review": saved reviews never change with the tasks. */
   reviewSnapshots: ["review-snapshots"] as const,
   reviewSnapshot: (id: ReviewSnapshotId) => ["review-snapshots", id] as const,

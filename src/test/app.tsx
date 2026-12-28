@@ -64,6 +64,7 @@ vi.mock("@/lib/bindings", () => ({
     listReviewSnapshots: vi.fn(),
     getReviewSnapshot: vi.fn(),
     deleteReviewSnapshot: vi.fn(),
+    getReviewSummary: vi.fn(),
     listChat: vi.fn(),
     sendChatMessage: vi.fn(),
     markChatRead: vi.fn(),
@@ -79,6 +80,7 @@ vi.mock("@/lib/bindings", () => ({
     chatTyping: { listen: vi.fn() },
     chatActivity: { listen: vi.fn() },
     appLanguageChanged: { listen: vi.fn() },
+    reviewSummaryChanged: { listen: vi.fn() },
   },
 }));
 
@@ -332,6 +334,7 @@ beforeEach(async () => {
   mocked.listArchive.mockResolvedValue({ status: "ok", data: { workspaces: [], tasks: [] } });
   mocked.getReviewTimeZone.mockResolvedValue({ status: "ok", data: { timeZone: machineZone, configured: null } });
   mocked.listReviewSnapshots.mockResolvedValue({ status: "ok", data: [] });
+  mocked.getReviewSummary.mockResolvedValue({ status: "ok", data: null });
   mocked.mcpServerInfo.mockResolvedValue({
     url: "http://127.0.0.1:47615/mcp",
     token: "secret",
@@ -348,6 +351,7 @@ beforeEach(async () => {
   mockedEvents.chatTyping.listen.mockResolvedValue(() => {});
   mockedEvents.chatActivity.listen.mockResolvedValue(() => {});
   mockedEvents.appLanguageChanged.listen.mockResolvedValue(() => {});
+  mockedEvents.reviewSummaryChanged.listen.mockResolvedValue(() => {});
   mocked.listChat.mockResolvedValue({
     status: "ok",
     data: { agent: { name: "Agent", avatarUrl: null }, messages: [], hasEarlier: false, typingUntil: null, activity: null },

@@ -89,6 +89,21 @@ describe("SupervisorHost", () => {
     expect(await answer).toEqual({ ok: true, jobs: [], timeZone: { name: "Asia/Seoul", label: "KST" } });
   });
 
+  test("hands an order for a review summary to the running Worker and resolves with its answer", async () => {
+    const { host, timers, latest } = setup({ requestTimeoutMs: 5_000 });
+    const order = { period: "week", from: "2026-11-02", to: "2026-11-08", workspaceId: null, requestedAt: 1 } as const;
+    await expect(host.reviewSummary(order)).rejects.toThrow("the supervisor is idle");
+    host.start();
+    latest().events.message({ type: "ready" });
+    const answer = host.reviewSummary(order);
+    expect(latest().posted).toEqual([{ type: "review-summary", id: 1, order }]);
+    latest().events.message({ type: "review-summary", id: 1, reply: { ok: true } });
+    expect(await answer).toEqual({ ok: true });
+    const silent = host.reviewSummary(order);
+    timers.advance(5_000);
+    await expect(silent).rejects.toThrow("the supervisor did not answer within 5000 ms");
+  });
+
   test("hands GitHub event pages to the Worker only while it runs", () => {
     const { host, latest } = setup();
     const events = [{ event: "pull_request", repo: "acme/app", number: 7, headSha: "abc", ref: null }];

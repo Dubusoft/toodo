@@ -10,11 +10,14 @@ import { queryKeys, useChat, useChatChannels, useChatThreads, useServerEvents } 
 
 test("a tasks-changed event refetches the tasks, their links, the archive, and reviews", () => {
   const client = new QueryClient();
+  const week = { period: "week" as const, from: "2026-11-02" };
   const changed: QueryKey[] = [
     queryKeys.tasks,
     queryKeys.taskRelations,
     queryKeys.archive,
     queryKeys.review("2026-11-01", "2026-11-30"),
+    queryKeys.reviewSummary(week),
+    queryKeys.reviewSummaryStatus(week),
   ];
   const unchanged: QueryKey[] = [queryKeys.workspaces, queryKeys.reviewSnapshots, queryKeys.chat];
   client.setQueryData(queryKeys.tasks, { pages: [], pageParams: [] });
@@ -24,6 +27,7 @@ test("a tasks-changed event refetches the tasks, their links, the archive, and r
     mockedEvents.workspacesChanged,
     mockedEvents.chatChanged,
     mockedEvents.appLanguageChanged,
+    mockedEvents.reviewSummaryChanged,
   ]) {
     event.listen.mockResolvedValue(() => {});
   }
@@ -50,6 +54,7 @@ test("a chat-changed event refetches the chat and nothing else", () => {
     mockedEvents.workspacesChanged,
     mockedEvents.chatChanged,
     mockedEvents.appLanguageChanged,
+    mockedEvents.reviewSummaryChanged,
   ]) {
     event.listen.mockResolvedValue(() => {});
   }
@@ -63,6 +68,33 @@ test("a chat-changed event refetches the chat and nothing else", () => {
 
   expect(client.getQueryState(queryKeys.chat)?.isInvalidated).toBe(true);
   expect(client.getQueryState(queryKeys.workspaces)?.isInvalidated).toBe(false);
+});
+
+test("a review-summary-changed event refetches the summaries and what was asked of the lead, and nothing else", () => {
+  const client = new QueryClient();
+  const week = { period: "week" as const, from: "2026-11-02" };
+  const changed: QueryKey[] = [
+    queryKeys.reviewSummary(week),
+    queryKeys.reviewSummaryStatus(week),
+    queryKeys.reviewSummary({ ...week, workspaceId: 1 }),
+  ];
+  const unchanged: QueryKey[] = [queryKeys.review("2026-11-02", "2026-11-08"), queryKeys.reviewTimeZone, queryKeys.workspaces];
+  for (const key of [...changed, ...unchanged]) client.setQueryData(key, null);
+  for (const event of Object.values(mockedEvents)) event.listen.mockResolvedValue(() => {});
+  renderHook(() => useServerEvents(), {
+    wrapper: ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    ),
+  });
+
+  mockedEvents.reviewSummaryChanged.listen.mock.lastCall?.[0]({
+    event: "review-summary-changed",
+    id: 3,
+    payload: { workspaceId: null, from: "2026-11-02", to: "2026-11-08" },
+  });
+
+  for (const key of changed) expect(client.getQueryState(key)?.isInvalidated, JSON.stringify(key)).toBe(true);
+  for (const key of unchanged) expect(client.getQueryState(key)?.isInvalidated, JSON.stringify(key)).toBe(false);
 });
 
 test("a change to the chat, and coming back, clear settled notifications", async () => {
@@ -159,6 +191,7 @@ test("an app-language-changed event takes each language set elsewhere", () => {
     mockedEvents.workspacesChanged,
     mockedEvents.chatChanged,
     mockedEvents.appLanguageChanged,
+    mockedEvents.reviewSummaryChanged,
   ]) {
     event.listen.mockResolvedValue(() => {});
   }

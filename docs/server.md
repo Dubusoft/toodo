@@ -1325,6 +1325,17 @@ Settings > Account & devices shows them under GitHub, with the button that insta
   `400`, and `503` when no supervisor runs beside the server (`toodo-server`, or the host
   in safe mode) or it does not answer within 10 seconds. A read-only device may list the
   jobs but not change them.
+- `GET /api/supervisor/review-summary` and `POST /api/supervisor/review-summary`: asking Dori's lead for the
+  [summary](architecture.md#review-summaries) of a period (typed in `src/lib/review-summary-request.ts`). `GET` takes
+  the query parameters `period`, `from`, `to` (custom periods only), and `workspace_id` (left out for all workspaces);
+  `POST` takes a JSON `ReviewSummaryRequest` of `src/lib/api.ts`. Both answer
+  `{ "ok": true, "status": { "connected", "pending" } }`: whether the supervisor runs, and the open request with its
+  `requestedAt`, `state` (`writing`, or `failed` once 600 seconds passed without a summary), and `secondsLeft`, or
+  `null`. A `POST` for a summary that is still `writing` asks for nothing more and answers with that request. The
+  server keeps the open requests in its `review_summary_requests` setting for up to a day, and a saved summary ends its
+  request; `review-summary-changed` announces both. A body or query that names no period, or an unknown workspace, is
+  `400`, as is an order the supervisor refuses; `503` when no supervisor runs beside the server or it does not answer
+  within 10 seconds. An order that was not taken leaves no new request. A read-only device may read but not ask.
 - `GET /api/machines`, `GET /api/machines/{label}/config`, `POST /api/machines` and
   `GET /api/machines/jobs`: Settings > Dori's work computers (typed in `src/lib/machines.ts`).
   `GET /api/machines` answers `{ "ok": true, "machines": [...], "jobs": [...] }`: the server

@@ -115,6 +115,8 @@ const URGENT_KINDS = [
   // invalid output): once per head (id review-stalled:<repo>#<n>@<head>), so a failing or stalled review never waits
   // silently in the digest; later failures of that head stay digest REVIEW_FAILED until REVIEW_ESCALATED.
   "REVIEW_STALLED",
+  // The owner asked for a period's summary in the web app, which waits for it (lead-operations.md, Recap summaries).
+  "REVIEW_SUMMARY_REQUESTED",
 ] as const;
 
 /**

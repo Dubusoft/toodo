@@ -2,10 +2,12 @@
 // with the tasks it rests on, and what changed in the period since.
 
 import type { ReviewSummary, ReviewSummaryLine, ReviewSummaryRequest, ReviewSummaryTopic } from "../../../src/lib/api.ts";
+import type { ReviewSummaryOrder } from "../../../src/lib/review-summary-request.ts";
 import { changesSince, Period } from "../domain/review.ts";
 import { debugString, trim } from "../domain/rust.ts";
 import * as summaries from "../storage/review-summaries.ts";
 import type { StoredSummary } from "../storage/review-summaries.ts";
+import { setReviewSummaryRequest } from "../storage/review-summary-requests.ts";
 import type { Storage } from "../storage/storage.ts";
 import { command, invalidInput } from "./errors.ts";
 import type { Report } from "./report/report.ts";
@@ -94,7 +96,8 @@ function problems(
 }
 
 /** Saves the summary of a period, judged in the review time zone, in place of the one it has. One that names no task
- * for a line or topic, or a task the period does not have, is rejected with every reason and changes nothing. */
+ * for a line or topic, or a task the period does not have, is rejected with every reason and changes nothing. A saved
+ * one ends the request for it. */
 export const saveReviewSummary = command((storage: Storage, request: SaveReviewSummaryRequest): ReviewSummary => {
   const report = reviewOf(storage, request);
   const { period, now } = report;
@@ -124,8 +127,19 @@ export const saveReviewSummary = command((storage: Storage, request: SaveReviewS
     asOf,
     writtenAt: now,
   };
-  summaries.saveReviewSummary(storage.db, stored);
+  storage.transaction(() => {
+    summaries.saveReviewSummary(storage.db, stored);
+    setReviewSummaryRequest(storage.db, stored, null, now);
+  }, "immediate");
   return shown(storage, stored, report);
+});
+
+/** The period and workspace a summary is asked for, its days in the review time zone. */
+export type ReviewSummaryPeriod = Omit<ReviewSummaryOrder, "requestedAt">;
+
+export const reviewSummaryPeriod = command((storage: Storage, request: ReviewSummaryRequest): ReviewSummaryPeriod => {
+  const { period } = reviewOf(storage, request);
+  return { period: period.kind, from: period.from.toString(), to: period.to.toString(), workspaceId: request.workspaceId ?? null };
 });
 
 /** The summary of the period and workspace `request` names with what changed since, or `null` when none was written. */

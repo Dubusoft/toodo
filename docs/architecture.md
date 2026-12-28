@@ -435,6 +435,15 @@ An agent can write a short summary of a period with the MCP tool `save_review_su
   the period or is of another workspace, or with a task in two topics, and says every
   reason. Only the one line marked `nothingLeft`, which says that no work is left, names no
   task.
+- The web app asks Dori's lead for one through `POST /api/supervisor/review-summary`: the server records the request,
+  so a period is asked for once at a time, and the host hands the order to the supervisor, which wakes the lead. The
+  request ends when a summary of its workspace and days is saved, by the lead or any other agent, and counts as failed
+  after 10 minutes, when it can be asked for again (see [server.md](server.md)).
+- The Recap screen shows the summary above the completed tasks, each line with a toggle that opens the tasks it rests
+  on, and lists more than 10 completed tasks by its topics instead of by section. It says which records the summary
+  was written from and how many tasks were finished or reopened since, and never writes it again by itself. A recap
+  filtered by label, or saved, shows none. Its Write summary button (with 10 or fewer completed tasks, an item of the
+  Export menu) is left out without Dori and disabled while the supervisor is not connected.
 - To write one, the agent reads `review_report` with `format: "brief"`: the ID, title, and
   first sentence of the completion note of each task, and the time of the records. It passes
   that time as `as_of`; without it, the summary counts as written from the records of now.

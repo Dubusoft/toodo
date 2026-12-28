@@ -80,7 +80,7 @@ describe("App: review", () => {
     renderApp();
 
     fireEvent.click(await screen.findByRole("button", { name: "Recap" }));
-    const summary = await screen.findByRole("region", { name: "Summary" });
+    const summary = await screen.findByRole("region", { name: "Counts" });
     expect(within(summary).getByText("Completed").nextSibling).toHaveTextContent("1");
     // The commits count though no task links a pull request.
     expect(within(summary).getByText("Commits").nextSibling).toHaveTextContent("1");
@@ -141,7 +141,7 @@ describe("App: review", () => {
     expect(within(plan).queryByText("Estimate vs active time")).not.toBeInTheDocument();
     expect(within(plan).queryByText("Median lead time (planned to completed)")).not.toBeInTheDocument();
     expect(within(plan).queryByRole("list", { name: "Late tasks" })).not.toBeInTheDocument();
-    expect(within(screen.getByRole("region", { name: "Summary" })).queryByText("Commits")).not.toBeInTheDocument();
+    expect(within(screen.getByRole("region", { name: "Counts" })).queryByText("Commits")).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Previous week" }));
     expect(await screen.findByRole("button", { name: "Open #2 Fix login" })).toBeInTheDocument();
@@ -352,7 +352,7 @@ describe("App: review", () => {
     expect(within(remaining).getByText("Worked on")).toBeInTheDocument();
     expect(within(remaining).getByText("herdr").parentElement).toHaveTextContent(`herdr · ${formatWhen(at)}`);
     expect(mocked.reviewPeriod).toHaveBeenCalledWith("2026-10-12", "2026-10-18");
-    const summary = screen.getByRole("region", { name: "Summary" });
+    const summary = screen.getByRole("region", { name: "Counts" });
     expect(within(summary).getByText("Commits").nextSibling).toHaveTextContent("1");
     expect(within(summary).getByText("Remaining work").nextSibling).toHaveTextContent("1");
     expect(within(summary).queryByRole("list", { name: "Completed per month" })).not.toBeInTheDocument();
@@ -398,7 +398,7 @@ describe("App: review", () => {
     expect(screen.getByRole("heading", { name: "Year recap" })).toBeInTheDocument();
     expect(await screen.findByRole("region", { name: "Completed" })).toBeInTheDocument();
     expect(mocked.reviewPeriod).toHaveBeenLastCalledWith("2026-01-01", "2026-12-31");
-    const months = within(screen.getByRole("region", { name: "Summary" })).getByRole("list", {
+    const months = within(screen.getByRole("region", { name: "Counts" })).getByRole("list", {
       name: "Completed per month",
     });
     expect(within(months).getAllByRole("listitem")).toHaveLength(12);
@@ -506,7 +506,7 @@ describe("App: review", () => {
     renderApp();
 
     fireEvent.click(await screen.findByRole("button", { name: "Recap" }));
-    await screen.findByRole("region", { name: "Summary" });
+    await screen.findByRole("region", { name: "Counts" });
     expect(screen.queryByText("Year in review")).not.toBeInTheDocument();
 
     fireEvent.click(within(screen.getByRole("group", { name: "Recap period" })).getByRole("button", { name: "Year" }));
@@ -619,7 +619,7 @@ describe("App: review", () => {
     expect(shownTasks(remaining)).toEqual([1]);
     expect(within(remaining).getByText("Started")).toBeInTheDocument();
     expect(shownTasks(document.body)).toEqual([1]);
-    const summary = screen.getByRole("region", { name: "Summary" });
+    const summary = screen.getByRole("region", { name: "Counts" });
     expect(within(summary).getByText("Remaining work").nextSibling).toHaveTextContent("1");
     expect(within(summary).queryByText("Completed")).not.toBeInTheDocument();
   });
@@ -646,7 +646,7 @@ describe("App: review", () => {
     expect(await screen.findByText("No recorded activity in this week.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Show the week before" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Export" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("region", { name: "Summary" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Counts" })).not.toBeInTheDocument();
   });
 
   it("offers one Clear filters button when the filters match nothing", async () => {

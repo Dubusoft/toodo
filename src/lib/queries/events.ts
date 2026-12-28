@@ -11,7 +11,7 @@ import { invalidateTasks } from "./archive";
 import { cachedTasks } from "./tasks";
 
 /**
- * Applies the task, workspace, chat, and App language changes the server reports
+ * Applies the task, workspace, chat, recap summary, and App language changes the server reports
  * while the app is mounted, so a change made on another device or by an agent shows here too. A change to the chat,
  * and coming back to the app, also clear the notifications of decisions that are over.
  */
@@ -42,6 +42,10 @@ export function useServerEvents() {
         return queryClient.invalidateQueries({ queryKey: queryKeys.chat });
       }),
       events.appLanguageChanged.listen((event) => queryClient.setQueryData(appLanguageKey, event.payload)),
+      // An agent saved the summary of a period, or the lead was asked for one.
+      events.reviewSummaryChanged.listen(() =>
+        queryClient.invalidateQueries({ queryKey: queryKeys.reviewSummaries }),
+      ),
     ];
     return () => {
       for (const subscription of subscriptions) {

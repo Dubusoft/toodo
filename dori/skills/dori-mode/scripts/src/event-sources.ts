@@ -2,6 +2,7 @@ import { createHash, createHmac, randomUUID, timingSafeEqual } from "node:crypto
 import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 
+import type { ReviewSummaryOrder } from "../../../../../src/lib/review-summary-request.ts";
 import { DEFAULT_EVENT_POLICY, type EventPolicy, eventKind } from "./event-policy.ts";
 import { isRecord } from "./guards.ts";
 import { redactSecrets } from "./redact.ts";
@@ -57,6 +58,9 @@ const FILE_MAX_READ = 1 << 20;
 const NAME = /^[a-z0-9][a-z0-9._-]{0,40}$/;
 const KIND = /^[A-Z][A-Z0-9_]{1,40}$/;
 const EMIT_ID = /^[\w.:@/-]{1,120}$/;
+/** The one reserved kind the supervisor's own code spools: the web app's order for a period's summary. */
+const REVIEW_SUMMARY_KIND = "REVIEW_SUMMARY_REQUESTED";
+const REVIEW_SUMMARY_ID = "review-summary:";
 
 /**
  * Kinds the built-in code emits that change what the lead or the engine does (owner messages, lane claims, waits, ...):
@@ -202,10 +206,24 @@ export const queueEmit = (stateDir: string, kind: string, text: string, now: num
   const line = sourceText(text);
   if (!line) throw new SourceError("--text must not be empty");
   if (id !== undefined && !EMIT_ID.test(id)) throw new SourceError("--id must be 1-120 letters, digits or . _ : @ / -");
-  const eventId = `emit:${id ?? randomUUID()}`;
+  return spool(stateDir, `emit:${id ?? randomUUID()}`, kind, line, now);
+};
+
+const spool = (stateDir: string, id: string, kind: string, text: string, now: number): string => {
   const dir = join(stateDir, EMIT_DIR);
-  writeAtomic(dir, join(dir, `${now}-${randomUUID()}.json`), JSON.stringify({ id: eventId, kind, text: line, at: now }));
-  return eventId;
+  writeAtomic(dir, join(dir, `${now}-${randomUUID()}.json`), JSON.stringify({ id, kind, text, at: now }));
+  return id;
+};
+
+/** Spools the lead's order for a period's summary; the same order twice is one event. Returns the event id. */
+export const queueReviewSummary = (stateDir: string, order: ReviewSummaryOrder, now: number): string => {
+  const { period, from, to, requestedAt } = order;
+  const workspace = order.workspaceId ?? "all";
+  return spool(
+    stateDir, `${REVIEW_SUMMARY_ID}${workspace}:${from}:${to}:${requestedAt}`, REVIEW_SUMMARY_KIND,
+    `${period} ${from}..${to} workspace=${workspace} requested=${requestedAt}: write the recap summary (references/lead-operations.md, Recap summaries)`,
+    now,
+  );
 };
 
 type SourceStatusFile = { readonly at: number; readonly sources: Readonly<Record<string, SourceStatus>> };
@@ -411,8 +429,10 @@ export class EventSources {
       let item: { id?: unknown; kind?: unknown; text?: unknown };
       try {
         item = JSON.parse(readFileSync(path, "utf8"));
-        if (typeof item.id !== "string" || !item.id.startsWith("emit:") || typeof item.kind !== "string" || typeof item.text !== "string") throw new SourceError("not an emit record");
-        validKind(item.kind);
+        if (typeof item.id !== "string" || typeof item.kind !== "string" || typeof item.text !== "string") throw new SourceError("not an emit record");
+        const order = item.kind === REVIEW_SUMMARY_KIND;
+        if (!item.id.startsWith(order ? REVIEW_SUMMARY_ID : "emit:")) throw new SourceError("not an emit record");
+        if (!order) validKind(item.kind);
       } catch (e) {
         renameSync(path, `${path}.bad`);
         bad.push(`${file}: ${message(e)}`);

@@ -40,6 +40,7 @@ import { ManualLaneRoutes } from "./manual-lane.ts";
 import * as remote from "./remote.ts";
 import * as runnerEnroll from "./runner-enroll.ts";
 import * as push from "./push.ts";
+import * as reviewSummary from "./review-summary-request.ts";
 import * as rpc from "./rpc.ts";
 import type { Services } from "./services.ts";
 import * as setup from "./setup.ts";
@@ -60,6 +61,8 @@ export type RouterOptions = {
   readonly clientMetadata: ClientMetadataFetcher;
   /** The supervisor's scheduled jobs, when it runs beside the core (the host). */
   readonly schedules?: schedules.ScheduleBridge;
+  /** Asks Dori's lead for review summaries, when the supervisor runs beside the core (the host). */
+  readonly reviewSummary?: reviewSummary.ReviewSummaryBridge;
   /** Dori's config file, which the Settings page edits (the host); without it `/api/dori/config` is 404. */
   readonly doriConfig?: DoriConfigStore;
   /** Dori's secret store, which the Settings page lists and changes (the host); without it `/api/dori/secrets` is 404. */
@@ -239,6 +242,7 @@ export function createHandler(options: RouterOptions): Handler {
   };
   const supervisorStatus = new SupervisorStatusFeed();
   const scheduleBridge = options.schedules ?? null;
+  const reviewSummaryBridge = options.reviewSummary ?? null;
   const doriConfig = options.doriConfig ? new DoriConfigRoutes(options.doriConfig) : null;
   const doriSecrets = options.doriSecrets ? new DoriSecretsRoutes(options.doriSecrets, password, gate) : null;
   const secretsBody = (request: Request) => smallBody(request, DORI_SECRETS_BODY_LIMIT);
@@ -279,6 +283,9 @@ export function createHandler(options: RouterOptions): Handler {
     }],
     ["GET", /^\/api\/supervisor\/schedules$/, () => schedules.list(scheduleBridge)],
     ["POST", /^\/api\/supervisor\/schedules$/, (request) => schedules.change(scheduleBridge, request)],
+    ["GET", /^\/api\/supervisor\/review-summary$/, async (request) =>
+      reviewSummary.status(services, reviewSummaryBridge, new URL(request.url).searchParams)],
+    ["POST", /^\/api\/supervisor\/review-summary$/, (request) => reviewSummary.ask(services, reviewSummaryBridge, request)],
     ["GET", /^\/api\/machines$/, () => machines.list(machineBridge)],
     // A removed machine's workspaces stay, under no machine, and the navigation drops it at once.
     ["POST", /^\/api\/machines$/, (request) => machines.change(machineBridge, request, (machine) => {

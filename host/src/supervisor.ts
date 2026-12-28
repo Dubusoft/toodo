@@ -6,6 +6,7 @@ import {
   LANE_CONVERSATION_WAIT_MS, type LaneAnswerReply, type LaneAnswerRequest, type LaneConversationReply, type LaneConversationRequest, type LaneDirReply, type LaneDirRequest, type LaneSendReply, type LaneSendRequest,
 } from "../../src/lib/lane-conversation.ts";
 import type { MachineJob, MachineReply, MachineRequest } from "../../src/lib/machines.ts";
+import type { ReviewSummaryOrder, ReviewSummaryOrderReply } from "../../src/lib/review-summary-request.ts";
 import type { ScheduleReply, ScheduleRequest } from "../../src/lib/supervisor-schedules.ts";
 import {
   type GitHubSignal, HEARTBEAT_INTERVAL_MS, type HostToWorker, type ManualLaneEnded, type ServerUpdateReply, type ServerUpdateRequest, type WorkerToHost,
@@ -174,6 +175,11 @@ export class SupervisorHost {
     return this.#request<ScheduleReply>((id) => ({ type: "schedules", id, request }), this.#tune.requestTimeoutMs);
   }
 
+  /** Hands an order for a review summary to the running Worker, like `schedules`. */
+  reviewSummary(order: ReviewSummaryOrder): Promise<ReviewSummaryOrderReply> {
+    return this.#request<ReviewSummaryOrderReply>((id) => ({ type: "review-summary", id, order }), this.#tune.requestTimeoutMs);
+  }
+
   /** Hands a Settings > Dori request to the running Worker, like `schedules`. */
   machines(request: MachineRequest): Promise<MachineReply> {
     return this.#request<MachineReply>((id) => ({ type: "machines", id, request }), this.#tune.machinesTimeoutMs);
@@ -340,7 +346,7 @@ export class SupervisorHost {
       this.#emit({ kind: "ready", start });
     } else if (message.type === "stopped" && this.#stopping) {
       this.#stopping.finish(false);
-    } else if (message.type === "schedules" || message.type === "machines" || message.type === "manual-start"
+    } else if (message.type === "schedules" || message.type === "review-summary" || message.type === "machines" || message.type === "manual-start"
       || message.type === "manual-discard" || message.type === "manual-end" || message.type === "lane-terminal" || message.type === "lane-conversation"
       || message.type === "lane-dir" || message.type === "lane-send" || message.type === "lane-answer" || message.type === "server-update") {
       const request = this.#requests.get(message.id);

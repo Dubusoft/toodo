@@ -8,6 +8,7 @@ import {
 import { type AutoUpdate, readServerUpdateStatus } from "./auto-update.ts";
 import { leadContext } from "./commands/context.ts";
 import { envFilePath, loadEnvFile } from "./credentials.ts";
+import { queueReviewSummary } from "./event-sources.ts";
 import { GitHubSignals } from "./github-signals.ts";
 import { runSupervisor } from "./commands/supervise.ts";
 import { loadConfig } from "./config.ts";
@@ -160,6 +161,16 @@ self.addEventListener("message", (event: MessageEvent<HostToWorker | LaneHostToW
     || message.type === "lane-dir" || message.type === "lane-send" || message.type === "lane-answer") {
     void handleLaneRequest(message);
   }
+  // The web app's order for a period's summary: spooled, so the next pass wakes the lead with it.
+  else if (message.type === "review-summary") void configured.then((config) => {
+    const { id, order, type } = message;
+    try {
+      queueReviewSummary(config.stateDir, order, Date.now());
+      post({ type, id, reply: { ok: true } });
+    } catch (e) {
+      post({ type, id, reply: { ok: false, error: errText(e) } });
+    }
+  });
   else if (message.type === "server-update") void handleServerUpdate(message.id, message.request);
   else if (message.type === "github-events") githubSignals.push(message.events, Date.now());
   else void machinesReady.promise.then((admin) => admin.handle(message.request)).then((reply) => { post({ type: "machines", id: message.id, reply }); });
