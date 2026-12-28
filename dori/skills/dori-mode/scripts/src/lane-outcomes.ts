@@ -44,7 +44,7 @@ const UNREPORTED_FILE = "unreported.json";
 /** Reminders after the first wait reportTimeoutMin, then twice as long each time, up to this. */
 const REPORT_REPEAT_MAX_MS = 60 * 60_000;
 /** A reported outcome is kept this long, so a later outcome event of the same lane stays deduplicated. */
-const REPORTED_KEEP_MS = 7 * 24 * 60 * 60_000;
+export const REPORTED_KEEP_MS = 7 * 24 * 60 * 60_000;
 export const OUTCOME_LINE_MAX = 300;
 
 const LANE_KEY = /^[\w.-]+$/;
