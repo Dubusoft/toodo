@@ -7,6 +7,7 @@ import { heavyDirOf, laneCliMain } from "../src/runner/lane-cli.ts";
 import { serveLaneSocket } from "../src/runner/lanes.ts";
 import type { RunnerEventType } from "../src/runner/protocol.ts";
 import type { Connector, Transport } from "../src/runner/transport.ts";
+import type { Runner } from "../src/run.ts";
 import { memoryNetwork } from "./support/memory-transport.ts";
 import { connectUnix, listenUnix } from "../src/runner/unix-transport.ts";
 import { parseRequestText } from "../src/runner/decision-text.ts";
@@ -558,9 +559,9 @@ test("pr create and pr status send a github request for the lane's own key and p
 
   const refused = io();
   expect(await laneCliMain(["pr", "status", "--repo", "acme/app", "--head", "feat/x"], {
-    env, connect: scripted({ ok: false, code: "unavailable", detail: "the supervisor has no GitHub App access" }, requests), ...refused.deps,
+    env, connect: scripted({ ok: false, code: "GITHUB_AUTH_REQUIRED", detail: "run gh auth login" }, requests), ...refused.deps,
   })).toBe(1);
-  expect(refused.err).toEqual(["unavailable the supervisor has no GitHub App access"]);
+  expect(refused.err).toEqual(["GITHUB_AUTH_REQUIRED run gh auth login"]);
 });
 
 test("a malformed pr command exits 2 with its usage and connects nowhere", async () => {
@@ -593,52 +594,63 @@ test("a malformed pr command exits 2 with its usage and connects nowhere", async
   expect(credentialHelp.out[0]).toStartWith("usage: dori git-credential");
 });
 
-test("git-credential get answers github.com https paths with the supervisor's push token in git's credential format", async () => {
-  const requests: object[] = [];
-  const got = io();
-  // Made per run, so the repository holds nothing shaped like a credential.
-  const token = `t-${crypto.randomUUID()}`;
-  expect(await laneCliMain(["git-credential", "get"], {
-    env, connect: scripted({ ok: true, result: { token, expiresAt: 1_900_000_000_500 } }, requests), ...got.deps,
-    readStdin: async () => "protocol=https\r\nhost=GitHub.com\r\npath=/acme/app.git\r\n\r\nignored=after-blank\n",
-  })).toBe(0);
-  expect(requests).toEqual([{ kind: "github", op: "push-credential", repo: "acme/app", key: "lane-a", token: "tok-a" }]);
-  expect(got.out).toEqual(["username=x-access-token", `password=${token}`, "password_expiry_utc=1900000000"]);
-  expect(got.err).toEqual([]);
+test("git-credential never gives a credential: get for github.com names the dori commands, anything else is silent", async () => {
+  const connect: Connector = async () => { throw new Error("unused"); };
+  const input = (host: string) => `protocol=https\r\nhost=${host}\r\npath=acme/app.git\r\n\r\n`;
+  const said = io();
+  expect(await laneCliMain(["git-credential", "get"], { env, connect, ...said.deps, readStdin: async () => input("GitHub.com"), cli: "/r/bin/dori" })).toBe(0);
+  expect(said.out).toEqual([]);
+  expect(said.err).toHaveLength(1);
+  for (const text of ["/r/bin/dori git push", "/r/bin/dori git fetch", "--force-with-lease"]) expect(said.err[0]).toContain(text);
+  for (const [action, host] of [["store", "github.com"], ["erase", "github.com"], ["fill", "github.com"], ["get", "gitlab.com"]] as const) {
+    const r = io();
+    expect(await laneCliMain(["git-credential", action], { env, connect, ...r.deps, readStdin: async () => input(host) })).toBe(0);
+    expect(r).toMatchObject({ out: [], err: [] });
+  }
 });
 
-test("git-credential prints nothing and exits 0 for store, erase, other hosts, no path and every refusal", async () => {
-  let connects = 0;
-  const counting: Connector = async () => { connects += 1; throw new Error("unused"); };
-  for (const [args, input] of [
-    [["git-credential", "store"], `protocol=https\nhost=github.com\npath=acme/app.git\nusername=x\npassword=${crypto.randomUUID()}\n`],
-    [["git-credential", "erase"], "protocol=https\nhost=github.com\npath=acme/app.git\n"],
-    [["git-credential", "fill"], ""],
-    [["git-credential", "get"], "protocol=https\nhost=gitlab.com\npath=acme/app.git\n"],
-    [["git-credential", "get"], "protocol=http\nhost=github.com\npath=acme/app.git\n"],
-    [["git-credential", "get"], "protocol=https\nhost=github.com\n"],
-    [["git-credential", "get"], "protocol=https\nhost=github.com\npath=acme/app/extra\n"],
+/** Answers the lane CLI's git reads from `answers`, keyed by the arguments after `git`; anything else fails. */
+const gitReads = (answers: Readonly<Record<string, string>>): Runner => async (argv) => {
+  const out = answers[argv.slice(1).join(" ")];
+  return out === undefined ? { code: 1, out: "", err: "" } : { code: 0, out, err: "" };
+};
+const TIP = "a".repeat(40);
+const SEEN = "b".repeat(40);
+const CHECKOUT = {
+  "rev-parse --show-toplevel": "/w/app", "config --get remote.origin.url": "git@github.com:acme/app.git",
+  "symbolic-ref --quiet --short HEAD": "feat/x", "rev-parse --verify --quiet HEAD": TIP,
+};
+
+test("git push and fetch take the repo, branch, commit and lease from the checkout, and flags override", async () => {
+  const requests: object[] = [];
+  const lane = async (args: string[], answers: Readonly<Record<string, string>> = CHECKOUT) => {
+    const r = io();
+    const code = await laneCliMain(["git", ...args], { env, connect: scripted({ ok: true, result: { repo: "acme/app" } }, requests), run: gitReads(answers), ...r.deps });
+    return { code, ...r };
+  };
+  const sent = { kind: "github", repo: "acme/app", dir: "/w/app", key: "lane-a", token: "tok-a" };
+  expect(await lane(["push"])).toMatchObject({ code: 0, out: ['{"repo":"acme/app"}'], err: [] });
+  expect(requests.at(-1)).toEqual({ ...sent, op: "push", head: "feat/x", sha: TIP });
+  await lane(["push", "--force-with-lease"], { ...CHECKOUT, "rev-parse --verify --quiet refs/remotes/origin/feat/x": SEEN });
+  expect(requests.at(-1)).toEqual({ ...sent, op: "push", head: "feat/x", sha: TIP, lease: SEEN });
+  await lane(["push", "--force-with-lease", "--repo", "acme/lib", "--head", "feat/y"]);
+  expect(requests.at(-1)).toEqual({ ...sent, op: "push", repo: "acme/lib", head: "feat/y", sha: TIP, lease: "" });
+  await lane(["fetch"]);
+  expect(requests.at(-1)).toEqual({ ...sent, op: "fetch" });
+  expect(requests).toHaveLength(4);
+});
+
+test("a git command that is malformed or names no repo or branch exits 2 and connects nowhere", async () => {
+  const connect: Connector = async () => { throw new Error("unused"); };
+  const { "symbolic-ref --quiet --short HEAD": _branch, ...detached } = CHECKOUT;
+  for (const [args, answers, said] of [
+    [["pull"], CHECKOUT, "usage: dori git"], [["push", "origin"], CHECKOUT, "usage: dori git"], [["push", "--force"], CHECKOUT, "usage: dori git"],
+    [["fetch", "--head", "feat/x"], CHECKOUT, "usage: dori git"], [["push", "--repo", "acme"], CHECKOUT, "repo must be owner/name"],
+    [["push"], {}, "not in a git checkout"], [["push"], detached, "--head <branch>"],
+    [["fetch"], { ...CHECKOUT, "config --get remote.origin.url": "https://gitlab.com/acme/app.git" }, "--repo <owner/repo>"],
   ] as const) {
     const r = io();
-    expect(await laneCliMain([...args], { env, connect: counting, ...r.deps, readStdin: async () => input })).toBe(0);
-    expect(r.out).toEqual([]);
+    expect(await laneCliMain(["git", ...args], { env, connect, run: gitReads(answers), ...r.deps })).toBe(2);
+    expect(r.err.join("\n")).toContain(said);
   }
-  expect(connects).toBe(0);
-  const input = async () => "protocol=https\nhost=github.com\npath=acme/app.git\n";
-  const unavailable = io();
-  expect(await laneCliMain(["git-credential", "get"], {
-    env, connect: scripted({ ok: false, code: "unavailable", detail: "no App access" }, []), ...unavailable.deps, readStdin: input,
-  })).toBe(0);
-  expect(unavailable).toMatchObject({ out: [], err: [] });
-  const denied = io();
-  expect(await laneCliMain(["git-credential", "get"], {
-    env, connect: scripted({ ok: false, code: "GITHUB_OP_DENIED", detail: "acme/app is not the repo" }, []), ...denied.deps, readStdin: input,
-  })).toBe(0);
-  expect(denied.out).toEqual([]);
-  expect(denied.err).toEqual(["dori git-credential: GITHUB_OP_DENIED acme/app is not the repo"]);
-  const malformed = io();
-  expect(await laneCliMain(["git-credential", "get"], {
-    env, connect: scripted({ ok: true, result: { token: "a\nb", expiresAt: 1 } }, []), ...malformed.deps, readStdin: input,
-  })).toBe(0);
-  expect(malformed.out).toEqual([]);
 });

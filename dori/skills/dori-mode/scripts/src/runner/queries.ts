@@ -22,6 +22,7 @@ import { findSessionFile, procTable, resolvePaneSession, sessionDirOf } from "..
 import { checkDone, type SignalIo } from "../signals.ts";
 import { gitTools, toolVersions } from "../tool-versions.ts";
 import { gitFacts } from "./lane-git.ts";
+import { defaultRunnerDir, RUNNER_PATHS } from "./fs-safety.ts";
 import { omoThreadRead, readSessionTail, sessionWindow } from "./omo-read.ts";
 import type { OmoWatch } from "./omo-watch.ts";
 import { checkQuery, type RunnerPolicy } from "./policy.ts";
@@ -83,7 +84,10 @@ export type QueryDeps = {
   readonly toolJobs?: Pick<RunnerToolJobs, "read">;
   /** This host's omo.jsonc categories, read by `q.omo.config`; with it `q.machine.observe` reports `omoConfig`. */
   readonly omoConfig?: Pick<RunnerOmoConfig, "read">;
-  /** The home directory `q.lane.dag` reads lane DAG files under (lane-dag.ts laneDagFile; default the runner user's). */
+  /**
+   * The home directory `q.lane.dag` reads lane DAG files under (lane-dag.ts laneDagFile) and whose runner directory the
+   * network git reads run in; default the runner user's.
+   */
   readonly home?: string;
   /**
    * Whether `pane` is one of the runner's lanes whose omo watch waits on a question tool call; `q.screen` then sets
@@ -153,7 +157,10 @@ export const laneInspect = async (deps: QueryDeps, body: Body<"q.lane.inspect">)
   const cwd = body.cwd ?? record?.cwd ?? "";
   const cwdExists = cwd !== "" && exists(cwd);
   const git = body.git
-    ? await gitFacts(deps.run, { key: body.key, ...(cwdExists ? { cwd } : {}), roots: body.roots ?? [], branches: body.branches ?? [], exists })
+    ? await gitFacts(deps.run, {
+      key: body.key, ...(cwdExists ? { cwd } : {}), roots: body.roots ?? [], branches: body.branches ?? [], exists,
+      runnerDir: defaultRunnerDir(deps.home),
+    })
     : undefined;
   let done: LaneInspection["done"];
   if (body.done !== undefined) {
@@ -414,7 +421,7 @@ export const observeMachine = async (deps: QueryDeps, body: Body<"q.machine.obse
   const listed = panes;
   const sample: HostSample = await sampleHost(deps.run, deps.dataPath ?? "/", async () => listed?.length ?? -1, deps.readMemInfo);
   const guard = deps.guard && Object.keys(deps.guard).length > 0 ? { guard: deps.guard } : {};
-  const [versions, git] = body.tools ? await Promise.all([toolVersions(deps.run), gitTools(deps.run)]) : [];
+  const [versions, git] = body.tools ? await Promise.all([toolVersions(deps.run), gitTools(deps.run, join(defaultRunnerDir(deps.home), RUNNER_PATHS.git))]) : [];
   const tools = versions
     ? {
       tools: versions,

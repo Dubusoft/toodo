@@ -1,10 +1,10 @@
 /** The done flow's claim side: recording a lane's done claim, objecting to it, and withdrawing it (done-flow.ts). */
 import { randomUUID } from "node:crypto";
 
-import type { GitHubApi, GitHubPull, GitHubResult } from "./github-types.ts";
+import { GitHubAuthError, type GitHubApi, type GitHubPull, type GitHubResult } from "./github-types.ts";
 import { githubTargets } from "./github-events.ts";
 import { type Claim, type ClaimedPull, claimVersion, type Lane, statusOf, withStatus } from "./registry.ts";
-import { githubSignal, splitDone } from "./signals.ts";
+import { parseSignal, splitDone } from "./signals.ts";
 import { iso } from "./run.ts";
 import { openOperations } from "./operations.ts";
 import type { WorktreeFact } from "./branch-cleanup.ts";
@@ -44,16 +44,19 @@ export const claimWaitsForLead = (deps: FlowDeps, lane: Lane, claim?: Claim): bo
 /** The journal id of a claim's announcement: stable, so a repeated announcement after a crash is the same event. */
 export const claimEventId = (key: string, claim: Pick<Claim, "at" | "id">): string => `done-claim:${key}:${claimVersion(claim)}`;
 
-export const needsGitHub = (lane: Lane): boolean => Boolean(lane.claim?.pulls?.length) || splitDone(lane.done).some(githubSignal);
-
 /**
  * The lane's open same-repo PRs and their head SHA right now, read live from GitHub: the PRs its Done signals name and
  * those whose head is one of its branches. The claim records them, and the supervisor merges a PR only at exactly that
- * head (ci-follow.ts claimGate). A fork PR is never recorded, whatever its number or branch; a read that fails records
- * nothing for that target, so that PR is not auto-merged on this claim.
+ * head (ci-follow.ts claimGate). A missing sign-in blocks the claim, even for an issue-only lane. Other failed
+ * reads and fork PRs leave that target unbound, so it cannot be auto-merged on this claim.
  */
-export const claimBindings = async (ops: Pick<LaneOps, "inspect">, lane: Lane, github?: GitHubApi): Promise<ClaimedPull[]> => {
-  if (!github) return [];
+export const claimBindings = async (ops: Pick<LaneOps, "inspect">, lane: Lane, github: GitHubApi): Promise<ClaimedPull[]> => {
+  for (const part of splitDone(lane.done)) {
+    let signal;
+    try { signal = parseSignal(part); } catch { continue; }
+    if (signal.kind !== "closed") continue;
+    GitHubAuthError.check(await github.issueState(signal.repo, Number(signal.n)));
+  }
   const found = new Map<string, ClaimedPull>();
   const add = (repo: string, row: GitHubPull): void => {
     if (row.isCrossRepository !== false || row.state !== "OPEN" || typeof row.number !== "number" || typeof row.headRefOid !== "string" || !/^[0-9a-f]{40}$/.test(row.headRefOid)) return;
@@ -62,6 +65,7 @@ export const claimBindings = async (ops: Pick<LaneOps, "inspect">, lane: Lane, g
   const read = async (repo: string, what: string, answer: Promise<GitHubResult<GitHubPull | readonly GitHubPull[]>>): Promise<void> => {
     const r = await answer;
     if (!r.ok) {
+      GitHubAuthError.check(r);
       console.error(`CLAIM_PR_UNREAD ${lane.key} ${what} ${repo}: ${r.code ? `exit ${r.code}: ` : ""}${r.error}`);
       return;
     }
@@ -113,12 +117,15 @@ export const claimDone = async (deps: FlowDeps, lane: Lane, evidence: string, fi
     if (lane.pane) await steerLane(deps, lane, "claim", `[system] done claim not recorded: ${refused}`);
     return refused;
   }
-  if (!deps.github && (needsGitHub(lane) || (await githubTargets([lane], deps.ops)).size)) {
-    const refused = `LANE_DONE_NOT_CLAIMED ${lane.key}: GitHub App unavailable; have the lane report done again through the Toodo host`;
+  let pulls: ClaimedPull[];
+  try {
+    pulls = await claimBindings(deps.ops, lane, deps.github);
+  } catch (e) {
+    if (!(e instanceof GitHubAuthError)) throw e;
+    const refused = `LANE_DONE_NOT_CLAIMED ${lane.key}: GitHub access failed: ${e.message}; then have the lane report done again`;
     if (lane.pane) await steerLane(deps, lane, "claim", `[system] done claim not recorded: ${refused}`);
     return refused;
   }
-  const pulls = await claimBindings(deps.ops, lane, deps.github);
   const at = iso(deps.clock);
   let closed = false;
   const claimed = await deps.registry.update(lane.key, (current) => {

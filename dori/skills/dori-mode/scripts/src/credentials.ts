@@ -56,6 +56,14 @@ export const loadEnvFile = (env: Record<string, string | undefined>, path: strin
 };
 
 /**
+ * Sets the env file's GitHub token in `env`, as the supervisor Worker does with the whole file, so the lead's `dori` and
+ * `dori doctor` use gh as the account the supervisor uses. Never for a runner: its lanes must not come near the token.
+ */
+export const loadGitHubToken = (env: Record<string, string | undefined>, path: string): void => {
+  for (const [name, value] of readEnvFile(path)) if (name === "GH_TOKEN" || name === "GITHUB_TOKEN") env[name] = value;
+};
+
+/**
  * The names of the entries of the env file at `path`, in file order, never their values; none when the file does not
  * exist. The supervisor withholds them from the local runner it starts, so a lane never inherits the lead's secrets.
  */

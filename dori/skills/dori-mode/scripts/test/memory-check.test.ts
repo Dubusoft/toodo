@@ -377,10 +377,11 @@ test("the supervisor's sweeps include the memory sweep, so its line reaches the 
   expect(queue.filter((line) => line.startsWith("MEMORY_CHECK "))).toHaveLength(1);
 });
 
-test("without the App each distinct PR is unchecked and closed lanes are still checked", async () => {
+test("when gh is missing each distinct PR is unchecked and closed lanes are still checked", async () => {
   const { deps, calls } = await setup(HUMAN.replace("PR #9", "acme/app#7 and PR #9"));
-  const report = await checkMemory({ ...deps, github: undefined }, "/home/test");
-  expect(report.unchecked).toEqual([7, 9].map((n) => `PR acme/app#${n}: GitHub App unavailable; use the Toodo host`));
+  const github = fakeGitHubApi({ pull: async () => ({ ok: false, code: 1, error: "gh is not ready: install gh" }) });
+  const report = await checkMemory({ ...deps, github }, "/home/test");
+  expect(report.unchecked).toEqual([7, 9].map((n) => `PR acme/app#${n}: gh is not ready: install gh`));
   expect(report.stale.map((s) => s.refs)).toEqual([["closed lane dori-ack", "closed lane hsj-dead"]]);
   expect(calls).toEqual([]);
 });

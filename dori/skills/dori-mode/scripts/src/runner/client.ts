@@ -61,8 +61,8 @@ export const SECRET_TIMEOUT_MS = 30_000;
 export const SECRET_RUN_TIMEOUT_MS = SECRET_COMMAND_MAX_TIMEOUT_SEC * 1000 + 60_000;
 
 /**
- * How long `githubOp` waits: the supervisor may wait up to 15 s for a token and make two GitHub requests of up to 30 s
- * each (a status read follows its PR list with the checks), plus a margin for the hops.
+ * How long `githubOp` waits: the supervisor makes a few GitHub requests of up to 30 s each (a status read follows its
+ * PR list with the PR and its checks). A push or fetch grant makes none; the git transfer itself runs on this runner.
  */
 const GITHUB_OP_TIMEOUT_MS = 120_000;
 
@@ -389,7 +389,7 @@ export class RunnerClient {
     if (this.connected && this.session && !this.githubOps) {
       return Promise.resolve({
         ok: false, code: GITHUB_OP_CODES.outdated,
-        detail: "the supervisor is too old for dori pr and dori git-credential (no github.op support); update it with dori update",
+        detail: "the supervisor is too old for dori pr and dori git (no github.op support); update it with dori update",
       });
     }
     return this.secretAsk("github.op", (rid, session, head) => ({

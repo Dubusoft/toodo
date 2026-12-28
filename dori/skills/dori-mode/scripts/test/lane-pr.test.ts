@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 
-import type { GitHubApi, GitHubPull, GitHubRollupItem, GitHubTokens } from "../src/github-types.ts";
+import type { GitHubApi, GitHubPull, GitHubRollupItem } from "../src/github-types.ts";
 import { fakeGitHubApi } from "./fake-github.ts";
 import { checksSummary, laneGitHubOp, type LanePrDeps } from "../src/lane-pr.ts";
 import type { GitHubOpRequest } from "../src/runner/github-op.ts";
@@ -53,6 +53,7 @@ const LANES = [
 const setup = (over: Partial<LanePrDeps> = {}) => {
   const logs: string[] = [];
   const deps: LanePrDeps = {
+    github: fakeGitHubApi({ pullsByHead: async () => ({ ok: false, code: 1, error: "gh is not ready: run gh auth login" }) }),
     openLanes: async () => LANES, mergeBase: () => "dev", log: (line) => { logs.push(line); }, ...over,
   };
   return { run: laneGitHubOp(deps), logs };
@@ -62,12 +63,13 @@ const create = (over: Partial<GitHubOpRequest> = {}): GitHubOpRequest => ({
   op: "pr-create", key: "lane-a", repo: "acme/app", head: "feat/x", base: "dev", title: "Add x", body: "private body text", ...over,
 });
 
-test("without deps.github a PR operation answers the fixed code unavailable, and without tokens so does a push credential", async () => {
+test("when gh is signed out a PR operation needs a sign-in on the host; a push or fetch is still granted", async () => {
   const { run } = setup();
-  expect(await run("local", create())).toMatchObject({ ok: false, code: "unavailable" });
-  expect(await run("local", { op: "pr-status", key: "lane-a", repo: "acme/app", head: "feat/x" })).toMatchObject({ ok: false, code: "unavailable" });
-  const { run: withApi } = setup({ github: fakeGitHub().github });
-  expect(await withApi("local", { op: "push-credential", key: "lane-a", repo: "acme/app" })).toMatchObject({ ok: false, code: "unavailable" });
+  expect(await run("local", create())).toMatchObject({ ok: false, code: "GITHUB_AUTH_REQUIRED" });
+  expect(await run("local", { op: "pr-status", key: "lane-a", repo: "acme/app", head: "feat/x" })).toMatchObject({ ok: false, code: "GITHUB_AUTH_REQUIRED" });
+  // The grant is the lane's own Done signal, spelled as there.
+  expect(await run("local", { op: "push", key: "lane-a", repo: "Acme/App", head: "feat/x" })).toEqual({ ok: true, result: { repo: "acme/app", head: "feat/x" } });
+  expect(await run("local", { op: "fetch", key: "lane-a", repo: "Acme/App" })).toEqual({ ok: true, result: { repo: "acme/app" } });
 });
 
 test("only an open lane of the asking runner with a pr Done signal for that repo and head is allowed", async () => {
@@ -85,6 +87,14 @@ test("only an open lane of the asking runner with a pr Done signal for that repo
   await denied("local", create({ repo: "acme/other" }), "acme/other is not the repo");
   await denied("local", create({ head: "feat/y" }), "feat/y is not the branch");
   await denied("local", create({ base: "main" }), "base main is not the configured merge base dev");
+  for (const op of ["push", "fetch"] as const) {
+    const git = (over: Partial<GitHubOpRequest>): GitHubOpRequest => ({ op, key: "lane-a", repo: "acme/app", ...(op === "push" ? { head: "feat/x" } : {}), ...over });
+    await denied("local", git({ key: "lane-closed" }), "lane-closed is not an open lane");
+    await denied("worker-2", git({ key: "lane-w" }), "not a lane of runner worker-2");
+    await denied("local", git({ key: "lane-plain" }), "has no pr <owner/repo> <branch> Done signal");
+    await denied("local", git({ repo: "acme/other" }), "acme/other is not the repo");
+  }
+  await denied("local", { op: "push", key: "lane-a", repo: "acme/app", head: "feat/y" }, "feat/y is not the branch");
   expect(fake.calls).toEqual([]);
   expect(logs.some((l) => l.startsWith("RUNNER_FORGED_GITHUB_OP runner=worker-2 lane=lane-w"))).toBe(true);
 });
@@ -152,34 +162,17 @@ test("checksSummary judges each check by its newest run", () => {
   expect(checksSummary([pending])).toBe("pending");
 });
 
-test("push-credential mints a push token only for the lane's own repo and returns only the token and its expiry", async () => {
-  const asked: [string, string][] = [];
-  // Made per run, so the repository holds nothing shaped like a credential.
-  const token = `t-${crypto.randomUUID()}`;
-  const tokens: GitHubTokens = async (repo, purpose) => {
-    asked.push([repo, purpose]);
-    return { ok: true, token, expiresAt: 1_900_000_000_000, installationId: 5, repo, purpose, botLogin: "toodo[bot]" };
-  };
-  const { run, logs } = setup({ tokens });
-  expect(await run("local", { op: "push-credential", key: "lane-a", repo: "Acme/App" }))
-    .toEqual({ ok: true, result: { token, expiresAt: 1_900_000_000_000 } });
-  expect(asked).toEqual([["acme/app", "push"]]);
-  expect(await run("local", { op: "push-credential", key: "lane-a", repo: "acme/other" })).toMatchObject({ ok: false, code: "GITHUB_OP_DENIED" });
-  expect(await run("local", { op: "push-credential", key: "lane-plain", repo: "acme/app" })).toMatchObject({ ok: false, code: "GITHUB_OP_DENIED" });
-  expect(asked).toHaveLength(1);
-  expect(logs.join("\n")).not.toContain(token);
-
-  const refusing = (error: "not-installed" | "unavailable"): GitHubTokens => async () => ({ ok: false, error, detail: "x" });
-  expect(await setup({ tokens: refusing("not-installed") }).run("local", { op: "push-credential", key: "lane-a", repo: "acme/app" }))
-    .toEqual({ ok: false, code: "GITHUB_OP_FAILED", detail: "toodo.dev refused a push token: not-installed" });
-  expect(await setup({ tokens: refusing("unavailable") }).run("local", { op: "push-credential", key: "lane-a", repo: "acme/app" }))
-    .toMatchObject({ ok: false, code: "unavailable" });
-});
-
-test("a token the API could not get falls back as unavailable; any other GitHub failure is GITHUB_OP_FAILED", async () => {
+test("a gh that is not signed in is GITHUB_AUTH_REQUIRED with the fix; any other GitHub failure is GITHUB_OP_FAILED", async () => {
   const fake = fakeGitHub();
-  const github: GitHubApi = { ...fake.github, pullsByHead: async () => ({ ok: false, code: 1, error: "github token unavailable: unavailable" }) };
-  expect(await setup({ github }).run("local", create())).toMatchObject({ ok: false, code: "unavailable" });
-  const down: GitHubApi = { ...fake.github, pullsByHead: async () => ({ ok: false, code: 1, status: 502, error: "github answered HTTP 502" }) };
-  expect(await setup({ github: down }).run("local", create())).toEqual({ ok: false, code: "GITHUB_OP_FAILED", detail: "github answered HTTP 502" });
+  const answering = (failure: { readonly error: string; readonly status?: number }): GitHubApi =>
+    ({ ...fake.github, pullsByHead: async () => ({ ok: false, code: 1, ...failure }) });
+  for (const failure of [{ error: "gh is not ready: run gh auth login" }, { status: 401, error: "Bad credentials (HTTP 401): run gh auth login" }]) {
+    const { run, logs } = setup({ github: answering(failure) });
+    const reply = await run("local", create());
+    expect(reply).toMatchObject({ ok: false, code: "GITHUB_AUTH_REQUIRED" });
+    expect(reply.ok ? "" : reply.detail).toMatch(/run gh auth login.*owner or the lead.*Toodo host/);
+    expect(logs).toEqual(["LANE_GITHUB_OP_REFUSED runner=local lane=lane-a op=pr-create repo=acme/app code=GITHUB_AUTH_REQUIRED"]);
+  }
+  expect(await setup({ github: answering({ status: 502, error: "github answered HTTP 502" }) }).run("local", create()))
+    .toEqual({ ok: false, code: "GITHUB_OP_FAILED", detail: "github answered HTTP 502" });
 });

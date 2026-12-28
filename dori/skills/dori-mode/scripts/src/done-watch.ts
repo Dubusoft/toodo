@@ -3,7 +3,7 @@
  * tick.
  */
 import { type Claim, claimVersion, type Lane, ownerDriven, statusOf, withStatus } from "./registry.ts";
-import type { GitHubResult } from "./github-types.ts";
+import { GitHubAuthError, type GitHubResult } from "./github-types.ts";
 import { iso } from "./run.ts";
 import { plan, settleOperation } from "./operations.ts";
 import { type Check, parseSignal } from "./signals.ts";
@@ -14,7 +14,7 @@ import { FINAL_REPORT_MARK, OUTCOME_LINE_MAX, reportRule } from "./lane-outcomes
 import { openAsks } from "./auto-report.ts";
 import { latestChecks, type RollupCheck } from "./check-rollup.ts";
 import type { FlowDeps, Emit } from "./done-flow.ts";
-import { needsGitHub, EVENT_TEXT_MAX, eventText, machineClose, claimWaitsForLead, claimEventId, blockingWait, objectDone, unpushedIn } from "./done-claim.ts";
+import { EVENT_TEXT_MAX, eventText, machineClose, claimWaitsForLead, claimEventId, blockingWait, objectDone, unpushedIn } from "./done-claim.ts";
 import { closedEvent, CLOSE_ACTION, closeId, closeLane, noPrClose, resumeOperations, laneMeta, settleSkipped } from "./done-close.ts";
 import { releaseFinalReport, pushClaimClose, finishSupervisorClose, laneMerges, mergeConfirmed } from "./done-finish.ts";
 
@@ -39,7 +39,7 @@ type PullView = WaitView & {
 };
 
 export const viewPull = async (github: FlowDeps["github"], repo: string, n: number, checks: boolean): Promise<GitHubResult<PullView>> =>
-  github ? github.pull(repo, n, checks ? { checks: true } : {}) : { ok: false, code: 1, error: "GitHub App unavailable" };
+  github.pull(repo, n, checks ? { checks: true } : {});
 
 const conflicting = (view: WaitView): boolean => view.mergeable === "CONFLICTING" || view.mergeStateStatus === "DIRTY";
 
@@ -84,6 +84,7 @@ const preverifyClaim = async (deps: FlowDeps, lane: Lane): Promise<{ readonly sn
   for (const bound of pulls.slice(0, SNAPSHOT_PRS)) {
     const ref = `${bound.repo}#${bound.number}`;
     const r = await viewPull(deps.github, bound.repo, bound.number, true);
+    GitHubAuthError.check(r);
     const view = r.ok ? r.value : undefined;
     if (!view) { parts.push(`pr=#${bound.number} head=${bound.sha.slice(0, 7)} checks=UNREAD conflict=UNREAD`); clean = false; continue; }
     const head = view.headRefOid ?? bound.sha;
@@ -111,6 +112,7 @@ const preverifyClaim = async (deps: FlowDeps, lane: Lane): Promise<{ readonly sn
       sig = !checks.length ? "none" : checks.every((c) => c.ok) ? "ok" : noPr?.notAdopted ? "not-adopted" : noPr?.reported ? "reported" : `${checks.filter((c) => c.ok).length}/${checks.length}`;
     }
   } catch (e) {
+    if (e instanceof GitHubAuthError) throw e;
     console.error(`CLAIM_PREVERIFY_UNREAD ${lane.key}: ${e instanceof Error ? e.message : String(e)}`);
   }
   return { snapshot: `verified: ${parts.join(" ")} sig=${sig}`, reasons, clean: clean && (sig === "ok" || sig === "not-adopted" || sig === "reported") && !parts.includes("git=UNREAD") && !reasons.length };
@@ -196,6 +198,7 @@ const mergeWait = async (deps: FlowDeps, lane: Lane, failing: readonly Check[], 
     let found = false;
     for (const bound of candidates) {
       const r = await viewPull(deps.github, bound.repo, bound.number, true);
+      GitHubAuthError.check(r);
       if (r.ok && s.kind === "pr" && r.value.headRefName !== s.branch) continue;
       found = true;
       const blocker = r.ok ? mergeBlocker(`${s.repo}#${bound.number}`, bound.sha, r.value) : undefined;
@@ -226,6 +229,7 @@ const boundMergeWait = async (deps: FlowDeps, lane: Lane, start: number): Promis
   let waiting = false;
   for (const bound of lane.claim?.pulls ?? []) {
     const r = await viewPull(deps.github, bound.repo, bound.number, true);
+    GitHubAuthError.check(r);
     if (!r.ok) { waiting ||= !waitOver; continue; }
     const view = r.value;
     if (view.state === "OPEN" && conflicting(view)) { why.push(`${bound.repo}#${bound.number} conflicts with its base`); continue; }
@@ -302,6 +306,7 @@ const settle = async (deps: FlowDeps, lane: Lane, evidence: string, start: numbe
   }
   const result = await closeLane(deps, verified, `Done: ${evidence}`, { pre: { checks }, ...noPr, finishTask: Boolean(deps.finishTask) });
   if (!result.closed) {
+    if (result.githubAuth) throw new GitHubAuthError(result.githubAuth);
     if (result.superseded) return { line: settleSkipped(lane.key, result.superseded) };
     const current = (await deps.registry.read(lane.key)) ?? verified;
     if (statusOf(current) !== "verified-done" || claimVersion(current.claim) !== claimVersion(verified.claim)) {
@@ -332,11 +337,6 @@ const watchLane = async (deps: FlowDeps, listed: Lane, push: Emit): Promise<void
   // web-manual lane's: its owner drives it and completes its task. A lane the owner took over keeps its claim as it is
   // (not announced, objected to, settled or closed) until the owner releases it; the next pass after that goes on.
   if (lane.review || ownerDriven(lane)) return;
-  if (!deps.github && needsGitHub(lane)) {
-    await push(`LANE_WATCH_WARN ${lane.key} GitHub App unavailable; use the Toodo host`,
-      `watch-github:${lane.key}:${claimVersion(claim)}`, laneMeta(lane));
-    return;
-  }
   const machine = machineClose(lane);
   if (!claim.emitted) {
     // Enqueued before the emitted mark is saved: a crash in between repeats the announcement instead of losing it
@@ -463,7 +463,12 @@ export const watchTick = async (
     const queued = pending !== undefined && cleanupPending(deps, listed);
     if (queued) pending.keys.add(listed.key);
     if (!admitted(listed.machine)) continue;
+    let authVersion: string | undefined;
     try {
+      if (statusOf(listed) === "done-claimed" && listed.claim?.pulls?.length && deps.claimChecks && deps.claimRevision) {
+        authVersion = JSON.stringify(["github-auth", claimVersion(listed.claim), deps.claimRevision(listed)]);
+        if (deps.claimChecks.get(listed.key) === authVersion) continue;
+      }
       await watchLane(deps, listed, push);
       // Only a lane that had queued cleanup can settle it; the pass's copy is stale, so the registry is read again.
       if (queued) {
@@ -472,6 +477,12 @@ export const watchTick = async (
       }
     } catch (e) {
       if ((e as { code?: unknown } | null)?.code === "RUNNER_UNAVAILABLE" && !admitted(listed.machine)) continue;
+      if (e instanceof GitHubAuthError) {
+        await push(`LANE_WATCH_WARN ${listed.key} ${e.message}`,
+          `watch-github:${listed.key}:${claimVersion(listed.claim)}`, laneMeta(listed));
+        if (authVersion) deps.claimChecks?.set(listed.key, authVersion);
+        continue;
+      }
       await push(`LANE_WATCH_WARN ${listed.key} ${(e instanceof Error ? e.message : String(e)).replace(/\s+/g, " ").slice(0, 200)}`);
     }
   }

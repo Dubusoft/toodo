@@ -4,7 +4,7 @@ import { Database, SQLiteError } from "bun:sqlite";
 
 import { laneModel } from "./config.ts";
 import { laneOutcomeEventId } from "./autopilot.ts";
-import { needsGitHub } from "./done-claim.ts";
+import { GitHubAuthError } from "./github-types.ts";
 import { closeLane, closeRunning, finishSupervisorClose, type FlowDeps, finishedReason } from "./done-flow.ts";
 import { LaunchError, launchLane, prepareLeadLaneBrief, recoveryFields, restoreFileProposal, SandboxRefusal, startupLine } from "./launch.ts";
 import { runnerJournalHead } from "./runner/lanes-hub.ts";
@@ -294,8 +294,12 @@ const recoverOne = async (deps: FlowDeps, lane: Lane, enqueue: RecoveryEnqueue |
   // An unresolved proposal may still start. Its journal/result must settle before a new recovery.
   if (current.pendingFileRun) return [];
   // A lane whose work is finished (Done signals hold, PR merged) is never relaunched: close it, or leave it for the close.
-  if (!deps.github && needsGitHub(current)) return [`LANE_RECOVERY_HELD ${lane.key} GitHub App unavailable; use the Toodo host`];
-  const finished = await finishedReason(deps, current);
+  let finished;
+  try { finished = await finishedReason(deps, current); }
+  catch (e) {
+    if (!(e instanceof GitHubAuthError)) throw e;
+    return [`LANE_RECOVERY_HELD ${lane.key} ${e.message}`];
+  }
   if (finished) {
     const closed = await closeLane(deps, current, `recovery: ${finished}; not relaunched`, { finishTask: Boolean(deps.finishTask) });
     const event = `LANE_RECOVERY_SKIPPED ${lane.key} ${lane.pane ?? "-"} ${reason}: ${finished}; ${closed.closed ? "lane closed" : `not relaunched, left for the supervisor's next pass (${closed.lines.at(-1) ?? "refused"})`}`;

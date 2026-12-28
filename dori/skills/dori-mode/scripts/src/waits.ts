@@ -134,7 +134,7 @@ export class Waits {
   /** Process-local so the first pass after a restart checks even a wait whose persisted nextAt is in the future. */
   private checked = new Set<string>();
   /**
-   * Machine waits use the remote runner except for GitHub signals, which need the supervisor's App.
+   * Machine waits use the remote runner except for GitHub signals, which use the supervisor's gh sign-in.
    */
   constructor(
     private readonly stateDir: string, private readonly maxFailures = WAIT_MAX_FAILURES, private readonly remote?: RunnerCall,
@@ -234,7 +234,7 @@ export class Waits {
     emit: (id: string, line: string, meta?: EventMeta) => void,
     check: (wait: Wait, signal: AbortSignal) => Promise<Check> = (wait, signal) =>
       checkSignal(wait.until, (argv, opts) => run(argv, { ...opts, ...(wait.machine ? {} : { cwd: wait.cwd }), timeoutMs: WAIT_CHECK_MS }), {
-        ...(wait.machine ? {} : { cwd: wait.cwd }), http: (req) => fetchHttp({ ...req, signal }), ...(this.github ? { github: this.github } : {}),
+        ...(wait.machine ? {} : { cwd: wait.cwd }), http: (req) => fetchHttp({ ...req, signal }), github: this.github,
       }),
     pass?: Pick<GitHubPass, "repos" | "issueRepos" | "sync">,
   ): Promise<void> {
@@ -289,7 +289,10 @@ export class Waits {
               }),
             ]);
             if (wait.deadline !== undefined && wait.deadline <= now()) outcome = "WAIT_TIMEOUT";
-            else if (checked.error !== undefined) failure = checked.error;
+            else if (checked.githubAuth) {
+              failure = checked.detail;
+              emit(`wait-github:${wait.id}`, `HOST_GITHUB wait ${wait.key} ${failure}`);
+            } else if (checked.error !== undefined) failure = checked.error;
             else if (checked.ok) outcome = "WAIT_DONE";
           } catch (e) {
             if (wait.deadline !== undefined && wait.deadline <= now()) outcome = "WAIT_TIMEOUT";

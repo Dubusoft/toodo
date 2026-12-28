@@ -3,6 +3,7 @@ import { join, win32 } from "node:path";
 import type { Pane } from "../panes.ts";
 import type { Ran, Runner } from "../run.ts";
 import type { ProcessInfo } from "../runner/protocol.ts";
+import { ghExecutable } from "./gh.ts";
 import { HC_PANE_PREFIX, type OpenSpec, type OpenedSession, type SessionRuntime } from "./types.ts";
 
 /** The oldest hc the adapter is tested against; an older one is updated before a lane opens on it. */
@@ -88,8 +89,11 @@ export const hcExecutable = (
   return ["hc.exe", "herdr-core.exe"].map((name) => win32.join(dir, name)).find((path) => exists(path)) ?? "hc";
 };
 
-/** `argv` as it is spawned: an `hc` command runs hcExecutable, anything else as it is. */
-export const spawnArgv = (argv: readonly string[]): string[] => (argv[0] === "hc" ? [hcExecutable(), ...argv.slice(1)] : [...argv]);
+/** `argv` as it is spawned: an `hc` command runs hcExecutable, a `gh` command ghExecutable, anything else as it is. */
+export const spawnArgv = (argv: readonly string[]): string[] =>
+  argv[0] === "hc" ? [hcExecutable(), ...argv.slice(1)]
+  : argv[0] === "gh" ? [ghExecutable(), ...argv.slice(1)]
+  : [...argv];
 
 /**
  * Makes sure hc is on this host at HC_MIN_VERSION or later: a missing hc is installed with the release installer

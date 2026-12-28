@@ -7,6 +7,7 @@ const APP = "Toodo Connector for GitHub";
 
 /**
  * What to tell the owner after `dori repos add <repo>`, one line per entry, empty when the GitHub App reaches the repo.
+ * The App only delivers the repo's webhooks (PR and CI updates); Dori reads and writes it with gh and git.
  * The check only advises: whatever goes wrong reading the server's `/api/github` becomes a GITHUB_APP_UNKNOWN line.
  * A missing App links to the owner's existing installation (repositories are added there) or else to a fresh install.
  */
@@ -28,8 +29,9 @@ export const githubAppLines = async (
   const link = view.installations.find((i) => i.account.toLowerCase() === owner)?.manageUrl ?? view.installUrl;
   return [
     `GITHUB_APP_MISSING ${repo}`,
-    `The ${APP} app does not reach ${repo}: the owner installs it for that repository from Settings > Account & devices`
-      + ` > GitHub in the Toodo app.${link === null ? " Installing is unavailable on this server right now." : ` Install link: ${link}`}`,
+    `The ${APP} app does not reach ${repo}, so Dori gets no webhooks (PR and CI updates) from it; reading and writing it`
+      + " uses gh and git and does not need the app. The owner installs it for that repository from Settings >"
+      + ` Account & devices > GitHub in the Toodo app.${link === null ? " Installing is unavailable on this server right now." : ` Install link: ${link}`}`,
   ];
 };
 

@@ -6,6 +6,7 @@ import { die, leadContext } from "./commands/context.ts";
 import { statusMain } from "./commands/status.ts";
 import { commandHelp, USAGE } from "./commands/usage.ts";
 import { loadConfig } from "./config.ts";
+import { envFilePath, loadGitHubToken } from "./credentials.ts";
 import { LaneMessageError } from "./lane-messages.ts";
 import { LaneOpsError } from "./lane-ops.ts";
 import { LaunchError } from "./launch.ts";
@@ -15,7 +16,6 @@ import { Registry } from "./registry.ts";
 import { ReposError } from "./repos.ts";
 import { setDefaultRunTimeout } from "./run.ts";
 import { RunnerUnavailable } from "./runner/call.ts";
-import { cliGitHub, cliSocketPath } from "./runner/cli-relay.ts";
 import { defaultRunnerDir } from "./runner/fs-safety.ts";
 import { laneCliMain } from "./runner/lane-cli.ts";
 import { resolveLaneContext } from "./runner/lane-identity.ts";
@@ -25,8 +25,8 @@ import { StoreError } from "./store.ts";
 import { convertJsonState } from "./store-convert.ts";
 
 // The lane-mode gate runs before anything else (help, setup, runner *, loadConfig): inside a lane dori takes only the
-// lane commands (runner/lane-cli.ts LANE_CLI_COMMANDS: report, claim-done, lane status, heavy, secret, host, toodo, pr
-// and git-credential), all over the runner's lane socket, and opens no registry, store, journal, inbox or state-dir
+// lane commands (runner/lane-cli.ts LANE_CLI_COMMANDS: report, claim-done, lane status, heavy, secret, host, toodo, pr,
+// git and git-credential), all over the runner's lane socket, and opens no registry, store, journal, inbox or state-dir
 // file.
 {
   if (resolveLaneContext(process.env) !== undefined) {
@@ -42,6 +42,8 @@ if (help !== undefined) {
   console.log(help);
   process.exit(0);
 }
+
+if (process.argv[2] !== "runner") loadGitHubToken(process.env, envFilePath());
 
 if (process.argv[2] === "setup") {
   const { setupMain } = await import("./setup-cli.ts");
@@ -86,10 +88,8 @@ if (loopFlag !== undefined && (typeof loopFlag !== "string" || !/^\d+(\.\d+)?$/.
   die(`usage: dori ${command} [--loop MIN]: --loop takes a number of minutes (0 runs once), got ${typeof loopFlag === "string" ? JSON.stringify(loopFlag) : "no value"}`, 2);
 }
 
-// GitHub goes through the supervisor, which alone holds the App tokens; undefined when it is down or has none.
-const github = await cliGitHub(cliSocketPath(defaultRunnerDir()));
 try {
-  await found.run(leadContext(config, new Registry(config.stateDir), command, rest, flags, github));
+  await found.run(leadContext(config, new Registry(config.stateDir), command, rest, flags));
 } catch (e) {
   // The supervisor (and with it every runner) is unreachable, or a runner answered RUNNER_UNAVAILABLE: fail closed (D7).
   if (e instanceof RunnerUnavailable || (e instanceof LaneOpsError && e.code === "RUNNER_UNAVAILABLE")) die(e.message, 2);

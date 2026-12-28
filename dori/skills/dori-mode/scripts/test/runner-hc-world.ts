@@ -90,13 +90,12 @@ export const launchLines = (calls: readonly (readonly string[])[]): string[] =>
 /** The GitHub token names every lane launch line unsets first (lane-secret-exec.ts GITHUB_TOKEN_NAMES). */
 export const GITHUB_UNSET = "GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN";
 
-/** The POSIX exports that point a lane's git push at `<cli> git-credential` (lane-secret-exec.ts laneGitConfigEnv). */
+/** The POSIX exports that send a lane's plain git push to `<cli> git-credential` (laneGitConfigEnv). */
 export const gitCredentialExports = (cli = "dori"): string =>
-  "GIT_CONFIG_COUNT=5 GIT_CONFIG_KEY_0=credential.https://github.com.helper GIT_CONFIG_VALUE_0='' "
+  "GIT_CONFIG_COUNT=4 GIT_CONFIG_KEY_0=credential.https://github.com.helper GIT_CONFIG_VALUE_0='' "
   + `GIT_CONFIG_KEY_1=credential.https://github.com.helper GIT_CONFIG_VALUE_1='!${cli} git-credential' `
-  + "GIT_CONFIG_KEY_2=credential.https://github.com.useHttpPath GIT_CONFIG_VALUE_2=true "
-  + "GIT_CONFIG_KEY_3=url.https://github.com/.insteadOf GIT_CONFIG_VALUE_3=git@github.com: "
-  + "GIT_CONFIG_KEY_4=url.https://github.com/.insteadOf GIT_CONFIG_VALUE_4=ssh://git@github.com/";
+  + "GIT_CONFIG_KEY_2=url.https://github.com/.insteadOf GIT_CONFIG_VALUE_2=git@github.com: "
+  + "GIT_CONFIG_KEY_3=url.https://github.com/.insteadOf GIT_CONFIG_VALUE_3=ssh://git@github.com/";
 
 /** Whether any call opened (`hc run`) or closed (`hc kill`/`hc rm`) a terminal. */
 export const opens = (calls: readonly (readonly string[])[]): number => calls.filter((a) => a[0] === "hc" && a[2] === "run").length;

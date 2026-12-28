@@ -6,8 +6,8 @@ import { SECRET_NAME } from "../secret-name.ts";
 export const SECRET_NAMES_ENV = "DORI_SECRET_NAMES";
 
 /**
- * The variables gh and git read a GitHub token from; no lane gets any of them, from the secret store or inherited: git
- * push over https asks `dori git-credential` for a short-lived push token instead.
+ * The variables gh and git read a GitHub token from; no lane gets any of them, from the secret store or inherited: its
+ * runner pushes and fetches for it (`dori git push|fetch`), and the supervisor opens its PR (`dori pr create`).
  */
 export const GITHUB_TOKEN_NAMES = ["GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"] as const;
 
@@ -20,18 +20,17 @@ export const withoutGitHubTokens = (values: Readonly<Record<string, string>>): R
 
 /**
  * The git configuration a lane that may push gets, as `GIT_CONFIG_COUNT` / `GIT_CONFIG_KEY_<n>` /
- * `GIT_CONFIG_VALUE_<n>` pairs: an empty helper resets every inherited helper for https://github.com (gh's, which
- * read GH_TOKEN), then `!<cli> git-credential` asks the supervisor for a push token on each use, with the
- * repository path it needs. The helper is scoped to https://github.com, so other hosts' helpers are unaffected.
- * SSH GitHub remotes (`git@github.com:` and `ssh://git@github.com/`) are rewritten to https, because the lane
- * sandbox hides the SSH private keys: fetch and push of an SSH origin go over https with the helper's token.
+ * `GIT_CONFIG_VALUE_<n>` pairs, so that a plain `git push` or `git fetch` that GitHub asks to sign in says what to run
+ * instead: an empty helper resets every inherited helper for https://github.com, then `!<cli> git-credential` names
+ * `<cli> git push` and `<cli> git fetch` and gives no credential. The helper is scoped to https://github.com, so other
+ * hosts' helpers are unaffected. SSH GitHub remotes (`git@github.com:` and `ssh://git@github.com/`) are rewritten to
+ * https so they reach the helper too, rather than fail on the SSH keys the lane sandbox hides.
  * `cli` is the lane's `dori`, already quoted for the shell git runs the helper with.
  */
 export const laneGitConfigEnv = (cli: string): [string, string][] => {
   const config: readonly (readonly [string, string])[] = [
     ["credential.https://github.com.helper", ""],
     ["credential.https://github.com.helper", `!${cli} git-credential`],
-    ["credential.https://github.com.useHttpPath", "true"],
     ["url.https://github.com/.insteadOf", "git@github.com:"],
     ["url.https://github.com/.insteadOf", "ssh://git@github.com/"],
   ];

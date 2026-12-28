@@ -30,6 +30,7 @@ import { type GuardMachine, listGuardMachines, machineKind, type MachineKind } f
 import { doriBun, type Runner } from "./run.ts";
 import { SupervisorAuth } from "./runner/auth.ts";
 import { readRunnerLinks, removeRunnerEndpoint } from "./runner/endpoints.ts";
+import { RUNNER_PATHS } from "./runner/fs-safety.ts";
 import { forgetRunner, readRunnerRows } from "./runner/hub.ts";
 import { buildBundle } from "./runner/install.ts";
 import { PLACEMENT_ONLY_KEYS } from "./runner/local-policy.ts";
@@ -72,7 +73,10 @@ type MachineAdminDeps = {
   readonly home: string;
   /** The environment the jobs and version reads run in; ~/.local/bin, where hc and omo install, is put on its PATH. */
   readonly env: Readonly<Record<string, string | undefined>>;
-  /** Runs the ssh commands that read and write a worker's runner-config.json and pre-check a new one. */
+  /**
+   * Runs the ssh commands that read and write a worker's runner-config.json and pre-check a new one, and the host's git
+   * and gh sign-in checks, whose own variables (no prompt) `#run` would drop.
+   */
   readonly run: Runner;
   /** The lead's agent command, for the starter runner-config.json a pasted enrollment writes. */
   readonly agentCommand: readonly string[];
@@ -227,7 +231,7 @@ export class MachineAdmin {
       let git: MachineGit | null = null;
       let omoConfig = false;
       if (host) {
-        [tools, accounts, git] = await Promise.all([toolVersions(this.#run), readProviderAccounts(this.#run), gitTools(this.#run)]);
+        [tools, accounts, git] = await Promise.all([toolVersions(this.#run), readProviderAccounts(this.#run), gitTools(this.#deps.run, join(this.#deps.runnerDir, RUNNER_PATHS.git))]);
       } else if (view.state !== "connected") toolsError = `the runner is ${view.state}`;
       else {
         try {

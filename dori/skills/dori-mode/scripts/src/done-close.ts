@@ -9,7 +9,7 @@ import { claimVersion, type Lane, statusOf, withStatus } from "./registry.ts";
 import { iso, type Ran } from "./run.ts";
 import { OPEN_STATES, type Operation, operationId, type OperationStore, plan, type ReadBack, settleOperation } from "./operations.ts";
 import { acquireStateLock, StateLockError, tryStateLock } from "./state-lock.ts";
-import { type Check, parseSignal } from "./signals.ts";
+import { type Check, githubSignal, parseSignal } from "./signals.ts";
 import { BRANCH_DELETE, type BranchPlan, planBranchCleanup, type WorktreeFact } from "./branch-cleanup.ts";
 import type { EventMeta } from "./supervise-journal.ts";
 import { LaneOpsError } from "./lane-ops.ts";
@@ -20,7 +20,8 @@ import { type CleanupQueue, QUEUED_WORKTREE, remoteWorktrees } from "./closed-cl
 import { isLaneOutcomeLine, LANE_FAILED_EVENT, laneAttempt, laneOutcomeEventId, markLaneToodo, settleLaneOutcome, toodoMarkOf } from "./autopilot.ts";
 import { attachLaneDag } from "./lane-toodo.ts";
 import type { FlowDeps, Emit } from "./done-flow.ts";
-import { eventText, needsGitHub, unpushedIn } from "./done-claim.ts";
+import { GitHubAuthError } from "./github-types.ts";
+import { eventText, unpushedIn } from "./done-claim.ts";
 import { releaseClosedFinalReport, pushClaimClose, finishSupervisorClose } from "./done-finish.ts";
 
 /**
@@ -120,7 +121,7 @@ const closeEffect = (deps: FlowDeps, lane: Lane) => async (cmdId: string): Promi
   }
 };
 
-type CloseResult = { readonly closed: boolean; readonly lines: string[]; readonly superseded?: string };
+type CloseResult = { readonly githubAuth?: string; readonly closed: boolean; readonly lines: string[]; readonly superseded?: string };
 
 /** A recovery may close working lanes, but a pending claim belongs to the watcher and a pause stops either close. */
 const supersededClose = (fresh: Lane, opts: CloseOptions): CloseResult | undefined => {
@@ -182,16 +183,20 @@ export const closeLane = async (deps: FlowDeps, lane: Lane, note: string, opts: 
         }
         return refused;
       }
-      if (!cancelled && !preserveWork && !deps.github && needsGitHub(fresh)) {
-        return { closed: false, lines: [`REFUSED ${lane.key}: GitHub App unavailable; use the Toodo host`] };
-      }
       finishing = finishTask;
       const data = JSON.stringify({ note, force: Boolean(force), cancelled, notAdopted, reported, preserveWork, verifiedClaim, ...(finishTask ? { finishTask } : {}) });
       if (!prior) plan(store, deps.clock.now(), { lane: lane.key, action: CLOSE_ACTION, target: lane.key, data });
       else store.put({ ...prior, state: "planned", detail: "close planned", data, updatedAt: deps.clock.now() });
-      const result = preserveWork
-        ? await closePreservingWork(deps, fresh, note, cancelled, store.get(id)?.updatedAt ?? deps.clock.now())
-        : await closeSequence(deps, lane, note, intent, actRecorded(deps, store, lane), store);
+      let result: CloseResult;
+      try {
+        result = preserveWork
+          ? await closePreservingWork(deps, fresh, note, cancelled, store.get(id)?.updatedAt ?? deps.clock.now())
+          : await closeSequence(deps, lane, note, intent, actRecorded(deps, store, lane), store);
+      } catch (e) {
+        if (!(e instanceof GitHubAuthError)) throw e;
+        if (!verifiedClaim) settleOperation(store, deps.clock.now(), id, "failed", e.message);
+        return { closed: false, githubAuth: e.message, lines: [`REFUSED ${lane.key}: ${e.message}; the lane is left open`] };
+      }
       const now = deps.clock.now();
       if (result.closed) {
         if (!finishTask) settleOperation(store, now, id, "verified", "lane recorded closed");
@@ -340,6 +345,10 @@ const closeSequence = async (
     throw e;
   }
   const checks = cancelled ? [] : opts.pre?.checks ?? read.checks ?? [];
+  if (!cancelled && !opts.pre && !checks.some((c) => githubSignal(c.signal))) {
+    const bound = lane.claim?.pulls?.[0];
+    if (bound) GitHubAuthError.check(await deps.github.pull(bound.repo, bound.number));
+  }
   const fallback = cancelled ? undefined : cwdFallbackLine(deps, lane, read);
   const lines = [
     ...(fallback ? [fallback] : []),
@@ -384,7 +393,11 @@ const closeSequence = async (
     candidate = await cwdWorktree(deps, lane, read, true);
     branches = await planBranchCleanup(deps.ops, lane, present, store, deps.clock.now, {
       base: deps.config.ciMergeBase, candidates: candidate ? [candidate] : [], roots: [deps.config.leadCwd, root],
-      ...(deps.github ? { github: deps.github } : {}),
+      github: deps.github,
+    }).catch((e: unknown) => {
+      if (!cancelled || !(e instanceof GitHubAuthError)) throw e;
+      cleanup.push(`branch cleanup skipped: ${e.message}`);
+      return undefined;
     });
   }
   cleanup.push(...(branches?.notes ?? []));

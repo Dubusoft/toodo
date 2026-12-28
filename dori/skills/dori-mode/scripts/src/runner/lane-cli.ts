@@ -15,16 +15,17 @@ import { realClock, run as realRun, type Clock, type Runner } from "../run.ts";
 import { SECRET_NAME } from "../secret-name.ts";
 import { realUnicode, shellQuote } from "../line-text.ts";
 import type { Connector, Transport } from "./transport.ts";
-import { GITHUB_OP_BODY_MAX, GITHUB_OP_UNAVAILABLE, parseGitHubOpRequest, parseGitHubOpResult } from "./github-op.ts";
+import { githubRepoFromRemote } from "../git-remote.ts";
+import { GITHUB_OP_BODY_MAX, parseGitHubOpRequest } from "./github-op.ts";
 
 /**
  * The `dori` a lane runs on a worker machine (design 3.4): the runner bundle in lane mode, set by `DORI_LANE_KEY`. It
  * takes only `report` (and `report ack <id>`), `claim-done`, `lane status`, `heavy`, `secret names|env|exec|run`
- * (run alias `host <op>`), the read-only `toodo get|search|guidelines`, `pr create|status` and the git credential
- * helper `git-credential`, and only for the lane's own
- * key; any other subcommand exits 2 with `DORI_CLI_LANE_ONLY <cmd>`. A report goes to the runner's lane socket with the lane's token, read from
- * the file `DORI_LANE_TOKEN_FILE` names (or, for a lane an older runner started, `DORI_LANE_TOKEN` itself), so the
- * runner accepts it only from the lane it started. `heavy` uses the host's `<root>/heavy/slot.N` directories (heavyDirOf),
+ * (run alias `host <op>`), the read-only `toodo get|search|guidelines`, `pr create|status`, `git push|fetch` and the
+ * git credential helper stub `git-credential`, and only for the lane's own key; any other subcommand exits 2 with
+ * `DORI_CLI_LANE_ONLY <cmd>`. A report goes to the runner's lane socket with the lane's token, read from the file
+ * `DORI_LANE_TOKEN_FILE` names (or, for a lane an older runner started, `DORI_LANE_TOKEN` itself), so the runner
+ * accepts it only from the lane it started. `heavy` uses the host's `<root>/heavy/slot.N` directories (heavyDirOf),
  * the same ones `dori heavy` on the host takes, so every footer on a machine shares one slot count.
  */
 
@@ -36,11 +37,16 @@ export const LANE_REPORT_OPTIONS = {
   to: { type: "string" }, token: { type: "string" },
 } as const satisfies ParseArgsOptionsConfig;
 
-export const LANE_CLI_COMMANDS = ["report", "claim-done", "lane", "heavy", "secret", "host", "toodo", "pr", "git-credential"] as const;
+export const LANE_CLI_COMMANDS = ["report", "claim-done", "lane", "heavy", "secret", "host", "toodo", "pr", "git", "git-credential"] as const;
 
 /** The flags of `dori pr create|status`. */
 const LANE_PR_OPTIONS = {
   repo: { type: "string" }, head: { type: "string" }, base: { type: "string" }, title: { type: "string" }, "body-file": { type: "string" },
+} as const satisfies ParseArgsOptionsConfig;
+
+/** The flags of `dori git push|fetch`. */
+const LANE_GIT_OPTIONS = {
+  repo: { type: "string" }, head: { type: "string" }, "force-with-lease": { type: "boolean" },
 } as const satisfies ParseArgsOptionsConfig;
 
 /**
@@ -48,7 +54,7 @@ const LANE_PR_OPTIONS = {
  * never exported, so the agent and its shells do not inherit it. Without it `secret env` prints the stored names and no
  * value: an agent shell's stdout is a pipe the TTY check cannot see, and its output lands in the session transcript.
  * Even then it exports no stored value: every secret reaches a process only through `secret exec`, so no shell command
- * (env, printenv, echo) can print it, and git push gets its token from `dori git-credential`.
+ * (env, printenv, echo) can print it.
  */
 export const SECRET_ENV_LOAD = "DORI_SECRET_ENV_LOAD";
 
@@ -77,8 +83,10 @@ type LaneCliDeps = {
   readonly platform?: string;
   /** Reads all of stdin (`git-credential get`'s attributes); default Bun.stdin. */
   readonly readStdin?: () => Promise<string>;
-  /** Runs the Windows load sampler; default the real runner. */
+  /** Runs the Windows load sampler, and git in the lane's checkout; default the real runner. */
   readonly run?: Runner;
+  /** How this lane calls its `dori`; default `dori`, which is on PATH only on the supervisor host. */
+  readonly cli?: string;
 };
 
 /**
@@ -176,13 +184,14 @@ const checkedGrant = async (deps: LaneCliDeps, key: string, exec: boolean, comma
   }
 };
 
-const LANE_ONLY_TEXT = "inside a lane dori takes only report, claim-done, report ack, lane status and heavy, plus secret names|env|exec|run (run alias host <op>), toodo get|search|guidelines, pr create|status and git-credential";
+const LANE_ONLY_TEXT = "inside a lane dori takes only report, claim-done, report ack, lane status and heavy, plus secret names|env|exec|run (run alias host <op>), toodo get|search|guidelines, pr create|status and git push|fetch";
 const SECRET_EXEC_USAGE = "usage: dori secret exec -- <command> [<arg> ...]";
 
 const TOODO_USAGE = "usage: dori toodo get [<task id>] | dori toodo search <query> | dori toodo guidelines (read-only: Toodo writes go through dori report)";
 
 const REPORT_USAGE = "usage: dori report <key> <progress|blocked|milestone|done> --text \"...\" [--evidence \"...\"] | dori report <key> reply --to <message id> --token <token> --text \"<answer>\" | dori report <key> blocked --to <message id> --token <token> --text \"<why the lead should answer>\" | dori report <key> request --text \"<what you need from the owner>\" --reason \"<why>\" [--file <path>] [--waiting \"<what is paused>\"] [--nonblocking]";
 const PR_USAGE = "usage: dori pr create --repo <owner/repo> --head <branch> [--base <base>] --title \"<title>\" [--body-file <path>] | dori pr status --repo <owner/repo> --head <branch>";
+const GIT_USAGE = "usage: dori git push [--repo <owner/repo>] [--head <branch>] [--force-with-lease] | dori git fetch [--repo <owner/repo>]";
 const CLAIM_DONE_USAGE = "usage: dori claim-done <key> --evidence \"<merge SHA, ...>\"";
 
 /**
@@ -232,8 +241,8 @@ const LANE_HELP: Record<(typeof LANE_CLI_COMMANDS)[number], string> = {
     "  no secret value is in this lane's environment. Run anything needing a secret as dori secret exec -- <command>;",
     "  dori secret names lists the stored names, one per line, and prints no value",
     "  dori secret env lists the stored names on stderr and prints no value",
-    "  no GitHub token (GH_TOKEN, GITHUB_TOKEN or the enterprise ones) is given to the lane at all: git push over https",
-    "  gets a short-lived token from dori git-credential, and dori pr create|status open and read the PR",
+    "  no GitHub token (GH_TOKEN, GITHUB_TOKEN or the enterprise ones) is given to the lane at all: dori git push|fetch",
+    "  push and fetch, and dori pr create|status open and read the PR",
     "  production deploys and host work use dori secret run <op> or dori host <op>",
   ].join("\n"),
   host: [
@@ -245,18 +254,27 @@ const LANE_HELP: Record<(typeof LANE_CLI_COMMANDS)[number], string> = {
   ].join("\n"),
   pr: [
     PR_USAGE,
-    "  The supervisor opens or reads the PR with the GitHub App, so no token is needed in the lane. Only the repo and branch",
+    "  The supervisor opens or reads the PR with its host's gh sign-in, so the lane needs no token. Only the repo and branch",
     "  of the lane's Done signal pr <owner/repo> <branch> are allowed, and the base is always the configured merge base",
     "  (--base, when given, must name it). create returns the open PR from that branch instead of opening a second one.",
     `  --body-file holds the PR body (at most ${GITHUB_OP_BODY_MAX / 1024} KiB). Both print a JSON receipt: create`,
     "  {repo, number, url, head, headSha, base}, status {repo, number, url, state, headSha, checks} with checks one of",
-    "  pending, passing, failing or none. unavailable means the supervisor has no GitHub App access: ask the lead.",
+    "  pending, passing, failing or none. GITHUB_AUTH_REQUIRED means gh on the Toodo host needs a sign-in, which only the",
+    "  owner or the lead can do: report it as blocked with the text it prints.",
+  ].join("\n"),
+  git: [
+    GIT_USAGE,
+    "  The runner pushes or fetches for the lane with its machine's own git sign-in, so the lane needs no token. Only the repo",
+    "  of the lane's Done signal pr <owner/repo> <branch> is allowed, and for a push only its branch. Run it in the checkout:",
+    "  --repo defaults to origin's repo and --head to the current branch.",
+    "  push sends the commit HEAD is at. After a rebase add --force-with-lease: it replaces the remote branch only while that",
+    "  is still at this checkout's origin/<branch>. fetch updates every origin/<branch>; merge or rebase onto them yourself.",
+    "  Both print a JSON receipt: push {repo, head, sha}, fetch {repo}. GITHUB_AUTH_REQUIRED means this machine's git needs a",
+    "  sign-in, which only the owner or the lead can do: report it as blocked with the text it prints.",
   ].join("\n"),
   "git-credential": [
     "usage: dori git-credential get|store|erase (git runs it as a credential helper; it reads git's attributes on stdin)",
-    "  get answers https://github.com/<owner>/<repo> with a short-lived push token for the lane's own repository (the one",
-    "  its Done signal pr <owner/repo> <branch> names), asked from the supervisor on each use. git must send the path:",
-    "  credential.https://github.com.useHttpPath=true. Anything else prints nothing, so git tries its next helper.",
+    "  It gives no credential: a plain git push or fetch of GitHub is told to use dori git push or dori git fetch.",
   ].join("\n"),
   toodo: [
     TOODO_USAGE,
@@ -267,58 +285,45 @@ const LANE_HELP: Record<(typeof LANE_CLI_COMMANDS)[number], string> = {
   ].join("\n"),
 };
 
-/** git's credential attributes: `key=value` lines up to the first empty line (git-credential(1), its I/O format). */
-const credentialAttributes = (input: string): Map<string, string> => {
-  const attributes = new Map<string, string>();
-  for (const line of input.split("\n")) {
-    const text = line.replace(/\r$/, "");
-    if (!text) break;
-    const at = text.indexOf("=");
-    if (at > 0) attributes.set(text.slice(0, at), text.slice(at + 1));
-  }
-  return attributes;
-};
-
-/** The `owner/repo` a credential `get` is for, when it is https://github.com with a repository path; else undefined. */
-const credentialRepo = (attributes: ReadonlyMap<string, string>): string | undefined => {
-  if (attributes.get("protocol") !== "https" || attributes.get("host")?.toLowerCase() !== "github.com") return undefined;
-  const path = attributes.get("path")?.replace(/^\/+/, "").replace(/\/+$/, "").replace(/\.git$/, "");
-  return path && /^[^/]+\/[^/]+$/.test(path) ? path : undefined;
-};
-
 /**
- * `dori git-credential <action>`, git's credential helper for a lane (git config credential.helper). `get` for
- * https://github.com/<owner>/<repo> asks the supervisor for a short-lived `push` token of that repository, which it
- * hands out only when it is the lane's own (its pr Done signal), and prints `username=x-access-token`, the password and
- * its expiry. `store` and `erase`, any other request, and any refusal print nothing and exit 0, so git goes on to its
- * next helper. The token is never logged.
+ * `dori git-credential <action>`, the credential helper laneGitConfigEnv sets for https://github.com, in lanes started
+ * before `dori git push` too. It never gives a credential: `get` for github.com says on stderr what to run instead, and
+ * git goes on without one. Everything else prints nothing.
  */
-const gitCredential = async (deps: LaneCliDeps, own: string, args: readonly string[], clock: Clock): Promise<number> => {
+const gitCredential = async (deps: LaneCliDeps, args: readonly string[]): Promise<number> => {
   if (args[0] !== "get" || args.length !== 1) return 0;
-  const input = await (deps.readStdin ?? (() => Bun.stdin.text()))().catch(() => "");
-  const repo = credentialRepo(credentialAttributes(input));
-  const checked = repo === undefined ? undefined : parseGitHubOpRequest({ op: "push-credential", key: own, repo });
-  if (!checked?.ok) return 0;
-  const token = laneToken(deps, own);
-  if (!token) { deps.err("dori git-credential: RUNNER_LANE_AUTH_FAILED no lane token"); return 0; }
-  let reply: Reply;
-  try { reply = await request(deps.connect, { kind: "github", op: "push-credential", repo: checked.request.repo, key: own, token }, clock); } catch (error) {
-    deps.err(`dori git-credential: ${error instanceof Error ? error.message : String(error)}`);
-    return 0;
-  }
-  if (!reply.ok) {
-    if (reply.code !== GITHUB_OP_UNAVAILABLE) deps.err(`dori git-credential: ${`${reply.code ?? "RUNNER_LANE_REFUSED"} ${reply.detail ?? ""}`.trim()}`);
-    return 0;
-  }
-  const credential = parseGitHubOpResult("push-credential", reply.result);
-  if (!credential || !("token" in credential) || /[\r\n]/.test(credential.token)) return 0;
-  deps.out("username=x-access-token");
-  deps.out(`password=${credential.token}`);
-  deps.out(`password_expiry_utc=${Math.floor(credential.expiresAt / 1000)}`);
+  const attributes = await (deps.readStdin ?? (() => Bun.stdin.text()))();
+  if (!/^host=github\.com\r?$/im.test(attributes)) return 0;
+  const cli = deps.cli ?? "dori";
+  deps.err(`dori: this lane's git push and fetch of GitHub go through ${cli} git push and ${cli} git fetch (add --force-with-lease to the push after a rebase)`);
   return 0;
 };
 
-/** `text` as one single-quoted POSIX shell word. */
+/**
+ * The request of `dori git push|fetch` from the lane's checkout, or why there is none. HEAD becomes a commit id here,
+ * inside the sandbox, on purpose: were the runner to resolve HEAD of a path the lane names, a lane could have it push a
+ * repository the sandbox hides from the lane.
+ */
+const laneGitRequest = async (
+  run: Runner, op: "push" | "fetch", asked: { readonly repo?: string; readonly head?: string; readonly lease: boolean },
+): Promise<{ readonly request: object } | { readonly problem: string }> => {
+  const git = async (...args: string[]): Promise<string | undefined> => {
+    const ran = await run(["git", ...args]);
+    return ran.code === 0 && ran.out ? ran.out : undefined;
+  };
+  const dir = await git("rev-parse", "--show-toplevel");
+  if (!dir) return { problem: "the current directory is not in a git checkout" };
+  const repo = asked.repo ?? githubRepoFromRemote(await git("config", "--get", "remote.origin.url") ?? "");
+  if (!repo) return { problem: "origin is not a GitHub remote; name the repo with --repo <owner/repo>" };
+  if (op === "fetch") return { request: { op, repo, dir } };
+  const head = asked.head ?? await git("symbolic-ref", "--quiet", "--short", "HEAD");
+  if (!head) return { problem: "HEAD is on no branch; name the branch with --head <branch>" };
+  const sha = await git("rev-parse", "--verify", "--quiet", "HEAD");
+  if (!sha) return { problem: "HEAD has no commit to push" };
+  const lease = asked.lease ? { lease: await git("rev-parse", "--verify", "--quiet", `refs/remotes/origin/${head}`) ?? "" } : {};
+  return { request: { op, repo, head, dir, sha, ...lease } };
+};
+
 export const laneCliMain = async (args: readonly string[], deps: LaneCliDeps): Promise<number> => {
   const [sub = "", ...rest] = args;
   if (!(LANE_CLI_COMMANDS as readonly string[]).includes(sub) || (sub === "lane" && rest[0] !== "status")) {
@@ -391,7 +396,21 @@ export const laneCliMain = async (args: readonly string[], deps: LaneCliDeps): P
     const { key: _key, ...request } = checked.request;
     return send({ kind: "github", ...request }, (reply) => { deps.out(JSON.stringify(reply.result)); });
   }
-  if (sub === "git-credential") return gitCredential(deps, own, rest, clock);
+  if (sub === "git") {
+    const parsed = (() => {
+      try { return parseArgs({ args: [...rest], allowPositionals: true, options: LANE_GIT_OPTIONS }); } catch { return undefined; }
+    })();
+    const [op, ...extra] = parsed?.positionals ?? [];
+    if (!parsed || (op !== "push" && op !== "fetch") || extra.length) { deps.err(GIT_USAGE); return 2; }
+    const { repo, head, "force-with-lease": lease = false } = parsed.values;
+    if (op === "fetch" && (head !== undefined || lease)) { deps.err(GIT_USAGE); return 2; }
+    const made = await laneGitRequest(deps.run ?? realRun, op, { repo, head, lease });
+    if ("problem" in made) { deps.err(`dori git ${op}: ${made.problem}`); return 2; }
+    const checked = parseGitHubOpRequest({ ...made.request, key: own });
+    if (!checked.ok) { deps.err(`${GIT_USAGE}\n  ${checked.detail}`); return 2; }
+    return send({ kind: "github", ...made.request }, (reply) => { deps.out(JSON.stringify(reply.result)); });
+  }
+  if (sub === "git-credential") return gitCredential(deps, rest);
   if (sub === "toodo") {
     const [op, ...args] = rest;
     const query = args.join(" ").trim();
@@ -422,7 +441,7 @@ export const laneCliMain = async (args: readonly string[], deps: LaneCliDeps): P
     // The runner withholds GitHub tokens already; the lane CLI never shows or exports one either.
     const granted = (values: Readonly<Record<string, string>>): [string, string][] =>
       Object.entries(values).filter(([name]) => !isGitHubTokenName(name));
-    const inEnv = "no GitHub token is in this lane's environment (git push over https gets one from dori git-credential)";
+    const inEnv = "no GitHub token is in this lane's environment (push and fetch with dori git push and dori git fetch)";
     if (rest[0] === "names") {
       if (rest.length !== 1) { deps.err(usage); return 2; }
       const result = await checkedGrant(deps, own, false);

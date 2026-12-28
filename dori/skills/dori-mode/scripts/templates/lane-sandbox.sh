@@ -43,16 +43,16 @@
 # lanes' tokens but the lane's own; in ~/.ssh known_hosts, config, *.pub and the ssh agent socket; in state
 # review-inputs); herdr-core's (hc) runtime and state dirs and any other
 # hc control socket (HC_SOCKET, the hc config's socket), as hc runs commands on the host for whoever reaches it; the credential stores below (the
-# root's env, secrets, server data and backups, and gh's hosts.yml login among them: a lane gets GH_TOKEN only through its environment at launch
-# (dori secret env)), each hidden file an empty read-only file, and every other host path listed one per line in
+# root's env, secrets, server data and backups, and gh's hosts.yml login among them: no GitHub token or gh sign-in
+# reaches a lane), each hidden file an empty read-only file, and every other host path listed one per line in
 # lane-sandbox-hide in the root ('#' starts a comment), the root's own entries included; the lead owns that file, and a lane
 # can neither read nor change it. An entry of either list may be a glob (* ? [...], dotfiles matched too): each existing
 # path it matches when the lane starts is hidden, and one matching nothing is skipped.
 set -eu
 
-# Credential stores and secrets under $HOME no lane reads, files and directories alike (a lane gets a credential only
-# through its environment at launch (dori secret env, GH_TOKEN and GITHUB_TOKEN only) or dori secret exec); the macOS template and `dori doctor` use the same list. Each one that exists (each match,
-# for a glob) is hidden after every bind, like the hide list below.
+# Credential stores and secrets under $HOME no lane reads, files and directories alike (a lane gets a stored secret only
+# through dori secret exec, and no GitHub token at all); the macOS template and `dori doctor` use the same list. Each
+# one that exists (each match, for a glob) is hidden after every bind, like the hide list below.
 # BEGIN CREDENTIALS (rendered from CREDENTIAL_DENY in src/lane-sandbox-install.ts; edit the list there)
 CREDENTIALS=".secrets .aws .azure .oci .kube .config/gcloud .config/doctl .config/hcloud .config/flyctl .config/helm
   .config/cloudflare .cloudflared .terraform.d/credentials.tfrc.json .vault-token .docker/config.json
@@ -356,8 +356,8 @@ if [ "$review" = 1 ]; then
   opts+=(--unsetenv GH_TOKEN --unsetenv GITHUB_TOKEN --unsetenv GH_ENTERPRISE_TOKEN --unsetenv GITHUB_ENTERPRISE_TOKEN)
   opts+=(--unsetenv SSH_AUTH_SOCK)
 fi
-# No lane carries a GitHub token, from the launch or inherited: Dori reaches GitHub only through the toodo.dev GitHub
-# App, and git push over https gets a short-lived token from dori git-credential, which the launch line configures.
+# No lane carries a GitHub token, from the launch or inherited: the lane's runner pushes and fetches for it outside this
+# sandbox (dori git push|fetch), and the supervisor opens its PR (dori pr create).
 if [ "$review" = 0 ]; then
   opts+=(--unsetenv GH_TOKEN --unsetenv GITHUB_TOKEN --unsetenv GH_ENTERPRISE_TOKEN --unsetenv GITHUB_ENTERPRISE_TOKEN)
 fi
@@ -409,8 +409,8 @@ if [ "$review" = 0 ] && [ -n "${LANE_SANDBOX_RW:-}" ]; then
   done
 fi
 
-# No ssh private key is ever bound, even when the agent holds no identities: lanes push over https with the GH_TOKEN
-# their environment got at launch (dori secret env).
+# No ssh private key is ever bound, even when the agent holds no identities: a lane pushes through its runner
+# (dori git push).
 
 # Hide docker sockets (resolve symlinks such as /var/run -> /run, bind each real path once)
 seen=""
@@ -584,7 +584,7 @@ if [ "$runner_cwd" = 1 ]; then
 fi
 trees+=("$(readlink -f "$R")")
 if [ -d "$H/.ssh" ]; then
-  # No ssh private key is ever readable: lanes push over https with GH_TOKEN from their environment.
+  # No ssh private key is ever readable: a lane pushes through its runner (dori git push).
   opts+=(--tmpfs "$H/.ssh")
   keep --ro-bind-try "$H/.ssh/known_hosts"
   keep --ro-bind-try "$H/.ssh/config"

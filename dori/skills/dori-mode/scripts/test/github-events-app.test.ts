@@ -107,13 +107,17 @@ test("a changed PR emits the outsider comment, check transition and update in or
   ]);
 });
 
-test("without the App a direct pass refuses to replace a good snapshot", async () => {
+test("a signed-out gh preserves a good snapshot and tells the lead how to sign in", async () => {
   const app = appPoll();
   await app.tick();
   const before = readGithub(app.dir);
-  const { github: _github, ...deps } = app.base;
-  await expect(app.poller.pass(deps, () => {}, { sync: true, issues: true, named: [], repos: new Set(), issueRepos: new Set() })).rejects.toThrow("GitHub unavailable");
-  expect(readGithub(app.dir)).toEqual(before);
+  const error = "gh is not ready: run gh auth login";
+  const github = fakeGitHubApi({ conditionalGet: async () => ({ ok: false, code: 1, error }) });
+  const lines: string[] = [];
+  const pass = { sync: true, issues: false, named: [], repos: new Set<string>(), issueRepos: new Set<string>() };
+  await app.poller.pass({ ...app.base, github }, (_, line) => lines.push(line), pass);
+  expect(lines).toEqual([`HOST_GITHUB acme/app poll_failed ${error}`]);
+  expect(readGithub(app.dir)).toEqual({ ...before, failures: { "acme/app": app.base.clock.now() } });
 });
 
 test("an uncached 304 fails the repo rather than baselining an empty list", async () => {

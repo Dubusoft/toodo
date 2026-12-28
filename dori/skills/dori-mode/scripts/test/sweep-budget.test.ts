@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 
 import { defaultConfig } from "../src/config.ts";
+import { fakeGitHubApi } from "./fake-github.ts";
 import type { FlowDeps } from "../src/done-flow.ts";
 import { Registry, type Lane } from "../src/registry.ts";
 import type { LaneOps } from "../src/lane-ops.ts";
@@ -52,7 +53,8 @@ const setup = async () => {
   const h = fakeRunners();
   const clock = fakeClock(T0);
   const config = { ...defaultConfig("/home/test"), stateDir: state.dir, leadCwd: "/repo", leadPane: "hc:t1" };
-  const deps: FlowDeps = { run: async (): Promise<Ran> => ({ code: 1, out: "", err: "no lane access outside the facade" }), clock, registry: new Registry(state.dir), config, tunables: testTunables(), exists: () => true, ops: h.ops };
+  const deps: FlowDeps = { run: async (): Promise<Ran> => ({ code: 1, out: "", err: "no lane access outside the facade" }),
+    github: fakeGitHubApi({}), clock, registry: new Registry(state.dir), config, tunables: testTunables(), exists: () => true, ops: h.ops };
   for (let i = 0; i < 100; i++) {
     const machine = i % 2 ? "box2" : "";
     const pane = `w${i}:p1`;

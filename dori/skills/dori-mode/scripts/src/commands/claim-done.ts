@@ -12,7 +12,7 @@ export const claimDoneCommand: CliCommand = {
     const evidence = need("evidence");
     await needSupervisor();
     const result = await claimDone(deps, target, evidence);
-    if (result.startsWith(`LANE_DONE_NOT_CLAIMED ${target.key}: GitHub App unavailable`)) die(result, 2);
+    if (result.startsWith(`LANE_DONE_NOT_CLAIMED ${target.key}: GitHub access failed:`)) die(result, 2);
     console.log(result);
   },
 };

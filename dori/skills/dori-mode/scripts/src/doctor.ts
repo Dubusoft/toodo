@@ -19,6 +19,7 @@ import { MEMORY_FILE, resolveMemoryRepo } from "./memory-check.ts";
 import { toodoChat, toodoErrorText } from "./messenger/toodo-chat.ts";
 import { BUILT_IN } from "./tunables.ts";
 import { listPanes, paneRow } from "./panes.ts";
+import { ghAuth } from "./runtime/gh.ts";
 import { HC_CORE_UNIT, HC_INSTALL_URL, HC_MIN_VERSION, hcVersion, versionAtLeast } from "./runtime/hc.ts";
 import { HOST_UNIT, hostServices, SUPERVISOR_UNIT, supervisorUnit } from "./host-runtimes.ts";
 import type { RecoveryLane } from "./recover.ts";
@@ -27,6 +28,7 @@ import { type Clock, realClock, type Runner, run } from "./run.ts";
 import { LEGACY_PRESENCE, unitState } from "./status.ts";
 import { openOperations } from "./operations.ts";
 import { checkRunnerDir, defaultRunnerDir, RUNNER_PATHS } from "./runner/fs-safety.ts";
+import { gitAuth } from "./runner/git-transport.ts";
 import { legacyHome, resolveToodoHome, ToodoHomeRefused, type ToodoRoot } from "../../../../../server/src/home/root.ts";
 import { LOCAL_RUNNER } from "./runner/serve.ts";
 import { readRunnerRows } from "./runner/hub.ts";
@@ -37,6 +39,7 @@ import { LABEL_PATTERN, MIN_PROTO, PROTO } from "./runner/protocol.ts";
 import { CREDENTIAL_DENY, installedLaneSandbox, LANE_SANDBOX_MACOS_TEMPLATE, LANE_SANDBOX_TEMPLATE, laneSandboxScript, ROOT_DENY, RUNNER_DENY } from "./lane-sandbox-install.ts";
 import { isWindowsOs, unsandboxedReason } from "./runner-sandbox.ts";
 import { SecretStore, SecretStoreError, secretsDir, type SecretEntry } from "./secret-store.ts";
+import { ghVersion } from "./tool-versions.ts";
 
 export type Level = "OK" | "WARN" | "FAIL";
 export type Check = { readonly id: string; readonly level: Level; readonly detail: string; readonly fix?: string };
@@ -578,18 +581,61 @@ const memory = (d: DoctorDeps): Check[] => {
   return checks;
 };
 
+type SignInDeps = Pick<DoctorDeps, "run" | "home" | "env">;
+
+/** gh on the lead host, which Dori reads and writes GitHub with: its version and the account it works as. */
+const ghCheck = async (d: SignInDeps): Promise<Check> => {
+  const [version, auth] = await Promise.all([ghVersion(d.run), ghAuth(d.run, d.env)]);
+  const gh = version === null ? "gh" : `gh ${version}`;
+  if (auth.ok) return ok("gh", `${gh}, signed in to github.com as ${auth.login} (${auth.source === "env" ? "GH_TOKEN or GITHUB_TOKEN in the environment" : "gh's stored sign-in"})`);
+  switch (auth.reason) {
+    case "missing": return fail("gh", "not installed; Dori reads and writes GitHub with it", auth.fix);
+    case "signed-out": return fail("gh", `${gh} is not signed in to github.com (${auth.detail})`, auth.fix);
+    case "unreachable": return warn("gh", `${gh} could not reach GitHub, so its sign-in is unknown (${auth.detail})`, auth.fix);
+  }
+};
+
+/** What a GitHub login or a helper's `x-access-token` looks like. A token stored as the username is longer. */
+const GIT_USERNAME = /^[a-z\d][\w-]{0,38}$/i;
+
+/**
+ * Whether this machine's git can push to GitHub, as the runner does for its lanes: with an https sign-in, else with an
+ * SSH key, which reaches only the repos whose origin is an SSH URL. GitHub greets a known key and still exits 1.
+ */
+const gitPushCheck = async (d: SignInDeps): Promise<Check> => {
+  let auth: Awaited<ReturnType<typeof gitAuth>>;
+  try {
+    auth = await gitAuth(d.run, join(defaultRunnerDir(d.home), RUNNER_PATHS.git));
+  } catch (e) {
+    return warn("git push", `cannot check git's GitHub sign-in: ${e instanceof Error ? e.message : String(e)}`, "start the supervisor, which creates and checks the runner directory, then run dori doctor again");
+  }
+  if (auth.ok) return ok("git push", `https://github.com as ${GIT_USERNAME.test(auth.username) ? auth.username : "a stored credential (its username is not shown)"}`);
+  const ssh = await d.run(["ssh", "-oBatchMode=yes", "-T", "git@github.com"], { timeoutMs: 15_000 });
+  const login = /^Hi (\S+)!/m.exec(ssh.err)?.[1];
+  if (login) return ok("git push", `SSH as ${login}; no https sign-in, so pushes work only for repos with an SSH origin (git@github.com:...)`);
+  return fail("git push", `${auth.detail}, and no SSH key GitHub knows; lanes on this machine cannot push`, auth.fix);
+};
+
+/**
+ * This machine's GitHub sign-ins, asked of GitHub itself: gh's (not on a worker host, where nothing runs gh) and git's.
+ * `dori setup` warns about the same ones.
+ */
+export const githubSignInChecks = (d: SignInDeps): Promise<Check[]> =>
+  Promise.all([...(workerLabel(d) === undefined ? [ghCheck(d)] : []), gitPushCheck(d)]);
+
 const tools = async (d: DoctorDeps): Promise<Check[]> => {
-  const [git, jq, bun, df] = await Promise.all([
+  const [git, jq, bun, df, signIns] = await Promise.all([
     d.run(["git", "--version"], T), d.run(["jq", "--version"], T), d.run(["bun", "--version"], T),
     d.run(["df", "-Pk", [d.config.stateDir, d.config.leadCwd].find((p) => d.exists(p)) ?? "/"], T),
+    githubSignInChecks(d),
   ]);
   const checks: Check[] = [
     git.code === 0 ? ok("git", git.out) : fail("git", "not installed", "install git: xcode-select --install (macOS) or sudo apt install git (Linux)"),
     jq.code === 0 ? ok("jq", jq.out) : fail("jq", "not installed", "sudo apt install jq"),
     bun.code === 0 ? ok("bun", bun.out) : fail("bun", "not installed", "curl -fsSL https://bun.sh/install | bash"),
+    ...signIns,
+    ok("github app", "not checked: the toodo.dev GitHub App only delivers webhooks (PR and CI updates); Dori reads and writes GitHub with gh and git"),
   ];
-  // No existing toodo.dev sign-in check to reuse, and doctor makes no network calls: the detail names the requirement.
-  checks.push(ok("github app", "access not checked: Dori reaches GitHub only through the toodo.dev GitHub App, so this host must be signed in to toodo.dev (sign in from Settings in the Toodo app, or run toodo init) and the App installed on each repository"));
   const free = Number(df.out.split("\n").at(-1)?.trim().split(/\s+/)[3]) / 1024 / 1024;
   const min = d.config.guard.diskFreeMinGb;
   checks.push(df.code !== 0 || !Number.isFinite(free) ? warn("disk", "cannot read free space", "df -h")

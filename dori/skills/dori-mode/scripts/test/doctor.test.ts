@@ -4,7 +4,7 @@ import { chmodSync, copyFileSync, existsSync, mkdirSync, realpathSync, rmSync, s
 import { dirname, join } from "node:path";
 
 import { defaultConfig, loadConfig } from "../src/config.ts";
-import { type Check, configSources, type DoctorDeps, doctorExit, doctorSupervisorUnit, renderDoctor, runDoctor, runnerChecks, windowsTaskName } from "../src/doctor.ts";
+import { type Check, configSources, type DoctorDeps, doctorExit, doctorSupervisorUnit, githubSignInChecks, renderDoctor, runDoctor, runnerChecks, windowsTaskName } from "../src/doctor.ts";
 import { LANE_SANDBOX_MACOS_TEMPLATE, LANE_SANDBOX_TEMPLATE } from "../src/lane-sandbox-install.ts";
 import { defaultRunnerDir, RUNNER_PATHS } from "../src/runner/fs-safety.ts";
 import { gatewayView, writeGatewayStatus } from "../src/gateway-status.ts";
@@ -39,6 +39,8 @@ const happyRun: Record<string, Ran> = {
   "hc --json ls": ok(terminals),
   "hc --json get t1": ok(JSON.stringify({ address: "t1", state: "live" })),
   "git --version": ok("git version 2.47.1"), "jq --version": ok("jq-1.7"), "bun --version": ok("1.4"),
+  "gh --version": ok("gh version 2.63.0 (2024-11-27)"), "gh api --hostname github.com user --jq .login": ok("ana"),
+  "git credential fill": ok("protocol=https\nhost=github.com\nusername=ana\npassword=git-secret"),
 };
 type Patch = { run?: Record<string, Ran>; gateway?: "live" | "none" | "stale"; free?: number; deps?: Partial<DoctorDeps> };
 const fixture = (patch: Patch = {}) => {
@@ -57,7 +59,8 @@ const fixture = (patch: Patch = {}) => {
   const calls: string[] = [];
   const clock = fakeClock(NOW);
   const run = async (argv: readonly string[]): Promise<Ran> => {
-    const line = argv.join(" ");
+    // git-transport.ts puts its credential helper, whose path depends on this host, before the command.
+    const line = argv.includes("credential") ? "git credential fill" : argv.join(" ");
     calls.push(line);
     if (argv[0] === "df") return ok(`Filesystem 1024-blocks Used Available Capacity Mounted\n/dev/x 1 1 ${Math.round((patch.free ?? 100) * 1024 * 1024)} 1% /`);
     return table[line] ?? { code: 127, out: "", err: `unexpected ${line}` };
@@ -578,14 +581,70 @@ test("the Toodo chat is checked: reachable is OK with the owner messages waiting
   expect(find(await runDoctor({ ...f.deps, toodoChat: async () => { throw new Error("connection refused"); } }), "toodo chat").level).toBe("FAIL");
 });
 
-test("doctor runs no gh, even where gh works, and always names the GitHub App requirement with access not checked", async () => {
-  const f = fixture({ run: { "gh --version": ok("gh 2"), "gh auth status": ok() } });
+const GH_USER = "gh api --hostname github.com user --jq .login";
+const SSH = "ssh -oBatchMode=yes -T git@github.com";
+
+test("gh: signed in is OK with its version, login and where the sign-in comes from", async () => {
+  const f = fixture();
+  const stored = find(await githubSignInChecks(f.deps), "gh");
+  expect(stored.level).toBe("OK");
+  for (const part of ["2.63.0", "as ana", "stored"]) expect(stored.detail).toContain(part);
+  const env = find(await githubSignInChecks({ ...f.deps, env: { ...f.deps.env, GH_TOKEN: "env-secret" } }), "gh");
+  expect(env.level).toBe("OK");
+  expect(env.detail).toContain("GH_TOKEN");
+  expect(env.detail).not.toContain("env-secret");
+});
+
+test("gh: missing or signed out is FAIL with the fix, GitHub out of reach is WARN", async () => {
+  const gone = { code: 127, out: "", err: "gh: not found" };
+  const missing = find(await githubSignInChecks(fixture({ run: { "gh --version": gone, [GH_USER]: gone } }).deps), "gh");
+  expect(missing).toMatchObject({ level: "FAIL", fix: expect.stringContaining("https://cli.github.com") });
+  const signedOut = find(await githubSignInChecks(fixture({ run: { [GH_USER]: { code: 4, out: "", err: "not logged in" } } }).deps), "gh");
+  expect(signedOut).toMatchObject({ level: "FAIL", fix: expect.stringContaining("gh auth login") });
+  const offline = find(await githubSignInChecks(fixture({ run: { [GH_USER]: { code: 1, out: "", err: "error connecting to api.github.com" } } }).deps), "gh");
+  expect(offline.level).toBe("WARN");
+});
+
+test("git push: an https sign-in is OK with its username, and SSH is not tried", async () => {
+  const f = fixture();
   const checks = await runDoctor(f.deps);
-  expect(f.calls.filter((line) => line.split(" ")[0] === "gh")).toEqual([]);
-  expect(checks.some((c) => c.id === "gh")).toBe(false);
-  expect(find(checks, "github app").level).toBe("OK");
-  expect(find(checks, "github app").detail).toContain("access not checked");
-  expect(find(checks, "github app").detail).toContain("signed in to toodo.dev");
+  expect(find(checks, "git push")).toMatchObject({ level: "OK", detail: "https://github.com as ana" });
+  expect(f.calls).not.toContain(SSH);
+  expect(renderDoctor(checks)).not.toContain("git-secret");
+});
+
+test("git push: a token stored as the username is not printed", async () => {
+  const token = `ghp_${"a".repeat(36)}`;
+  const checks = await githubSignInChecks(fixture({ run: { "git credential fill": ok(`username=${token}\npassword=x-oauth-basic`) } }).deps);
+  expect(find(checks, "git push").level).toBe("OK");
+  expect(renderDoctor(checks)).not.toContain(token);
+});
+
+test("git push: without an https sign-in GitHub's SSH greeting is OK for SSH origins only, else FAIL with the fix", async () => {
+  const none = { "git credential fill": no("", 128) };
+  const greeting = "Hi ana! You've successfully authenticated, but GitHub does not provide shell access.";
+  const ssh = find(await githubSignInChecks(fixture({ run: { ...none, [SSH]: { code: 1, out: "", err: greeting } } }).deps), "git push");
+  expect(ssh.level).toBe("OK");
+  for (const part of ["as ana", "SSH origin"]) expect(ssh.detail).toContain(part);
+  const denied = find(await githubSignInChecks(fixture({ run: { ...none, [SSH]: { code: 255, out: "", err: "git@github.com: Permission denied (publickey)." } } }).deps), "git push");
+  expect(denied).toMatchObject({ level: "FAIL", fix: expect.stringContaining("gh auth setup-git") });
+});
+
+test("git push: without a runner directory the sign-in cannot be checked, a WARN", async () => {
+  const f = fixture();
+  rmSync(defaultRunnerDir(f.deps.home), { recursive: true });
+  expect(find(await githubSignInChecks(f.deps), "git push").level).toBe("WARN");
+});
+
+test("a worker host is not asked for a gh sign-in, which only the lead host uses", async () => {
+  const f = fixture();
+  writeFileSync(join(defaultRunnerDir(f.deps.home), RUNNER_PATHS.identity), JSON.stringify({ label: "worker" }));
+  expect((await githubSignInChecks(f.deps)).map((c) => c.id)).toEqual(["git push"]);
+});
+
+test("the GitHub App line says it only delivers webhooks and is not checked", async () => {
+  const app = find(await runDoctor(fixture().deps), "github app");
+  expect(app).toMatchObject({ level: "OK", detail: expect.stringContaining("only delivers webhooks") });
 });
 
 test("tools and disk: missing git, jq or bun are FAIL; free space under the guard is WARN", async () => {

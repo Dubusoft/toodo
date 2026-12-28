@@ -8,9 +8,7 @@ import {
 import { type AutoUpdate, readServerUpdateStatus } from "./auto-update.ts";
 import { leadContext } from "./commands/context.ts";
 import { envFilePath, loadEnvFile } from "./credentials.ts";
-import { makeGitHubApi } from "./github-api.ts";
 import { GitHubSignals } from "./github-signals.ts";
-import { workerGitHubTokens } from "./github-token.ts";
 import { runSupervisor } from "./commands/supervise.ts";
 import { loadConfig } from "./config.ts";
 import { MachineAdmin } from "./machine-admin.ts";
@@ -35,7 +33,6 @@ declare const self: Worker;
 const post = (message: WorkerToHost): void => { self.postMessage(message); };
 
 const controller = new AbortController();
-const { tokens, answer } = workerGitHubTokens(post, { signal: controller.signal });
 const configured = loadConfig();
 // The GitHub event queue's pages the host reads, kept until the polling task re-reads what they name.
 const githubSignals = new GitHubSignals();
@@ -165,7 +162,6 @@ self.addEventListener("message", (event: MessageEvent<HostToWorker | LaneHostToW
   }
   else if (message.type === "server-update") void handleServerUpdate(message.id, message.request);
   else if (message.type === "github-events") githubSignals.push(message.events, Date.now());
-  else if (message.type === "github-token") answer(message);
   else void machinesReady.promise.then((admin) => admin.handle(message.request)).then((reply) => { post({ type: "machines", id: message.id, reply }); });
 });
 
@@ -185,10 +181,6 @@ for (const key of await clearOwnerTakeovers(registry, realClock.now())) console.
 const context = leadContext(config, registry, "supervise", [], { values: {}, positionals: [] });
 const deps: Parameters<typeof endManualLane>[0] = {
   ...context.deps,
-  // Every GitHub read and write goes through the toodo.dev App's installation tokens, which the host mints on request;
-  // having the provider does not prove this host is signed in or the App is installed on a repository.
-  github: makeGitHubApi({ tokens }),
-  githubTokens: tokens,
   manualLaneEnded: ({ task, laneKey }, cause) => {
     terminals.endLane(laneKey);
     post({ type: "manual-lane-ended", task, laneKey, cause });

@@ -938,17 +938,20 @@ test("a lane's answer holding a literal escape takes the late-answer route; the 
   expect(toodo.posts[0]).toMatchObject({ thread_id: 7, body: "the old format", handles: [50] });
 });
 
-test("a done report without GitHub access tells both the lane and the lead to resubmit through the host", async () => {
+test("a done report without GitHub access tells both the lane and the lead how to sign in and resubmit", async () => {
   const dir = stateDir();
   const world = newWorld();
-  const deps = { ...depsFor(world, fakeClock(T0), dir), github: undefined };
+  const base = depsFor(world, fakeClock(T0), dir);
+  const issueState = async () => ({ ok: false, code: 1, status: 401, error: "Bad credentials" } as const);
+  const deps = { ...base, github: { ...base.github, issueState } };
   await deps.registry.write(lane(dir));
   const store = new SqliteLaneReports(storePath(dir));
   cleanups.push(() => store.close());
   const row = store.append({ lane: "local-lane", generation: 0, kind: "done", text: "ready", at: T0 + 1 });
   const journal: [string, string][] = [];
   await routeReports(deps, store, (id, line) => { journal.push([id, line]); });
-  expect(journal).toEqual([[`lane-report-refused:${row.id}`, expect.stringContaining("GitHub App unavailable")]]);
-  expect(world.ops.find((e) => e.op === "send")?.args).toMatchObject({ text: expect.stringContaining("GitHub App unavailable") });
+  const fix = "gh auth login --hostname github.com; then have the lane report done again";
+  expect(journal).toEqual([[`lane-report-refused:${row.id}`, expect.stringContaining(fix)]]);
+  expect(world.ops.find((e) => e.op === "send")?.args).toMatchObject({ text: expect.stringContaining(fix) });
   expect((await deps.registry.read("local-lane"))?.claim).toBeUndefined();
 });

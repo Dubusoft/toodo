@@ -4,6 +4,7 @@ import { basename, dirname, join, sep } from "node:path";
 import { configureKeys, DORI_CONFIG_KEYS, DORI_FIXED_KEYS, doriConfigDefault, formatValue, KEY_INPUT_HINT, keyLabel, pruneDoriConfig, readSeenKeys, writeSeenKeys } from "./config-keys.ts";
 import { CONFIG_SCHEMA_KEY, CONFIG_SCHEMA_VERSION, ConfigSchemaError, migrateConfigSchema, type NoOpValues, removalReason } from "./config-schema.ts";
 import { defaultConfig, expandHome } from "./config.ts";
+import type { Check } from "./doctor.ts";
 import { writeFileAtomic } from "./durable-write.ts";
 import { isRecord } from "./guards.ts";
 import { hostServices, pruneLocalRunnerConfig } from "./host-runtimes.ts";
@@ -39,6 +40,8 @@ export type SetupDeps = {
   readonly unitDir: string;
   readonly templatesDir: string;
   readonly bins: { readonly dori: string; readonly hc?: string; readonly shell: string };
+  /** This machine's gh and git sign-ins as `dori doctor` checks them (githubSignInChecks). */
+  readonly githubSignIns: () => Promise<readonly Check[]>;
 };
 
 export type SetupInput = {
@@ -298,6 +301,13 @@ const reportMissing = (d: SetupDeps, missing: readonly string[]): boolean => {
   return missing.length > 0;
 };
 
+/** Warns about each GitHub sign-in lanes will miss, with its fix. Setup itself needs none, so it does not fail. */
+const warnSignIns = async (d: SetupDeps): Promise<void> => {
+  for (const check of await d.githubSignIns()) {
+    if (check.level !== "OK") d.log(`SETUP_WARN ${check.id}: ${check.detail}\n     fix: ${check.fix}`);
+  }
+};
+
 /**
  * `dori setup --migrate`: prune obsolete keys (config.json, then the local runner's runner-config.json, e.g. a retired
  * `laneRuntime`) and ask only keys never shown before.
@@ -318,6 +328,7 @@ const runMigrate = async (d: SetupDeps, input: SetupInput): Promise<number> => {
   d.log(`SETUP config ${saveConfig(d.configPath, raw, configured.next, d.log) ? "written" : "unchanged"}: ${d.configPath}`);
   await pruneLocalRunnerConfig(d.home, d.log);
   if (d.interactive) writeSeenKeys(seenPath, [...seen, ...configured.shown]);
+  await warnSignIns(d);
   if (reportMissing(d, configured.missingRequired)) {
     d.log("SETUP_MIGRATE_DONE with problems: config");
     return 2;
@@ -430,6 +441,7 @@ export const runSetup = async (d: SetupDeps, input: SetupInput = {}): Promise<nu
   if (await d.prompt.confirm("Start hc and the supervisor automatically at boot (systemd user units)?", input.autostart ?? false)) {
     problems.push(...(await autostart(d, workDir, advanced)));
   } else d.log("SETUP autostart skipped");
+  await warnSignIns(d);
 
   d.log(problems.length ? `SETUP_DONE with problems: ${[...new Set(problems)].join(", ")}` : "SETUP_DONE");
   return problems.length ? 2 : 0;

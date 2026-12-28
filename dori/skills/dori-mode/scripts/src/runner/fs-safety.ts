@@ -39,6 +39,7 @@ export const RUNNER_PATHS = {
   bin: "bin",
   bun: "bun",
   lanes: "lanes",
+  git: "git",
   /** The relay key and toodo.dev link of a runner reached through the relay (relay-transport.ts). */
   relay: "relay",
 } as const;

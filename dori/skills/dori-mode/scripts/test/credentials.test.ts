@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { envFileNames, loadEnvFile, parseEnvFile } from "../src/credentials.ts";
+import { envFileNames, loadEnvFile, loadGitHubToken, parseEnvFile } from "../src/credentials.ts";
 import { withState } from "./fakes.ts";
 
 const SECRET = "file-secret-value";
@@ -13,6 +13,17 @@ const homeWithEnv = (dir: string, text: string): void => {
 test("parseEnvFile keeps a quoted value whole across lines and reads every entry after it", () => {
   const text = 'A=1\r\nKEY="line one\nline \\"two\\""\nexport B=\'x\ny\' # note\nC="open\n';
   expect(parseEnvFile(text)).toEqual([["A", "1"], ["KEY", 'line one\nline "two"'], ["B", "x\ny"], ["C", '"open']]);
+});
+
+test("loadGitHubToken sets only the env file's GitHub token", () => {
+  const state = withState();
+  try {
+    const file = join(state.dir, "env");
+    writeFileSync(file, "GH_TOKEN=from-file\nOTHER_KEY=x\n");
+    const env: Record<string, string | undefined> = { GH_TOKEN: "inherited" };
+    loadGitHubToken(env, file);
+    expect(env).toEqual({ GH_TOKEN: "from-file" });
+  } finally { state.done(); }
 });
 
 test("loadEnvFile sets every entry over the inherited value and sets nothing without a file", () => {

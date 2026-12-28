@@ -367,9 +367,7 @@ const githubPolling = (deps: FlowDeps, probe: StartupProbe, enqueue: SourceEnque
       if (base === "dev" && pull.repo.toLowerCase() === await ownRepo()) noteDevMerge(deps.config.stateDir, `${pull.repo}#${pull.number}`);
     },
   }));
-  if (!deps.github) console.warn("GITHUB_UNAVAILABLE Run the Toodo host for GitHub polling, CI and review.");
   const poll = async (pass: GitHubPass): Promise<void> => {
-    if (!deps.github) return;
     const changed = await github.pass(deps, enqueue, pass);
     await follow.tick(github.openPulls(), enqueue, github.mergedPulls(), changed);
     // Timeouts, reviewer intake and close, snapshot release (review-gate.ts); errors per job are logged there.
@@ -804,7 +802,6 @@ export const supervise = async (
     const hub = runners = new SupervisorRunners({
       deps, home, operations: ops, boot, emit: (id, line) => { enqueueSweep(id, line); }, reports: () => reports, laneMessages: laneMessageStore,
       settleWait: (label, waitId) => { waits.settleRemote(label, waitId, enqueueWait); }, systemPost, spawnRunner, signal: AbortSignal.any([signal, stop.signal]),
-      ...(deps.githubTokens ? { githubTokens: deps.githubTokens } : {}),
     });
     await hub.tryOpen((name, work) => probe.step(name, work));
     const routeLaneReports = laneReportsPass({

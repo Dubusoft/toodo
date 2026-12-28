@@ -338,7 +338,10 @@ test("per-repo auth failure is bounded, isolated and rate-limited durably while 
   const deps = { ...f.deps, github };
   await f.github.tick(deps, f.emit);
   await poller(f.state.dir).tick(deps, f.emit);
-  expect(f.events.map((e) => e.line)).toEqual(["HOST_GITHUB bad/repo poll_failed github api HTTP 401 code=1"]);
+  expect(f.events.map((e) => e.line)).toEqual([
+    expect.stringMatching(/^HOST_GITHUB bad\/repo poll_failed GitHub HTTP 401: .*gh auth login --hostname github.com$/),
+  ]);
+  expect(f.events[0]?.line).not.toContain("do not expose credentials");
   expect(eventPriority(f.events[0]?.line ?? "")).toBe("digest");
   const calls = f.calls.length;
   new Repos(f.state.dir).remove("acme/app");

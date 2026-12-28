@@ -1,3 +1,4 @@
+import { GitHubAuthError } from "./github-types.ts";
 import { join } from "node:path";
 import type { WorktreeFact } from "./branch-cleanup.ts";
 import { installedLaneFile, laneOutputDir, LANE_REPORT_NAME } from "./lane-files.ts";
@@ -67,6 +68,8 @@ export const readLane = async (deps: FlowDeps, lane: Lane, want: { readonly done
       const detail = "missing or mismatched runner check";
       return { signal: part, ok: false, detail, error: detail };
     }));
+  const auth = checks?.find((check) => "githubAuth" in check && check.githubAuth);
+  if (auth) throw new GitHubAuthError(auth.detail);
   if (lane.machine) return { worktrees: [], ...(checks ? { checks } : {}), cwdGone: false, root: deps.config.leadCwd };
   const listed = (inspection.git?.worktrees ?? []).filter((w) => named(lane.key, baseName(w.path)) || named(lane.key, (w.branch ?? "").split("/").pop() ?? ""));
   const paths = [...new Set([...listed.map((w) => w.path), ...(lane.worktrees ?? []).map((p) => p.replace(/\/+$/, ""))])];

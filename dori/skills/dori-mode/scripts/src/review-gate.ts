@@ -9,10 +9,12 @@ import { claimGate } from "./ci-follow.ts";
 import { type DoriConfig, laneModel } from "./config.ts";
 import { closeLane, type FlowDeps, objectDone } from "./done-flow.ts";
 import type { OpenPull } from "./github-events.ts";
-import type { GitHubResult } from "./github-types.ts";
+import { GitHubAuthError, type GitHubResult } from "./github-types.ts";
 import { briefBody, installedLaneFile } from "./lane-files.ts";
 import { FILE_LIMITS } from "./lane-file-contract.ts";
 import { machineRunner } from "./lane-ops.ts";
+import { defaultRunnerDir, RUNNER_PATHS } from "./runner/fs-safety.ts";
+import { fetchHeads, remoteUrl } from "./runner/git-transport.ts";
 import { type Lane, LANE_KEY, statusOf } from "./registry.ts";
 import {
   annotate, capHoldReason, complete, dismissalOf, enqueue, escalate, fail, markRunning, markStale, openCap, recoverAfterRestart, requeue,
@@ -153,13 +155,9 @@ export type ReviewGateIo = {
   readonly objectAuthor: (lane: Lane, reasons: readonly string[]) => Promise<void>;
 };
 
-const reviewClient = (deps: FlowDeps) => {
-  if (!deps.github) throw new Error("GitHub unavailable: run the Toodo host");
-  return deps.github;
-};
-
 const githubValue = async <T>(what: string, answer: Promise<GitHubResult<T>>): Promise<T> => {
   const r = await answer;
+  GitHubAuthError.check(r);
   if (!r.ok) throw new Error(`github ${what}: ${oneLine(r.error, 160)}`);
   return r.value;
 };
@@ -170,21 +168,25 @@ const readTextFile = (path: string): string | undefined => {
 
 export const defaultReviewGateIo = (deps: FlowDeps): ReviewGateIo => ({
   prInfo: async (repo, n) => {
-    const p = await githubValue(`pr view ${n}`, reviewClient(deps).pull(repo, n, { checks: true }));
+    const p = await githubValue(`pr view ${n}`, deps.github.pull(repo, n, { checks: true }));
     return { state: p.state, baseRef: p.baseRefName, headSha: p.headRefOid, title: p.title, body: p.body, checks: rollupOf(p.statusCheckRollup ?? []) };
   },
   branchSha: async (repo, ref) =>
-    (await githubValue(`branch ${ref}`, reviewClient(deps).branchSha(repo, ref))).trim(),
+    (await githubValue(`branch ${ref}`, deps.github.branchSha(repo, ref))).trim(),
   mergeBase: async (repo, base, head) =>
-    (await githubValue(`merge base ${base}...${head}`, reviewClient(deps).mergeBase(repo, base, head))).trim(),
+    (await githubValue(`merge base ${base}...${head}`, deps.github.mergeBase(repo, base, head))).trim(),
   diff: async (repo, mergeBase, head) =>
-    githubValue(`diff ${short(mergeBase)}...${short(head)}`, reviewClient(deps).compareDiff(repo, mergeBase, head)),
+    githubValue(`diff ${short(mergeBase)}...${short(head)}`, deps.github.compareDiff(repo, mergeBase, head)),
   fileAt: async (repo, sha, path) =>
-    githubValue(`file ${path}`, reviewClient(deps).fileAt(repo, sha, path)),
+    githubValue(`file ${path}`, deps.github.fileAt(repo, sha, path)),
   mergeParent: async (repo, mergeSha) =>
-    (await githubValue(`commit ${short(mergeSha)}`, reviewClient(deps).commitParent(repo, mergeSha))).trim(),
+    (await githubValue(`commit ${short(mergeSha)}`, deps.github.commitParent(repo, mergeSha))).trim(),
   fetchHead: async (repoDir, sha) => {
-    const r = await deps.run(["git", "-C", repoDir, "fetch", "--quiet", "origin", sha], { timeoutMs: 120_000 });
+    const origin = await deps.run(["git", "-C", repoDir, "config", "--get", "remote.origin.url"]);
+    const url = origin.code === 0 ? remoteUrl(origin.out) : undefined;
+    if (!url) throw new Error("git fetch origin: unreadable or unsafe remote");
+    const port = { run: deps.run, dir: join(defaultRunnerDir(), RUNNER_PATHS.git) };
+    const r = await fetchHeads(port, { repoDir, url, refspecs: [sha] });
     if (r.code !== 0) throw new Error(`git fetch origin ${short(sha)} exit ${r.code}: ${oneLine(r.err || r.out, 160)}`);
   },
   prepareSnapshot: (input) => prepareReviewSnapshot(deps.run, input),
@@ -862,7 +864,10 @@ export class ReviewGate {
       if (this.exemptions.list().some((d) => d.kind === "exempt" && sameRepo(d.receipt.repo, bound.repo) && d.receipt.prNumber === bound.number
         && d.receipt.headSha === bound.sha && d.receipt.exemptPolicyVersion === EXEMPT_POLICY_VERSION)) continue;
       let info: PrInfo;
-      try { info = await this.io.prInfo(bound.repo, bound.number); } catch { return true; }
+      try { info = await this.io.prInfo(bound.repo, bound.number); } catch (e) {
+        if (e instanceof GitHubAuthError) throw e;
+        return true;
+      }
       if (info.state !== "OPEN" || info.headSha !== bound.sha || info.baseRef !== this.deps.config.ciMergeBase || info.checks === "red") continue;
       return true;
     }

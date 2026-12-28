@@ -53,6 +53,7 @@ const deps = (patch: Partial<SetupDeps> = {}): SetupDeps => ({
   unitDir: join(state.dir, "home", ".config", "systemd", "user"),
   templatesDir: TEMPLATES,
   bins: { dori: "/opt/bun/bin/dori", hc: "/opt/hc/bin/hc", shell: "/bin/zsh" },
+  githubSignIns: async () => [],
   ...patch,
 });
 
@@ -684,6 +685,19 @@ test("the lead directory defaults to the Toodo root's lead/, which setup creates
     await Bun.write(d.configPath, JSON.stringify({ defaultModel: "a/b", stateDir: "~/.dori/state" }));
     expect(await runSetup(d, input)).toBe(0);
     expect(readJson(d.configPath)).toMatchObject({ schemaVersion: CONFIG_SCHEMA_VERSION, leadCwd: "~" });
+  }
+});
+
+test("setup and migrate warn about each missing GitHub sign-in with its fix and still succeed", async () => {
+  const d = deps({ githubSignIns: async () => [
+    { id: "gh", level: "FAIL", detail: "not installed", fix: "install gh" },
+    { id: "git push", level: "OK", detail: "https://github.com as ana" },
+  ] });
+  for (const input of [{}, { migrate: true }]) {
+    log = [];
+    expect(await runSetup(d, input)).toBe(0);
+    expect(log.filter((l) => l.startsWith("SETUP_WARN "))).toEqual(["SETUP_WARN gh: not installed\n     fix: install gh"]);
+    expect(log.at(-1)).toBe(input.migrate ? "SETUP_MIGRATE_DONE" : "SETUP_DONE");
   }
 });
 

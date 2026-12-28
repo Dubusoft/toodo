@@ -14,7 +14,7 @@ import { SQLITE_FILE, SqliteStore } from "../src/store.ts";
 import { fakeGitHubApi } from "./fake-github.ts";
 import { depsFor, fakeClock, fakeRunner, newWorld, withState, type World } from "./fakes.ts";
 
-// The supervisor's PR reads, merge and issue close through FlowDeps.github (the App's REST API).
+// The supervisor's PR reads, merge and issue close through FlowDeps.github.
 
 const T0 = Date.parse("2026-01-01T12:00:00.000Z");
 const MIN = 60_000;
@@ -101,7 +101,7 @@ beforeEach(async () => {
   fake = { pull: greenPull(), issue: "OPEN", pulls: [], merges: [], closes: [] };
   ghArgv = [];
   const base = fakeRunner(world);
-  // Every gh argv is recorded: the supervisor must never run one.
+  // The injected API owns every gh call. CI follow-up must not bypass it.
   const run: Runner = async (argv, opts) => {
     if (argv[0] === "gh") ghArgv.push([...argv]);
     return base(argv, opts);
@@ -117,7 +117,29 @@ afterEach(() => {
   expect(ghArgv).toEqual([]);
 });
 
-test("a claimed green PR is merged through the App at the claimed head SHA, read back as CI_MERGED, and never merged twice", async () => {
+test("a merge GitHub refuses for a bad sign-in tells the lead the fix and keeps the claim", async () => {
+  fake.merge = { status: 401, error: "Bad credentials" };
+  await follow().tick([pull()], emit, [], new Set(["acme/app#7"]));
+  expect(fake.merges).toHaveLength(1);
+  expect(lines("HOST_GITHUB")).toEqual([expect.stringContaining("gh auth login")]);
+  expect(lines("CI_MERGED")).toEqual([]);
+  expect((await deps.registry.read(lane.key))?.claim).toEqual(claimedLane.claim);
+});
+
+test("a claimed PR held back by a signed-out gh merges after the sign-in, with no new GitHub event", async () => {
+  fake.pullError = { error: "gh is not ready: run gh auth login --hostname github.com" };
+  const ci = follow();
+  await ci.tick([pull()], emit, [], new Set(["acme/app#7"]));
+  await ci.tick([pull()], emit, [], new Set());
+  expect(fake.merges).toEqual([]);
+  expect(lines("HOST_GITHUB")).toEqual([expect.stringContaining("gh auth login")]);
+  fake.pullError = undefined;
+  await ci.tick([pull()], emit, [], new Set());
+  expect(fake.merges).toEqual([["acme/app", 7, SHA]]);
+  expect(lines("CI_MERGED")).toHaveLength(1);
+});
+
+test("a claimed green PR is merged at the claimed head SHA, read back as CI_MERGED, and never merged twice", async () => {
   const ci = follow();
   await ci.tick([pull()], emit);
   expect(fake.merges).toEqual([["acme/app", 7, SHA]]);

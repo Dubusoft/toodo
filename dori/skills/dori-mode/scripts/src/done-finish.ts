@@ -210,7 +210,6 @@ export const finishClosedTask = async (deps: FlowDeps, lane: Lane): Promise<Task
 export const mergeConfirmed = async (deps: FlowDeps, lane: Lane): Promise<string | undefined> => {
   const op = await withOperations(deps, async (store) => store.list({ lane: lane.key }).find((o) => o.action === "merge" && o.state === "verified"));
   if (op) return `CI_MERGED ${op.target}`;
-  if (!deps.github) return undefined;
   const signalled = (await readBindings(lane.done, deps.github)).find((b) => !("error" in b));
   if (signalled) return `${signalled.repo}#${signalled.n} merged`;
   if (lane.machine) return undefined;

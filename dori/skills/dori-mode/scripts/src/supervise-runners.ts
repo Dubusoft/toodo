@@ -23,7 +23,6 @@ import { closedLanesOf } from "./runner/cleanup.ts";
 import type { Listener } from "./runner/transport.ts";
 import { listenUnix } from "./runner/unix-transport.ts";
 import type { FlowDeps } from "./done-flow.ts";
-import type { GitHubTokens } from "./github-types.ts";
 import { supervisorGitHubOpHandler } from "./lane-pr.ts";
 import { scrubForThread } from "./freshness.ts";
 import { listGuardMachines } from "./remote-guard.ts";
@@ -73,12 +72,6 @@ type RunnersContext = {
   readonly systemPost: (channel: string, text: string, id?: string) => Promise<void>;
   /** Starts the local runner child (default Bun.spawn). */
   readonly spawnRunner?: LocalChildDeps["spawn"];
-  /**
-   * The App installation token provider behind `deps.github`, for a lane's `dori git-credential` push token
-   * (lane-pr.ts).
-   * Absent: a push credential answers `unavailable` and the lane pushes with its legacy GH_TOKEN.
-   */
-  readonly githubTokens?: GitHubTokens;
   readonly signal: AbortSignal;
 };
 
@@ -213,10 +206,9 @@ export class SupervisorRunners {
         },
         // A runner's cleanup sweep asks for its closed lanes (lanes.closed): local lanes carry no machine, a remote runner's carry its label.
         onClosedLanes: async (label) => closedLanesOf(await deps.registry.archived(), label === LOCAL_RUNNER ? undefined : label),
-        // A lane's dori pr and dori git-credential, from the local runner and remote ones alike (lane-pr.ts).
+        // A lane's dori pr and dori git, from the local runner and remote ones alike (lane-pr.ts).
         onGitHubOp: supervisorGitHubOpHandler({
-          ...(deps.github ? { github: deps.github } : {}),
-          ...(this.ctx.githubTokens ? { tokens: this.ctx.githubTokens } : {}),
+          github: deps.github,
           openLanes: () => deps.registry.open(),
           mergeBase: () => deps.config.ciMergeBase,
           log: (line) => { console.log(line); },
@@ -263,10 +255,10 @@ export class SupervisorRunners {
       // A launch the previous run left waiting on its lane.start died with it: its reservation goes to the runner's
       // answer. Read before any frame arrives and queued ahead of every hello and lane event.
       inOrder("orphaned launches", releaseOrphanedLaunches(hub, readRunnerRows(deps.config.stateDir).map((row) => row.label), laneDeps));
-      // The lead's `dori` CLI reaches the runners, and GitHub, through this process: <runnerDir>/sock/cli next to the
+      // The lead's `dori` CLI reaches the runners through this process: <runnerDir>/sock/cli next to the
       // control socket.
       this.relayListener = listenUnix(cliSocketPath(runnerDir));
-      this.stopRelay = serveCliRelay(this.relayListener, hub.calls, (line) => { console.error(line); }, deps.github);
+      this.stopRelay = serveCliRelay(this.relayListener, hub.calls, (line) => { console.error(line); });
       // The local runner: `dori runner serve` as this process's child, restarted with backoff, stopped with it. It
       // gets none of the env file's entries this process loaded for the lead and no GitHub token, so its lanes never
       // inherit them.
