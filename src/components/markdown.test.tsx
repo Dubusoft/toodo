@@ -69,6 +69,58 @@ describe("Markdown", () => {
     expect(screen.getByRole("link", { name: "logo" })).toHaveAttribute("href", "https://example.com/a.png");
   });
 
+  describe("ordered list numbers", () => {
+    // The numbers a reader sees, list by list: an item shows its own value, else one more than the item before it.
+    const shownNumbers = (container: HTMLElement) =>
+      [...container.querySelectorAll("ol")].map((list) => {
+        let next = list.start;
+        return [...list.children].map((item) => {
+          const shown = item.hasAttribute("value") ? (item as HTMLLIElement).value : next;
+          next = shown + 1;
+          return shown;
+        });
+      });
+    const numbersOf = (source: string) => shownNumbers(render(<Markdown source={source} />).container);
+
+    it("resumes a list at the number written after a paragraph", () => {
+      expect(numbersOf("1. one\n\nAside.\n\n2. two\n\nAside.\n\n3. three")).toEqual([[1], [2], [3]]);
+    });
+
+    it("keeps the written numbers of un-indented lists that Markdown merges into one", () => {
+      const source = "1. Question\n1. Yes\n2. No\n2. Question\n1. Yes\n2. No";
+
+      expect(numbersOf(source)).toEqual([[1, 1, 2, 2, 1, 2]]);
+      expect(numbersOf(`> ${source.replaceAll("\n", "\n> ")}`)).toEqual([[1, 1, 2, 2, 1, 2]]);
+    });
+
+    it("counts up from the start when every item repeats one number", () => {
+      expect(numbersOf("1. a\n1. b\n1. c")).toEqual([[1, 2, 3]]);
+      expect(numbersOf("4. a\n4. b")).toEqual([[4, 5]]);
+    });
+
+    it("keeps the numbers of a list nested in an item", () => {
+      expect(numbersOf("3. a\n   1. x\n   5. y\n4. b\n\n- c\n\n  7. z")).toEqual([[3, 4], [1, 5], [7]]);
+    });
+
+    it("gives bulleted and task lists no numbers", () => {
+      const { container } = render(<Markdown source={"- a\n- b\n\n* [x] done\n* [ ] next"} />);
+
+      expect(container.querySelectorAll("li")).toHaveLength(4);
+      expect(container.querySelector("[value], [start], [style]")).toBeNull();
+    });
+
+    it("widens the padding by a character for each extra digit of the widest number shown", () => {
+      const paddingOf = (source: string) =>
+        render(<Markdown source={source} />).container.querySelector("ol")?.style.paddingLeft;
+
+      expect(paddingOf("8. a\n9. b")).toBe("");
+      expect(paddingOf("9. a\n10. b")).toBe("calc(var(--spacing) * 5 + 1ch)");
+      // Counted automatically up to 10.
+      expect(paddingOf("9. a\n9. b")).toBe("calc(var(--spacing) * 5 + 1ch)");
+      expect(paddingOf("100. a")).toBe("calc(var(--spacing) * 5 + 2ch)");
+    });
+  });
+
   describe("document images", () => {
     const source = "![a](http://example.com/a.png)";
     afterEach(() => vi.unstubAllGlobals());
