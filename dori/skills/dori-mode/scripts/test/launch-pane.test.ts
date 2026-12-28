@@ -552,7 +552,7 @@ test("a lane whose Done names a pr signal opens the PR only for a change to ship
   }
 });
 
-const factsApi = (opts: { dev: boolean; ci: boolean } | undefined) => opts && fakeGitHubApi({
+const factsApi = (opts: { dev: boolean; ci: boolean } | undefined) => !opts ? fakeGitHubApi({}) : fakeGitHubApi({
   defaultBranch: async () => ({ ok: true, value: "main" }),
   branchExists: async () => ({ ok: true, value: opts.dev }),
   hasActiveWorkflow: async () => ({ ok: true, value: opts.ci }),

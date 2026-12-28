@@ -51,7 +51,7 @@ test("dori sync prints a summary by default and the table with --full, reading p
     expect(summary).not.toContain("key | thread | pane | session | status");
     // First the GitHub availability check the CLI makes before every lead command, then the supervisor check every
     // lane command makes (RUNNER_UNAVAILABLE exit 2 when it is down), then one pane list.
-    expect(queries).toEqual(["github-available", "connected", "q.panes"]);
+    expect(queries).toEqual(["connected", "q.panes"]);
 
     const fullProc = spawnCli(dir, ["sync", "--full"]);
     const [full, fullErr, fullCode] = await Promise.all([

@@ -113,7 +113,7 @@ const inspectWorld = () => {
 };
 
 const depsOf = (run: Runner, over: Partial<QueryDeps> = {}): QueryDeps => ({
-  run, clock: fakeClock(T0), lane: (key) => (key === "demo-lane" ? { pane: "hc:t1", cwd: "/repo" } : undefined), exists: () => true, ...over,
+  run, home: "/home/test", clock: fakeClock(T0), lane: (key) => (key === "demo-lane" ? { pane: "hc:t1", cwd: "/repo" } : undefined), exists: () => true, ...over,
 });
 
 test("laneInspect uses the lane identity guard before reading processes or resolving sessions", async () => {
@@ -137,7 +137,8 @@ test("laneInspect({git:true, done}) returns the worktrees with dirty/ahead and t
   expect(got.done).toEqual({
     cwd: "/repo", fallback: false,
     checks: ["merged o/r#1", "closed o/r#2"].map((signal) => ({ signal, ok: false,
-      detail: "GitHub App unavailable; use the Toodo host", error: "GitHub App unavailable; use the Toodo host" })),
+      detail: "GitHub signals are checked by the supervisor, not the runner",
+      error: "GitHub signals are checked by the supervisor, not the runner" })),
   });
   expect(w.calls.some((c) => c.join(" ") === `git -C ${WT} status --porcelain --untracked-files=normal`)).toBe(true);
   expect(w.calls.some((c) => c[0] === "gh")).toBe(false);

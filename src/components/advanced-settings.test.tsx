@@ -50,11 +50,11 @@ describe("AdvancedSettings", () => {
     expect(summary.tagName).toBe("SUMMARY");
     expect(details).not.toHaveAttribute("open");
     expect(within(details).getByText("toodo init")).toBeInTheDocument();
-    // git is what each computer needs; GitHub is reached through the App installed under Account & devices, not gh.
+    // Each computer needs git, and this server's gh; the App installed under Account & devices only sends updates.
     const prerequisites = within(details).getByText("dori doctor").closest("p");
     expect(prerequisites).toHaveTextContent(/\bgit\b/);
     expect(prerequisites).toHaveTextContent("Settings > Account & devices");
-    expect(within(details).queryAllByText(/\bgh\b|GitHub CLI/)).toEqual([]);
+    expect(prerequisites).toHaveTextContent(/\bgh\b/);
     expect(within(details).queryAllByRole("link")).toEqual([]);
   });
 

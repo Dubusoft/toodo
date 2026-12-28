@@ -2,44 +2,55 @@ import { expect, test } from "bun:test";
 
 import { latestChecks } from "../src/check-rollup.ts";
 import { makeGitHubApi } from "../src/github-api.ts";
-import type { GitHubTokenPurpose, GitHubTokenResult, GitHubTokens } from "../src/github-types.ts";
+import type { Ran, Runner, RunOptions } from "../src/run.ts";
+import { GH_ENV } from "../src/runtime/gh.ts";
 
 const REPO = "Dubusoft/toodo";
 const SHA = "a".repeat(40);
 const API = "https://api.github.com/repos/Dubusoft/toodo";
 
 type Sent = {
-  readonly method: string; readonly url: string; readonly headers: Record<string, string>;
-  readonly body: unknown; readonly redirect?: string; readonly signal?: AbortSignal | null;
+  readonly method: string; readonly url: string; readonly headers: Record<string, string>; readonly body: unknown;
+  readonly argv: readonly string[]; readonly opts: RunOptions | undefined;
 };
 
-/** A fetch that records every request and answers it with `answer`. */
-const fakeFetch = (answer: (req: Sent, index: number) => Response | Promise<Response>) => {
+/** The request a `gh api` argv makes: its endpoint as an api.github.com URL and its `-H` flags as headers. */
+const requestOf = (argv: readonly string[], opts?: RunOptions): Sent => {
+  expect(argv.slice(0, 6)).toEqual(["gh", "api", "--hostname", "github.com", "--include", "--method"]);
+  const headers: Record<string, string> = {};
+  let at = 7;
+  for (; argv[at] === "-H"; at += 2) {
+    const [name, ...value] = argv[at + 1]!.split(": ");
+    headers[name!] = value.join(": ");
+  }
+  expect(argv.slice(at + 1)).toEqual(opts?.stdin === undefined ? [] : ["--input", "-"]);
+  return {
+    method: argv[6]!, url: `https://api.github.com/${argv[at]}`, headers, argv, opts,
+    body: opts?.stdin === undefined ? undefined : JSON.parse(opts.stdin),
+  };
+};
+
+/** A runner that records every gh call and answers it with `answer`. */
+const fakeRun = (answer: (req: Sent, index: number) => Ran) => {
   const sent: Sent[] = [];
-  const fetch = async (input: string | URL | Request, init?: RequestInit) => {
-    const req: Sent = {
-      method: init?.method ?? "GET", url: String(input), headers: { ...init?.headers as Record<string, string> },
-      body: typeof init?.body === "string" ? JSON.parse(init.body) : undefined, redirect: init?.redirect, signal: init?.signal,
-    };
+  const run: Runner = async (argv, opts) => {
+    const req = requestOf(argv, opts);
     sent.push(req);
     return answer(req, sent.length - 1);
   };
-  return { sent, fetch: fetch as unknown as typeof globalThis.fetch };
+  return { sent, run };
 };
 
-const json = (value: unknown, status = 200, headers: Record<string, string> = {}) =>
-  new Response(JSON.stringify(value), { status, headers });
-
-/** A token provider that mints `tok-1`, `tok-2`, ... and records what it was asked for. */
-const tokenSource = (refuse = false) => {
-  const asked: { repo: string; purpose: GitHubTokenPurpose }[] = [];
-  const tokens: GitHubTokens = async (repo, purpose): Promise<GitHubTokenResult> => {
-    asked.push({ repo, purpose });
-    if (refuse) return { ok: false, error: "not-installed", detail: "no installation" };
-    return { ok: true, token: `tok-${asked.length}`, expiresAt: 0, installationId: 7, repo, purpose, botLogin: "toodo[bot]" };
-  };
-  return { asked, tokens };
-};
+/**
+ * What `gh api --include` prints for an answer: an LF after the status line, CRLF after the headers, and exit 1 on a
+ * 304 and on refusals.
+ */
+const reply = (body: string, status = 200, headers: Record<string, string> = {}): Ran => ({
+  code: status < 300 ? 0 : 1, err: status < 300 ? "" : `gh: HTTP ${status}`,
+  out: `HTTP/2.0 ${status} Status\n${Object.entries(headers).map(([k, v]) => `${k}: ${v}\r\n`).join("")}\r\n${body}`,
+});
+const json = (value: unknown, status = 200, headers: Record<string, string> = {}): Ran =>
+  reply(JSON.stringify(value), status, { "Content-Type": "application/json; charset=utf-8", ...headers });
 
 const restPull = (patch: Record<string, unknown> = {}) => ({
   number: 12, html_url: "https://github.com/Dubusoft/toodo/pull/12", state: "open", draft: false, title: "Add it", body: "Body",
@@ -49,24 +60,20 @@ const restPull = (patch: Record<string, unknown> = {}) => ({
   ...patch,
 });
 
-const api = (answer: Parameters<typeof fakeFetch>[0], refuse = false) => {
-  const f = fakeFetch(answer);
-  const t = tokenSource(refuse);
-  return { ...f, ...t, gh: makeGitHubApi({ tokens: t.tokens, fetch: f.fetch, timeoutMs: 5_000 }) };
+const api = (answer: Parameters<typeof fakeRun>[0]) => {
+  const f = fakeRun(answer);
+  return { ...f, gh: makeGitHubApi({ run: f.run, timeoutMs: 5_000 }) };
 };
 
-test("pull sends an observe-token GET to api.github.com with GitHub's headers and maps the PR to gh's shape", async () => {
-  const { gh, sent, asked } = api(() => json(restPull()));
+test("pull runs one gh api GET with GitHub's headers and maps the PR to gh's shape", async () => {
+  const { gh, sent } = api(() => json(restPull()));
   const r = await gh.pull(REPO, 12);
-  expect(asked).toEqual([{ repo: REPO, purpose: "observe" }]);
   expect(sent).toHaveLength(1);
-  expect(sent[0]!.method).toBe("GET");
-  expect(sent[0]!.url).toBe(`${API}/pulls/12`);
-  expect(sent[0]!.headers).toEqual({
-    Authorization: "Bearer tok-1", Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "Toodo-Dori",
-  });
-  expect(sent[0]!.redirect).toBe("error");
-  expect(sent[0]!.signal).toBeInstanceOf(AbortSignal);
+  expect(sent[0]!.argv).toEqual([
+    "gh", "api", "--hostname", "github.com", "--include", "--method", "GET", "-H", "Accept: application/vnd.github+json",
+    "-H", "X-GitHub-Api-Version: 2022-11-28", "repos/Dubusoft/toodo/pulls/12",
+  ]);
+  expect(sent[0]!.opts).toEqual({ timeoutMs: 5_000, raw: true, env: GH_ENV });
   expect(r).toEqual({
     ok: true,
     value: {
@@ -112,7 +119,7 @@ test("pull with checks follows check-run pages and adds statuses as rollup items
   });
   const r = await gh.pull(REPO, 12, { checks: true });
   if (!r.ok) throw new Error(r.error);
-  expect(sent.map((s) => s.headers.Authorization)).toEqual(["Bearer tok-1", "Bearer tok-1", "Bearer tok-1", "Bearer tok-1"]);
+  expect(sent).toHaveLength(4);
   const rollup = r.value.statusCheckRollup!;
   expect(rollup).toEqual([
     { __typename: "CheckRun", name: "build", workflowName: "", status: "COMPLETED", conclusion: "CANCELLED", startedAt: "2026-12-01T01:00:00Z", completedAt: "2026-12-01T01:00:00Z" },
@@ -142,9 +149,8 @@ test("pullsByHead asks for owner:branch newest first and keeps only same-repo PR
   const fork = restPull({ number: 3, head: { ref: "autopilot/1", sha: SHA, repo: { full_name: "other/toodo" } } });
   const otherRef = restPull({ number: 4, head: { ref: "autopilot/10", sha: SHA, repo: { full_name: "Dubusoft/toodo" } } });
   const mergedItem = restPull({ number: 5, state: "closed", merged: undefined, merged_at: "2026-12-02T00:00:00Z" });
-  const { gh, sent, asked } = api(() => json([restPull(), fork, otherRef, mergedItem]));
+  const { gh, sent } = api(() => json([restPull(), fork, otherRef, mergedItem]));
   const r = await gh.pullsByHead(REPO, "autopilot/1", "all");
-  expect(asked).toEqual([{ repo: REPO, purpose: "observe" }]);
   const url = new URL(sent[0]!.url);
   expect(url.pathname).toBe("/repos/Dubusoft/toodo/pulls");
   expect(Object.fromEntries(url.searchParams)).toEqual({ state: "all", head: "Dubusoft:autopilot/1", sort: "created", direction: "desc", per_page: "100" });
@@ -152,19 +158,17 @@ test("pullsByHead asks for owner:branch newest first and keeps only same-repo PR
   expect(r.value.map((p) => [p.number, p.state])).toEqual([[12, "OPEN"], [5, "MERGED"]]);
 });
 
-test("createPull POSTs the request with a pr-create token and returns the new PR", async () => {
-  const { gh, sent, asked } = api(() => json(restPull(), 201));
+test("createPull POSTs the request on gh's stdin and returns the new PR", async () => {
+  const { gh, sent } = api(() => json(restPull(), 201));
   const r = await gh.createPull(REPO, { head: "autopilot/1", base: "dev", title: "Add it", body: "Body" });
-  expect(asked).toEqual([{ repo: REPO, purpose: "pr-create" }]);
   expect(sent[0]).toMatchObject({ method: "POST", url: `${API}/pulls`, body: { title: "Add it", head: "autopilot/1", base: "dev", body: "Body" } });
-  expect(sent[0]!.headers["Content-Type"]).toBe("application/json");
+  expect(sent[0]!.argv.slice(-3)).toEqual(["repos/Dubusoft/toodo/pulls", "--input", "-"]);
   expect(r).toMatchObject({ ok: true, value: { number: 12, headRefName: "autopilot/1" } });
 });
 
-test("mergePull PUTs a merge pinned to the head sha with a merge token", async () => {
-  const { gh, sent, asked } = api(() => json({ merged: true, sha: "c".repeat(40), message: "Pull Request successfully merged" }));
+test("mergePull PUTs a merge pinned to the head sha", async () => {
+  const { gh, sent } = api(() => json({ merged: true, sha: "c".repeat(40), message: "Pull Request successfully merged" }));
   const r = await gh.mergePull(REPO, 12, SHA);
-  expect(asked).toEqual([{ repo: REPO, purpose: "merge" }]);
   expect(sent[0]).toMatchObject({ method: "PUT", url: `${API}/pulls/12/merge`, body: { merge_method: "merge", sha: SHA } });
   expect(r).toEqual({ ok: true, value: { merged: true, sha: "c".repeat(40), message: "Pull Request successfully merged" } });
 });
@@ -194,38 +198,34 @@ test("a refusal carries the details of GitHub's errors array after its message",
   expect(plain.error).toBe("Validation Failed: first problem; second problem (HTTP 422)");
 });
 
-test("a read refused with 401 asks for a token once more and retries once", async () => {
-  const healed = api((_, i) => i === 0 ? json({ message: "Bad credentials" }, 401) : json(restPull()));
-  expect(await healed.gh.pull(REPO, 12)).toMatchObject({ ok: true });
-  expect(healed.asked).toHaveLength(2);
-  expect(healed.sent.map((s) => s.headers.Authorization)).toEqual(["Bearer tok-1", "Bearer tok-2"]);
-
-  const stuck = api(() => json({ message: "Bad credentials" }, 401));
-  expect(await stuck.gh.issueState(REPO, 3)).toMatchObject({ ok: false, code: 1, status: 401 });
-  expect(stuck.sent).toHaveLength(2);
-  expect(stuck.asked).toHaveLength(2);
+test("a read refused with 401 is sent once and names the sign-in fix", async () => {
+  const { gh, sent } = api(() => json({ message: "Bad credentials" }, 401));
+  const r = await gh.issueState(REPO, 3);
+  if (r.ok) throw new Error("answered");
+  expect([r.code, r.status]).toEqual([1, 401]);
+  expect(r.error).toStartWith("Bad credentials (HTTP 401): ");
+  expect(r.error).toContain("gh auth login --hostname github.com");
+  expect(sent).toHaveLength(1);
 });
 
 test("a write refused with 401 is never sent again", async () => {
   const merge = api(() => json({ message: "Bad credentials" }, 401));
   expect(await merge.gh.mergePull(REPO, 12, SHA)).toMatchObject({ ok: false, status: 401 });
-  expect([merge.sent.length, merge.asked.length]).toEqual([1, 1]);
+  expect(merge.sent).toHaveLength(1);
   const create = api(() => json({ message: "Bad credentials" }, 401));
   expect(await create.gh.createPull(REPO, { head: "a", base: "dev", title: "t", body: "" })).toMatchObject({ ok: false, status: 401 });
-  expect([create.sent.length, create.asked.length]).toEqual([1, 1]);
+  expect(create.sent).toHaveLength(1);
 });
 
-test("issueState reads the issue with an observe token", async () => {
-  const { gh, sent, asked } = api(() => json({ number: 3, state: "closed" }));
+test("issueState reads the issue", async () => {
+  const { gh, sent } = api(() => json({ number: 3, state: "closed" }));
   expect(await gh.issueState(REPO, 3)).toEqual({ ok: true, value: { state: "CLOSED" } });
-  expect(asked).toEqual([{ repo: REPO, purpose: "observe" }]);
   expect(sent[0]).toMatchObject({ method: "GET", url: `${API}/issues/3` });
 });
 
-test("closeIssue comments and then closes an open issue under one issue-close token", async () => {
-  const { gh, sent, asked } = api((req) => req.method === "PATCH" ? json({ state: "closed" }) : req.method === "POST" ? json({ id: 1 }, 201) : json({ state: "open" }));
+test("closeIssue comments and then closes an open issue", async () => {
+  const { gh, sent } = api((req) => req.method === "PATCH" ? json({ state: "closed" }) : req.method === "POST" ? json({ id: 1 }, 201) : json({ state: "open" }));
   expect(await gh.closeIssue(REPO, 3, "Shipped in #12")).toEqual({ ok: true, value: { state: "CLOSED" } });
-  expect(asked).toEqual([{ repo: REPO, purpose: "issue-close" }]);
   expect(sent.map((s) => [s.method, s.url, s.body])).toEqual([
     ["GET", `${API}/issues/3`, undefined],
     ["POST", `${API}/issues/3/comments`, { body: "Shipped in #12" }],
@@ -239,25 +239,32 @@ test("closeIssue leaves an issue that is already closed alone", async () => {
   expect(sent.map((s) => s.method)).toEqual(["GET"]);
 });
 
-test("a timeout answers with code 124 and a transport failure with code 1, neither carrying the token", async () => {
-  const timedOut = await api(() => { throw new DOMException("The operation timed out.", "TimeoutError"); }).gh.pull(REPO, 12);
-  expect(timedOut).toMatchObject({ ok: false, code: 124 });
-  const broken = await api(() => { throw new Error("socket closed while sending Bearer tok-1"); }).gh.pull(REPO, 12);
-  if (broken.ok) throw new Error("answered");
-  expect(broken.code).toBe(1);
-  expect(broken.error).not.toContain("tok-1");
+test("a timeout answers with code 124 and a gh that got no answer with code 1 and its stderr on one line", async () => {
+  const timedOut = await api(() => ({ code: 124, out: "", err: "timed out after 5000 ms: gh api", timedOut: true })).gh.pull(REPO, 12);
+  expect(timedOut).toEqual({ ok: false, code: 124, error: "github GET /repos/Dubusoft/toodo/pulls/12 timed out after 5000 ms" });
+  const broken = await api(() => ({ code: 1, out: "", err: "error connecting to api.github.com\ncheck your internet connection" })).gh.pull(REPO, 12);
+  expect(broken).toEqual({
+    ok: false, code: 1,
+    error: "github GET /repos/Dubusoft/toodo/pulls/12 failed: error connecting to api.github.com check your internet connection",
+  });
+});
+
+test("a gh that is missing or not signed in answers with code 1 and how to get it ready", async () => {
+  const missing = "gh is not ready: install gh from https://cli.github.com, then run gh auth login";
+  expect(await api(() => ({ code: 127, out: "", err: "Executable not found in $PATH" })).gh.pull(REPO, 12)).toEqual({ ok: false, code: 1, error: missing });
+  expect(await api(() => { throw new Error("spawn gh ENOENT"); }).gh.pull(REPO, 12)).toEqual({ ok: false, code: 1, error: missing });
+  const { gh, sent } = api(() => ({ code: 4, out: "", err: "To get started with GitHub CLI, please run:  gh auth login" }));
+  const signedOut = await gh.mergePull(REPO, 12, SHA);
+  if (signedOut.ok) throw new Error("merged");
+  expect(signedOut.error).toStartWith("gh is not ready: ");
+  expect(signedOut.error).toContain("gh auth login --hostname github.com");
+  expect(sent).toHaveLength(1);
 });
 
 test("an answer that is not JSON, or JSON of the wrong shape, answers with code 0", async () => {
-  expect(await api(() => new Response("<html>proxy</html>", { status: 200 })).gh.pull(REPO, 12)).toMatchObject({ ok: false, code: 0 });
+  expect(await api(() => reply("<html>proxy</html>")).gh.pull(REPO, 12)).toMatchObject({ ok: false, code: 0 });
   expect(await api(() => json({ number: 12 })).gh.pull(REPO, 12)).toMatchObject({ ok: false, code: 0 });
   expect(await api(() => json({ merged: "yes" })).gh.mergePull(REPO, 12, SHA)).toMatchObject({ ok: false, code: 0 });
-});
-
-test("no token means no request and a code 1 answer naming the provider's error", async () => {
-  const { gh, sent } = api(() => json(restPull()), true);
-  expect(await gh.pull(REPO, 12)).toEqual({ ok: false, code: 1, error: "github token unavailable: not-installed" });
-  expect(sent).toHaveLength(0);
 });
 
 test("pullsByHead adds base and page size when asked", async () => {
@@ -269,16 +276,26 @@ test("pullsByHead adds base and page size when asked", async () => {
 });
 
 test("conditionalGet answers the body, ETag and a relative next path, and 304 when the ETag still matches", async () => {
-  const { gh, sent, asked } = api((_, i) => i === 0
-    ? json([{ id: 1 }], 200, { etag: 'W/"e1"', link: `<${API}/pulls?state=all&page=2>; rel="next"` })
-    : new Response(null, { status: 304 }));
+  const { gh, sent } = api((_, i) => i === 0
+    ? json([{ id: 1 }], 200, { Etag: 'W/"e1"', Link: `<${API}/pulls?state=all&page=2>; rel="next"` })
+    : reply("", 304));
   const first = await gh.conditionalGet(REPO, "repos/dubusoft/TOODO/pulls?state=all");
   expect(first).toEqual({ ok: true, value: { status: 200, body: [{ id: 1 }], etag: 'W/"e1"', next: "repos/Dubusoft/toodo/pulls?state=all&page=2" } });
   expect(sent[0]!.url).toBe("https://api.github.com/repos/dubusoft/TOODO/pulls?state=all");
   expect(sent[0]!.headers["If-None-Match"]).toBeUndefined();
   expect(await gh.conditionalGet(REPO, "repos/Dubusoft/toodo/pulls?state=all", 'W/"e1"')).toEqual({ ok: true, value: { status: 304 } });
   expect(sent[1]!.headers["If-None-Match"]).toBe('W/"e1"');
-  expect(asked.map((a) => a.purpose)).toEqual(["observe", "observe"]);
+});
+
+test("characters gh would fill in from the current repository are percent-encoded in the endpoint", async () => {
+  const { gh, sent } = api(() => json([]));
+  await gh.conditionalGet(REPO, "repos/Dubusoft/toodo/pulls?head=Dubusoft:branch&x={owner}");
+  expect(sent[0]!.argv.at(-1)).toBe("repos/Dubusoft/toodo/pulls?head=Dubusoft%3Abranch&x=%7Bowner%7D");
+});
+
+test("headers that end in LF alone read the same as CRLF ones", async () => {
+  const { gh } = api(() => ({ code: 0, err: "", out: 'HTTP/1.1 200 OK\nETAG: "e1"\n\n[]' }));
+  expect(await gh.conditionalGet(REPO, "repos/Dubusoft/toodo/pulls")).toEqual({ ok: true, value: { status: 200, body: [], etag: '"e1"' } });
 });
 
 test("conditionalGet refuses a path outside the repository and a next link off api.github.com", async () => {
@@ -295,8 +312,8 @@ test("conditionalGet refuses a path outside the repository and a next link off a
   expect(await elsewhere.gh.conditionalGet(REPO, "repos/Dubusoft/toodo/pulls")).toMatchObject({ ok: false, code: 0 });
 });
 
-test("branchSha, mergeBase, commitParent and defaultBranch read one sha or name with an observe token", async () => {
-  const { gh, sent, asked } = api((req) => {
+test("branchSha, mergeBase, commitParent and defaultBranch read one sha or name", async () => {
+  const { gh, sent } = api((req) => {
     if (req.url === `${API}/branches/autopilot/1`) return json({ name: "autopilot/1", commit: { sha: SHA } });
     if (req.url === `${API}/compare/dev...autopilot/1`) return json({ merge_base_commit: { sha: "b".repeat(40) } });
     if (req.url === `${API}/commits/${SHA}`) return json({ sha: SHA, parents: [{ sha: "c".repeat(40) }, { sha: "d".repeat(40) }] });
@@ -308,7 +325,6 @@ test("branchSha, mergeBase, commitParent and defaultBranch read one sha or name 
   expect(await gh.commitParent(REPO, SHA)).toEqual({ ok: true, value: "c".repeat(40) });
   expect(await gh.defaultBranch(REPO)).toEqual({ ok: true, value: "main" });
   expect(await gh.branchSha(REPO, "gone")).toMatchObject({ ok: false, code: 1, status: 404 });
-  expect(asked.every((a) => a.purpose === "observe")).toBe(true);
   expect(sent.every((s) => s.method === "GET" && s.headers.Accept === "application/vnd.github+json")).toBe(true);
 });
 
@@ -318,8 +334,8 @@ test("commitParent refuses a root commit and a malformed answer with code 0", as
 });
 
 test("compareDiff and fileAt ask for raw media types and answer the text as sent", async () => {
-  const diff = "diff --git a/x b/x\n+1\n";
-  const { gh, sent } = api((req) => req.url.includes("/compare/") ? new Response(diff) : new Response("not json {"));
+  const diff = "\r\ndiff --git a/x b/x\n+1\r\n\n";
+  const { gh, sent } = api((req) => req.url.includes("/compare/") ? reply(diff) : reply("not json {"));
   expect(await gh.compareDiff(REPO, "dev", SHA)).toEqual({ ok: true, value: diff });
   expect(sent[0]!.url).toBe(`${API}/compare/dev...${SHA}`);
   expect(sent[0]!.headers.Accept).toBe("application/vnd.github.diff");
@@ -328,11 +344,14 @@ test("compareDiff and fileAt ask for raw media types and answer the text as sent
   expect(sent[1]!.headers.Accept).toBe("application/vnd.github.raw");
 });
 
-test("a raw read refused by GitHub answers its status without the token", async () => {
-  const r = await api(() => json({ message: "Bad tok-1 here" }, 404)).gh.fileAt(REPO, SHA, "x.md");
-  if (r.ok) throw new Error("answered");
-  expect([r.code, r.status]).toEqual([1, 404]);
-  expect(r.error).not.toContain("tok-1");
+test("a raw answer cut short after its 200 is a failure, not a shorter text", async () => {
+  const { gh } = api(() => ({ ...reply("diff --git a/x"), code: 1, err: "unexpected EOF" }));
+  expect(await gh.compareDiff(REPO, "dev", SHA)).toMatchObject({ ok: false, code: 1, error: expect.stringContaining("unexpected EOF") });
+});
+
+test("a raw read refused by GitHub answers its status and message", async () => {
+  const r = await api(() => json({ message: "Not Found" }, 404)).gh.fileAt(REPO, SHA, "x.md");
+  expect(r).toEqual({ ok: false, code: 1, status: 404, error: "Not Found (HTTP 404)" });
 });
 
 test("openPulls follows pages and keeps every open pull request, forks included", async () => {
@@ -357,8 +376,8 @@ test("hasActiveWorkflow and branchExists read repository facts", async () => {
   expect(await facts(null, {}).gh.branchExists(REPO, "x")).toMatchObject({ ok: false, code: 0 });
 });
 
-test("the new reads refuse a malformed repository, ref, sha or path before any token or request", async () => {
-  const { gh, sent, asked } = api(() => json({}));
+test("the new reads refuse a malformed repository, ref, sha or path before gh runs", async () => {
+  const { gh, sent } = api(() => json({}));
   const answers = await Promise.all([
     gh.branchSha(REPO, "a/../b"), gh.mergeBase(REPO, "dev", "a b"), gh.compareDiff("x", "dev", "main"), gh.fileAt(REPO, "abc", "x"),
     gh.fileAt(REPO, SHA, "../x"), gh.fileAt(REPO, SHA, ""), gh.commitParent(REPO, "main"), gh.openPulls("../x"),
@@ -366,15 +385,15 @@ test("the new reads refuse a malformed repository, ref, sha or path before any t
     gh.pullsByHead(REPO, "a", "open", { perPage: 0 }), gh.pullsByHead(REPO, "a", "open", { base: "" }),
   ]);
   for (const r of answers) expect(r).toMatchObject({ ok: false, code: 1 });
-  expect([sent.length, asked.length]).toEqual([0, 0]);
+  expect(sent).toHaveLength(0);
 });
 
-test("a malformed repository, number, sha or branch is refused before any token or request", async () => {
-  const { gh, sent, asked } = api(() => json(restPull()));
+test("a malformed repository, number, sha or branch is refused before gh runs", async () => {
+  const { gh, sent } = api(() => json(restPull()));
   const answers = await Promise.all([
     gh.pull("Dubusoft/toodo/../x", 12), gh.pull("../toodo", 12), gh.pull("toodo", 12), gh.pull(REPO, 0), gh.pull(REPO, 1.5),
     gh.mergePull(REPO, 12, "abc"), gh.pullsByHead(REPO, "a b", "open"), gh.createPull(REPO, { head: "x", base: "", title: "t", body: "" }),
   ]);
   for (const r of answers) expect(r).toMatchObject({ ok: false, code: 1 });
-  expect([sent.length, asked.length]).toEqual([0, 0]);
+  expect(sent).toHaveLength(0);
 });

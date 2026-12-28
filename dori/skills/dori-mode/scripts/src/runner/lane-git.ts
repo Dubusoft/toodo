@@ -3,6 +3,8 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "nod
 
 import { repoFromRemoteUrl } from "../git-remote.ts";
 import type { Runner } from "../run.ts";
+import { RUNNER_PATHS } from "./fs-safety.ts";
+import { deleteBranch, fetchHeads, type GitPort, lsHeads, remoteUrl } from "./git-transport.ts";
 import type { CommandResults, LaneGitOp, LaneInspection, SupervisorCommandBodies } from "./protocol.ts";
 
 /**
@@ -16,11 +18,15 @@ import type { CommandResults, LaneGitOp, LaneInspection, SupervisorCommandBodies
 
 /** `lane.git` output (`out`, `err`) is capped at this many bytes each. */
 export const GIT_OUTPUT_CAP = 4096;
-/** A single git read; a `push` (remote delete) gets `GIT_PUSH_TIMEOUT_MS`. */
+/** A single local git read. */
 const GIT_TIMEOUT_MS = 30_000;
-const GIT_PUSH_TIMEOUT_MS = 60_000;
-/** The `git fetch` that refreshes a worktree's stale remote-tracking refs. */
-const GIT_FETCH_TIMEOUT_MS = 120_000;
+
+/** Git over the network runs in `runnerDir`'s own directory, which no lane can write (git-transport.ts). */
+const port = (run: Runner, runnerDir: string): GitPort => ({ run, dir: join(runnerDir, RUNNER_PATHS.git) });
+
+/** Unlike remote get-url, this reads the configured URL without applying the lane's insteadOf rules. */
+const originUrl = async (run: Runner, cwd: string): Promise<string | undefined> =>
+  remoteUrl(await gitLine(run, cwd, ["config", "--get", "remote.origin.url"]) ?? "");
 
 /** `text` cut to at most `GIT_OUTPUT_CAP` UTF-8 bytes (never inside a character). */
 export const capOutput = (text: string): string => {
@@ -116,15 +122,16 @@ type WorktreeFacts = LaneInspection extends { readonly git?: infer G } ? G exten
  * it only adds reachability) and they are recounted; a failed fetch keeps the first count). A missing worktree is `exists: false`; an
  * unreadable one carries `error`.
  */
-export const worktreeState = async (run: Runner, wt: ListedWorktree, exists: (path: string) => boolean): Promise<WorktreeFacts> => {
+export const worktreeState = async (run: Runner, wt: ListedWorktree, exists: (path: string) => boolean, runnerDir: string): Promise<WorktreeFacts> => {
   const base = { path: wt.path, ...(wt.branch ? { branch: wt.branch } : {}), ...(wt.head ? { head: wt.head } : {}) };
   if (!exists(wt.path)) return { ...base, exists: false };
   const dirty = await run(["git", "-C", wt.path, "status", "--porcelain", "--untracked-files=normal"], { timeoutMs: GIT_TIMEOUT_MS });
   const countAhead = () => run(["git", "-C", wt.path, "rev-list", "--count", "HEAD", "--not", "--remotes"], { timeoutMs: GIT_TIMEOUT_MS });
   let ahead = await countAhead();
-  if (dirty.code === 0 && ahead.code === 0 && Number(ahead.out.trim()) > 0
-    && (await run(["git", "-C", wt.path, "remote", "get-url", "origin"], { timeoutMs: GIT_TIMEOUT_MS })).code === 0
-    && (await run(["git", "-C", wt.path, "fetch", "--quiet", "--no-tags", "origin"], { timeoutMs: GIT_FETCH_TIMEOUT_MS })).code === 0) {
+  const url = dirty.code === 0 && ahead.code === 0 && Number(ahead.out.trim()) > 0 ? await originUrl(run, wt.path) : undefined;
+  if (url && (await fetchHeads(port(run, runnerDir), {
+    repoDir: wt.path, url, refspecs: ["+refs/heads/*:refs/remotes/origin/*"],
+  })).code === 0) {
     const refreshed = await countAhead();
     if (refreshed.code === 0) ahead = refreshed;
   }
@@ -152,14 +159,16 @@ const plainRef = (name: string): boolean => name.length > 0 && !name.startsWith(
  * ref) is local absence; any other failed read, local or remote, leaves the branch out of the answer: unknown, which the
  * supervisor keeps (never "absent", so never "already gone" or past the remote-tip gate).
  */
-export const branchPresence = async (run: Runner, cwd: string, branches: readonly string[]): Promise<Record<string, { local: boolean; remote: boolean }>> => {
+export const branchPresence = async (run: Runner, cwd: string, branches: readonly string[], runnerDir: string): Promise<Record<string, { local: boolean; remote: boolean }>> => {
   const out: Record<string, { local: boolean; remote: boolean }> = {};
+  const url = branches.some(plainRef) ? await originUrl(run, cwd) : undefined;
   for (const b of branches) {
     if (!plainRef(b)) { out[b] = { local: false, remote: false }; continue; }
     const local = await run(["git", "-C", cwd, "rev-parse", "--verify", "--quiet", `refs/heads/${b}`], { timeoutMs: GIT_TIMEOUT_MS });
     const missing = local.code === 1 && !local.timedOut && local.err.trim() === "";
     if (local.code !== 0 && !missing) continue;
-    const remote = await run(["git", "-C", cwd, "ls-remote", "--heads", "origin", `refs/heads/${b}`], { timeoutMs: GIT_TIMEOUT_MS });
+    if (!url) continue;
+    const remote = await lsHeads(port(run, runnerDir), { url, branch: b });
     if (remote.code !== 0) continue;
     out[b] = { local: local.code === 0, remote: remote.out.trim() !== "" };
   }
@@ -168,6 +177,7 @@ export const branchPresence = async (run: Runner, cwd: string, branches: readonl
 
 type GitFactsInput = {
   readonly key: string;
+  readonly runnerDir: string;
   /** The lane's cwd when it exists on this host; its toplevel/origin/branch are read there and it is the first root. */
   readonly cwd?: string;
   readonly roots?: readonly string[];
@@ -181,13 +191,13 @@ export const gitFacts = async (run: Runner, input: GitFactsInput): Promise<NonNu
   const roots = [...(input.cwd ? [input.cwd] : []), ...(input.roots ?? [])];
   const listed = await discoverWorktrees(run, input.key, roots);
   const worktrees: WorktreeFacts[] = [];
-  for (const wt of listed) worktrees.push(await worktreeState(run, wt, exists));
+  for (const wt of listed) worktrees.push(await worktreeState(run, wt, exists, input.runnerDir));
   const cwd = input.cwd;
   const toplevel = cwd ? await gitLine(run, cwd, ["rev-parse", "--show-toplevel"]) : undefined;
-  const origin = cwd ? await gitLine(run, cwd, ["remote", "get-url", "origin"]) : undefined;
+  const origin = cwd ? await originUrl(run, cwd) : undefined;
   const branch = cwd ? await gitLine(run, cwd, ["symbolic-ref", "--quiet", "--short", "HEAD"]) : undefined;
   const where = cwd ?? input.roots?.[0];
-  const branches = input.branches?.length && where ? await branchPresence(run, where, input.branches) : undefined;
+  const branches = input.branches?.length && where ? await branchPresence(run, where, input.branches, input.runnerDir) : undefined;
   return {
     ...(toplevel ? { toplevel } : {}), ...(origin ? { origin } : {}), ...(branch ? { branch } : {}),
     worktrees, ...(branches ? { branches } : {}),
@@ -210,7 +220,7 @@ type GitArgvBody = GitBody & { readonly op: Exclude<LaneGitOp, "leftover-remove"
 const fullSha = (sha: string): boolean => /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i.test(sha);
 
 /**
- * The argv of one `lane.git` op, run in `root`. Throws `LaneGitError` for a missing or option-like field. A branch
+ * The local argv of one `lane.git` op. Remote ops only read the URL here. Invalid fields throw `LaneGitError`. A branch
  * delete with `sha` is branch-cleanup.ts's compare-and-delete: `update-ref -d refs/heads/<branch> <sha>` locally and
  * `push --force-with-lease=refs/heads/<branch>:<sha> <remote> :refs/heads/<branch>` remotely, so a branch that moved
  * off `sha` is kept; without `sha` the delete is unconditional.
@@ -229,10 +239,12 @@ export const gitOpArgv = (body: GitArgvBody): string[] => {
     return value;
   };
   switch (body.op) {
+    case "remote-branch-delete":
     case "fetch-branch": {
+      need("branch");
       const remote = need("remote");
-      const branch = need("branch");
-      return ["git", "-C", body.root, "fetch", "--end-of-options", remote, `+refs/heads/${branch}:refs/remotes/${remote}/${branch}`];
+      if (body.op === "remote-branch-delete") sha();
+      return ["git", "-C", body.root, "config", "--get", `remote.${remote}.url`];
     }
     case "worktree-add": return ["git", "-C", body.root, "worktree", "add", "--detach", need("path"), need("ref")];
     case "worktree-prune": return ["git", "-C", body.root, "worktree", "prune"];
@@ -241,15 +253,6 @@ export const gitOpArgv = (body: GitArgvBody): string[] => {
       const branch = need("branch");
       const at = sha();
       return at ? ["git", "-C", body.root, "update-ref", "-d", `refs/heads/${branch}`, at] : ["git", "-C", body.root, "branch", "-D", branch];
-    }
-    case "remote-branch-delete": {
-      const branch = need("branch");
-      const remote = need("remote");
-      const at = sha();
-      const ref = `refs/heads/${branch}`;
-      return at
-        ? ["git", "-C", body.root, "push", `--force-with-lease=${ref}:${at}`, remote, `:${ref}`]
-        : ["git", "-C", body.root, "push", remote, `:${ref}`];
     }
   }
 };
@@ -325,7 +328,7 @@ const removeLaneClone = async (run: Runner, path: string, worktreeRoot: string):
  * the branch is checked out anywhere or the list is unreadable. A configured worktree root allows removal of a safe
  * standalone clone. Otherwise a worktree remove first undoes `omoNoise` and leaves the decision to git.
  */
-export const laneGit = async (run: Runner, body: GitBody, worktreeRoot?: string): Promise<CommandResults["lane.git"]> => {
+export const laneGit = async (run: Runner, body: GitBody, runnerDir: string, worktreeRoot?: string): Promise<CommandResults["lane.git"]> => {
   if (body.op === "leftover-remove") return removeLeftover(body.path ?? "");
   const argv = gitOpArgv({ ...body, op: body.op });
   if (body.op === "worktree-remove" && body.path) {
@@ -339,7 +342,18 @@ export const laneGit = async (run: Runner, body: GitBody, worktreeRoot?: string)
     const held = await branchHeld(run, body.root, body.branch);
     if (held) return { code: 1, out: "", err: capOutput(held) };
   }
-  const r = await run(argv, { timeoutMs: body.op === "remote-branch-delete" ? GIT_PUSH_TIMEOUT_MS : GIT_TIMEOUT_MS });
+  let r = await run(argv, { timeoutMs: GIT_TIMEOUT_MS });
+  if (body.op === "remote-branch-delete" || body.op === "fetch-branch") {
+    const url = r.code === 0 ? remoteUrl(r.out.trim()) : undefined;
+    if (!url) return { code: r.code || 1, out: "", err: `${LANE_GIT_REFUSED} unreadable or unsafe remote` };
+    const branch = body.branch!;
+    const target = { repoDir: body.root, url, branch };
+    r = body.op === "remote-branch-delete"
+      ? await deleteBranch(port(run, runnerDir), { ...target, sha: body.sha })
+      : await fetchHeads(port(run, runnerDir), {
+        ...target, refspecs: [`+refs/heads/${branch}:refs/remotes/${body.remote}/${branch}`],
+      });
+  }
   if (body.op === "worktree-add" && body.path && r.code === 0) {
     const named = await writeMemoryName(run, body.path);
     return { code: 0, out: capOutput([r.out.trimEnd(), named.out].filter(Boolean).join("\n")), err: capOutput([r.err.trimEnd(), named.err].filter(Boolean).join("\n")) };
@@ -434,8 +448,8 @@ export const removeLeftover = (path: string): CommandResults["lane.git"] => {
 };
 
 /** The `lane.git` effect output: the detail line for the command record, with the structured result. */
-export const laneGitEffect = async (run: Runner, body: GitBody, worktreeRoot?: string): Promise<{ readonly detail: string; readonly result: CommandResults["lane.git"] }> => {
-  const result = await laneGit(run, body, worktreeRoot);
+export const laneGitEffect = async (run: Runner, body: GitBody, runnerDir: string, worktreeRoot?: string): Promise<{ readonly detail: string; readonly result: CommandResults["lane.git"] }> => {
+  const result = await laneGit(run, body, runnerDir, worktreeRoot);
   const target = body.op === "worktree-remove" || body.op === "leftover-remove" ? body.path : body.branch;
   return { detail: `git ${body.op} ${target ?? ""} exit ${result.code}`.replace(/\s+/g, " "), result };
 };

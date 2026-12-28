@@ -830,7 +830,8 @@ test("missing GitHub access holds recovery without spending a relaunch attempt",
   const { deps, lane, control } = await fixture();
   control.live(false);
   const before = await deps.registry.read(lane.key);
-  expect((await recoverLanes({ ...deps, github: undefined }, lane.key))[0]).toStartWith("LANE_RECOVERY_HELD recover-lane GitHub App unavailable");
+  const github = { ...deps.github, pull: async () => ({ ok: false, code: 1, error: "gh is not ready: install gh" } as const) };
+  expect((await recoverLanes({ ...deps, github }, lane.key))[0]).toBe("LANE_RECOVERY_HELD recover-lane gh is not ready: install gh");
   expect(control.next).toBe(0);
   expect(await deps.registry.read(lane.key)).toEqual(before);
 });

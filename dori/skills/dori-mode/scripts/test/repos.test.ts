@@ -133,6 +133,7 @@ test("a repo the App does not reach points to the owner's installation settings"
   expect(lines[1]).toContain("Settings > Account & devices > GitHub");
   expect(lines[1]).toContain("https://github.com/settings/installations/1");
   expect(lines[1]).not.toContain("apps/x");
+  expect(lines[1]).toContain("webhooks");
 });
 
 test("a repo of an owner without an installation points to the install link", async () => {

@@ -8,6 +8,7 @@ import { type Lane, statusOf } from "../src/registry.ts";
 import { run, type Runner } from "../src/run.ts";
 import { laneOps, type LaneOps } from "../src/lane-ops.ts";
 import type { RunnerCall } from "../src/runner/call.ts";
+import { defaultRunnerDir } from "../src/runner/fs-safety.ts";
 import { laneGitEffect } from "../src/runner/lane-git.ts";
 import type { AnySupervisorControl, SupervisorCommandBodies } from "../src/runner/protocol.ts";
 import { answerQuery } from "../src/runner/queries.ts";
@@ -30,12 +31,15 @@ const removes = () => world.ops.filter((e) => e.op === "git" && (e.args as { op:
  * `base` (the fake World's). Each `lane.git` is recorded in `w.ops`.
  */
 const runnerGitOps = (run: Runner, base: LaneOps, w: World): LaneOps => {
+  const home = state.dir;
+  const runnerDir = defaultRunnerDir(home);
+  mkdirSync(runnerDir, { recursive: true });
   const call: RunnerCall = {
     query: async (_label, type, body) =>
-      (await answerQuery({ run, clock: fakeClock(T0), lane: () => undefined }, { type, body: { qid: "q", ...body } } as unknown as AnySupervisorControl)) as never,
+      (await answerQuery({ run, home, clock: fakeClock(T0), lane: () => undefined }, { type, body: { qid: "q", ...body } } as unknown as AnySupervisorControl)) as never,
     call: async (_label, type, body, opts) => {
       if (type !== "lane.git") throw new Error(`unexpected runner command ${type}`);
-      const r = await laneGitEffect(run, body as Omit<SupervisorCommandBodies["lane.git"], "cmdId">);
+      const r = await laneGitEffect(run, body as Omit<SupervisorCommandBodies["lane.git"], "cmdId">, runnerDir);
       return { cmdId: opts?.cmdId ?? "-", state: "verified", detail: r.detail, result: r.result } as never;
     },
     connected: () => true,

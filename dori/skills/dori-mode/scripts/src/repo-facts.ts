@@ -17,14 +17,13 @@ export type RepoFacts = {
 };
 
 /** Unknown workflow access must not let an unchecked PR pass. */
-export const readRepoHasCi = async (repo: string, github?: GitHubApi): Promise<boolean | undefined> => {
-  const r = await github?.hasActiveWorkflow(repo);
-  return r?.ok ? r.value : undefined;
+export const readRepoHasCi = async (repo: string, github: GitHubApi): Promise<boolean | undefined> => {
+  const r = await github.hasActiveWorkflow(repo);
+  return r.ok ? r.value : undefined;
 };
 
 /** Callers keep their configured base unless all three facts are available. */
-export const readRepoFacts = async (repo: string, mergeBase: string, github?: GitHubApi): Promise<RepoFacts | undefined> => {
-  if (!github) return undefined;
+export const readRepoFacts = async (repo: string, mergeBase: string, github: GitHubApi): Promise<RepoFacts | undefined> => {
   const [defaultBranch, hasMergeBase, hasCi] = await Promise.all([
     github.defaultBranch(repo).then((r) => (r.ok ? r.value : undefined)),
     github.branchExists(repo, mergeBase).then((r) => (r.ok ? r.value : undefined)),

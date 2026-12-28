@@ -1791,14 +1791,36 @@ test("a conversation lane's clean claim with no PR is never auto-reported: it wa
   expect(posts).toEqual([]);
 });
 
-test("without the host a new GitHub claim, forced close and watch are refused but a duplicate is preserved", async () => {
-  const local = { ...at(T0), github: undefined };
-  expect(await claimDone(local, lane, "ready")).toStartWith("LANE_DONE_NOT_CLAIMED demo-lane: GitHub App unavailable");
+test("when gh is signed out a new claim, forced close and watch are refused but a duplicate is preserved", async () => {
+  const pull = async () => ({ ok: false, code: 1, error: "gh is not ready: run gh auth login" } as const);
+  const local = { ...at(T0), github: fakeGitHubApi({ pull }) };
+  expect(await claimDone(local, lane, "ready")).toStartWith("LANE_DONE_NOT_CLAIMED demo-lane: GitHub access failed: gh is not ready: run gh auth login");
   expect((await local.registry.read(lane.key))?.claim).toBeUndefined();
-  expect((await closeLane(local, lane, "close", { force: true })).lines[0]).toStartWith("REFUSED demo-lane: GitHub App unavailable");
+  expect((await closeLane(local, lane, "close", { force: true })).lines[0]).toStartWith("REFUSED demo-lane: gh is not ready: run gh auth login");
   expect(await claimDone(at(T0), lane, "ready")).toStartWith("LANE_DONE_CLAIMED ");
   expect(await claimDone(local, lane, "ready")).toStartWith("LANE_DONE_ALREADY_CLAIMED ");
-  expect((await watchTick(local))[0]).toStartWith("LANE_WATCH_WARN demo-lane GitHub App unavailable");
+  expect((await watchTick(local))[0]).toStartWith("LANE_WATCH_WARN demo-lane gh is not ready: run gh auth login");
   expect((await local.registry.read(lane.key))?.claim?.emitted).toBe(false);
+  expect(closedVia()).toEqual([]);
+});
+
+test("an expired merge wait keeps its claim on auth failure and waits for a new observation", async () => {
+  const base = at(T0);
+  const atClaim = new Date(T0 - 24 * 60 * MIN).toISOString();
+  const claim = { at: atClaim, evidence: "ready", emitted: true, pulls: [{ repo: "acme/app", number: 1, sha: "a".repeat(40) }] };
+  await base.registry.write({ ...lane, done: "merged acme/app#1", status: "done-claimed", claim });
+  let reads = 0, revision = 0;
+  const github = fakeGitHubApi({ pull: async () => {
+    reads++;
+    return { ok: false, code: 1, error: "gh is not ready: run gh auth login" };
+  } });
+  const deps = { ...base, github, claimChecks: new Map<string, string>(), claimRevision: () => String(revision) };
+  expect(await watchTick(deps)).toEqual(["LANE_WATCH_WARN demo-lane gh is not ready: run gh auth login"]);
+  expect(await watchTick(deps)).toEqual([]);
+  expect(reads).toBe(1);
+  revision++;
+  await watchTick(deps);
+  expect(reads).toBe(2);
+  expect(await base.registry.read(lane.key)).toMatchObject({ status: "done-claimed", claim });
   expect(closedVia()).toEqual([]);
 });

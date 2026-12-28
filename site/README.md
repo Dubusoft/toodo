@@ -42,9 +42,10 @@ migrations, and set the Worker secrets. For all deployment and abuse-response st
 
 toodo.dev receives the webhooks of a public GitHub App and queues them for the account's server, which
 pulls them (`GET /api/v1/github/events`, see [Remote access service](../docs/remote-access-service.md)).
-The account's server also asks toodo.dev for short-lived installation tokens
-(`POST /api/v1/github/installation-token`), each for one repository and one fixed permission profile,
-so Dori opens, merges, and pushes pull requests without a long-lived GitHub token. Only summaries are stored (event, action, repository name, PR or issue number, SHA, branch, state, and
+The App only delivers these webhooks to a current server: Dori reads and writes GitHub with the `gh`
+and git sign-ins of the owner's machines. Servers not yet updated still ask toodo.dev for short-lived
+installation tokens (`POST /api/v1/github/installation-token`), each for one repository and one fixed
+permission profile. Only summaries are stored (event, action, repository name, PR or issue number, SHA, branch, state, and
 sender login, never titles, bodies, comments, or commit messages), and rows expire after 3 days. The
 operator sets it up once:
 
@@ -52,11 +53,12 @@ operator sets it up once:
    `https://toodo.dev/api/v1/github/setup`, and "Request user authorization (OAuth) during installation"
    on. Give it these repository permissions, and subscribe it to `pull_request`, `pull_request_review`,
    `pull_request_review_comment`, `issue_comment`, `check_run`, `check_suite`, `status`, `workflow_run`,
-   and `issues`:
+   and `issues`. Webhooks need only read access; the write permissions serve the tokens of servers not
+   yet updated:
    - Metadata: read, which every installation token carries.
-   - Pull requests: write, to open and merge a lane's pull request and read its state and reviews.
-   - Contents: write, to merge a pull request and to push a lane's branch over HTTPS.
-   - Issues: write, to comment on and close the issue a merged task is bound to.
+   - Pull requests: write, for tokens that open and merge a lane's pull request; also read its state and reviews.
+   - Contents: write, for tokens that merge a pull request or push a lane's branch over HTTPS.
+   - Issues: write, for tokens that comment on and close the issue a merged task is bound to.
    - Checks: read, Commit statuses: read, and Actions: read, to follow a pull request's CI.
 
    An installation token never carries all of them: toodo.dev mints each token for one repository with

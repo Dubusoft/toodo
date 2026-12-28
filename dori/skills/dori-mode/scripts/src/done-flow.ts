@@ -4,7 +4,7 @@
  * share.
  */
 import type { ManualLaneEnd } from "../../../../../src/lib/api.ts";
-import type { GitHubApi, GitHubTokens } from "./github-types.ts";
+import type { GitHubApi } from "./github-types.ts";
 import type { DoriConfig } from "./config.ts";
 import type { Lane, Registry } from "./registry.ts";
 import type { Clock, Runner } from "./run.ts";
@@ -58,14 +58,8 @@ export type FlowDeps = {
   /** What the Toodo server's tools take (a launch decides a conversation lane on it); absent probes tunables.toodoWriter. */
   readonly toodoCapabilities?: () => Promise<ToodoCapabilities>;
   readonly signalIo?: SignalIo;
-  /**
-   * GitHub's REST API with the toodo.dev App's installation tokens (github-api.ts), which the supervisor Worker builds
-   * on the host's token broker. Absent (no host, `dori watch`), nothing reads or writes GitHub: the call sites report
-   * GitHub as unavailable.
-   */
-  readonly github?: GitHubApi;
-  /** The installation token provider behind `github`, for a lane's `dori git-credential` push token (lane-pr.ts). */
-  readonly githubTokens?: GitHubTokens;
+  /** GitHub's REST API through the host's gh sign-in. */
+  readonly github: GitHubApi;
   /** The operation rows; absent opens the configured store per call. */
   readonly operations?: OperationStore;
   /**

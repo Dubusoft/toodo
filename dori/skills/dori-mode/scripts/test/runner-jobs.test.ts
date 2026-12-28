@@ -90,7 +90,7 @@ test("a GitHub wait dispatched by an older supervisor fails without publishing W
   const seen = {};
   const out = await waitCheckEffect({ run: fake({ code: 0, out: "", err: "" }, seen), publish })(waitCmd("merged acme/app#1"));
   expect(out.result.met).toBe(false);
-  expect(out.result.error).toContain("GitHub App unavailable");
+  expect(out.result.error).toContain("GitHub signals are checked by the supervisor, not the runner");
   expect(published).toEqual([]);
   expect(seen).toEqual({});
 });

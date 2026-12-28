@@ -257,6 +257,7 @@ export function installationReaches(installations: readonly GitHubInstallation[]
 }
 
 /**
+ * The site keeps the token endpoint and this contract for older servers. Current hosts use gh instead.
  * What a short-lived GitHub App installation token may do. Each purpose is a fixed permission profile the site mints
  * for one repository only, so a caller never picks permissions itself:
  * - `observe`: read pull requests, issues, checks, commit statuses and workflows.

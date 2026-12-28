@@ -22,11 +22,14 @@ export const HOST_MACHINE = "local";
 export type MachineTools = { readonly hc: string | null; readonly omo: string | null };
 
 /**
- * git on a machine: its version (`null`: not installed), which lanes commit and push with. `gh` and `ghAuth` are left
- * from when Dori used the GitHub CLI: a runner now sends `null` for both, and the web app ignores what an older runner
- * still reports in them (gh's version and whether it was signed in to GitHub).
+ * git and gh on a machine: their versions (`null`: not installed). Lanes commit with git, and the machine's runner
+ * pushes their work with git's own GitHub sign-in: `pushAuth` says whether git has one for https there (`null`:
+ * unknown; absent from an older runner). Dori reads and writes GitHub with gh on the server host alone: `ghAuth` says
+ * whether gh is signed in (`null`: gh is missing or GitHub could not be asked).
  */
-export type MachineGit = { readonly git: string | null; readonly gh: string | null; readonly ghAuth: boolean | null };
+export type MachineGit = {
+  readonly git: string | null; readonly gh: string | null; readonly ghAuth: boolean | null; readonly pushAuth?: boolean | null;
+};
 
 /** How omo signs a provider in: an OAuth sign-in on the provider's page, or an API key. */
 export const PROVIDER_AUTH_TYPES = ["oauth", "api_key"] as const;

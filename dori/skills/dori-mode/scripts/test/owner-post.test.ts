@@ -417,6 +417,7 @@ test("a cancelled lane with an unread claimed pull cannot be reported as having 
   const lane: Lane = { key: "demo", title: "t", thread: "none", brief: "/b.md", done: "merged a/b#1", openedAt: at,
     closedAt: at, status: "closed", receipt: { cancelled: { reason: "stop" } },
     claim: { at, evidence: "e", pulls: [{ repo: "a/b", number: 1, sha: "a".repeat(40) }] } };
-  expect((await deriveLaneState({ ...deps, github: undefined }, lane)).state.stage).toBe("unknown");
+  const github = { ...deps.github, pull: async () => ({ ok: false, code: 1, error: "gh is not ready: run gh auth login" } as const) };
+  expect((await deriveLaneState({ ...deps, github }, lane)).state.stage).toBe("unknown");
   expect((await deriveLaneState(deps, lane)).state).toMatchObject({ stage: "cancelled", openPr: false });
 });

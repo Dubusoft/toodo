@@ -92,7 +92,7 @@ test("a POSIX terminal unsets every GitHub token, withheld or not, and points gi
     expect(line).not.toContain("DORI_GITHUB_APP");
 
     // git itself, with those exports: an inherited helper for github.com is dropped, `dori git-credential get` is asked
-    // with the repository path, and its answer is the credential; another host never reaches it.
+    // instead (this stand-in answers, so the test sees whose answer git takes); another host never reaches it.
     const dir = mkdtempSync(join(tmpdir(), "hc-launch-git-"));
     dirs.push(dir);
     const bin = join(dir, "bin");
@@ -113,10 +113,10 @@ test("a POSIX terminal unsets every GitHub token, withheld or not, and points gi
       return { code, out, err };
     };
     const filled = await fill("github.com");
-    expect(filled).toMatchObject({ code: 0, out: `protocol=https\nhost=github.com\npath=acme/app.git\nusername=x-access-token\npassword=${secret}\n` });
+    expect(filled).toMatchObject({ code: 0, out: `protocol=https\nhost=github.com\nusername=x-access-token\npassword=${secret}\n` });
     expect(filled.err).not.toContain("inherited-helper");
     expect((await fill("github.com", false)).err).toContain("inherited-helper");
-    expect(readFileSync(join(dir, "asked"), "utf8")).toBe("git-credential get\nprotocol=https\nhost=github.com\npath=acme/app.git\n");
+    expect(readFileSync(join(dir, "asked"), "utf8")).toBe("git-credential get\nprotocol=https\nhost=github.com\n");
     rmSync(join(dir, "asked"));
     expect((await fill("gitlab.example")).code).not.toBe(0);
     expect(existsSync(join(dir, "asked"))).toBe(false);
@@ -135,12 +135,11 @@ test("a review lane gets the GitHub tokens unset, but no credential helper", asy
 
 /** The script start that removes every inherited GitHub token on Windows. */
 const PS_UNSET = GITHUB_UNSET.split(" ").map((name) => `Remove-Item -LiteralPath Env:${name} -ErrorAction SilentlyContinue; `).join("");
-/** The Windows assignments that point git push at `dori git-credential`. */
-const PS_GIT = "$env:GIT_CONFIG_COUNT='5'; $env:GIT_CONFIG_KEY_0='credential.https://github.com.helper'; $env:GIT_CONFIG_VALUE_0=''; "
+/** The Windows assignments that make a plain git push ask `dori git-credential`. */
+const PS_GIT = "$env:GIT_CONFIG_COUNT='4'; $env:GIT_CONFIG_KEY_0='credential.https://github.com.helper'; $env:GIT_CONFIG_VALUE_0=''; "
   + "$env:GIT_CONFIG_KEY_1='credential.https://github.com.helper'; $env:GIT_CONFIG_VALUE_1='!dori git-credential'; "
-  + "$env:GIT_CONFIG_KEY_2='credential.https://github.com.useHttpPath'; $env:GIT_CONFIG_VALUE_2='true'; "
-  + "$env:GIT_CONFIG_KEY_3='url.https://github.com/.insteadOf'; $env:GIT_CONFIG_VALUE_3='git@github.com:'; "
-  + "$env:GIT_CONFIG_KEY_4='url.https://github.com/.insteadOf'; $env:GIT_CONFIG_VALUE_4='ssh://git@github.com/'; ";
+  + "$env:GIT_CONFIG_KEY_2='url.https://github.com/.insteadOf'; $env:GIT_CONFIG_VALUE_2='git@github.com:'; "
+  + "$env:GIT_CONFIG_KEY_3='url.https://github.com/.insteadOf'; $env:GIT_CONFIG_VALUE_3='ssh://git@github.com/'; ";
 
 test("a Windows runner removes the inherited GitHub tokens and sets the credential helper", async () => {
   const t = setup(undefined, "win32");

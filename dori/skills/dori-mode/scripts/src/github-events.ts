@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 
 import type { FlowDeps } from "./done-flow.ts";
 import { isRecord } from "./guards.ts";
-import type { GitHubApi } from "./github-types.ts";
+import { GitHubAuthError, type GitHubApi } from "./github-types.ts";
 import type { GitHubPass } from "./github-signals.ts";
 import type { LaneOps } from "./lane-ops.ts";
 import { mapLimit } from "./map-limit.ts";
@@ -106,11 +106,6 @@ export const githubTargets = async (lanes: readonly Lane[], ops: Pick<LaneOps, "
   return targets;
 };
 
-const pollClient = (deps: FlowDeps): GitHubApi => {
-  if (!deps.github) throw new GitHubError("GitHub unavailable: run the Toodo host");
-  return deps.github;
-};
-
 /** Conditional REST cache is staged until all events have reached the durable queue. */
 class Api {
   readonly cache: Record<string, Cached>;
@@ -128,7 +123,10 @@ class Api {
     const old = this.cache[path];
     if (Date.now() >= this.deadline) throw new GitHubError("repo poll timeout");
     const answer = await this.github.conditionalGet(this.repo, path, old?.etag);
-    if (!answer.ok) throw new GitHubError(`github api HTTP ${answer.status ?? "unavailable"} code=${answer.code}`);
+    if (!answer.ok) {
+      const auth = GitHubAuthError.from(answer);
+      throw new GitHubError(auth?.message ?? `github api HTTP ${answer.status ?? "unavailable"} code=${answer.code}`);
+    }
     const fresh = answer.value;
     if (fresh.status === 304) {
       if (!old) throw new GitHubError("github api HTTP 304 without a cached response");
@@ -371,7 +369,6 @@ export class GitHubEvents {
 
   /** Full PR reads are confined to startup, recovery and targets still missing their first successful sync. */
   async pass(deps: FlowDeps, emit: Emit, pass: GitHubPass): Promise<ReadonlySet<string>> {
-    pollClient(deps);
     const targets = await this.targets(deps);
     if (pass.sync) {
       this.synced.clear();
@@ -409,7 +406,7 @@ export class GitHubEvents {
 
   /** Issue reads have their own budget and never fetch the user, pull list or PR detail. */
   private async pollIssues(deps: FlowDeps, emit: Emit, targets: GitHubTargets): Promise<void> {
-    const github = pollClient(deps);
+    const { github } = deps;
     let next = this.state;
     await Promise.all([...targets.keys()].map(async (repo) => {
       const old = this.state.repos[repo];
@@ -432,7 +429,7 @@ export class GitHubEvents {
   async tick(deps: FlowDeps, emit: Emit, scope: {
     readonly repos?: ReadonlySet<string>; readonly targets?: GitHubTargets; readonly pullsOnly?: boolean;
   } = {}): Promise<void> {
-    const github = pollClient(deps);
+    const { github } = deps;
     const targets = scope.targets ?? await this.targets(deps);
     let next = this.state;
     await Promise.all([...targets].filter(([repo]) => !scope.repos || scope.repos.has(repo)).map(async ([repo, lanes]) => {
@@ -488,7 +485,7 @@ export class GitHubEvents {
    */
   async refresh(deps: FlowDeps, emit: Emit, signals: readonly GitHubSignal[], targets?: GitHubTargets,
     changed?: Set<string>, pollingIssues = false): Promise<void> {
-    const github = pollClient(deps);
+    const { github } = deps;
     const byRepo = new Map<string, GitHubSignal[]>();
     for (const repo of this.movedBases.keys()) if (this.synced.has(repo)) byRepo.set(repo, []);
     for (const signal of signals) {

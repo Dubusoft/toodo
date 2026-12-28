@@ -43,7 +43,7 @@
 # CREDENTIALS, MAC_CREDENTIALS and ROOT_CREDENTIALS below (the root's env, secrets, state, server data and backups;
 # cloud, kube, gpg, docker, git and registry logins, keyrings, browser profiles and cookie stores, shell history),
 # the last three refused for reads and writes alike; of the root's state only review-inputs is readable again. ~/.ssh is refused but for config, known_hosts and *.pub. ~/.config is readable but
-# for its credential stores, gh's hosts.yml login among them: a lane gets GH_TOKEN only through its environment at launch (dori secret env), and
+# for its credential stores, gh's hosts.yml login among them: no GitHub token or gh sign-in reaches a lane, and
 # gh runs with GH_CONFIG_DIR in the lane's TMPDIR, holding a copy of ~/.config/gh/config.yml. /bin/ps and /usr/bin/log
 # refuse to run sandboxed and run outside the profile. A unix socket connect is not a file read to
 # Seatbelt, so sockets get their own rules: none under the root
@@ -66,9 +66,9 @@ if [ -n "${LANE_SANDBOX_PROFILE:-}" ]; then
   exit 2
 fi
 
-# Credential stores and secrets under $HOME no lane reads, files and directories alike (a lane gets a credential only
-# through its environment at launch (dori secret env, GH_TOKEN and GITHUB_TOKEN only) or dori secret exec); the Linux template and `dori doctor` use the same list. The profile refuses reads and
-# writes of each after every grant, so ~/.config/gh/hosts.yml stays hidden.
+# Credential stores and secrets under $HOME no lane reads, files and directories alike (a lane gets a stored secret only
+# through dori secret exec, and no GitHub token at all); the Linux template and `dori doctor` use the same list. The
+# profile refuses reads and writes of each after every grant, so ~/.config/gh/hosts.yml stays hidden.
 # BEGIN CREDENTIALS (rendered from CREDENTIAL_DENY in src/lane-sandbox-install.ts; edit the list there)
 CREDENTIALS=".secrets .aws .azure .oci .kube .config/gcloud .config/doctl .config/hcloud .config/flyctl .config/helm
   .config/cloudflare .cloudflared .terraform.d/credentials.tfrc.json .vault-token .docker/config.json
@@ -585,7 +585,7 @@ for p in $ROOT_RW; do mkdir -p "$T/$p"; done
 chmod 700 "$LT"
 LT=$(canon "$LT")
 # gh reads its login from hosts.yml, which stays refused, and Seatbelt cannot put an empty file in its place: gh gets a
-# config dir of its own in TMPDIR with a copy of config.yml (aliases, settings), and GH_TOKEN from its environment (dori secret env at launch). The
+# config dir of its own in TMPDIR with a copy of config.yml (aliases, settings) and no sign-in. The
 # dir is made fresh each start, so nothing a lane left there (a symlink included) is written through.
 if [ -z "${GH_CONFIG_DIR:-}" ]; then
   rm -rf "$LT/gh"
@@ -599,8 +599,8 @@ build_profile
 export LANE_SANDBOX_ACTIVE=1 TMPDIR="$LT"
 # Nor does a lane learn where herdr-core's (hc) control socket is (the profile refuses its sockets above).
 unset HC_SOCKET HC_SESSION HC_TERMINAL_SOCKET HC_TERMINAL_ID HC_SCOPE
-# No lane carries a GitHub token, from the launch or inherited: Dori reaches GitHub only through the toodo.dev GitHub
-# App, and git push over https gets a short-lived token from dori git-credential, which the launch line configures.
+# No lane carries a GitHub token, from the launch or inherited: the lane's runner pushes and fetches for it outside this
+# sandbox (dori git push|fetch), and the supervisor opens its PR (dori pr create).
 unset GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN
 # omo starts its engine with an empty OpenSSL bundle (SSL_CERT_FILE/SSL_CERT_DIR under ~/.omo/engine-trust/defaults)
 # and its agent shell inherits it, so curl, git and gh there fail every TLS verification. With SSL_CERT_FILE already

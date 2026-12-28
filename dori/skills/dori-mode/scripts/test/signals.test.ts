@@ -231,11 +231,9 @@ test("a pr signal judges the newest PR, so an old merged PR from a reused branch
 });
 
 const rest = (body: string, status = 200) => makeGitHubApi({
-  tokens: async (repo, purpose) => ({ ok: true, repo, purpose, token: "fixture", installationId: 7, expiresAt: 0, botLogin: "bot" }),
-  fetch: Object.assign(async () => {
-    if (!status) throw new DOMException("timeout", "TimeoutError");
-    return new Response(body, { status });
-  }, { preconnect: fetch.preconnect }),
+  run: async () => status
+    ? { code: status < 400 ? 0 : 1, out: `HTTP/2.0 ${status} \r\n\r\n${body}`, err: "" }
+    : { code: 124, out: "", err: "timed out", timedOut: true },
 });
 
 test("a PR signal distinguishes a failed read, invalid JSON and a fork from an unmet condition", async () => {

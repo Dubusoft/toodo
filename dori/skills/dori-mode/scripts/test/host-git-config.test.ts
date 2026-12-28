@@ -56,7 +56,7 @@ const laneRepo = async (name: string) => {
   return { repo, markers };
 };
 
-/** The host git calls the runner makes in a lane's checkout, each of which reaches one of the three settings. */
+/** Exercise all three settings, including a direct SSH probe that the runner no longer makes in this checkout. */
 const hostCalls = (repo: string): string[][] => [
   ["git", "-C", repo, "status", "--porcelain"],
   ["git", "-C", repo, "update-ref", "refs/heads/probe", "HEAD"],
@@ -74,9 +74,13 @@ test("the lane's repo config does run commands when git starts without the host 
 test("host git through run() never runs core.hooksPath, core.fsmonitor or core.sshCommand from the lane's repo", async () => {
   const { repo, markers } = await laneRepo("host-run");
   const codes: number[] = [];
-  for (const argv of hostCalls(repo)) codes.push((await run(argv, { timeoutMs: 20_000 })).code);
-  // The local steps still work; only the remote one fails (no such host).
-  expect(codes.slice(0, 3)).toEqual([0, 0, 0]);
+  const bin = join(root, "bin");
+  mkdirSync(bin);
+  const hostSsh = join(root, "host-ssh");
+  trap(join(bin, "ssh"), hostSsh);
+  for (const argv of hostCalls(repo)) codes.push((await run(argv, { timeoutMs: 20_000, env: { PATH: `${bin}:${process.env.PATH}` } })).code);
+  expect(codes).toEqual([0, 0, 0, 128]);
+  expect(existsSync(hostSsh)).toBe(true);
   expect({ hook: existsSync(markers.hook), fsmonitor: existsSync(markers.fsmonitor), ssh: existsSync(markers.ssh) })
     .toEqual({ hook: false, fsmonitor: false, ssh: false });
 });

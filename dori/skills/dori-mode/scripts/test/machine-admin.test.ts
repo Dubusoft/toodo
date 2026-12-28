@@ -93,7 +93,6 @@ const world = (omo: {
     chmodSync(join(bin, name), 0o755);
   };
   script("hc", 'if [ "$1" = "--version" ]; then echo "hc 0.1.22"; else echo "hc $*"; fi');
-  script("git", 'echo "git version 2.39.5 (Apple Git-154)"');
   writeFileSync(join(root, "rpc.mjs"), FAKE_RPC);
   script("omo", [
     'case "$1" in',
@@ -126,10 +125,13 @@ const world = (omo: {
     for (const label of Object.keys(connected)) hub.query("INSERT INTO runners (label, hostId, lastHeartbeatAt) VALUES (?, 'h', ?)").run(label, Date.now());
     hub.close();
   }
-  // A POSIX machine over ssh whose ~/.omo/omo.jsonc is missing and whose omo cannot list models.
+  // The host's git (with a GitHub https sign-in) and gh (signed out), and a POSIX machine over ssh whose ~/.omo/omo.jsonc
+  // is missing and whose omo cannot list models.
   const ssh: string[] = [];
   const sshRun = async (argv: readonly string[], opts: { readonly stdin?: string } = {}) => {
     const command = argv.at(-1) ?? "";
+    if (argv[0] === "git") return { code: 0, out: command === "--version" ? "git version 2.39.5 (Apple Git-154)" : "username=ana\npassword=x", err: "" };
+    if (argv[0] === "gh") return command === "--version" ? { code: 0, out: "gh version 2.63.0 (2024-11-27)", err: "" } : { code: 4, out: "", err: "not signed in" };
     ssh.push(command === "sh -s" ? `sh -s ${opts.stdin?.includes("base64 -d") ? "write" : "read"}` : command);
     if (command.includes("DORI_POSIX_")) return { code: 0, out: "DORI_POSIX_42\n", err: "" };
     if (command === "uname -s") return { code: 0, out: "Linux\n", err: "" };
@@ -253,14 +255,13 @@ test("names a machine without touching its label, refuses a name another machine
   }
 });
 
-test("lists the server host with hc's, omo's and git's versions, the providers omo signs in there and its runner settings", async () => {
+test("lists the server host with hc's, omo's, git's and gh's versions, its GitHub sign-ins, the providers omo signs in there and its runner settings", async () => {
   const { admin } = world();
   const { machines, jobs } = ok(await admin.handle({ op: "list" }));
   expect(jobs).toEqual([]);
   expect(machines).toHaveLength(1);
   expect(machines[0]).toMatchObject({ label: "local", tools: { hc: "0.1.22", omo: "5.1.84" }, toolsError: null, config: true, omo: true });
-  // gh is not asked for: its fields stay null for the readers of the older shape.
-  expect(machines[0]?.git).toEqual({ git: "2.39.5", gh: null, ghAuth: null });
+  expect(machines[0]?.git).toEqual({ git: "2.39.5", gh: "2.63.0", ghAuth: false, pushAuth: true });
   const none = { configured: false, source: null, envName: null, accounts: null, blocked: null };
   expect(machines[0]?.accounts).toEqual([
     { id: "anthropic-subscription", name: "Anthropic Subscription (Claude Pro/Max)", authType: "oauth", ...none, configured: true, source: "stored", accounts: 1, needsSignIn: [] },

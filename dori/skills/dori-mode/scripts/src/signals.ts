@@ -3,12 +3,11 @@ import { isAbsolute, join } from "node:path";
 
 import { latestChecks, type RollupCheck } from "./check-rollup.ts";
 import { fetchHttp, type Http } from "./messenger/http.ts";
-import type { GitHubApi, GitHubPull } from "./github-types.ts";
-import { readRepoHasCi } from "./repo-facts.ts";
+import { GitHubAuthError, type GitHubApi, type GitHubPull } from "./github-types.ts";
 import type { Runner } from "./run.ts";
 
 /** `error` means the check failed to run, rather than the condition being unmet. */
-export type Check = { readonly signal: string; readonly ok: boolean; readonly detail: string; readonly error?: string };
+export type Check = { readonly signal: string; readonly ok: boolean; readonly detail: string; readonly error?: string; readonly githubAuth?: boolean };
 
 export type Signal =
   | { readonly kind: "merged" | "closed"; readonly repo: string; readonly n: string }
@@ -213,32 +212,36 @@ export const checkSignal = async (signal: string, run: Runner, io: SignalIo = {}
     const detail = e instanceof SignalSyntaxError ? e.message : String(e);
     return failed(s, detail);
   }
+  const githubFailure = (r: { error: string; status?: number }): Check => {
+    const auth = GitHubAuthError.from(r);
+    return auth ? { ...failed(s, auth.message), githubAuth: true } : failed(s, r.error);
+  };
   switch (sig.kind) {
     case "merged": {
-      if (!io.github) return failed(s, "GitHub App unavailable; use the Toodo host");
+      if (!io.github) return failed(s, "GitHub signals are checked by the supervisor, not the runner");
       const r = await io.github.pull(sig.repo, Number(sig.n));
-      if (!r.ok) return failed(s, r.error);
+      if (!r.ok) return githubFailure(r);
       const j = r.value;
       const sha = j.mergeCommit?.oid ?? "";
       return { signal: s, ok: j.state === "MERGED" && sha.length > 0, detail: j.state ? `${j.state} ${sha.slice(0, 10)}`.trim() : "no answer" };
     }
     case "closed": {
-      if (!io.github) return failed(s, "GitHub App unavailable; use the Toodo host");
+      if (!io.github) return failed(s, "GitHub signals are checked by the supervisor, not the runner");
       const r = await io.github.issueState(sig.repo, Number(sig.n));
-      if (!r.ok) return failed(s, r.error);
+      if (!r.ok) return githubFailure(r);
       return { signal: s, ok: r.value.state === "CLOSED", detail: r.value.state ?? "no answer" };
     }
     case "pr": {
-      if (!io.github) return failed(s, "GitHub App unavailable; use the Toodo host");
+      if (!io.github) return failed(s, "GitHub signals are checked by the supervisor, not the runner");
       const r = await io.github.pullsByHead(sig.repo, sig.branch, "all");
-      if (!r.ok) return failed(s, r.error);
+      if (!r.ok) return githubFailure(r);
       // The newest PR decides, so an older merged PR from a reused branch name never counts for new work.
       let latest: (GitHubPull & { readonly statusCheckRollup?: readonly RollupCheck[] }) | undefined =
         [...r.value].sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
-      // The App's list carries no checks: they are read for the one PR that decides, and only when they can decide it.
+      // The PR list carries no checks: they are read for the one PR that decides, and only when they can decide it.
       if (latest && latest.state === "OPEN" && !latest.isDraft && !latest.isCrossRepository && typeof latest.number === "number") {
         const full = await io.github.pull(sig.repo, latest.number, { checks: true });
-        if (!full.ok) return failed(s, full.error);
+        if (!full.ok) return githubFailure(full);
         latest = full.value;
       }
       if (!latest) {
@@ -249,7 +252,7 @@ export const checkSignal = async (signal: string, run: Runner, io: SignalIo = {}
         const sha = head.out.trim();
         if (head.code !== 0 || !/^[0-9a-f]{40}$/.test(sha)) return plain;
         const open = await io.github.openPulls(sig.repo);
-        if (!open.ok) return failed(s, open.error);
+        if (!open.ok) return githubFailure(open);
         const same = open.value.filter((p) => !p.isCrossRepository && p.headRefOid === sha);
         if (!same.length) return plain;
         return { ...plain, detail: `${plain.detail}; open at this worktree's head from another branch: ${same.map((p) => `${p.url ?? ""} (${p.headRefName ?? ""})`).join(", ")}` };
@@ -265,7 +268,9 @@ export const checkSignal = async (signal: string, run: Runner, io: SignalIo = {}
       // A check that ran twice at this head is judged by its newest run, so a superseded CANCELLED run is not red.
       const checks = latestChecks(latest.statusCheckRollup ?? []);
       if (!checks.length) {
-        if (await readRepoHasCi(sig.repo, io.github) === false) return { signal: s, ok: true, detail: `OPEN, repo has no CI workflows ${url}` };
+        const ci = await io.github.hasActiveWorkflow(sig.repo);
+        if (!ci.ok && GitHubAuthError.from(ci)) return githubFailure(ci);
+        if (ci.ok && !ci.value) return { signal: s, ok: true, detail: `OPEN, repo has no CI workflows ${url}` };
         return { signal: s, ok: false, detail: `OPEN with no checks yet ${url}` };
       }
       const notGreen = checks.filter((c) => !["SUCCESS", "SKIPPED", "NEUTRAL"].includes(c.conclusion || c.state || "")).length;

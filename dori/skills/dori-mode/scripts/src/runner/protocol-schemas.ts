@@ -374,7 +374,7 @@ export const SUPERVISOR_CONTROL_SCHEMAS = {
   /**
    * `eventAck` tells the runner where to resume its outbox replay. `githubOps` and `githubApp` go only to a runner
    * announcing GITHUB_OP_FEATURE (an older runner never sees them), always together: `githubOps` says the supervisor
-   * serves `github.op`; `githubApp` is kept for runners from before the GitHub App became the only integration, which
+   * serves `github.op`; `githubApp` is kept for runners from before no lane got a GitHub token, which
    * read it to withhold GitHub tokens from their lanes. A current runner ignores `githubApp` and always withholds them.
    * `questionClosed` goes only to a runner announcing LANE_QUESTION_CLOSED_FEATURE: the supervisor takes
    * `lane.progress` `questionClosed`. `laneSession` goes only to a runner announcing LANE_SESSION_FEATURE: the
@@ -407,7 +407,7 @@ export const SUPERVISOR_CONTROL_SCHEMAS = {
   "toodo.read.result": SECRET_ANSWER,
   /**
    * The answer to `github.op` `rid`, shaped like `secret.value`: on `ok` the sealed result (s2r) is the PR receipt, the
-   * PR status or the push credential; a refusal carries its code (`unavailable`, GITHUB_OP_*) and a detail in clear.
+   * PR status or the push or fetch grant; a refusal carries its code (GITHUB_OP_CODES) and a detail in clear.
    */
   "github.op.result": SECRET_ANSWER,
   /** Since proto 9: the answer to `lanes.closed` `rid`; `lanes` on `ok`, the reason in `detail` otherwise. Nothing sealed (no secret). */

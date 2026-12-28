@@ -175,9 +175,8 @@ const systemFiles = (repo: string): string[] => {
   catch { return []; }
 };
 
-const prState = async (ref: string, github?: FlowDeps["github"]): Promise<{ readonly state?: string; readonly error?: string }> => {
+const prState = async (ref: string, github: FlowDeps["github"]): Promise<{ readonly state?: string; readonly error?: string }> => {
   const [repo = "", number = ""] = ref.split("#");
-  if (!github) return { error: "GitHub App unavailable; use the Toodo host" };
   const r = await github.pull(repo, Number(number));
   return r.ok ? { state: r.value.state.toLowerCase() } : { error: r.error };
 };

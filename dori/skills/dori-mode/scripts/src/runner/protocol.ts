@@ -126,7 +126,7 @@ export const LANE_ASKING_FEATURE = "lane-asking-v1";
 /** Only a supervisor answering with `trackActivity` receives live, unjournaled lane activity. */
 export const LANE_ACTIVITY_FEATURE = "lane-activity-v1";
 /**
- * The hello feature of a runner that sends `github.op` (a lane's `dori pr` or `dori git-credential`, github-op.ts). A
+ * The hello feature of a runner that sends `github.op` (a lane's `dori pr` or `dori git`, github-op.ts). A
  * supervisor that serves it answers `hello.ok` with `githubOps`, and only then does the runner send the frame: an older
  * supervisor would close the link on the unknown type, and an older runner never sees the new `hello.ok` field. A
  * feature rather than a proto bump, so runners of MIN_PROTO stay admitted.
@@ -432,8 +432,13 @@ export type MachineObservation = {
   readonly profiles?: readonly string[];
   /** hc's and omo's versions on the host (`null`: not installed), when the query asked for `tools`; absent from an older runner. */
   readonly tools?: { readonly hc: string | null; readonly omo: string | null };
-  /** With `tools`: git's and gh's versions and whether gh is signed in; absent from an older runner. */
-  readonly git?: { readonly git: string | null; readonly gh: string | null; readonly ghAuth: boolean | null };
+  /**
+   * With `tools`: git's and gh's versions, whether gh is signed in (`ghAuth`) and whether git has a GitHub https sign-in
+   * (`pushAuth`, absent from an older runner), `null` where unknown; absent from a runner older than the field.
+   */
+  readonly git?: {
+    readonly git: string | null; readonly gh: string | null; readonly ghAuth: boolean | null; readonly pushAuth?: boolean | null;
+  };
   /** With `tools`: `true` from a runner that installs and updates hc and omo (`tool.job`); absent from an older one. */
   readonly toolJobs?: true;
   /**

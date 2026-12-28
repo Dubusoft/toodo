@@ -3,6 +3,7 @@ import { afterEach, expect, spyOn, test } from "bun:test";
 import { depsFor, fakeClock, newWorld, withState } from "./fakes.ts";
 import { CiFollowUp } from "../src/ci-follow.ts";
 import { watchTick } from "../src/done-flow.ts";
+import { makeGitHubApi } from "../src/github-api.ts";
 import { GitHubEvents, MERGEABILITY_PAUSE_MS, MERGEABILITY_READS } from "../src/github-events.ts";
 import { GitHubSchedule, GitHubSignals, QUEUE_LIVE_MS } from "../src/github-signals.ts";
 import { mergePauseMain } from "../src/merge-pause.ts";
@@ -74,6 +75,68 @@ test("startup syncs once, idle passes read only issues and a new target gets its
   f.clock.at += 90_000;
   await f.pass();
   expect(f.calls.filter((path) => path.endsWith("/pulls"))).toEqual(["repos/acme/other/pulls"]);
+});
+
+test("hours of issue ticks make no gh PR or CI requests, then one webhook reads only its PR", async () => {
+  for (const inbox of [undefined, new GitHubSignals()]) {
+    const f = fixture();
+    const requests: string[] = [];
+    const github = makeGitHubApi({ run: async (argv) => {
+      const path = argv.at(-1) ?? "";
+      requests.push(`${argv[0]} ${argv[1]} ${path.split("?")[0]}`);
+      const answer = await f.deps.github.conditionalGet("acme/app", path);
+      if (!answer.ok) throw new Error(answer.error);
+      return { code: 0, out: `HTTP/2.0 200 OK\r\n\r\n${JSON.stringify(answer.value.body)}`, err: "" };
+    } });
+    const schedule = new GitHubSchedule(inbox);
+    const pass = () => f.github.pass({ ...f.deps, github }, f.emit, schedule.next(f.clock.now(), 90));
+    inbox?.push([], f.clock.now());
+    expect(await pass()).toEqual(new Set(["acme/app#7", "acme/app#8"]));
+    expect(requests.filter((r) => r.endsWith("/pulls"))).toEqual(["gh api repos/acme/app/pulls"]);
+    requests.length = 0;
+    for (let i = 0; i < 120; i++) {
+      f.clock.at += 90_000;
+      inbox?.push([], f.clock.now());
+      await pass();
+    }
+    expect(requests).toEqual(Array(120).fill("gh api repos/acme/app/issues"));
+    if (!inbox) continue;
+    requests.length = 0;
+    inbox.push([signal], f.clock.now());
+    expect(await pass()).toEqual(new Set(["acme/app#7"]));
+    expect(requests).toEqual([
+      "gh api repos/acme/app/pulls/7",
+      `gh api repos/acme/app/commits/${"7".repeat(40)}/check-runs`,
+      `gh api repos/acme/app/commits/${"7".repeat(40)}/status`,
+      "gh api repos/acme/app/pulls/7/reviews",
+      "gh api repos/acme/app/issues/7/comments",
+      "gh api repos/acme/app/pulls/7/comments",
+    ]);
+  }
+});
+
+test("a startup sync that fails for want of gh is tried again on the issue clock until it succeeds, then never", async () => {
+  const f = fixture();
+  let signedIn = false;
+  const requests: string[] = [];
+  const github = makeGitHubApi({ run: async (argv) => {
+    const path = argv.at(-1) ?? "";
+    requests.push(path);
+    if (!signedIn) return { code: 4, out: "", err: "To get started with GitHub CLI, please run:  gh auth login" };
+    const answer = await f.deps.github.conditionalGet("acme/app", path);
+    if (!answer.ok) throw new Error(answer.error);
+    return { code: 0, out: `HTTP/2.0 200 OK\r\n\r\n${JSON.stringify(answer.value.body)}`, err: "" };
+  } });
+  const pass = async (): Promise<number> => {
+    requests.length = 0;
+    await f.github.pass({ ...f.deps, github }, f.emit, f.next());
+    f.clock.at += 90_000;
+    return requests.filter((path) => path.startsWith("repos/acme/app/pulls?")).length;
+  };
+  expect([await pass(), await pass()]).toEqual([1, 1]);
+  expect(f.events).toEqual([expect.stringContaining("gh auth login")]);
+  signedIn = true;
+  expect([await pass(), await pass(), await pass()]).toEqual([1, 0, 0]);
 });
 
 test("a silent queue never falls back to polling and an empty recovery page resyncs only once", async () => {

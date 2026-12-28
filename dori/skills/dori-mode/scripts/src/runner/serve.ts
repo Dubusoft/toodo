@@ -186,7 +186,7 @@ export type HubHooks = {
    */
   readonly onSecret?: (label: string, frame: SecretFrame, ctx: SecretReplyContext) => void;
   /**
-   * Every admitted, MAC-checked `github.op` (a lane's `dori pr` or `dori git-credential`, lane-pr.ts). Never journaled,
+   * Every admitted, MAC-checked `github.op` (a lane's `dori pr` or `dori git`, lane-pr.ts). Never journaled,
    * its body never logged. Only when set does `hello.ok` say `githubOps` (and `githubApp`, for runners that still read
    * it) to a runner announcing GITHUB_OP_FEATURE; absent, a `github.op` is answered
    * `ok:false RUNNER_GITHUB_OP_UNSUPPORTED`.

@@ -5,7 +5,6 @@ import {
   QUERY_TIMEOUTS,
 } from "./call.ts";
 import type { CallOptions, CallResult, CallWhy, RunnerCall, Timers } from "./call.ts";
-import type { GitHubApi, GitHubResult } from "../github-types.ts";
 import type { CommandResults, DurableCommandType, QueryBodies, QueryResults, QueryType, SupervisorCommandBodies } from "./protocol.ts";
 import type { Connector, Listener, Transport } from "./transport.ts";
 import { connectUnix } from "./unix-transport.ts";
@@ -14,9 +13,6 @@ import { connectUnix } from "./unix-transport.ts";
  * The CLI relay (design 0.2): the supervisor serves a `RunnerCall` over a unix socket so the separate `dori` CLI
  * process reaches the runners that live in the supervisor. One JSON request per line, one JSON reply per line, many
  * requests per connection. Trust is the 0700 `sock/` directory, as for the control socket.
- *
- * It also relays the supervisor's `GitHubApi` (ops `github` and `github-available`, no runner label): only the
- * supervisor holds the GitHub App tokens, and the CLI reads pull requests and repositories through it.
  */
 
 export const CLI_SOCKET = "cli";
@@ -32,24 +28,10 @@ const FEATURE_OPS = ["lane-answer", "lane-conversation", "lane-conversation-stre
 type FeatureOp = typeof FEATURE_OPS[number];
 const isFeatureOp = (op: unknown): op is FeatureOp => FEATURE_OPS.some((feature) => feature === op);
 
-/** Every `GitHubApi` method, so the relay accepts exactly those names; TypeScript fails when the API changes. */
-const GITHUB_METHODS = {
-  pull: true, pullsByHead: true, conditionalGet: true, branchSha: true, mergeBase: true, compareDiff: true, fileAt: true,
-  commitParent: true, openPulls: true, defaultBranch: true, hasActiveWorkflow: true, branchExists: true, createPull: true,
-  mergePull: true, issueState: true, closeIssue: true,
-} as const satisfies Record<keyof GitHubApi, true>;
-const isGitHubMethod = (method: unknown): method is keyof GitHubApi => typeof method === "string" && Object.hasOwn(GITHUB_METHODS, method);
-const GITHUB_UNAVAILABLE: GitHubResult<never> = { ok: false, code: 1, error: "GitHub App unavailable; use the Toodo host" };
-/** Generous: `openPulls` follows pages. */
-const GITHUB_TIMEOUT_MS = 120_000;
-
 type RelayRequest = {
   readonly id: string;
-  readonly op: "call" | "query" | "connected" | FeatureOp | "github" | "github-available";
-  /** Every op but the GitHub ones names a runner. */
-  readonly label?: string;
-  readonly method?: keyof GitHubApi;
-  readonly args?: readonly unknown[];
+  readonly op: "call" | "query" | "connected" | FeatureOp;
+  readonly label: string;
   readonly type?: string;
   readonly body?: Record<string, unknown>;
   readonly opts?: { readonly cmdId?: string; readonly timeoutMs?: number };
@@ -66,24 +48,10 @@ const failure = (id: string, label: string, error: unknown): RelayReply => {
   return { id, ok: false, code: "LANE_OP_FAILED", label, detail: error instanceof Error ? error.message : String(error) };
 };
 
-const handleGitHub = async (id: string, raw: Record<string, unknown>, github: GitHubApi | undefined): Promise<RelayReply> => {
-  if (raw.op === "github-available") return { id, ok: true, value: github !== undefined };
-  if (!isGitHubMethod(raw.method) || !Array.isArray(raw.args)) return { id, ok: false, code: "LANE_OP_FAILED", label: "", detail: "malformed relay request" };
-  if (!github) return { id, ok: true, value: GITHUB_UNAVAILABLE };
-  // JSON turns an omitted optional argument into null; no GitHubApi argument is null otherwise.
-  const args = raw.args.map((arg: unknown) => arg === null ? undefined : arg);
-  try {
-    return { id, ok: true, value: await (github[raw.method] as (...a: unknown[]) => Promise<unknown>)(...args) };
-  } catch (error) {
-    return failure(id, "", error);
-  }
-};
-
-const handle = async (request: unknown, calls: RunnerCall, github: GitHubApi | undefined): Promise<RelayReply> => {
+const handle = async (request: unknown, calls: RunnerCall): Promise<RelayReply> => {
   const raw = isObject(request) ? request : {};
   const id = typeof raw.id === "string" ? raw.id : "";
   const label = typeof raw.label === "string" ? raw.label : "";
-  if (id && (raw.op === "github" || raw.op === "github-available")) return handleGitHub(id, raw, github);
   if (!isObject(request) || !id || !label || (raw.op !== "call" && raw.op !== "query" && raw.op !== "connected" && !isFeatureOp(raw.op))) {
     return { id, ok: false, code: "LANE_OP_FAILED", label, detail: "malformed relay request" };
   }
@@ -113,10 +81,9 @@ const handle = async (request: unknown, calls: RunnerCall, github: GitHubApi | u
 
 /**
  * Supervisor side: answers each request line with a reply line. Returns a stop function that unsubscribes from the
- * listener and closes the open connections; the caller owns the listener itself. `github` is the supervisor's
- * `GitHubApi`; without one the relay answers that GitHub is unavailable.
+ * listener and closes the open connections; the caller owns the listener itself.
  */
-export const serveCliRelay = (listener: Listener, calls: RunnerCall, log: (line: string) => void, github?: GitHubApi): (() => void) => {
+export const serveCliRelay = (listener: Listener, calls: RunnerCall, log: (line: string) => void): (() => void) => {
   const open = new Set<Transport>();
   const off = listener.onConnection((transport) => {
     open.add(transport);
@@ -124,7 +91,7 @@ export const serveCliRelay = (listener: Listener, calls: RunnerCall, log: (line:
     transport.onLine((line) => {
       let request: unknown;
       try { request = JSON.parse(line); } catch { request = undefined; }
-      void handle(request, calls, github).then((reply) => {
+      void handle(request, calls).then((reply) => {
         if (!reply.ok) log(`CLI_RELAY_FAILED ${reply.code} runner=${reply.label} ${reply.detail}`);
         if (transport.open) transport.send(`${JSON.stringify(reply)}\n`);
       });
@@ -237,35 +204,4 @@ export const cliRunnerCall = (socketPath: string, deps: RelayClientDeps = {}): C
       return value;
     },
   };
-};
-
-/**
- * CLI side: the supervisor's `GitHubApi` over the relay socket, or undefined when the supervisor cannot be reached or
- * has no GitHub App. Each call is relayed on its own connection; a relay failure is answered as a `GitHubResult`
- * failure, never thrown.
- */
-export const cliGitHub = async (socketPath: string, deps: RelayClientDeps = {}): Promise<GitHubApi | undefined> => {
-  const connect = deps.connect ?? connectUnix(socketPath);
-  const timers = deps.timers ?? realTimers;
-  const now = deps.now ?? Date.now;
-  let n = 0;
-  const ask = async (req: Omit<RelayRequest, "id">, timeoutMs: number): Promise<unknown> => {
-    n += 1;
-    const reply = await exchange(connect, timers, "supervisor", { id: `cli-github:${now()}:${n}`, ...req }, timeoutMs);
-    if (!reply.ok) throw new Error(reply.detail);
-    return reply.value;
-  };
-  try {
-    if ((await ask({ op: "github-available" }, QUERY_TIMEOUT_MS)) !== true) return undefined;
-  } catch {
-    return undefined;
-  }
-  const relayed = (method: keyof GitHubApi) => async (...args: unknown[]): Promise<unknown> => {
-    try {
-      return await ask({ op: "github", method, args }, GITHUB_TIMEOUT_MS);
-    } catch (error) {
-      return { ok: false, code: 1, error: `GitHub ${method} through the supervisor relay failed: ${error instanceof Error ? error.message : String(error)}` };
-    }
-  };
-  return Object.fromEntries(Object.keys(GITHUB_METHODS).map((method) => [method, relayed(method as keyof GitHubApi)])) as unknown as GitHubApi;
 };

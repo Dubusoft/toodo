@@ -410,7 +410,7 @@ export const settings: Partial<Messages["settings"]> = {
   },
   githubPanel: {
     title: "GitHub",
-    intro: "Dori는 GitHub 계정에 설치한 Toodo Connector for GitHub 앱으로 풀 리퀘스트를 열고 CI를 확인합니다.",
+    intro: "Toodo Connector for GitHub 앱은 풀 리퀘스트와 CI 변경을 Dori에 알려줍니다. 풀 리퀘스트를 열고 병합하는 작업은 Toodo 서버 컴퓨터의 gh로 합니다.",
     signedOut: "GitHub를 연결하려면 먼저 이 서버를 toodo.dev 계정에 연결하세요. 서버 컴퓨터에서 {command}를 실행하면 됩니다.",
     notConnected: "연결되지 않았습니다.",
     installations: "연결된 GitHub 계정",
@@ -649,15 +649,16 @@ export const settings: Partial<Messages["settings"]> = {
     machine: (label: string) => `작업용 컴퓨터 ${label}`,
     states: { connected: "연결됨", stale: "응답 없음", offline: "오프라인", lost: "끊김", revoked: "취소됨" },
     runnerVersion: (version: string) => `러너 ${version}`,
-    toolNames: { hc: "Dori 작업 도구", omo: "AI 에이전트 도구", git: "git" },
+    toolNames: { hc: "Dori 작업 도구", omo: "AI 에이전트 도구", git: "git", gh: "GitHub CLI(gh)" },
     notInstalled: (tool: string) => `${tool} 설치 안 됨`,
     toolsUnknown: (reason: string) => `이 컴퓨터의 도구를 확인하지 못했습니다: ${reason}`,
     details: "기술 정보",
     osNames: { darwin: "macOS", linux: "Linux", win32: "Windows" },
     /**
-     * git on a machine card, which lanes commit and push their GitHub work with. A hint names where to run its command
-     * ({machine}: "this server" or a runner's label) and fills in the command ({command}, {xcode}, {brew}:
-     * sudo apt install git, xcode-select --install, brew install git) or a download page ({link}).
+     * git on a machine card, which lanes commit and push their GitHub work with, and gh, which Dori reads and writes
+     * GitHub with. A hint names where to run its command ({machine}: "this server" or a runner's label) and fills in
+     * the command ({command}, {xcode}, {brew}: sudo apt install git, xcode-select --install, brew install git; {login},
+     * {setup}: gh auth login, gh auth setup-git) or a download page ({link}).
      */
     github: {
       why: "에이전트는 git으로 작업을 커밋하고 푸시합니다.",
@@ -666,6 +667,12 @@ export const settings: Partial<Messages["settings"]> = {
         linux: "{machine}에서 {command} 명령이나 배포판의 패키지 관리자로 git을 설치하세요.",
         other: "{link}에서 git을 내려받아 {machine}에 설치하세요.",
       },
+      signedOut: (tool: string) => `${tool} GitHub 로그인 안 됨`,
+      ghWhy: "Dori는 이 도구로 풀 리퀘스트를 열고 확인하고 병합합니다.",
+      installGh: "{link}에서 내려받아 {machine}에 설치한 뒤 {login} 명령을 실행하세요.",
+      signInGh: "{machine}에서 {login} 명령을 실행하세요.",
+      pushWhy: "이 컴퓨터의 에이전트는 HTTPS 주소를 쓰는 저장소에 작업을 푸시할 수 없습니다.",
+      signInGit: "{machine}에서 {login} 명령을 실행한 다음 {setup} 명령을 실행하세요.",
     },
     install: (tool: string) => `${tool} 설치`,
     update: (tool: string) => `${tool} 업데이트`,
@@ -836,7 +843,7 @@ export const settings: Partial<Messages["settings"]> = {
     how: "Toodo 서버가 실행 중인 컴퓨터에서 {init} 명령을 다시 실행하세요(설치 스크립트를 다시 실행해도 됩니다). 설정이 멈춘 이유를 알려 주고, omo와 hc를 설치하고 omo를 이 서버에 연결한 뒤 Dori를 켠 상태로 Toodo를 다시 시작합니다. 저장소 체크아웃에서는 대신 {setup} 명령을 실행하세요. 에이전트를 실행할 다른 컴퓨터에서는 {runner} 명령을 실행하세요.",
     /** {doctor}: dori doctor. */
     setupPrerequisites:
-      "에이전트를 실행하는 모든 컴퓨터에는 git도 필요하며, {doctor} 명령으로 확인할 수 있습니다. Dori는 Toodo Connector for GitHub 앱으로 GitHub 작업을 합니다. 이 서버를 toodo.dev 계정에 연결한 뒤 설정 > 계정 및 기기의 GitHub에서 앱을 설치하세요.",
+      "에이전트를 실행하는 모든 컴퓨터에는 git도 필요하며, {doctor} 명령으로 확인할 수 있습니다. Dori는 Toodo 서버 컴퓨터의 gh 로그인과 각 컴퓨터의 git 로그인으로 GitHub 작업을 합니다. Toodo Connector for GitHub 앱은 변경 알림만 보냅니다. 이 서버를 toodo.dev 계정에 연결한 뒤 설정 > 계정 및 기기의 GitHub에서 앱을 설치하세요.",
     hostOnlyKeys: (count: number) => `호스트에서만 변경 (${count}개)`,
     differentServer: "다른 서버 사용",
     differentServerIntro: "이 앱이 지금 연결된 서버를 잊고 첫 로그인 화면으로 돌아갑니다. 서버의 데이터는 그대로 남습니다.",

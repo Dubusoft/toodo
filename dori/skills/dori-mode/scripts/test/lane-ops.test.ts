@@ -719,7 +719,7 @@ describe("fakeLaneOps", () => {
     const r = await fakeLaneOps(w).inspect(local, { done: 'command ["git","status"]; merged owner/repo#1' });
     expect(r.done?.checks.map((c) => [c.ok, c.detail])).toEqual([
       [true, "exit 0"],
-      [false, "GitHub App unavailable; use the Toodo host"],
+      [false, "GitHub signals are checked by the supervisor, not the runner"],
     ]);
     expect(w.calls).toEqual([["git", "status"]]);
   });

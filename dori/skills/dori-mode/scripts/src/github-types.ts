@@ -1,27 +1,23 @@
-// The contract between Dori and GitHub's REST API, called with the toodo.dev GitHub App's short-lived installation
-// tokens, Dori's only way to GitHub. The supervisor Worker gets each token from the host (host/src/github-token.ts), which
-// mints it on toodo.dev for one repository and one purpose (src/lib/remote-access.ts); no token is kept on disk.
-import type { GitHubTokenError, GitHubTokenPurpose, GitHubTokenReply } from "../../../../../src/lib/remote-access.ts";
+// The contract between Dori and GitHub's REST API, which github-api.ts calls through the supervisor host's gh CLI and
+// the account it is signed in to (runtime/gh.ts).
+import { ghSignInFix } from "./runtime/gh.ts";
 
-export type { GitHubTokenError, GitHubTokenPurpose, GitHubTokenReply };
+/** A missing host sign-in must hold a claim, not count as evidence against the lane. */
+export class GitHubAuthError extends Error {
+  static check(result: GitHubResult<unknown>): void {
+    const auth = !result.ok && GitHubAuthError.from(result);
+    if (auth) throw auth;
+  }
 
-/**
- * Why no token came back: toodo.dev's own error code, or `unavailable` when nothing can mint one (no host, signed out,
- * timeout).
- */
-export type GitHubTokenFailure = { readonly ok: false; readonly error: GitHubTokenError | "unavailable"; readonly detail: string };
-
-/** One token answer: a token minted for exactly the requested repository and purpose, or why there is none. */
-export type GitHubTokenResult = ({ readonly ok: true } & GitHubTokenReply) | GitHubTokenFailure;
-
-/**
- * Hands out installation tokens: `repo` is `owner/name` (any case), `purpose` the fixed permission profile. The
- * provider may answer a read purpose from a short cache; a write purpose is minted for the one operation that asks.
- */
-export type GitHubTokens = (repo: string, purpose: GitHubTokenPurpose) => Promise<GitHubTokenResult>;
+  static from(result: { readonly error: string; readonly status?: number }): GitHubAuthError | undefined {
+    if (result.status === 401) return new GitHubAuthError(`GitHub HTTP 401: ${ghSignInFix()}`);
+    return result.error.startsWith("gh is not ready: ") ? new GitHubAuthError(result.error) : undefined;
+  }
+}
 
 /**
- * A pull request as the call sites read it, with GitHub's GraphQL-style upper-case enums the callers check. `state` is MERGED only when GitHub says the PR was merged.
+ * A pull request as the call sites read it, with GitHub's GraphQL-style upper-case enums the callers check.
+ * `state` is MERGED only when GitHub says the PR was merged.
  */
 export type GitHubPull = {
   readonly number: number;
@@ -57,8 +53,8 @@ export type GitHubPullReceipt = { readonly repo: string; readonly number: number
 export type GitHubMergeResult = { readonly merged: boolean; readonly sha: string; readonly message: string };
 
 /**
- * GitHub's REST API with App tokens. Every method answers with a `GitHubResult` (`ok`/`value`, or `error`/`code`),
- * never by throwing: `code` is 1 for an HTTP or transport refusal, 124 for a timeout and 0 for an answer of the wrong shape, and
+ * GitHub's REST API through gh. Every method answers with a `GitHubResult` (`ok`/`value`, or `error`/`code`), never by
+ * throwing: `code` is 1 for an HTTP or gh refusal, 124 for a timeout and 0 for an answer of the wrong shape, and
  * `status` carries the HTTP status when GitHub answered.
  */
 export type GitHubApi = {

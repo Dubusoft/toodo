@@ -580,9 +580,8 @@ export class RunnerLanes {
    * The agent, its sandbox wrapper and anything typed into the shell later all run without them.
    *
    * Both lines unset every GitHub token name (GITHUB_TOKEN_NAMES, withheld or inherited). A lane that may push (not a
-   * review lane) also gets laneGitConfigEnv: git push over https asks this lane's `dori git-credential` for a
-   * short-lived push token on each use, and SSH GitHub remotes are rewritten to https (the sandbox hides the SSH
-   * keys), so fetch and push of an SSH origin use that token too.
+   * review lane) also gets laneGitConfigEnv: a plain git push or fetch of GitHub that needs a sign-in, over https or
+   * SSH, is told to use this lane's `dori git push` and `dori git fetch`, which its runner runs.
    */
   private buildLaunchCommand(
     input: LaunchInput, argv: readonly string[], tokenFile: string, granted: ReturnType<typeof resolveGrants> | undefined,

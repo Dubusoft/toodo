@@ -31,7 +31,7 @@ There's no `get` or `show`, and no host command prints a value.
 
 ## How lanes get values
 
-A lane's pane command exports its `DORI_LANE_*` variables, then runs `eval "$(<dori> secret env)"`, then the agent. `<dori>` is the lane CLI the footer points at: `dori` from PATH on the supervisor host, `~/.toodo/runner/bin/dori` on a remote runner. That call exports no value, only `DORI_SECRET_NAMES=''`: `git push` over HTTPS gets its token from `dori git-credential` instead. Every other stored secret stays out of the lane's environment and reaches a process only through `dori secret exec -- <command>`, which hands it to that child alone and masks it in the output. A value that isn't in the shell's environment can't be printed by `env`, `printenv`, `echo` or `env | cut -d= -f1` (a multi-line value slips past `cut`), so it can't land in the session transcript.
+A lane's pane command exports its `DORI_LANE_*` variables, then runs `eval "$(<dori> secret env)"`, then the agent. `<dori>` is the lane CLI the footer points at: `dori` from PATH on the supervisor host, `~/.toodo/runner/bin/dori` on a remote runner. That call exports no value, only `DORI_SECRET_NAMES=''`; GitHub needs none, since the runner pushes and fetches for the lane ([GitHub access in lanes](#github-access-in-lanes)). Every other stored secret stays out of the lane's environment and reaches a process only through `dori secret exec -- <command>`, which hands it to that child alone and masks it in the output. A value that isn't in the shell's environment can't be printed by `env`, `printenv`, `echo` or `env | cut -d= -f1` (a multi-line value slips past `cut`), so it can't land in the session transcript.
 
 `dori secret names` prints every stored name, one per line, and never a value. It exits 0; extra arguments are a usage error (exit 2) and it doesn't contact the lane socket.
 
@@ -43,7 +43,7 @@ export DORI_SECRET_NAMES=''
 
 Single quotes in a value are written as `'\''`, so multi-line values survive. On a refusal or failure it prints `<code> <detail>` to stderr, nothing on stdout, and exits 1. The lane still starts, just without values, and the error shows in the pane. It is only for `eval "$(...)"`: with stdout on a terminal it asks the runner nothing, prints `SECRET_ENV_TTY_REFUSED <detail>` to stderr and exits 2, so a hand-typed `dori secret env` never puts values in pane scrollback or logs.
 
-Only the launch line sets `DORI_SECRET_ENV_LOAD=1`, as a prefix of that one call (`eval "$(DORI_SECRET_ENV_LOAD=1 <dori> secret env)"`), so the agent and its shells never inherit it. An agent shell's stdout is a pipe the terminal check cannot see, and everything a tool prints is kept in the session transcript; there `dori secret env` prints no value: it lists the stored names on stderr as `SECRET_ENV_VALUES_WITHHELD <detail>` and exits 2. Only the launch-env names among them are in the agent's environment; run anything that needs another one with `dori secret exec -- <command>`. A launch-env secret added after a lane started reaches its environment at its next launch.
+Only the launch line sets `DORI_SECRET_ENV_LOAD=1`, as a prefix of that one call (`eval "$(DORI_SECRET_ENV_LOAD=1 <dori> secret env)"`), so the agent and its shells never inherit it. An agent shell's stdout is a pipe the terminal check cannot see, and everything a tool prints is kept in the session transcript; there `dori secret env` prints no value: it lists the stored names on stderr as `SECRET_ENV_VALUES_WITHHELD <detail>` and exits 2. No stored value is in the agent's environment; run anything that needs one with `dori secret exec -- <command>`.
 
 - **Local runner:** reads its own store.
 - **Remote runner** (`dori runner serve --listen`): holds no store. It sends a sealed `secret.get` control frame with an empty names list, and the supervisor answers with every store value in a sealed `secret.value`. The supervisor refuses a link that isn't authenticated, a lane that isn't open or isn't owned by that runner (logged as `RUNNER_FORGED_SECRET runner=<label> key=<key>`, a sign the runner host is compromised), and every lane of a runner with `runners.<label>.allowUnsandboxed`. An older runner that still sends names gets just those names.
@@ -54,14 +54,24 @@ The PowerShell (Windows) launch path gets no secrets.
 
 ## GitHub access in lanes
 
-No lane gets a GitHub token (`GH_TOKEN`, `GITHUB_TOKEN` or the enterprise ones): the supervisor withholds them from every grant. `git push` over HTTPS asks the git credential helper `dori git-credential` for a short-lived, single-repository push token each time, and a lane opens and reads its PR with `dori pr create` and `dori pr status`:
+No lane gets a GitHub token or a git or `gh` credential (`GH_TOKEN`, `GITHUB_TOKEN` and the enterprise ones are withheld from every grant). A lane works on GitHub through its `dori`, run in the worktree:
 
 ```sh
-dori pr status --repo <owner>/<repo> --head <branch>
-git push https://github.com/<owner>/<repo>.git HEAD:refs/heads/<branch>
+dori git push                      # add --force-with-lease after a rebase
+dori git fetch                     # updates every origin/<branch>
+dori pr create --title "<title>" --body-file <file>
+dori pr status
 ```
 
-The push names the https URL; an SSH GitHub origin (`git@github.com:` or `ssh://git@github.com/`) is rewritten to https in a lane, since the sandbox hides the SSH keys, so `git push origin` and `git fetch origin` use the helper too. `~/.npmrc` stays hidden from lanes; a registry token goes in the store as `NPM_TOKEN` instead, and a lane runs npm with it as `dori secret exec -- npm ...`.
+`--repo` defaults to origin's repo and `--head` to the current branch for `dori git`; `dori pr create|status` take both as `--repo <owner>/<repo> --head <branch>`. Only the repo and branch of the lane's `pr` Done signal are allowed.
+
+- **Push and fetch** run on the lane's runner, outside the sandbox, with that machine's own git sign-in (`gh auth login` and `gh auth setup-git`, or an SSH key GitHub knows for SSH origins), once the supervisor has granted the repo and branch.
+- **PRs** are opened and read by the supervisor with the `gh` sign-in of the Toodo host, so they and their merges show that account. It is the account `gh` uses for github.com: `GH_TOKEN` or `GITHUB_TOKEN` when set, else `gh`'s active account (`gh auth switch` changes it).
+- **Without a sign-in** the operation fails with `GITHUB_AUTH_REQUIRED` and the fix. There is no fallback to another credential. `dori doctor` shows both sign-ins beforehand.
+- **A plain `git push` or `git fetch`** of an https GitHub remote that asks to sign in fails with a line naming `dori git push` and `dori git fetch`. An SSH GitHub origin (`git@github.com:` or `ssh://git@github.com/`) is rewritten to https in a lane, since the sandbox hides the SSH keys.
+- **Git LFS** objects are not uploaded by `dori git push`.
+
+`~/.npmrc` stays hidden from lanes; a registry token goes in the store as `NPM_TOKEN` instead, and a lane runs npm with it as `dori secret exec -- npm ...`.
 
 ## Proxy execution
 

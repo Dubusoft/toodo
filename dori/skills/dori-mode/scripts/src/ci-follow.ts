@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { latestChecks, type RollupCheck } from "./check-rollup.ts";
 import type { FlowDeps } from "./done-flow.ts";
 import { githubTargets, MERGEABILITY_PAUSE_MS, MERGEABILITY_READS, type OpenPull, sameRepoHead } from "./github-events.ts";
+import { GitHubAuthError } from "./github-types.ts";
 import { diskGuardPath, sampleHost } from "./host-guard.ts";
 import { launchLane, SandboxRefusal } from "./launch.ts";
 import { RUNNER_LANE_CLI } from "./launch-footer.ts";
@@ -105,7 +106,7 @@ export const mergeLaneKey = (pull: Pick<OpenPull, "repo" | "number">): string =>
 export const rebaseMessageId = (pull: OpenPull): string => `rebase-${repoName(pull.repo)}-${pull.number}-${short(pull.sha)}`;
 
 const rebaseText = (pull: OpenPull, base: string, id: string): string =>
-  `[system] ${pull.repo}#${pull.number} conflicts with ${base} at ${short(pull.sha)} (${pull.url}). Your lane is live, so no merge lane is started: rebase your branch onto origin/${base} yourself, resolve every conflict keeping the intent of both sides, run the tests, push (--force-with-lease, your own branch only) and claim done again at the new head right away, without waiting for CI. Confirm you got this message: dori report ack ${id}`;
+  `[system] ${pull.repo}#${pull.number} conflicts with ${base} at ${short(pull.sha)} (${pull.url}). Your lane is live, so no merge lane is started: rebase your branch onto origin/${base} yourself, resolve every conflict keeping the intent of both sides, run the tests, push with dori git push --force-with-lease (your own branch only) and claim done again at the new head right away, without waiting for CI. Confirm you got this message: dori report ack ${id}`;
 
 /** A merged PR from the last pass (GitHubEvents.mergedPulls), for closing the issue its lane was bound to. */
 type MergedPull = Pick<OpenPull, "repo" | "number" | "url" | "headRepo"> & { readonly branch?: string };
@@ -351,8 +352,8 @@ type PrView = {
 };
 
 const viewPull = async (deps: FlowDeps, pull: Pick<OpenPull, "repo" | "number">, checks = true): Promise<PrView> => {
-  if (!deps.github) throw new Error("GitHub unavailable: run the Toodo host");
   const r = await deps.github.pull(pull.repo, pull.number, { checks });
+  GitHubAuthError.check(r);
   if (!r.ok) throw new Error(`GitHub pull read ${pull.repo}#${pull.number}${githubFailure(r)}: ${r.error}`);
   return r.value;
 };
@@ -546,6 +547,11 @@ export class CiFollowUp {
           if (claimGate(fresh, pull).ok) this.stall(fresh, pull, "no checks", "the supervisor merges only after a green check: add or run its checks, or merge it by hand", emit);
         }
       } catch (e) {
+        if (e instanceof GitHubAuthError) {
+          // Nothing on GitHub announces a repaired sign-in, so the next pass decides this PR again.
+          this.decisions.delete(subjectOf(pull));
+          emit(`ci-auth:${subjectOf(pull)}`, `HOST_GITHUB ${pull.repo}#${pull.number} ${e.message}`);
+        }
         const why = (e instanceof Error ? e.message : String(e)).replace(/\s+/g, " ").slice(0, 200);
         console.error(`CI_FOLLOW_ERROR ${pull.repo}#${pull.number} ${why}`);
         failedNow.add(subjectOf(pull));
@@ -599,7 +605,6 @@ export class CiFollowUp {
   private async closeIssues(merged: readonly MergedPull[], emit: CiEmit): Promise<void> {
     const deps = this.deps;
     const { github } = deps;
-    if (!github) return;
     const base = deps.config.ciMergeBase;
     const mergedBy = new Map(merged.map((p) => [`${p.repo.toLowerCase()}#${p.number}`, p]));
     const rows = this.ops.list({ states: ["planned", "attempted", "failed"] }).filter((op) => op.action === "close-issue");
@@ -609,9 +614,14 @@ export class CiFollowUp {
       const pull = mergedBy.get(pullRef.toLowerCase());
       if (!issue || !pull || this.settled.has(row.id)) continue;
       try {
+        let auth: GitHubAuthError | undefined;
         const readBack: ReadBack = async () => {
           const r = await github.issueState(issue.repo, issue.number);
-          if (!r.ok) return "unknown";
+          if (!r.ok) {
+            auth = GitHubAuthError.from(r);
+            if (auth) emit(`ci-auth:${row.id}`, `HOST_GITHUB ${issueRef} ${auth.message}`);
+            return "unknown";
+          }
           const state = r.value.state;
           return state === "CLOSED" ? "done" : state === "OPEN" ? "not-done" : "unknown";
         };
@@ -631,12 +641,18 @@ export class CiFollowUp {
         const sha = view.mergeCommit?.oid ?? "unknown";
         const comment = `Closed by dori: ${pull.repo}#${pull.number} (lane ${row.lane}) is merged into ${base} as ${sha}. ${pull.url}`;
         const done = await perform(this.ops, deps.clock.now, spec, async () => {
+          if (auth) return { ok: false, detail: auth.message };
           const closed = await github.closeIssue(issue.repo, issue.number, comment);
+          if (!closed.ok) {
+            const failure = GitHubAuthError.from(closed);
+            if (failure) emit(`ci-auth:${row.id}`, `HOST_GITHUB ${issueRef} ${failure.message}`);
+          }
           return { ok: closed.ok, detail: closed.ok ? "" : `${githubFailure(closed).trim()} ${closed.error}`.trim() };
         }, readBack);
         // An issue someone already closed is verified quietly; only a close this pass made is reported.
         if (done.op.state === "verified" && done.ran) emit(`ci-issue-closed:${done.op.id}`, `CI_ISSUE_CLOSED ${issueRef} lane=${row.lane} after ${pull.repo}#${pull.number} merged into ${base} merge=${sha} ${pull.url}`);
       } catch (e) {
+        if (e instanceof GitHubAuthError) emit(`ci-auth:${row.id}`, `HOST_GITHUB ${pullRef} ${e.message}`);
         console.error(`CI_FOLLOW_ERROR ${row.id} ${e instanceof Error ? e.message : String(e)}`);
       }
     }
@@ -663,6 +679,7 @@ export class CiFollowUp {
       const op = plan(this.ops, deps.clock.now(), spec);
       let view: PrView;
       try { view = await viewPull(deps, pull, false); } catch (e) {
+        if (e instanceof GitHubAuthError) emit(`ci-auth:${ref}`, `HOST_GITHUB ${ref} ${e.message}`);
         const why = (e instanceof Error ? e.message : String(e)).replace(/\s+/g, " ").slice(0, 200);
         const attempts = op.attempts + 1;
         if (attempts < MERGE_ATTEMPTS) {
@@ -694,7 +711,6 @@ export class CiFollowUp {
   private async merge(lane: Lane, pull: OpenPull, emit: CiEmit): Promise<void> {
     const deps = this.deps;
     const { github } = deps;
-    if (!github) return;
     const base = deps.config.ciMergeBase;
     const target = subjectOf(pull);
     if (this.settled.has(target)) return;
@@ -769,6 +785,8 @@ export class CiFollowUp {
       ({ op } = await perform(this.ops, deps.clock.now, spec, async () => {
         const r = await github.mergePull(pull.repo, pull.number, pull.sha);
         if (r.ok) return { ok: r.value.merged, detail: r.value.merged ? "" : r.value.message };
+        const auth = GitHubAuthError.from(r);
+        if (auth) emit(`ci-auth:${target}`, `HOST_GITHUB ${pull.repo}#${pull.number} ${auth.message}`);
         headMoved = r.status === 409;
         return { ok: false, detail: `${githubFailure(r).trim()} ${r.error}`.trim() };
       }, readBack));
@@ -912,8 +930,8 @@ export const mergeLaneBrief = (request: MergeLaneRequest, worktree: string): str
     "",
     "## Task",
     `The supervisor started this merge lane because the PR conflicts with ${base}. Lane ${source.key} owns the change; you only make it mergeable.`,
-    `1. Your worktree ${worktree} is a detached checkout of origin/${pull.branch}. Run git fetch origin, merge origin/${base} into it and resolve every conflict, keeping the intent of both sides. Run the repo's tests.`,
-    `2. Push to the PR branch: git push origin HEAD:${pull.branch}. Never force-push, never push to ${base} or main.`,
+    `1. Your worktree ${worktree} is a detached checkout of origin/${pull.branch}. Run dori git fetch, merge origin/${base} into it and resolve every conflict, keeping the intent of both sides. Run the repo's tests.`,
+    `2. Push to the PR branch: dori git push --head ${pull.branch}. Never force-push, never push to ${base} or main.`,
     "3. Right after the push, claim done at the head you pushed: dori claim-done with that head SHA. Do not wait for CI: the supervisor follows it.",
     "4. If a check fails later, the supervisor wakes you: fix it, push and claim done again at the new head. Never merge the PR yourself: the supervisor has it reviewed at the claimed head and merges it once its checks are green. Push nothing after your claim without claiming again.",
     "5. If a conflict needs a product decision, ask the owner with omo's question tool ask_user_question (without that tool, report blocked to the lead) instead of guessing.",

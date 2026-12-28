@@ -1,6 +1,6 @@
 import type { LaneOps, LaneRef } from "./lane-ops.ts";
 import type { Lane } from "./registry.ts";
-import type { GitHubApi } from "./github-types.ts";
+import { GitHubAuthError, type GitHubApi } from "./github-types.ts";
 import type { Ran } from "./run.ts";
 import type { Operation, OperationState, OperationStore, ReadBack } from "./operations.ts";
 import { parseSignal, splitDone } from "./signals.ts";
@@ -51,10 +51,9 @@ const short = (sha: string): string => sha.slice(0, 10);
 const SHA = /^[0-9a-f]{40}$/;
 
 /**
- * Reads every merged signal's PR through the App. A PR that is not merged,
- * from a fork or unreadable is Unbound.
+ * Reads every merged signal's PR. A missing sign-in stops the close; an unmerged, fork or unreadable PR is Unbound.
  */
-export const readBindings = async (done: string, github?: GitHubApi): Promise<(Binding | Unbound)[]> => {
+export const readBindings = async (done: string, github: GitHubApi): Promise<(Binding | Unbound)[]> => {
   const out: (Binding | Unbound)[] = [];
   for (const part of splitDone(done)) {
     let parsed;
@@ -62,9 +61,12 @@ export const readBindings = async (done: string, github?: GitHubApi): Promise<(B
     if (parsed.kind !== "merged") continue;
     const sig = parsed;
     const unbound = (error: string): Unbound => ({ repo: sig.repo, n: sig.n, error: error.replace(/\s+/g, " ").slice(0, 160) });
-    if (!github) { out.push(unbound("GitHub App unavailable")); continue; }
     const r = await github.pull(sig.repo, Number(sig.n));
-    if (!r.ok) { out.push(unbound(r.error)); continue; }
+    if (!r.ok) {
+      GitHubAuthError.check(r);
+      out.push(unbound(r.error));
+      continue;
+    }
     const j = r.value;
     if (j.state !== "MERGED") out.push(unbound(`PR is ${j.state ?? "unknown"}`));
     else if (j.isCrossRepository) out.push(unbound("head branch is in a fork"));
@@ -87,7 +89,7 @@ const sameRepo = (origin: string | undefined, repo: string): boolean => (origin 
  * worktrees' branch, HEAD and origin come from the lane's runner; the host reads the PRs.
  */
 export const readBranchBindings = async (
-  worktrees: readonly WorktreeFact[], base: string, github?: GitHubApi,
+  worktrees: readonly WorktreeFact[], base: string, github: GitHubApi,
 ): Promise<{ readonly bindings: Binding[]; readonly notes: string[]; readonly atHead: Binding[] }> => {
   const bindings: Binding[] = [];
   /** Bindings whose merged head is exactly the worktree's HEAD: the worktree's work is what was merged. */
@@ -101,9 +103,12 @@ export const readBranchBindings = async (
     if (!repo) continue;
     if (bindings.some((b) => b.repo.toLowerCase() === repo.toLowerCase() && b.branch === branch)) continue;
     const note = (why: string) => notes.push(`branch cleanup skipped for ${repo} branch ${branch}: ${why.replace(/\s+/g, " ").slice(0, 160)}`);
-    if (!github) { note("GitHub App unavailable"); continue; }
     const r = await github.pullsByHead(repo, branch, "closed", { base });
-    if (!r.ok) { note(r.error); continue; }
+    if (!r.ok) {
+      GitHubAuthError.check(r);
+      note(r.error);
+      continue;
+    }
     const ours = r.value.filter((p) => p.state === "MERGED").slice(0, 20).filter((p) =>
       !p.isCrossRepository && p.headRefName === branch && p.baseRefName === base && SHA.test(p.headRefOid));
     if (!ours.length) continue;
@@ -137,8 +142,7 @@ type BranchPlanOptions = {
   readonly candidates?: readonly WorktreeFact[];
   /** Checkouts on the lane's host, in order of preference, where a branch delete may run (leadCwd, the lane's cwd). */
   readonly roots?: readonly string[];
-  /** The supervisor's GitHub App (FlowDeps.github). */
-  readonly github?: GitHubApi;
+  readonly github: GitHubApi;
 };
 
 const targetKey = (t: Pick<Binding, "repo" | "n" | "sha">): string => `${t.repo}#${t.n}@${t.sha}`;
@@ -160,7 +164,7 @@ const recordedTarget = (data: string | undefined): BranchTarget | undefined => {
  */
 export const planBranchCleanup = async (
   ops: Pick<LaneOps, "inspect">, lane: Lane, worktrees: readonly WorktreeFact[], store: OperationStore | undefined, now: () => number,
-  opts: BranchPlanOptions = {},
+  opts: BranchPlanOptions,
 ): Promise<BranchPlan> => {
   const signalled = await readBindings(lane.done, opts.github);
   const candidates = (opts.candidates ?? []).filter((c) => c.exists && !worktrees.some((w) => w.path === c.path));
