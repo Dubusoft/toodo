@@ -1,5 +1,6 @@
 import { type FormEvent, type ReactNode, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
+import { AlertDialog } from "@astryxdesign/core/AlertDialog";
 import { Badge } from "@astryxdesign/core/Badge";
 import { Dialog, DialogHeader } from "@astryxdesign/core/Dialog";
 import { DropdownMenu, DropdownMenuGroup, DropdownMenuItem } from "@astryxdesign/core/DropdownMenu";
@@ -25,9 +26,11 @@ import {
   type OmoCategoryModel,
   type OmoModelsView,
   type RunnerConfigView,
+  type SignedInAccount,
   type SignInPrompt,
 } from "@/lib/machines";
 import { useNarrow } from "@/lib/narrow";
+import { cn } from "@/lib/utils";
 import type { Messages } from "@/locales/en";
 import { supervisorDown, useHostSupervisor } from "@/web/host-status";
 import {
@@ -148,9 +151,9 @@ function accountState(account: MachineAccount, t: Texts): string {
 }
 
 /**
- * One provider omo signs in on a machine: how it signs in, whether it is signed in, and the
- * sign-in (or API key) that signs it in there; a provider omo cannot sign in from here says why.
- * The button names its action alone, the row the provider; a sign-in it starts, or one already
+ * A provider whose accounts are not listed one by one (none is signed in yet, or the runner only counts them): how it
+ * signs in, whether it is signed in, and the sign-in (or API key) that signs it in there; a provider omo cannot sign in
+ * from here says why. The button names its action alone, the row the provider; a sign-in it starts, or one already
  * running for it (`running`), shows in the sign-in dialog (`onShow`).
  */
 function AccountRow({ machine, account, replacesOAuth, busy, running, onShow, t }: {
@@ -188,6 +191,146 @@ function AccountRow({ machine, account, replacesOAuth, busy, running, onShow, t 
       {account.blocked !== null && <p className="text-muted-foreground">{t.blocked[account.blocked]}</p>}
       {replacesOAuth && <p className="text-muted-foreground">{t.keyReplacesOAuth}</p>}
       {action.error && <p role="alert" className="break-words text-destructive">{breakAtHyphens(action.error.message)}</p>}
+    </li>
+  );
+}
+
+/** What an account is called: the name its owner gave it, else its email, else omo's own name for it. */
+const accountTitle = (account: SignedInAccount) => account.displayName ?? account.email ?? account.name;
+
+/** What a removal leaves the agents on the machine with, which its confirmation says. */
+type RemovalEffect = keyof Texts["removeAccount"]["effects"];
+
+/**
+ * A provider signed in on a machine with its accounts, one row each. A sign-in running for none of them (a new account)
+ * is continued from the provider's own line. `removal` tells what removing one of the accounts leaves there.
+ */
+function ProviderAccounts({ machine, place, account, signedIn, jobs, removal, replacesOAuth, busy, running, onShow, t }: {
+  machine: string; place: string; account: MachineAccount; signedIn: readonly SignedInAccount[]; jobs: readonly MachineJob[];
+  removal: (removed: SignedInAccount) => RemovalEffect; replacesOAuth: boolean; busy: boolean; running: MachineJob | undefined;
+  onShow: (job: MachineJob) => void; t: Texts;
+}) {
+  const { name, authType } = account;
+  const adding = running !== undefined && !signedIn.some((held) => held.name === running.account);
+  return (
+    <li aria-label={`${name} (${t.authTypes[authType]})`} className="flex flex-col gap-2">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="min-w-24">{breakAtHyphens(name)}</span>
+        <span className="text-xs text-muted-foreground">{t.authTypes[authType]}</span>
+        {adding && (
+          <Button
+            size="sm" variant="secondary" className="pointer-coarse:min-h-11"
+            label={t.continueSignIn(name)} onClick={() => onShow(running)}
+          >
+            {t.actions.continueSignIn}
+          </Button>
+        )}
+      </div>
+      {account.blocked !== null && <p className="text-muted-foreground">{t.blocked[account.blocked]}</p>}
+      {replacesOAuth && <p className="text-muted-foreground">{t.keyReplacesOAuth}</p>}
+      <ul aria-label={t.accountsOfProvider(name)} className="flex flex-col gap-3 border-l pl-3">
+        {signedIn.map((held) => (
+          <SignedInRow
+            key={held.name}
+            machine={machine}
+            place={place}
+            provider={account}
+            account={held}
+            // The newest job for this account: a sign-in or a removal that runs, or how the last one ended.
+            job={jobs.find((job) => job.machine === machine && job.account === held.name
+              && job.provider?.id === account.id && job.provider.authType === authType)}
+            effect={removal(held)}
+            busy={busy}
+            onShow={onShow}
+            t={t}
+          />
+        ))}
+      </ul>
+    </li>
+  );
+}
+
+/**
+ * One account: what it is called, its subscription and whether agents can use it, with the buttons that sign it alone
+ * in again (or replace its API key) and remove it, the latter after a confirmation. An account set by the machine's
+ * environment says why it has neither; the provider's line says why its accounts cannot be signed in from here.
+ */
+function SignedInRow({ machine, place, provider, account, job, effect, busy, onShow, t }: {
+  machine: string; place: string; provider: MachineAccount; account: SignedInAccount; job: MachineJob | undefined;
+  effect: RemovalEffect; busy: boolean; onShow: (job: MachineJob) => void; t: Texts;
+}) {
+  const m = useMessages();
+  const [confirming, setConfirming] = useState(false);
+  const signIn = useMachineJobAction();
+  const remove = useMachineJobAction();
+  const title = accountTitle(account);
+  const target = { machine, provider: provider.id, authType: provider.authType, account: account.name };
+  const again = provider.authType === "api_key" ? "replaceKey" : "signInAgain";
+  const signingIn = job?.kind === "login" && job.state === "running" ? job : undefined;
+  const removing = job?.kind === "account-remove" && job.state === "running";
+  const removeFailed = job?.kind === "account-remove" && job.state === "failed";
+  const rejected = account.state === "needs-sign-in";
+  const close = () => {
+    setConfirming(false);
+    remove.reset();
+  };
+  return (
+    <li aria-label={title} className="flex flex-col gap-1">
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+        <span className="min-w-0 font-medium wrap-anywhere">{title}</span>
+        {title !== account.name && <span className="min-w-0 text-xs text-muted-foreground wrap-anywhere">{account.name}</span>}
+        {account.plan !== null && <span className="text-xs text-muted-foreground">{account.plan}</span>}
+        <Badge
+          variant={rejected ? "error" : account.state === "limited" ? "warning" : "success"}
+          label={rejected ? t.accountNeeds[provider.authType] : account.state === "limited" ? t.accountLimited : t.signedIn(null)}
+        />
+      </div>
+      {rejected && <p role="alert" className="text-destructive">{t.accountRejected[provider.authType]}</p>}
+      {account.environment ? (
+        <p className="text-muted-foreground">{t.environmentAccount(provider.envName)}</p>
+      ) : (
+        <div className="flex flex-wrap gap-2">
+          {provider.blocked === null && (
+            <Button
+              changesData
+              size="sm"
+              variant="secondary"
+              className="pointer-coarse:min-h-11"
+              label={signingIn ? t.continueSignIn(title) : t.accountActions[again](title, provider.name)}
+              isDisabled={signingIn ? false : busy || signIn.isPending}
+              onClick={() => signingIn ? onShow(signingIn) : signIn.mutate({ op: "login", ...target }, { onSuccess: onShow })}
+            >
+              {signingIn ? t.actions.continueSignIn : t.actions[again]}
+            </Button>
+          )}
+          <Button
+            changesData
+            size="sm"
+            variant="ghost"
+            className={cn("pointer-coarse:min-h-11", !removing && "text-destructive")}
+            label={t.accountActions.remove(title, provider.name)}
+            isDisabled={busy || remove.isPending}
+            onClick={() => setConfirming(true)}
+          >
+            {removing ? t.removeAccount.removing : t.removeAccount.action}
+          </Button>
+        </div>
+      )}
+      {signIn.error && <p role="alert" className="break-words text-destructive">{breakAtHyphens(signIn.error.message)}</p>}
+      {removeFailed && <p role="alert" className="break-words text-destructive">{breakAtHyphens(t.removeAccount.failed(job.log.trim().split("\n").at(-1) ?? ""))}</p>}
+      {confirming && (
+        <AlertDialog
+          isOpen
+          onOpenChange={(isOpen) => !isOpen && close()}
+          title={t.removeAccount.title(title, place)}
+          description={remove.error?.message ?? t.removeAccount.effects[effect](title, provider.name, place)}
+          actionLabel={remove.isPending ? t.removeAccount.removing : t.removeAccount.action}
+          actionVariant="destructive"
+          cancelLabel={m.common.cancel}
+          isActionLoading={remove.isPending}
+          onAction={() => remove.mutate({ op: "account-remove", ...target }, { onSuccess: close })}
+        />
+      )}
     </li>
   );
 }
@@ -292,12 +435,13 @@ function SignInMenu({ machine, name, offered, replacesOAuth, primary, busy, onSh
 }
 
 /**
- * The AI accounts omo signs in on a machine. Its list holds only the providers signed in there, those omo can no
- * longer use first with their Sign in again button, and any other provider whose sign-in still runs, so its row can
- * open that sign-in again. Every other provider is in the menu of the Sign in button under the list, which is hidden
- * once none is left. Until a provider is signed in or being signed in, a hint asks for one and the Sign in button is
- * the primary action; the section is titled while none is signed in or one must sign in again. A sign-in started
- * here, or continued from its row, shows in a dialog over the list, followed in `jobs`.
+ * The AI accounts omo signs in on a machine. Its list holds only the providers signed in there with their accounts,
+ * those with one omo can no longer use first, and any other provider whose sign-in still runs, so its row can open that
+ * sign-in again. Every other provider is in the menu of the Sign in button under the list, which is hidden once none is
+ * left, and so is one signed in by the environment alone, since omo can hold an account of its own beside that. Until a
+ * provider is signed in or being signed in, a hint asks for one and the Sign in button is the primary action; the
+ * section is titled while none is signed in or one must sign in again. A sign-in started here, or continued from its
+ * row, shows in a dialog over the list, followed in `jobs`.
  */
 export function AgentAccounts({ row, jobs, busy, t }: { row: MachineRow; jobs: readonly MachineJob[]; busy: boolean; t: Texts }) {
   const [shown, setShown] = useState<MachineJob | null>(null);
@@ -311,17 +455,37 @@ export function AgentAccounts({ row, jobs, busy, t }: { row: MachineRow; jobs: r
   const rejected = accounts.filter((a) => a.configured && (a.needsSignIn?.length ?? 0) > 0);
   const signedIn = accounts.filter((a) => a.configured && !rejected.includes(a));
   const signingIn = accounts.filter((a) => !a.configured && running(a) !== undefined);
-  const offered = accounts.filter((a) => !a.configured && running(a) === undefined);
+  const environmentOnly = (a: MachineAccount) => !!a.signedIn?.length && a.signedIn.every((held) => held.environment);
+  const offered = accounts.filter((a) => (!a.configured || environmentOnly(a)) && running(a) === undefined);
   const listed = [...rejected, ...signedIn, ...signingIn];
   const noneSignedIn = signedIn.length === 0 && rejected.length === 0;
   const name = machineName(row, t);
+  const usable = (a: MachineAccount, removed: SignedInAccount) =>
+    a.signedIn?.some((held) => held !== removed && held.state !== "needs-sign-in") ?? (a.configured && !a.needsSignIn?.length);
+  const removal = (provider: MachineAccount) => (removed: SignedInAccount): RemovalEffect =>
+    usable(provider, removed) ? "sibling" : accounts.some((a) => usable(a, removed)) ? "lastOfProvider" : "last";
   return (
     <div className="flex flex-col gap-2">
       {(noneSignedIn || rejected.length > 0) && <span className="text-muted-foreground">{t.accounts}</span>}
       {listed.length === 0 && <p className="text-muted-foreground">{t.noneSignedIn}</p>}
       {listed.length > 0 && (
-        <ul aria-label={t.accountsOf(name)} className="flex flex-col gap-2">
-          {listed.map((account) => (
+        <ul aria-label={t.accountsOf(name)} className="flex flex-col gap-4">
+          {listed.map((account) => account.signedIn?.length ? (
+            <ProviderAccounts
+              key={accountKey(account)}
+              machine={row.label}
+              place={row.name ?? machineHere(row.label, t)}
+              account={account}
+              signedIn={account.signedIn}
+              jobs={jobs}
+              removal={removal(account)}
+              replacesOAuth={replacesOAuth(account)}
+              busy={busy}
+              running={running(account)}
+              onShow={setShown}
+              t={t}
+            />
+          ) : (
             <AccountRow
               key={accountKey(account)}
               machine={row.label}
@@ -731,7 +895,8 @@ function SignInBox({ job, signIn, t }: { job: MachineJob; signIn: SignInPrompt; 
 /** One job as a list item: what it does and where, its state, its log, and, while it runs, its Stop button and what a sign-in asks. */
 export function MachineJobCard({ job, t }: { job: MachineJob; t: Texts }) {
   const title =
-    job.kind === "login" ? t.jobTitle.login(job.provider?.name ?? t.toolNames.omo)
+    job.kind === "login" ? t.jobTitle.login(job.provider?.name ?? t.toolNames.omo, job.account)
+    : job.kind === "account-remove" ? t.jobTitle.removeAccount(job.provider?.name ?? t.toolNames.omo, job.account ?? "")
     : job.kind === "runner" ? t.jobTitle.runner(job.machine)
     : t.jobTitle.install(job.tool ? t.toolNames[job.tool] : "");
   const cancel = useMachineJobAction();
@@ -743,7 +908,8 @@ export function MachineJobCard({ job, t }: { job: MachineJob; t: Texts }) {
       log={job.log}
       t={t}
       meta={job.kind !== "runner" && <span className="text-muted-foreground">{breakAtHyphens(t.jobOn(machineHere(job.machine, t)))}</span>}
-      action={job.state === "running" && (
+      // omo signs an account out and then forgets it, which cannot be stopped halfway.
+      action={job.state === "running" && job.kind !== "account-remove" && (
         <Button
           changesData
           size="sm"
@@ -773,7 +939,7 @@ export function MachineJobCard({ job, t }: { job: MachineJob; t: Texts }) {
  * Settings > Dori's work computers: the server host and every runner Dori knows, with their state,
  * what needs the owner there (a missing tool, git to install, an AI sign-in to make again),
  * the rest folded away under display names rather than hc and omo, and the jobs that install
- * or update hc and omo or sign AI accounts in on the host or a runner, their logs streamed while
+ * or update hc and omo or sign AI accounts in, or remove them, on the host or a runner, their logs streamed while
  * they run. It asks the server only while shown (`active`).
  */
 export function MachinesPanel({ active = false }: { active?: boolean }) {

@@ -46,17 +46,28 @@ test("reads omo's provider list, keeping both kinds of one provider and dropping
   expect(parseAuthProviders("omo: command not found")).toBeUndefined();
 });
 
-test("reads an account count from omo auth check without credentials", () => {
+test("reads each account from omo auth check, with nothing omo prints beside the fields shown", () => {
+  const ready = { displayName: null, email: null, plan: null, state: "ready", environment: false } as const;
   expect(parseAuthCheck('noise\n{"status":"ready","provider":"chatgpt-subscription","authType":"oauth","accounts":[{"name":"default"},{"name":"login-2"}]}'))
-    .toEqual({ authType: "oauth", accounts: 2, needsSignIn: [] });
-  // omo 5.1.84 answers a signed-in Claude CLI account with not_ready: the count still counts it.
-  expect(parseAuthCheck('{"status":"not_ready","provider":"anthropic-subscription","reason":"provider_not_found","accounts":[{"name":"default","source":"login"}]}'))
-    .toEqual({ authType: null, accounts: 1, needsSignIn: [] });
-  // An expired sign-in omo could not refresh, and a sign-in the provider rejected, must sign in again; a rate limit need not.
-  expect(parseAuthCheck(JSON.stringify({ status: "not_ready", provider: "anthropic-subscription", accounts: [
-    { name: "default", source: "login", signIn: "needs_sign_in", blocked: false },
-    { name: "work", source: "login", signIn: "signed_in", blocked: true, blockedReason: "auth_error" },
-    { name: "spare", source: "login", signIn: "signed_in", blocked: true, blockedReason: "rate_limit" },
-  ] }))).toEqual({ authType: null, accounts: 3, needsSignIn: ["default", "work"] });
+    .toEqual({ authType: "oauth", signedIn: [{ ...ready, name: "default" }, { ...ready, name: "login-2" }] });
+  // omo answers a signed-in Claude CLI account with not_ready: it is listed all the same.
+  expect(parseAuthCheck(JSON.stringify({ status: "not_ready", provider: "anthropic-subscription", reason: "provider_not_found", accounts: [
+    { name: "default", source: "login", email: "ana@example.com", orgName: "Ana", subscriptionType: "max", signIn: "signed_in", token: "secret" },
+    { name: "env", source: "env" },
+  ] }))).toEqual({ authType: null, signedIn: [
+    { ...ready, name: "default", email: "ana@example.com", plan: "max" }, { ...ready, name: "env", environment: true },
+  ] });
   expect(parseAuthCheck("error: unknown provider")).toBeUndefined();
+});
+
+test("tells an account that must sign in again from one omo passes over for a while", () => {
+  const state = (account: Record<string, unknown>) =>
+    parseAuthCheck(JSON.stringify({ status: "ready", accounts: [{ name: "a", ...account }] }))?.signedIn[0]?.state;
+  expect(state({ signIn: "needs_sign_in", blocked: false })).toBe("needs-sign-in");
+  expect(state({ signIn: "signed_in", blocked: true, blockedReason: "auth_error" })).toBe("needs-sign-in");
+  expect(state({ blocked: true, blockedReason: "disabled" })).toBe("needs-sign-in");
+  expect(state({ signedOut: true })).toBe("needs-sign-in");
+  expect(state({ blocked: true, blockedReason: "rate_limit" })).toBe("limited");
+  expect(state({ paused: true })).toBe("limited");
+  expect(state({ blocked: false })).toBe("ready");
 });

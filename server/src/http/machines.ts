@@ -70,10 +70,13 @@ export function parseMachineRequest(value: unknown): MachineRequest | null {
         ? { op, machine: value.machine, tool: value.tool as MachineTool }
         : null;
     case "login":
-      return isName(value.machine) && typeof value.provider === "string" && PROVIDER_ID_PATTERN.test(value.provider)
-        && (PROVIDER_AUTH_TYPES as readonly unknown[]).includes(value.authType)
-        ? { op, machine: value.machine, provider: value.provider, authType: value.authType as ProviderAuthType }
-        : null;
+    case "account-remove": {
+      if (!isName(value.machine) || typeof value.provider !== "string" || !PROVIDER_ID_PATTERN.test(value.provider)
+        || !(PROVIDER_AUTH_TYPES as readonly unknown[]).includes(value.authType)) return null;
+      const target = { machine: value.machine, provider: value.provider, authType: value.authType as ProviderAuthType };
+      if (isName(value.account)) return { op, ...target, account: value.account };
+      return op === "login" && value.account === undefined ? { op, ...target } : null;
+    }
     case "login-answer":
       return isName(value.job) && typeof value.value === "string" && value.value.trim() !== "" && value.value.length <= SIGN_IN_ANSWER_LIMIT
         ? { op, job: value.job, value: value.value }

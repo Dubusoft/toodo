@@ -447,8 +447,9 @@ export type MachineObservation = {
   readonly windowsToolJobs?: true;
   /**
    * With `tools`, from a runner that signs in any provider omo lists (`tool.job` `login` with `auth`): those providers
-   * and their sign-ins (`null`: omo could not be asked); absent from an older runner, which signed in Claude and Codex
-   * only and reported them as `logins`.
+   * and their accounts (`null`: omo could not be asked), each listed in `signedIn` by a runner that signs one of them
+   * in again or removes it (`tool.job` `account`); absent from an older runner, which signed in Claude and Codex only
+   * and reported them as `logins`.
    */
   readonly accounts?: readonly ProviderAccount[] | null;
   /**

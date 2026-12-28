@@ -23,8 +23,8 @@ afterEach(() => {
 /**
  * omo's RPC mode as a Claude sign-in meets it: the first `login_start` is cancelled because the session was still
  * starting, the next one asks for the account name, the login method, then the code, and only `the-code` signs in.
- * It lists Claude (signed in), ChatGPT, GitHub Copilot and an OpenAI key, and takes only the key `sk-good`. Every
- * answer it gets is noted in `$FAKE_RPC_LOG`.
+ * It lists Claude (signed in), ChatGPT, GitHub Copilot and an OpenAI key, takes only the key `sk-good`, and removes any
+ * account. Every answer, key and removal it gets is noted in `$FAKE_RPC_LOG`.
  */
 const FAKE_RPC = `
 import { appendFileSync } from "node:fs";
@@ -42,19 +42,22 @@ for await (const chunk of Bun.stdin.stream()) {
       { id: provider, name: "Anthropic Subscription (Claude Pro/Max)", authType: "oauth", status: { configured: true, source: "stored" } },
       { id: "chatgpt-subscription", name: "ChatGPT Subscription (Plus/Pro)", authType: "oauth", status: { configured: false } },
       { id: "github-copilot", name: "GitHub Copilot", authType: "oauth", status: { configured: false } },
-      { id: "openai", name: "OpenAI", authType: "api_key", status: { configured: false } },
+      { id: "openai", name: "OpenAI", authType: "api_key", status: { configured: true, source: "stored" } },
     ] } });
     else if (f.type === "verify_api_key") {
       out({ id: f.id, type: "response", command: f.type, success: true, data: f.key === "sk-good" ? { ok: true } : { ok: false, reason: "rejected", status: 401 } });
     } else if (f.type === "login_api_key") {
       appendFileSync(process.env.FAKE_RPC_LOG, "key " + f.provider + "=" + f.key + "\\n");
       out({ id: f.id, type: "response", command: f.type, success: true });
+    } else if (f.type === "account_remove") {
+      appendFileSync(process.env.FAKE_RPC_LOG, "remove " + f.provider + "=" + f.name + "\\n");
+      out({ id: f.id, type: "response", command: f.type, success: true, data: { next: null } });
     }
     else if (f.type === "login_start") {
       out({ id: f.id, type: "response", command: f.type, success: true });
       starts += 1;
       if (starts === 1) out({ type: "auth_login_end", provider, success: false, error: "Extension UI request cancelled: session closed" });
-      else out({ type: "extension_ui_request", id: "name", method: "input", title: "Name for this account (existing: default; press Enter to add account-2, or type an existing name to refresh it)" });
+      else out({ type: "extension_ui_request", id: "name", method: "input", title: "Name for this account (existing: default, work; press Enter to add account-3, or type an existing name to refresh it)" });
     } else if (f.type === "login_cancel") out({ type: "auth_login_end", provider, success: false, error: "Login cancelled" });
     else if (f.type === "extension_ui_response") {
       appendFileSync(process.env.FAKE_RPC_LOG, f.id + "=" + f.value + "\\n");
@@ -74,11 +77,12 @@ for await (const chunk of Bun.stdin.stream()) {
 
 /**
  * A host whose PATH holds fake `hc` and `omo` scripts (`omo update` given as a shell body, `omo auth check` with a
- * signed-in Claude account and no Codex one, `omo --mode rpc` the FAKE_RPC sign-in), and a runner `mac-mini` whose
- * tool jobs run with the same scripts (`oldRunner`: one that predates the provider list, reporting no `accounts`).
- * `connected` runners have a fresh heartbeat in the hub, each one editing omo.jsonc itself (`omo`, in `runnerHome`, with
- * the same scripts) or too old for it (`old`); `ssh` gives the host ssh targets, every ssh command recorded in `ssh`.
- * `windows` makes every runner a Windows one that runs tool jobs there (`new`) or predates that (`old`).
+ * signed-in Claude account, one that must sign in again and one from the environment, a rejected OpenAI key and no
+ * Codex account, `omo --mode rpc` the FAKE_RPC sign-in), and a runner `mac-mini` whose tool jobs run with the same
+ * scripts (`oldRunner`: one that predates the provider list, reporting no `accounts`). `connected` runners have a fresh
+ * heartbeat in the hub, each one editing omo.jsonc itself (`omo`, in `runnerHome`, with the same scripts) or too old
+ * for it (`old`); `ssh` gives the host ssh targets, every ssh command recorded in `ssh`. `windows` makes every runner a
+ * Windows one that runs tool jobs there (`new`) or predates that (`old`).
  */
 const world = (omo: {
   readonly update?: string; readonly oldRunner?: boolean; readonly lanes?: readonly Partial<Lane>[]; readonly windows?: "new" | "old";
@@ -101,7 +105,8 @@ const world = (omo: {
     `  --mode) exec "${process.execPath}" "${join(root, "rpc.mjs")}" ;;`,
     `  update) ${omo.update ?? "exit 1"} ;;`,
     '  auth) case "$4" in',
-    `    anthropic-subscription) echo '{"status":"not_ready","provider":"anthropic-subscription","reason":"provider_not_found","accounts":[{"name":"default","signIn":"signed_in"}]}' ;;`,
+    `    anthropic-subscription) echo '{"status":"not_ready","provider":"anthropic-subscription","reason":"provider_not_found","accounts":[{"name":"default","source":"login","signIn":"signed_in"},{"name":"work","source":"login","signIn":"needs_sign_in"},{"name":"env","source":"env"}]}' ;;`,
+    `    openai) echo '{"status":"ready","provider":"openai","authType":"api_key","accounts":[{"name":"old","source":"login","blocked":true,"blockedReason":"auth_error"}]}' ;;`,
     `    *) echo '{"status":"not_ready","provider":"chatgpt-subscription","reason":"credentials_not_configured","accounts":[]}' ;;`,
     "  esac ;;",
     "esac",
@@ -263,11 +268,16 @@ test("lists the server host with hc's, omo's, git's and gh's versions, its GitHu
   expect(machines[0]).toMatchObject({ label: "local", tools: { hc: "0.1.22", omo: "5.1.84" }, toolsError: null, config: true, omo: true });
   expect(machines[0]?.git).toEqual({ git: "2.39.5", gh: "2.63.0", ghAuth: false, pushAuth: true });
   const none = { configured: false, source: null, envName: null, accounts: null, blocked: null };
+  const held = { displayName: null, email: null, plan: null, state: "ready", environment: false } as const;
   expect(machines[0]?.accounts).toEqual([
-    { id: "anthropic-subscription", name: "Anthropic Subscription (Claude Pro/Max)", authType: "oauth", ...none, configured: true, source: "stored", accounts: 1, needsSignIn: [] },
+    { id: "anthropic-subscription", name: "Anthropic Subscription (Claude Pro/Max)", authType: "oauth", ...none, configured: true, source: "stored", accounts: 3, needsSignIn: ["work"],
+      signedIn: [
+        { ...held, name: "default" }, { ...held, name: "work", state: "needs-sign-in" }, { ...held, name: "env", environment: true },
+      ] },
     { id: "chatgpt-subscription", name: "ChatGPT Subscription (Plus/Pro)", authType: "oauth", ...none },
     { id: "github-copilot", name: "GitHub Copilot", authType: "oauth", ...none, blocked: "device-code-hidden" },
-    { id: "openai", name: "OpenAI", authType: "api_key", ...none },
+    { id: "openai", name: "OpenAI", authType: "api_key", ...none, configured: true, source: "stored", accounts: 1, needsSignIn: ["old"],
+      signedIn: [{ ...held, name: "old", state: "needs-sign-in" }] },
   ]);
 });
 
@@ -397,6 +407,39 @@ test("stores an API key only once the provider accepts it, never logging it, and
   expect(await old.handle({ op: "login", machine: "mac-mini", provider: "openai", authType: "api_key" })).toEqual({
     ok: false, error: "the runner on mac-mini cannot sign omo's providers in yet; update it on that machine (dori update)",
   });
+});
+
+test.each(["local", "mac-mini"])("signs one account in again, replaces one key and removes one account on %s, leaving the others alone", async (machine) => {
+  const { admin, next, answers } = world();
+  const claude = { machine, provider: "anthropic-subscription", authType: "oauth" } as const;
+  const login = ok(await admin.handle({ op: "login", ...claude, account: "work" })).job;
+  expect(login).toMatchObject({ kind: "login", account: "work", command: "omo --mode rpc (sign in anthropic-subscription account work)" });
+  await next(login.id, (job) => job.signIn?.ask != null);
+  ok(await admin.handle({ op: "login-answer", job: login.id, value: "the-code" }));
+  expect(await next(login.id, (job) => job.state !== "running")).toMatchObject({ state: "succeeded" });
+  expect(answers()).toStartWith("name=work\n");
+
+  // omo only adds keys: the new one is stored before the old one goes, and a refused one leaves the old one.
+  for (const [key, state] of [["sk-bad", "failed"], ["sk-good", "succeeded"]] as const) {
+    const replace = ok(await admin.handle({ op: "login", machine, provider: "openai", authType: "api_key", account: "old" })).job;
+    await next(replace.id, (job) => job.signIn?.ask != null);
+    ok(await admin.handle({ op: "login-answer", job: replace.id, value: key }));
+    expect(await next(replace.id, (job) => job.state !== "running")).toMatchObject({ state });
+  }
+  expect(answers()).toEndWith("code=the-code\nkey openai=sk-good\nremove openai=old\n");
+
+  const removal = ok(await admin.handle({ op: "account-remove", ...claude, account: "work" })).job;
+  expect(removal).toMatchObject({ kind: "account-remove", account: "work", provider: { id: "anthropic-subscription" }, signIn: null });
+  expect(await next(removal.id, (job) => job.state !== "running")).toMatchObject({ state: "succeeded" });
+  expect(answers()).toEndWith("remove openai=old\nremove anthropic-subscription=work\n");
+
+  // An environment account can be neither signed in again nor removed, and an unknown one is not made up.
+  const before = answers();
+  for (const account of ["env", "nobody"]) {
+    expect((await admin.handle({ op: "login", ...claude, account })).ok).toBe(false);
+    expect((await admin.handle({ op: "account-remove", ...claude, account })).ok).toBe(false);
+  }
+  expect(answers()).toBe(before);
 });
 
 test("reads the host's omo category models and sets one, keeping the file's comments and a backup of it", async () => {
