@@ -794,7 +794,7 @@ a day.
 | browser profiles | `.<id>.bun-chrome` directly in a temp root | removed when untouched for 2 hours |
 | omo sessions | `~/.omo/agent/sessions/<cwd>/*.jsonl` | untouched 14 days: moved with their `-artifacts` dir to `~/.omo/agent/sessions-archive/<cwd>/` |
 | empty artifact dirs | empty `*-artifacts` session dirs, empty dirs under `~/.toodo/runner/evidence` | removed after a day |
-| memory agents | `~/.omo/memory/agents/<slug>-<hash>` | removed when untouched for 30 days |
+| memory agents | `~/.omo/memory/agents/<slug>-<hash>` | removed when the last commit in its `repo` is 30 days old |
 | worktree records | every workspace repo the runner reports | `git worktree prune` |
 | closed lanes' `node_modules` | `<worktree>/node_modules` of each worktree (cwd and recorded worktrees) of a lane the registry records as closed | removed once the lane's last activity (its close, the worktree's `HEAD`, index and `HEAD` log) is 3 days old and nothing in the worktree, its `.git` or its `node_modules` changed for 6 hours; `report` by default |
 | closed lanes' build output | in the same worktrees and their direct subdirectories: `android/build`, `android/<module>/build` and `android/.gradle` (closedAndroidBuild), `.expo` (closedExpo), `ios/Pods` (closedPods), a `target` holding cargo's `CACHEDIR.TAG` (closedCargoTarget) | removed once the lane's last activity is 7 days old (14 for `.expo`; for `target` also its newest file), with the same keeps as `node_modules`, never when git tracks anything in it (`tracked`), and not that day while Gradle, Metro/Expo, Xcode/xcodebuild/Simulator/pod or cargo/rustc/rust-analyzer runs on the host (`skip:toolRunning`); `report` by default |
@@ -806,12 +806,18 @@ a day.
 | npm cache (`npmCache`) | `<npm config get cache>/_cacache` | `npm cache verify`; `report` by default |
 | pnpm store (`pnpmStore`) | the dir `pnpm store path` prints | `pnpm store prune`, after the `node_modules` target so it frees what nothing links to any more; `report` by default |
 
-Age is the newest of mtime, ctime and atime, as systemd-tmpfiles counts it. The sweep never removes: an open lane's
-sandbox dir, cwd, session dir or memory agent; the lead's memory agent; any git checkout (a directory holding `.git`);
+Age is the newest of mtime, ctime and atime, as systemd-tmpfiles counts it. A memory agent's age is its newest commit on
+any branch instead, because git maintenance touches the files of unused ones too. Without a repo or a commit its newest
+file change (mtime or ctime) outside the git dir counts, and one git cannot read is kept (`unreadable`).
+
+The sweep never removes: an open lane's sandbox dir, cwd, session dir or memory agent; the lead's memory agent; a repo's
+memory agent (one named by `memory.agent`, or that of the path of a repo the runner reports); the memory agent of a
+directory a process runs in; any git checkout (a directory holding `.git`);
 `~/.toodo/secrets`, the legacy `~/.dori/secrets` and `~/.secrets`; anything a process holds open or runs in (Linux `/proc`, macOS `lsof`; Windows
 refuses to delete an open file); sockets, FIFOs, symlinks, lock files and other users' files; temp entries of live
 sessions (`tmux-*`, `senpi-*`, `.X11-unix`, `*.sock`, `*.lock` and the rest of `TEMP_EXCLUDES`); and any root
-that is the home dir, above it, or a secret store. When the in-use listing fails, that day's sweep skips the deleting
+that is the home dir, above it, or a secret store. A process or an open lane that runs in the home dir or above it (`/`)
+keeps only that directory itself, not what is below it. When the in-use listing fails, that day's sweep skips the deleting
 targets and reports `inUse=failed`.
 
 The closed lanes' `node_modules` target only looks at worktrees of lanes the registry records as closed; a worktree the
@@ -868,7 +874,7 @@ failed and `skip:toolRunning` when a process of the target's tool runs, or (deve
 counts the entries left and why: `shielded` (an open lane's, in use, or a secret store), `checkout`, `lock`, `otherUser`,
 `excluded` (a live-session temp name), `archived` (already in the archive), `unsafeRoot`, `recent` (a closed lane's worktree
 active within 3 days or changed within 6 hours, build output within its age, or an Xcode folder changed within its age),
-`reopened` (the lane is open again) and `tracked` (build output git tracks). In `cleanup.json` each
+`reopened` (the lane is open again), `tracked` (build output git tracks) and `unreadable` (a memory agent git cannot read). In `cleanup.json` each
 target carries `mode`, `removed`, `bytes`, `candidates`, `candidateBytes`, `kept`, `errors`, `skipped` and, when it did
 not run, `skip`; the report has `dryRun` and `worktreePrune.{mode,ok,failed,candidates}`. Bytes of a removed browser
 profile or memory agent are its files' total size.

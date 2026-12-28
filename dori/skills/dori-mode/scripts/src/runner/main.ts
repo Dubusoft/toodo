@@ -17,7 +17,7 @@ import { secretCommandRunner } from "./secret-run.ts";
 import { SECRET_AUDIT_FILE, secretAuditFile } from "./secret-audit.ts";
 import { SecretStore } from "../secret-store.ts";
 import { addKnownSecrets, replaceKnownSecrets } from "../redact.ts";
-import { laneGitEffect } from "./lane-git.ts";
+import { laneGitEffect, repoMemorySources } from "./lane-git.ts";
 import { ensureOmoLaneProfile } from "./omo-profile.ts";
 import { runnerPolicy } from "./local-policy.ts";
 import { policyReloader } from "./policy-reload.ts";
@@ -446,7 +446,7 @@ const serveMain = async (values: { label?: string; enroll?: boolean; "enroll-onl
           paths: cleanupPaths(process.platform, process.env, homedir()), now: realClock.now(), run, log,
           repos: workspaces().workspaces.map((w) => w.path),
           openLanes: [...owned, ...observedOnly.map((l) => ({ key: l.key }))],
-          keepAgents: [cfg.leadCwd],
+          keepAgents: [cfg.leadCwd, ...repoMemorySources([...workspaces().workspaces, ...workspaces().detected])],
           inUse: () => inUsePaths(process.platform, run, process.getuid?.()),
           procs: () => processCommands(process.platform, run),
           uid: process.getuid?.(),
