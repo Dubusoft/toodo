@@ -108,12 +108,25 @@ test("an invalid edit keeps the last good config and warns: bad JSON, a wrong ty
 test("the watcher reloads after an in-place write and after an atomic rename", async () => {
   const f = await fixture();
   let next = Promise.withResolvers<ConfigReload>();
-  stops.push(watchConfigFiles([f.path], async () => { const r = await f.reload(); next.resolve(r); }, { debounceMs: 20, pollMs: 60_000 }));
+  const watched: string[] = [];
+  let changed: (name: string) => void = () => {};
+  stops.push(watchConfigFiles([f.path], async () => { const r = await f.reload(); next.resolve(r); }, {
+    debounceMs: 20,
+    pollMs: 60_000,
+    subscribe: (dir, onChanged) => {
+      watched.push(dir);
+      changed = onChanged;
+      return () => {};
+    },
+  }));
+  expect(watched).toEqual([state.dir]);
   write(f.path, { ignorePanes: ["100", "200"], stateDir: state.dir });
+  changed("config.json");
   expect(await next.promise).toEqual({ state: "applied", live: ["ignorePanes"], restart: [] });
   next = Promise.withResolvers<ConfigReload>();
   write(`${f.path}.tmp`, { ignorePanes: ["300"], stateDir: state.dir });
   renameSync(`${f.path}.tmp`, f.path);
+  changed("config.json");
   expect((await next.promise).state).toBe("applied");
   expect(f.config.ignorePanes).toEqual(["300"]);
 });
