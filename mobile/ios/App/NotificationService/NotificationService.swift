@@ -3,7 +3,7 @@ import UserNotifications
 // Replaces the placeholder alert of a Toodo push with the notification sealed in its "e" envelope. A push it cannot
 // open keeps the placeholder, so every push still shows a notification.
 final class NotificationService: UNNotificationServiceExtension {
-    private static let carriedKeys = ["taskId", "chat", "channelId", "threadId", "tag"]
+    private static let carriedKeys = ["taskId", "chat", "channelId", "threadId", "stickyNoteId", "tag"]
 
     private var contentHandler: ((UNNotificationContent) -> Void)?
     private var bestAttempt: UNNotificationContent?
