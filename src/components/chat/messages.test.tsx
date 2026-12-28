@@ -128,7 +128,7 @@ describe("Dori's cards in the chat", () => {
     const card = row(1);
     expect(within(card).getByText("Request")).toBeInTheDocument();
     expect(within(card).getByRole("tablist", { name: "Questions" })).toBeInTheDocument();
-    expect(within(card).getByRole("tabpanel", { name: "Q1" })).toHaveTextContent("When should it ship?");
+    expect(within(card).getByRole("tabpanel", { name: "1/1" })).toHaveTextContent("When should it ship?");
     expect(within(card).queryByRole("button", { name: "Message actions" })).not.toBeInTheDocument();
   });
 });
