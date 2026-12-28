@@ -83,7 +83,8 @@ export class ReportPeriod {
   }
 
   fileName(format: ReportFormat): string {
-    return `toodo-review-${this.label().replaceAll(" ", "-")}.${format === "markdown" ? "md" : "csv"}`;
+    const ending = { markdown: ".md", brief: "-brief.md", csv: ".csv" }[format];
+    return `toodo-review-${this.label().replaceAll(" ", "-")}${ending}`;
   }
 
   /** The calendar months the period touches, as `YYYY-MM`. */

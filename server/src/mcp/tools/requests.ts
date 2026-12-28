@@ -30,7 +30,7 @@ export const guidelineEffect = variants("unrated", "helped", "no_effect", "harmf
 const checkKind = variants("manual", "url");
 const concludeOutcome = variants("not_adopted", "shipped_with");
 export const reviewPeriodKind = variants("week", "month", "quarter", "year", "custom");
-export const reportFormat = variants("markdown", "csv");
+export const reportFormat = variants("markdown", "brief", "csv");
 const progressNoteKind = variants("progress", "decision");
 /** The orders list_tasks lists tasks in: by ID, by what finishing each one frees, or by due date. */
 const listOrder = variants("id", "unblocks", "due");
@@ -277,6 +277,23 @@ export const reviewReport = struct("ReviewReportRequest", {
   time_zone: optional(string),
   workspace_id: optional(i64),
   label: optional(string),
+});
+
+const summaryPeriod = {
+  period: required(reviewPeriodKind),
+  date: optional(string),
+  from: optional(string),
+  to: optional(string),
+  workspace_id: optional(i64),
+};
+
+export const getReviewSummary = struct("GetReviewSummary", summaryPeriod);
+
+export const saveReviewSummary = struct("SaveReviewSummary", {
+  ...summaryPeriod,
+  lines: required(vec(struct("SummaryLine", { text: required(string), task_ids: list(i64), nothing_left: flag }))),
+  topics: list(struct("SummaryTopic", { name: required(string), task_ids: required(vec(i64)) })),
+  as_of: optional(i64),
 });
 
 export const getTask = struct("GetTask", { id: required(i64) });

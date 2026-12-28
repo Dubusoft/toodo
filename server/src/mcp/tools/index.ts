@@ -18,6 +18,7 @@ import * as edits from "./edits.ts";
 import * as lifecycle from "./lifecycle.ts";
 import * as queries from "./queries.ts";
 import * as R from "./requests.ts";
+import * as reviewSummaries from "./review-summaries.ts";
 import * as workspaces from "./workspaces.ts";
 
 /** What the tools run on. */
@@ -220,6 +221,12 @@ export const TOOLS: Readonly<Record<string, Tool>> = {
     return changed(context, reply.task.task, reply);
   }),
   review_report: tool(R.reviewReport, ({ reader }, args) => queries.reviewReport(reader, args)),
+  get_review_summary: tool(R.getReviewSummary, ({ reader }, args) => reviewSummaries.getReviewSummary(reader, args)),
+  save_review_summary: tool(R.saveReviewSummary, (context, args) => {
+    const saved = reviewSummaries.saveReviewSummary(context.storage, args);
+    context.notifier.reviewSummaryChanged(saved);
+    return saved;
+  }),
   peek_pending: plain(({ storage }) => chat.pendingChat(storage, false)),
   take_pending: tool(R.takeChat, (context, args) => {
     const taken = chat.pendingChat(context.storage, true, args.ids);

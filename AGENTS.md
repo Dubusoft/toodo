@@ -159,7 +159,8 @@ Layout:
     `server/src/storage/testing.ts` creates the storage tests' databases from it.
   - `server/src/commands/`: the commands over `Storage`: workspaces, guidelines, tasks,
     issues, chat, backups, the update check, completion, and reviews (`review.ts`, saved
-    reviews in `snapshots.ts`, and the Markdown and CSV reports in `report/`, which reads
+    reviews in `snapshots.ts`, summaries of periods in `review-summaries.ts`, and the
+    Markdown and CSV reports in `report/`, which reads
     days and time zones through Temporal in `report/calendar.ts`). Each is typed
     `Command<"<name>">` from `Commands` in `src/lib/api.ts` (`AsyncCommand` when it waits
     on the network, or with `Args` and `Reply` when it takes more state than `Storage`),

@@ -10,6 +10,7 @@ import { getDisplayTimeZone, setDisplayTimeZone } from "../commands/display-time
 import { CommandError, commandError, panicked } from "../commands/errors.ts";
 import * as guidelines from "../commands/guidelines.ts";
 import * as review from "../commands/review.ts";
+import { getReviewSummary } from "../commands/review-summaries.ts";
 import * as snapshots from "../commands/snapshots.ts";
 import * as taskAttachments from "../commands/task-attachments.ts";
 import * as tasks from "../commands/tasks.ts";
@@ -99,6 +100,7 @@ export const READ_COMMANDS: ReadonlySet<string> = new Set([
   "list_guidelines",
   "list_effective_guidelines",
   "review_report",
+  "get_review_summary",
   "get_review_time_zone",
   "list_review_snapshots",
   "get_review_snapshot",
@@ -226,6 +228,7 @@ const ENTRIES: readonly Entry[] = [
   def("mcpServerInfo", [], (s) => s.mcp),
   def("reviewPeriod", ["from:string", "to:string"], (s, from, to) => review.reviewPeriod(s.reader, from, to)),
   def("reviewReport", ["request:object:ReviewReportRequest"], (s, request) => review.reviewReport(s.reader, request)),
+  def("getReviewSummary", ["request:object:ReviewSummaryRequest"], (s, request) => getReviewSummary(s.reader, request)),
   def("getReviewTimeZone", [], (s) => review.getReviewTimeZone(s.reader)),
   def("setReviewTimeZone", ["timeZone:string?"], (s, zone) => review.setReviewTimeZone(s.storage, zone)),
   def("saveReviewSnapshot", ["request:object:SaveReviewSnapshotRequest"], (s, request) =>
@@ -364,6 +367,13 @@ const STRUCTS: Readonly<Record<string, Decoder<unknown>>> = {
     timeZone: optional(string),
     workspaceId: optional(i64),
     label: optional(string),
+  }, false),
+  ReviewSummaryRequest: struct("ReviewSummaryRequest", {
+    period: required(reviewPeriodKind),
+    date: optional(string),
+    from: optional(string),
+    to: optional(string),
+    workspaceId: optional(i64),
   }, false),
   SaveReviewSnapshotRequest: struct("SaveReviewSnapshotRequest", {
     period: required(reviewPeriodKind),

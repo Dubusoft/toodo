@@ -145,6 +145,10 @@ export class Services implements Notifier {
     this.emit(EVENT_NAMES.guidelinesChanged, { workspaceId: workspace } satisfies B.GuidelinesChanged);
   }
 
+  reviewSummaryChanged({ workspaceId, from, to }: B.ReviewSummaryChanged): void {
+    this.emit(EVENT_NAMES.reviewSummaryChanged, { workspaceId, from, to } satisfies B.ReviewSummaryChanged);
+  }
+
   chatChanged(): void {
     this.emit(EVENT_NAMES.chatChanged, null satisfies B.ChatChanged);
     this.pushWorker?.decisionsChanged();

@@ -678,6 +678,34 @@ describe("schema creation and migrations", () => {
     }
   });
 
+  test("version 90 adds review summaries to a version 89 database and keeps its saved reviews", () => {
+    const old = new Database(path, { create: true, strict: true });
+    initializeSchema(old, 0, MIGRATIONS.slice(0, 33));
+    expect(schemaVersion(old)).toBe(89);
+    old.run("INSERT INTO workspaces (id, name) VALUES (1, 'toodo')");
+    old.run(`INSERT INTO review_snapshots (title, period, from_day, to_day, time_zone, workspace_id, label, start_at, end_at,
+      created_at, entry_count, entries, workspaces, markdown, csv)
+      VALUES ('First week', 'week', '2026-11-02', '2026-11-08', 'UTC', 1, NULL, 100, 200, 150, 0, '[]', '[]', '# Week', 'id')`);
+    const saved = old.query("SELECT * FROM review_snapshots").all();
+    old.close();
+
+    const db = openWriter(path);
+    try {
+      expect(schemaVersion(db)).toBe(SCHEMA_VERSION);
+      expect(db.query("SELECT * FROM review_snapshots").all()).toEqual(saved);
+      const add = (workspace: string) => db.run(`INSERT INTO review_summaries
+        (workspace_id, period, from_day, to_day, lines, topics, as_of, written_at)
+        VALUES (${workspace}, 'week', '2026-11-02', '2026-11-08', '[]', '[]', 150, 150)`);
+      add("1");
+      add("NULL");
+      for (const workspace of ["1", "NULL"]) expect(() => add(workspace)).toThrow("UNIQUE constraint failed");
+      db.run("DELETE FROM workspaces WHERE id = 1");
+      expect(db.query("SELECT workspace_id FROM review_summaries").all()).toEqual([{ workspace_id: null }]);
+    } finally {
+      db.close();
+    }
+  });
+
   test("a migration that leaves a dangling reference is rolled back", () => {
     const db = baseline();
     expect(() =>

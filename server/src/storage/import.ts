@@ -3,8 +3,8 @@
 // Workspaces and tasks with their history are added next to the data already here.
 // Imported rows get IDs after every ID this database has used, so nothing here changes;
 // references between imported rows move along. Devices, push subscriptions, connected
-// OAuth apps, settings, saved reviews, the chat, and the global guidelines of the other
-// database are not imported: they belong to the server that kept them.
+// OAuth apps, settings, saved reviews, review summaries, the chat, and the global guidelines
+// of the other database are not imported: they belong to the server that kept them.
 
 import type { Database } from "bun:sqlite";
 
@@ -68,6 +68,7 @@ export const SKIPPED_TABLES: readonly string[] = [
   "task_search",
   "settings",
   "review_snapshots",
+  "review_summaries",
   // Adoptions only drive the ready announcements of the server that recorded them.
   "task_adoptions",
 ];

@@ -1207,6 +1207,86 @@
     }
   },
   {
+    "name": "get_review_summary",
+    "description": "Read the summary an agent wrote of a period with save_review_summary, in the server's review time zone, e.g. {\"period\": \"week\", \"from\": \"2026-11-02\", \"workspace_id\": 1}; null when none was written. period, date, from, and to pick the period as for review_report. Returns {period, from, to, workspaceId, lines, topics, otherTaskIds, asOf, writtenAt, completedSince, reopenedSince}: otherTaskIds are the completed tasks of the period that no topic has, and completedSince and reopenedSince count the tasks completed in the period, or reopened, after asOf, the time of the records it was written from.",
+    "inputSchema": {
+      "$defs": {
+        "ReviewPeriodKind": {
+          "description": "The kind of a reviewed period.",
+          "oneOf": [
+            {
+              "const": "week",
+              "description": "Seven days, from a Monday unless `from` names another first day.",
+              "type": "string"
+            },
+            {
+              "const": "month",
+              "description": "A calendar month.",
+              "type": "string"
+            },
+            {
+              "const": "quarter",
+              "description": "A calendar quarter.",
+              "type": "string"
+            },
+            {
+              "const": "year",
+              "description": "A calendar year.",
+              "type": "string"
+            },
+            {
+              "const": "custom",
+              "description": "The days `from` to `to`, both included.",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "date": {
+          "description": "A day inside the period as `YYYY-MM-DD`, for any period but custom; today when\nneither date nor from is given.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "from": {
+          "description": "The first day as `YYYY-MM-DD`: required for custom, any first day of a week.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "period": {
+          "$ref": "#/$defs/ReviewPeriodKind",
+          "description": "week (seven days from a Monday, or from `from`), month, quarter, year, or custom\n(`from` to `to`)."
+        },
+        "to": {
+          "description": "The last day of a custom period as `YYYY-MM-DD`, included.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "workspace_id": {
+          "description": "The summary of this workspace; the one of all workspaces when omitted.",
+          "pattern": "^[0-9]+$",
+          "type": [
+            "integer",
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "period"
+      ],
+      "type": "object"
+    }
+  },
+  {
     "name": "get_task",
     "description": "Read one task with its whole history: description, refs, status timeline with the reasons given for starts, pauses, and completions, progress, decision, and blocker notes, completion note (the conclusion of a task done as not_adopted), pull request, and the tasks it depends on, that depend on it, and that are related to it (id, title, status). ready says whether it can start (or resume) now, and blockedBy which of the tasks it depends on keep it from that: those not done yet (a task done as not_adopted no longer holds it back). Use it to learn what an earlier task decided, and follow its links with further get_task calls. guidelines lists the guidelines the task follows, the global ones and those of its workspace (only the global ones once it is archived), without memories rated no_effect or harmful: follow their rules and read their memories before working on the task. attachments lists the files attached to the task, such as the outputs of earlier work; read each with GET /mcp/attachments/<id> (same bearer token).",
     "inputSchema": {
@@ -2061,7 +2141,7 @@
   },
   {
     "name": "review_report",
-    "description": "Render the review of a period across all workspaces (or one workspace or label) as Markdown (the default) or CSV, the same report the Toodo app's Review exports: a summary of outcomes, durations, plan vs actual, late tasks, a Year in review for a year, and each task under its outcome with its pull request and notes. period is week (from its Monday, or from from), month, quarter, year, or custom (from and to, both included); date (YYYY-MM-DD) picks the period containing that day, today when omitted. Days and times are in time_zone (IANA, e.g. Europe/Berlin), the server's when omitted. e.g. {\"period\": \"week\"} or {\"period\": \"year\", \"date\": \"2026-01-01\", \"format\": \"csv\"}. Returns {fileName, mediaType, from, to, contents}.",
+    "description": "Render the review of a period across all workspaces (or one workspace or label) as Markdown (the default) or CSV, the same report the Toodo app's Review exports: a summary of outcomes, durations, plan vs actual, late tasks, a Year in review for a year, and each task under its outcome with its pull request and notes. period is week (from its Monday, or from from), month, quarter, year, or custom (from and to, both included); date (YYYY-MM-DD) picks the period containing that day, today when omitted. Days and times are in time_zone (IANA, e.g. Europe/Berlin), the server's when omitted. e.g. {\"period\": \"week\"} or {\"period\": \"year\", \"date\": \"2026-01-01\", \"format\": \"csv\"}. To summarize a period, read format brief, a short Markdown list with the ID, title, and first sentence of the completion note of each task. Returns {fileName, mediaType, from, to, contents}.",
     "inputSchema": {
       "$defs": {
         "ReportFormat": {
@@ -2070,6 +2150,11 @@
             {
               "const": "markdown",
               "description": "Markdown, for pasting into a status update or a year-end report.",
+              "type": "string"
+            },
+            {
+              "const": "brief",
+              "description": "Markdown for summarizing the period: the ID, title, and first sentence of the\ncompletion note of each task, and the time of the records.",
               "type": "string"
             },
             {
@@ -2129,7 +2214,7 @@
               "type": "null"
             }
           ],
-          "description": "markdown when omitted, or csv."
+          "description": "markdown when omitted, brief, or csv."
         },
         "from": {
           "description": "The first day as `YYYY-MM-DD`: required for custom, any first day of a week.",
@@ -2175,6 +2260,164 @@
       },
       "required": [
         "period"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "save_review_summary",
+    "description": "Save the summary of a period in the server's review time zone, for a workspace or all of them, in place of the one it has. Read review_report with format brief first, and name for every line and topic the tasks it rests on. e.g. {\"period\": \"week\", \"from\": \"2026-11-02\", \"workspace_id\": 1, \"as_of\": 1794190000, \"lines\": [{\"text\": \"Sign-in works on phones.\", \"task_ids\": [12, 15]}, {\"text\": \"Nothing is left.\", \"nothing_left\": true}], \"topics\": [{\"name\": \"Sign-in\", \"task_ids\": [12, 15]}]}. A summary with a line or topic that names no task, or a task without a milestone in the period, is refused with the reasons, and the saved one stays; only the line saying that nothing is left may name none. Completed tasks you leave out of the topics are listed as otherTaskIds. Returns the summary as get_review_summary does.",
+    "inputSchema": {
+      "$defs": {
+        "ReviewPeriodKind": {
+          "description": "The kind of a reviewed period.",
+          "oneOf": [
+            {
+              "const": "week",
+              "description": "Seven days, from a Monday unless `from` names another first day.",
+              "type": "string"
+            },
+            {
+              "const": "month",
+              "description": "A calendar month.",
+              "type": "string"
+            },
+            {
+              "const": "quarter",
+              "description": "A calendar quarter.",
+              "type": "string"
+            },
+            {
+              "const": "year",
+              "description": "A calendar year.",
+              "type": "string"
+            },
+            {
+              "const": "custom",
+              "description": "The days `from` to `to`, both included.",
+              "type": "string"
+            }
+          ]
+        },
+        "SummaryLine": {
+          "additionalProperties": false,
+          "properties": {
+            "nothing_left": {
+              "default": false,
+              "description": "true for the one line saying that no work is left, which names no tasks.",
+              "type": "boolean"
+            },
+            "task_ids": {
+              "default": [],
+              "description": "The tasks the line rests on, each with a milestone in the period.",
+              "items": {
+                "pattern": "^[0-9]+$",
+                "type": [
+                  "integer",
+                  "string"
+                ]
+              },
+              "type": "array"
+            },
+            "text": {
+              "description": "One plain sentence.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "text"
+          ],
+          "type": "object"
+        },
+        "SummaryTopic": {
+          "additionalProperties": false,
+          "properties": {
+            "name": {
+              "description": "What its tasks have in common, in a few words.",
+              "type": "string"
+            },
+            "task_ids": {
+              "description": "Its tasks, each with a milestone in the period and in no other topic.",
+              "items": {
+                "pattern": "^[0-9]+$",
+                "type": [
+                  "integer",
+                  "string"
+                ]
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "name",
+            "task_ids"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "as_of": {
+          "description": "When the records you read were current, in Unix seconds: the \"Records as of\" time of\nreview_report format brief. Tasks completed or reopened after it are counted as changed\nsince; now when omitted.",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "date": {
+          "description": "A day inside the period as `YYYY-MM-DD`, for any period but custom; today when\nneither date nor from is given.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "from": {
+          "description": "The first day as `YYYY-MM-DD`: required for custom, any first day of a week.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "period": {
+          "$ref": "#/$defs/ReviewPeriodKind",
+          "description": "week (seven days from a Monday, or from `from`), month, quarter, year, or custom\n(`from` to `to`)."
+        },
+        "to": {
+          "description": "The last day of a custom period as `YYYY-MM-DD`, included.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "workspace_id": {
+          "description": "The summary of this workspace; the one of all workspaces when omitted.",
+          "pattern": "^[0-9]+$",
+          "type": [
+            "integer",
+            "string",
+            "null"
+          ]
+        },
+        "lines": {
+          "description": "The summary, a sentence or two per line.",
+          "items": {
+            "$ref": "#/$defs/SummaryLine"
+          },
+          "type": "array"
+        },
+        "topics": {
+          "default": [],
+          "description": "The tasks of the period by topic.",
+          "items": {
+            "$ref": "#/$defs/SummaryTopic"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "period",
+        "lines"
       ],
       "type": "object"
     }

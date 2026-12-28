@@ -31,4 +31,4 @@ Set autopilot true in create_task, create_plan, or update_task only when the use
 
 {{review-timing}}
 
-Use add_dependency for prerequisites and add_related for context. Dependencies must remain acyclic. Read review_report to summarize recorded work in a period.
+Use add_dependency for prerequisites and add_related for context. Dependencies must remain acyclic. Read review_report to summarize recorded work in a period, with format brief for a short list, and save_review_summary to keep the summary in Toodo.
