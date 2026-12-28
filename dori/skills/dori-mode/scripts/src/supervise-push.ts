@@ -153,7 +153,8 @@ export class PushDelivery {
     const status = pane.agent_status;
     const idle = status === "idle" || status === "done";
     const batch = push?.batch ?? randomUUID().slice(0, 8);
-    if (idle && push) {
+    // A lead whose model calls fail is restarted, or not, by restartOnModelFailure alone.
+    if (idle && push && !inbox.modelFailure) {
       const reason = this.escalation(urgent, push.first, now, ageOf, due, decisions);
       if (reason) {
         if (!this.lead.capRefuses("push ladder")) {

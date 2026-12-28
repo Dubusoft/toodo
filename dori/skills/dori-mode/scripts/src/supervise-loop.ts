@@ -537,6 +537,7 @@ const ownerNotices = (p: NoticeParts): (() => Promise<void>) => {
     await isolate("REPORT_CHECK_ERROR", () => supervisor.reportTick());
     // A decision event the lead did not close (dori resolved) in time: UNRESOLVED wakes the lead.
     await isolate("RESOLVE_CHECK_ERROR", () => supervisor.resolveTick());
+    await isolate("LEAD_MODEL_CHECK_ERROR", () => supervisor.modelFailureTick());
     // Once per start: direct decision answers' delivery intents against the lane message queue (crash repair).
     if (!decisionsReconciled) {
       await isolate("DECISION_RECONCILE_ERROR", async () => {

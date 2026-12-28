@@ -51,6 +51,8 @@ const URGENT_KINDS = [
   "RUNNER_HUB_DISABLED",
   // The restart cap refused to restart a lead that does not take its events (supervise-lead-lifecycle.ts capRefuses).
   "LEAD_UNRESPONSIVE",
+  // A failed model call ended the lead's turn (supervise-lead-lifecycle.ts restartOnModelFailure): it must go on.
+  "LEAD_TURN_FAILED",
   // The lead itself ran a forbidden host command instead of a lane, dori host or dori secret run (lead-commands.ts).
   "LEAD_HOST_COMMAND",
   "WAIT_FAILED", "WAITS_CORRUPT",
