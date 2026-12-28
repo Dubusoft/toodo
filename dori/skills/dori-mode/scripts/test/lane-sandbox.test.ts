@@ -1,11 +1,10 @@
 import { afterAll, afterEach, expect, test } from "bun:test";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 
-import { SENSITIVE } from "../src/doctor.ts";
-import { CREDENTIAL_DENY, installedLaneSandbox, LANE_SANDBOX_MACOS_TEMPLATE, LANE_SANDBOX_TEMPLATE, laneSandboxScript, refreshLaneSandbox, ROOT_DENY, RUNNER_DENY } from "../src/lane-sandbox-install.ts";
-import { LINUX_TEMPLATE_BASH } from "./linux-template-bash.ts";
+import { LEGACY_SERVER_DENY, installedLaneSandbox, LANE_SANDBOX_MACOS_TEMPLATE, LANE_SANDBOX_TEMPLATE, laneSandboxScript, refreshLaneSandbox, ROOT_DENY, RUNNER_DENY } from "../src/lane-sandbox-install.ts";
+import { LINUX_TEMPLATE_BASH, recordingWrapper } from "./linux-template-bash.ts";
 
 const dirs: string[] = [];
 afterEach(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
@@ -22,11 +21,11 @@ const tempDir = (): string => {
 const wrapperDir = realpathSync(mkdtempSync(join(tmpdir(), "lane-sandbox-wrapper-")));
 const LINUX_WRAPPER = join(wrapperDir, "lane-sandbox");
 const GUARD_FILE = join(wrapperDir, "lane-landlock.ts");
-copyFileSync(LANE_SANDBOX_TEMPLATE, LINUX_WRAPPER);
+recordingWrapper(LANE_SANDBOX_TEMPLATE, LINUX_WRAPPER);
 afterAll(() => rmSync(wrapperDir, { recursive: true, force: true }));
 /** The bash the Linux wrapper runs under, and the tests that need one able to run it all the way. */
 const LINUX_BASH = LINUX_TEMPLATE_BASH ?? Bun.which("bash") ?? "bash";
-const linuxTest = test.skipIf(LINUX_TEMPLATE_BASH === undefined);
+const linuxTest = test.skipIf(LINUX_TEMPLATE_BASH === undefined && process.platform !== "darwin");
 
 const guardWarning = "lane-sandbox: warning: deletion guard is off (requires Bun and Landlock ABI 2 or later)\n";
 
@@ -60,22 +59,22 @@ const sandboxArgv = async (home: string, env: Record<string, string>, work = joi
 /** The argv index of the empty read-only file bound over `path`, which is how a hidden file shows (-1 when there is none). */
 const hiddenFile = (argv: string[], path: string): number => argv.findIndex((a, i) => a === "--ro-bind-data" && argv[i + 2] === path);
 
-test("the real BrowserSkill home is bound read-only, including an explicit BSK_HOME", async () => {
+test("the real BrowserSkill home gets no read-only override, including an explicit BSK_HOME", async () => {
   const home = join(tempDir(), "home");
   const bskHome = join(home, ".bsk");
   mkdirSync(bskHome, { recursive: true });
   const bind = (argv: string[], path: string) => argv.findIndex((a, i) => a === "--ro-bind-try" && argv[i + 1] === path && argv[i + 2] === path);
-  // ~/.bsk is a top-level entry of $HOME, bound read-write with the others; the read-only bind after it wins.
   const lastReadWrite = (argv: string[], path: string) => argv.findLastIndex((a, i) => (a === "--bind" || a === "--bind-try") && (argv[i + 1] === path || argv[i + 2] === path));
 
   const argv = await sandboxArgv(home, { DORI_LANE_KEY: "lane-a" });
-  expect(bind(argv, bskHome)).toBeGreaterThan(-1);
-  expect(bind(argv, bskHome)).toBeGreaterThan(lastReadWrite(argv, bskHome));
+  expect(bind(argv, bskHome)).toBe(-1);
+  expect(lastReadWrite(argv, bskHome)).toBeGreaterThan(-1);
 
-  const customBskHome = tempDir();
+  const customBskHome = join(home, "custom-bsk");
+  mkdirSync(customBskHome);
   const customArgv = await sandboxArgv(home, { DORI_LANE_KEY: "lane-a", BSK_HOME: customBskHome });
-  expect(bind(customArgv, customBskHome)).toBeGreaterThan(-1);
-  expect(lastReadWrite(customArgv, customBskHome)).toBe(-1);
+  expect(bind(customArgv, customBskHome)).toBe(-1);
+  expect(lastReadWrite(customArgv, customBskHome)).toBeGreaterThan(-1);
 });
 
 linuxTest("a sandboxed lane reads the runner dir read-only, its own token and the lane socket included, but not the runner's keys, state, outbox, other sockets or any other lane's token, nor the env file", async () => {
@@ -162,7 +161,7 @@ test("the D-Bus session bus and the systemd user manager's sockets are covered, 
   }
 });
 
-linuxTest("herdr-core's (hc) runtime and state dirs and each socket HC_SOCKET or its config names are hidden after every read-write bind, its config is read-only and the hc variables are unset", async () => {
+linuxTest("herdr-core's (hc) runtime and state dirs and each socket HC_SOCKET or its config names are hidden after every read-write bind, its config is writable and the hc variables are unset", async () => {
   const root = tempDir();
   const home = join(root, "home");
   const run = join(root, "run-user"), other = join(root, "other");
@@ -187,7 +186,7 @@ linuxTest("herdr-core's (hc) runtime and state dirs and each socket HC_SOCKET or
     // HC_TERMINAL_SOCKET is in the hidden runtime dir, so it has no mount point of its own.
     expect(argv).not.toContain(core);
     const config = join(home, ".config");
-    expect(argv.findIndex((a, i) => a === "--ro-bind" && argv[i + 1] === join(config, "herdr-core"))).toBeGreaterThan(argv.findIndex((a, i) => a === "--bind" && argv[i + 1] === config));
+    expect(argv).not.toContain(join(config, "herdr-core"));
     for (const v of ["HC_SOCKET", "HC_SESSION", "HC_TERMINAL_SOCKET", "HC_TERMINAL_ID", "HC_SCOPE"]) expect(argv.findIndex((a, i) => a === "--unsetenv" && argv[i + 1] === v)).toBeGreaterThan(-1);
 
     const child = Bun.spawn([LINUX_BASH, LINUX_WRAPPER, "--explain"], { cwd: join(home, "work"), env: { PATH: process.env.PATH ?? "", HOME: home, ...env }, stdout: "pipe", stderr: "pipe" });
@@ -199,59 +198,44 @@ linuxTest("herdr-core's (hc) runtime and state dirs and each socket HC_SOCKET or
   }
 });
 
-test("every GitHub token variable is unset for an ordinary lane, whatever an inherited DORI_GITHUB_APP says", async () => {
+test("no GitHub token variable is unset for an ordinary lane, whatever an inherited DORI_GITHUB_APP says", async () => {
   const home = join(tempDir(), "home");
   const names = ["GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"];
   const unset = (argv: string[]): string[] => argv.flatMap((a, i) => (a === "--unsetenv" && names.includes(argv[i + 1] ?? "") ? [argv[i + 1] as string] : []));
-  expect(unset(await sandboxArgv(home, { DORI_LANE_KEY: "lane-a", DORI_GITHUB_APP: "1", GH_TOKEN: "inherited" }))).toEqual(names);
-  expect(unset(await sandboxArgv(home, { DORI_LANE_KEY: "lane-a", GH_TOKEN: "inherited" }))).toEqual(names);
+  expect(unset(await sandboxArgv(home, { DORI_LANE_KEY: "lane-a", DORI_GITHUB_APP: "1", GH_TOKEN: "inherited" }))).toEqual([]);
+  expect(unset(await sandboxArgv(home, { DORI_LANE_KEY: "lane-a", GH_TOKEN: "inherited" }))).toEqual([]);
 });
 
-test("~/.config is no longer a hidden tree: it is bound read-write, an ssh agent socket in it stays reachable, and what the host runs stays read-only", async () => {
+test("existing home entries and config files are writable but the home itself is read-only", async () => {
   const home = join(tempDir(), "home");
   const config = join(home, ".config");
   mkdirSync(join(config, "gcloud"), { recursive: true });
   const agent = join(config, "ssh", "agent.sock");
   mkdirSync(join(config, "ssh"), { recursive: true });
   writeFileSync(agent, "");
+  for (const p of [".bashrc", ".zshrc", ".gitconfig"]) writeFileSync(join(home, p), "x");
   const argv = await sandboxArgv(home, { DORI_LANE_KEY: "lane-a", SSH_AUTH_SOCK: agent });
   // The agent socket needs no bind of its own: ~/.config is read-write and nothing hides it.
-  expect([...new Set(argv.filter((a) => a.startsWith(config)))].sort()).toEqual([
-    config, join(config, "autostart"), join(config, "environment.d"), join(config, "gcloud"), join(config, "gh"), join(config, "git"), join(config, "herdr-core"), join(config, "systemd"),
-  ].sort());
-  expect(argv.findIndex((a, i) => a === "--tmpfs" && argv[i + 1] === config)).toBe(-1);
-  // gcloud is a credential store: its own empty tmpfs, after every read-write bind.
-  expect(argv.findIndex((a, i) => a === "--tmpfs" && argv[i + 1] === join(config, "gcloud"))).toBeGreaterThan(lastReadWrite(argv, home));
-  // $HOME itself stays read-only (no new top-level entry), each existing entry of it is read-write. The host's startup
-  // files, bin dirs and git and gh config are bound read-only after those, before the cwd; a startup file is never read-write.
-  expect(argv.findIndex((a, i) => a === "--ro-bind" && argv[i + 1] === home && argv[i + 2] === home)).toBeGreaterThan(-1);
+  expect([...new Set(argv.filter((a) => a.startsWith(config)))]).toEqual([config]);
+  expect(argv.some((a, i) => a === "--ro-bind" && argv[i + 1] === home && argv[i + 2] === home)).toBe(true);
   expect(argv.some((a, i) => (a === "--bind" || a === "--bind-try") && argv[i + 1] === home)).toBe(false);
-  const cwd = argv.findLastIndex((a, i) => a === "--bind" && argv[i + 1] === join(home, "work"));
-  for (const p of [".bashrc", ".zshrc", ".gitconfig"]) expect({ p, rw: argv.some((a, i) => (a === "--bind" || a === "--bind-try") && argv[i + 1] === join(home, p)) }).toEqual({ p, rw: false });
-  for (const p of [".bashrc", ".bash_profile", ".bash_login", ".bash_logout", ".profile", ".zshrc", ".zprofile", ".zshenv", ".zlogin", ".zlogout", ".local/bin", ".bun/bin", ".cargo/bin", ".config/systemd", ".config/autostart", ".config/environment.d", ".gitconfig", ".config/git", ".config/gh"]) {
-    const ro = argv.findIndex((a, i) => (a === "--ro-bind-try" || a === "--ro-bind") && argv[i + 1] === join(home, p) && argv[i + 2] === join(home, p));
-    const top = argv.findIndex((a, i) => a === "--bind" && argv[i + 1] === join(home, p.split("/")[0] ?? p));
-    expect({ p, after: ro > top, before: ro < cwd }).toEqual({ p, after: true, before: true });
+  for (const p of [".bashrc", ".zshrc", ".gitconfig", ".config"]) {
+    const path = join(home, p);
+    expect(argv.flatMap((a, i) => argv[i + 1] === path && argv[i + 2] === path ? [a] : [])).toEqual(["--bind"]);
   }
   // An agent socket outside $HOME is visible through the host's own binds already.
   const outside = await sandboxArgv(home, { DORI_LANE_KEY: "lane-a", SSH_AUTH_SOCK: "/run/user/1/openssh_agent" });
   expect(outside).not.toContain("/run/user/1/openssh_agent");
 });
 
-test("no ssh private key is bound, even when the ssh agent holds no identities", async () => {
+test("SSH keys are readable, but only an existing known_hosts is writable", async () => {
   const home = join(tempDir(), "home");
   mkdirSync(join(home, ".ssh"), { recursive: true });
   for (const f of ["id_rsa", "id_ed25519", "id_ed25519.pub", "known_hosts"]) writeFileSync(join(home, ".ssh", f), "x");
-  const bin = join(home, "fake-bin");
-  mkdirSync(bin, { recursive: true });
-  writeFileSync(join(bin, "ssh-add"), "#!/bin/sh\necho 'The agent has no identities.'\nexit 1\n");
-  chmodSync(join(bin, "ssh-add"), 0o755);
   const argv = await sandboxArgv(home, { DORI_LANE_KEY: "lane-a" });
-  expect(argv.filter((a) => a.startsWith(join(home, ".ssh", "id_")) && !a.endsWith(".pub"))).toEqual([]);
-  expect(argv).toContain(join(home, ".ssh", "known_hosts"));
-  // A public key is not a secret: bound back read-only.
-  const pub = join(home, ".ssh", "id_ed25519.pub");
-  expect(argv.findIndex((a, i) => a === "--ro-bind-try" && argv[i + 1] === pub && argv[i + 2] === pub)).toBeGreaterThan(-1);
+  const ssh = join(home, ".ssh");
+  const mounts = argv.flatMap((a, i) => a.startsWith("--") && argv[i + 1]?.startsWith(ssh) ? [[a, argv[i + 1]]] : []);
+  expect(mounts).toEqual([["--ro-bind", ssh], ["--bind", join(ssh, "known_hosts")]]);
 });
 
 linuxTest("each existing path in ~/.dori/lane-sandbox-hide is covered after every bind, a cwd or LANE_SANDBOX_RW under it included", async () => {
@@ -352,19 +336,17 @@ linuxTest("a hidden path under ~/.dori is hidden too; inside a hidden subtree on
 
   expect(over(join(research, "secret.txt"))).toBeGreaterThan(lastReadWrite(argv, home));
   expect(argv).not.toContain(join(research, "report.md"));
-  // Bound back with gh, so covered on its own after that bind.
-  expect(over(join(gh, "hosts.yml"))).toBeGreaterThan(argv.findIndex((a, i) => a === "--ro-bind-try" && argv[i + 1] === gh));
-  // Hidden with its subtree: no mount point there to cover (bwrap would fail on the read-only tmpfs).
-  expect(argv).not.toContain(join(home, ".ssh", "id_ed25519"));
-  // A credential store with no tree over it is an empty tmpfs of its own, after every read-write bind.
-  expect(argv.findIndex((a, i) => a === "--tmpfs" && argv[i + 1] === gcloud)).toBeGreaterThan(lastReadWrite(argv, home));
+  for (const path of [join(gh, "hosts.yml"), join(home, ".ssh", "id_ed25519")]) {
+    expect(over(path)).toBeGreaterThan(lastReadWrite(argv, home));
+  }
+  expect(argv).not.toContain(gcloud);
   // A review lane keeps no git config: the host's is covered, and neither gh nor git is bound back.
   const review = await sandboxArgv(home, { DORI_LANE_KEY: "lane-a", LANE_SANDBOX_PROFILE: "review" });
   expect(review.findIndex((a, i) => a === "--ro-bind-data" && /^\d+$/.test(review[i + 1] ?? "") && review[i + 2] === join(home, ".gitconfig"))).toBeGreaterThan(-1);
   expect(review).not.toContain(gh);
 });
 
-linuxTest("a glob in the hide list or the shared credential list hides each existing match, dotfiles and ~/.dori entries included, and --explain lists each", async () => {
+linuxTest("a glob in the hide list hides each existing match, dotfiles and ~/.dori entries included, and --explain lists each", async () => {
   const root = realpathSync(tempDir());
   const home = join(root, "home");
   const keys = join(root, "keys"), research = join(home, ".dori", "research");
@@ -376,29 +358,28 @@ linuxTest("a glob in the hide list or the shared credential list hides each exis
 
   const argv = await sandboxArgv(home, env);
   const after = (p: string) => hiddenFile(argv, p) > lastReadWrite(argv, home);
-  for (const p of [join(keys, "a.pem"), join(keys, ".b.pem"), join(research, "secret-x"), join(home, ".zsh_history"), join(home, ".node_repl_history")]) expect({ p, hidden: after(p) }).toEqual({ p, hidden: true });
+  for (const p of [join(keys, "a.pem"), join(keys, ".b.pem"), join(research, "secret-x")]) expect({ p, hidden: after(p) }).toEqual({ p, hidden: true });
   const hides = argv.flatMap((a, i) => (a === "--tmpfs" ? [argv[i + 1]] : a === "--ro-bind-data" ? [argv[i + 2]] : []));
-  for (const p of [keys, root, home, join(keys, "c.txt"), join(keys, "sub", "d.pem"), join(research, "ap-1-1", "report.md")]) expect({ p, hidden: hides.includes(p) }).toEqual({ p, hidden: false });
+  for (const p of [keys, root, home, join(home, ".zsh_history"), join(home, ".node_repl_history"), join(keys, "c.txt"), join(keys, "sub", "d.pem"), join(research, "ap-1-1", "report.md")]) expect({ p, hidden: hides.includes(p) }).toEqual({ p, hidden: false });
   expect(argv.some((a) => a.includes("*"))).toBe(false);
 
   const child = Bun.spawn([LINUX_BASH, LINUX_WRAPPER, "--explain"], { cwd: join(home, "work"), env: { PATH: `${join(home, "fake-bin")}:${process.env.PATH ?? ""}`, HOME: home, ...env }, stdout: "pipe", stderr: "pipe" });
   const [code, out, err] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
   expect({ code, err }).toEqual({ code: 0, err: "" });
-  for (const p of [join(keys, "a.pem"), join(keys, ".b.pem"), join(research, "secret-x"), join(home, ".zsh_history"), join(home, ".node_repl_history")]) expect(explainRows(out)).toContain(`hide ${p}`);
+  for (const p of [join(keys, "a.pem"), join(keys, ".b.pem"), join(research, "secret-x")]) expect(explainRows(out)).toContain(`hide ${p}`);
 });
 
 test("the top-level directory holding $HOME is the sandbox's own, not a read-only bind of the host's root-owned one", async () => {
-  // Under TMPDIR (/tmp, /dev/shm) the top-level entry is skipped anyway; next to this file it is one the script binds.
-  const home = mkdtempSync(join(import.meta.dir, ".sandbox-home-"));
-  dirs.push(home);
+  const base = realpathSync(tempDir());
+  const home = join(base, "home");
+  const sibling = join(base, "sibling");
+  writeFileSync(sibling, "x");
   const top = `/${home.split("/")[1]}`;
 
   const argv = await sandboxArgv(home, { DORI_LANE_KEY: "lane-a" });
 
   // A host bind shows root as the overflow uid inside the user namespace, and omo refuses that trust ancestor.
   expect(argv.filter((a, i) => a.startsWith("--") && argv[i + 1] === top)).toEqual([]);
-  // The other entries on the way down to $HOME stay readable: this test file sits beside the home.
-  const sibling = join(import.meta.dir, "lane-sandbox.test.ts");
   expect(argv.findIndex((a, i) => a === "--ro-bind-try" && argv[i + 1] === sibling && argv[i + 2] === sibling)).toBeGreaterThan(-1);
 });
 
@@ -415,7 +396,7 @@ test("LANE_SANDBOX_VERIFY binds nothing: a lane's only output path is DORI_LANE_
   expect(bound).not.toContain(join(state, ".."));
 });
 
-test("a cwd-less lane gets the worktree root and each repo's .git under the repos root read-write, but no repo's hooks, working tree or the repos root itself", async () => {
+test("a cwd-less lane gets the worktree root and each repo's .git under the repos root read-write, including hooks, but not the working tree or the repos root itself", async () => {
   const root = realpathSync(tempDir());
   const home = join(root, "home");
   const repos = join(root, "repos"), worktrees = join(root, "worktrees");
@@ -432,8 +413,7 @@ test("a cwd-less lane gets the worktree root and each repo's .git under the repo
   expect(rw.filter((p) => p.startsWith(`${repos}/`) || p === repos).sort()).toEqual([join(repos, "app", ".git"), join(repos, "lib", ".git")]);
   const at = (flag: string, p: string) => argv.findIndex((a, i) => a === flag && argv[i + 1] === p && argv[i + 2] === p);
   const hooks = join(repos, "app", ".git", "hooks");
-  expect(at("--ro-bind-try", hooks)).toBeGreaterThan(at("--bind", join(repos, "app", ".git")));
-  expect(at("--ro-bind-try", hooks)).toBeGreaterThan(at("--bind", join(repos, "lib", ".git")));
+  expect(argv).not.toContain(hooks);
   // A hidden .git stays hidden: the hide list comes after the repos binds.
   expect(argv.findIndex((a, i) => a === "--tmpfs" && argv[i + 1] === join(repos, "lib", ".git"))).toBeGreaterThan(at("--bind", join(repos, "lib", ".git")));
 
@@ -524,7 +504,10 @@ type Seatbelt = { profile: string; params: Record<string, string>; command: stri
 /** Runs the macOS template with `sbx` as its sandbox-exec, in `cwd`, with only `env` (plus PATH and HOME). */
 const runMacos = async (home: string, cwd: string, args: string[], env: Record<string, string>, sbx: string) => {
   const script = join(home, "..", "lane-sandbox-macos.sh");
-  writeFileSync(script, readFileSync(LANE_SANDBOX_MACOS_TEMPLATE, "utf8").replace(/^SBX=.*$/m, `SBX=${sbx}`).replace(/^CERTS=.*$/m, `CERTS=${join(home, "..", "cert.pem")}`));
+  // Model /tmp beside the fake home when it would otherwise grant deletion throughout the fixture.
+  const source = readFileSync(LANE_SANDBOX_MACOS_TEMPLATE, "utf8");
+  const template = home.startsWith(`${realpathSync("/tmp")}/`) ? source.replace(" /tmp /var/tmp;", ' "$H/../tmp" /var/tmp;') : source;
+  writeFileSync(script, template.replace(/^SBX=.*$/m, `SBX=${sbx}`).replace(/^CERTS=.*$/m, `CERTS=${join(home, "..", "cert.pem")}`));
   const child = Bun.spawn(["bash", script, ...args], { cwd, env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: home, ...env }, stdout: "pipe", stderr: "pipe" });
   const [code, out, err] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
   return { code, out, err };
@@ -615,22 +598,14 @@ const allows = (sb: Seatbelt, op: "file-read-data" | "file-write-data" | "file-w
   return verdict;
 };
 
-/**
- * A temp dir outside /tmp and the per-user temp dirs under /var/folders, which the profile makes deletable: a fixture
- * there would read as deletable throughout.
- */
-const macTempDir = (): string => {
-  const base = realpathSync(process.env.TMPDIR ?? "/tmp");
-  const parent = /^(\/private)?\/(tmp|var\/folders)(\/|$)/.test(base) ? join(homedir(), ".cache") : base;
-  mkdirSync(parent, { recursive: true });
-  const d = mkdtempSync(join(parent, "dori-sandbox-"));
-  dirs.push(d);
-  return d;
-};
-
 /** A home with a runner dir, two lanes' briefs and tokens, the env file and ssh keys; a git worktree beside it. */
 const macHome = () => {
-  const root = realpathSync(macTempDir());
+  const base = realpathSync(tmpdir());
+  const parent = /^(\/private)?\/var\/folders\//.test(base) ? join(homedir(), ".cache") : base;
+  mkdirSync(parent, { recursive: true });
+  const root = realpathSync(mkdtempSync(join(parent, "dori-sandbox-")));
+  dirs.push(root);
+  mkdirSync(join(root, "tmp"));
   const home = join(root, "home");
   const runner = join(home, ".dori", "runner");
   mkdirSync(join(runner, "briefs"), { recursive: true });
@@ -652,7 +627,7 @@ test("macOS refuses review lanes before running a command or printing an explain
   }
 });
 
-test("macOS: a lane may write anywhere but what the host runs, delete only in its own work area, and cannot read ~/.dori/env, ssh keys or another lane's token", async () => {
+test("macOS: a lane can use host sign-ins but cannot overwrite keys or read another lane token", async () => {
   const { home, runner, wt, token } = macHome();
   mkdirSync(join(home, ".config", "gh"), { recursive: true });
   writeFileSync(join(home, ".config", "gh", "config.yml"), "aliases: {}\n");
@@ -661,12 +636,10 @@ test("macOS: a lane may write anywhere but what the host runs, delete only in it
   const lt = join(home, ".cache", "omo-tmp", "lane-sandbox", "lane-a");
 
   expect(sb.command).toEqual(["omo", "--model", "m"]);
-  expect(sb.env).toEqual({ TMPDIR: lt, LANE_SANDBOX_ACTIVE: "1", SSL_CERT_FILE: "", OMO_PROFILE: "dori-lane", GH_CONFIG_DIR: join(lt, "gh") });
+  expect(sb.env).toEqual({ TMPDIR: lt, LANE_SANDBOX_ACTIVE: "1", SSL_CERT_FILE: "", OMO_PROFILE: "dori-lane", GH_CONFIG_DIR: "" });
   expect(statSync(lt).mode & 0o700).toBe(0o700);
   expect(sb.err).toBe("");
-  // gh gets a config dir of its own: config.yml copied, the hosts.yml login left behind; one already set is kept.
-  expect(readFileSync(join(lt, "gh", "config.yml"), "utf8")).toBe("aliases: {}\n");
-  expect(existsSync(join(lt, "gh", "hosts.yml"))).toBe(false);
+  expect(existsSync(join(lt, "gh"))).toBe(false);
   expect((await seatbelt(home, wt, { DORI_LANE_KEY: "lane-a", GH_CONFIG_DIR: "/mine/gh" })).env.GH_CONFIG_DIR).toBe("/mine/gh");
   // /usr/bin/log refuses to run sandboxed, like /bin/ps.
   expect(sb.profile).toContain('(allow process-exec (literal "/bin/ps") (literal "/usr/bin/log") (with no-sandbox))');
@@ -683,22 +656,26 @@ test("macOS: a lane may write anywhere but what the host runs, delete only in it
   for (const ok of [join(wt, "src", "a.ts"), join(wt, ".git", "index"), join(lt, "x"), join(home, ".omo", "x"), join(home, ".cache", "x"), join(home, ".dori", "heavy", "x"), join(home, ".npm", "x"), "/tmp/x", "/dev/null", join(home, "probe"), join(home, "Documents", "x"), join(home, "work", "x"), "/opt/homebrew/x", "/usr/local/x", "/etc/hosts"]) {
     expect({ ok, write: write(ok) }).toEqual({ ok, write: true });
   }
-  // Deletes and renames away only in the lane's own work area (the DELETABLE set), never elsewhere.
+  const temp = home.startsWith(`${realpathSync("/tmp")}/`) ? join(dirname(home), "tmp") : realpathSync("/tmp");
   const unlink = (p: string) => allows(sb, "file-write-unlink", p);
-  const deletableHome = [".claude", ".codex", ".local/state/claude", ".gradle", ".android", ".swiftpm"].flatMap((d) => [join(home, d), join(home, d, "x")]);
-  for (const ok of [join(wt, "src", "a.ts"), join(wt, ".git", "index"), join(lt, "x"), join(realpathSync("/tmp"), "x"), join(realpathSync("/var/tmp"), "sh-thd-1"), join(home, ".omo", "x"), join(home, ".cache", "x"), join(home, ".npm", "x"), join(home, ".dori", "heavy", "x"), join(runner, "briefs", "lane-a.out", "x"), ...deletableHome]) {
+  const deletableHome = [".claude", ".codex", ".local/state/claude", ".gradle", ".android", ".swiftpm", ".config/gh", ".config/git", ".local/bin", ".bun", ".cargo"].flatMap((d) => [join(home, d), join(home, d, "x")]);
+  for (const p of [".gitconfig", ".gitconfig.lock", ".git-credentials", ".git-credentials.lock", ".ssh/known_hosts", ".ssh/known_hosts.old"]) {
+    expect([p, write(join(home, p)), unlink(join(home, p))]).toEqual([p, true, true]);
+  }
+  for (const ok of [join(wt, "src", "a.ts"), join(wt, ".git", "index"), join(lt, "x"), join(temp, "x"), join(realpathSync("/var/tmp"), "sh-thd-1"), join(home, ".omo", "x"), join(home, ".cache", "x"), join(home, ".npm", "x"), join(home, ".dori", "heavy", "x"), join(runner, "briefs", "lane-a.out", "x"), ...deletableHome]) {
     expect({ ok, unlink: unlink(ok) }).toEqual({ ok, unlink: true });
   }
-  for (const no of [join(home, "Documents", "x"), home, join(home, "probe"), join(home, "work", "x"), "/opt/homebrew/x", "/usr/local/x", join(wt, ".git", "hooks", "pre-commit"), join(home, ".gradle", "gradle.properties"), join(home, ".zshrc"), join(runner, "briefs", "lane-b.out", "x")]) {
+  for (const no of [join(home, "Documents", "x"), home, join(home, "probe"), join(home, "work", "x"), "/opt/homebrew/x", "/usr/local/x", join(home, ".local/bin/lane-sandbox"), join(home, ".local/bin/lane-landlock.ts"), join(home, ".zshrc"), join(runner, "briefs", "lane-b.out", "x")]) {
     expect({ no, unlink: unlink(no) }).toEqual({ no, unlink: false });
   }
-  for (const no of [join(home, ".dori", "config.json"), join(home, ".dori", "env"), join(home, ".dori", "state", "x"), join(home, ".dori", "state", "runner-keys", "supervisor.key"), join(home, ".dori", "src", "x"), join(runner, "bin", "dori"), join(home, ".zshrc"), join(home, ".ssh", "authorized_keys"), join(home, "Library", "LaunchAgents", "x.plist"), join(home, "Library", "Keychains", "x"), join(home, ".local", "bin", "x"), join(home, ".bun", "bin", "x"), join(home, ".cargo", "bin", "x"), join(home, ".gitconfig"), join(home, ".config", "git", "config"), join(home, ".config", "gh", "config.yml"), join(wt, ".git", "hooks", "pre-commit"), join(home, ".aws", "credentials")]) {
+  for (const no of [join(home, ".dori", "config.json"), join(home, ".dori", "env"), join(home, ".dori", "state", "x"), join(home, ".dori", "state", "runner-keys", "supervisor.key"), join(home, ".dori", "src", "x"), join(runner, "bin", "dori"),
+    join(home, ".ssh", "authorized_keys"), join(home, "Library", "Keychains", "x"), join(home, ".local/bin/lane-sandbox"), join(home, ".local/bin/lane-landlock.ts")]) {
     expect({ no, write: write(no) }).toEqual({ no, write: false });
   }
   for (const ok of [token, join(runner, "briefs", "lane-a.md"), join(runner, "briefs", "lane-b.md"), join(runner, "runner.json"), join(runner, "runner.log"), join(runner, "logs", "cleanup.json"), join(runner, "lanes", "lane-b", "x"), join(home, ".dori", "lane-sandbox-hide"), join(home, ".dori", "gateway-locks", "x"), join(runner, "bin", "dori"), join(runner, "sock", "lane.d", "lane"), join(home, ".dori", "config.json"), join(home, ".dori", "src", "cli.ts"), join(home, ".dori", "research", "ap-1-1", "report.md"), join(home, ".dori", "lead", "notes.md"), join(home, ".dori", "heavy", "x"), join(home, ".ssh", "id_ed25519.pub"), join(home, ".ssh", "known_hosts"), join(home, ".ssh", "config"), join(home, ".config", "herdr-core", "config.toml"), join(home, ".dori", "state", "review-inputs", "x"), "/etc/hosts", join(wt, "README.md")]) {
     expect({ ok, read: read(ok) }).toEqual({ ok, read: true });
   }
-  for (const no of [join(home, ".dori", "env"), join(home, ".dori", "env", "x"), join(home, ".dori", "secrets", "NPM_TOKEN.cred"), join(home, ".dori", "state", "runners.sqlite"), join(home, ".dori", "state", "runner-keys", "supervisor.key"), join(home, ".ssh", "id_ed25519"), join(home, ".ssh", "id_rsa"), join(home, ".ssh", "github_deploy"), join(home, ".ssh", "keys", "work.pem"), join(home, ".ssh", "config.d", "x"), join(home, ".ssh", "x.pub", "y"), join(runner, "briefs", "lane-b.1.token"), join(runner, "briefs", "lane-a.token"), join(runner, "keys", "runner.key"), join(runner, "relay", "key"), join(runner, "secrets", "x"), join(runner, "browser", "Cookies"), join(runner, "sock", "control"), join(runner, "bodies", "1.body"), join(runner, "state.sqlite"), join(runner, "state.sqlite-wal"), join(runner, "outbox.sqlite"), join(runner, "outbox.sqlite-shm")]) {
+  for (const no of [join(home, ".dori", "env"), join(home, ".dori", "env", "x"), join(home, ".dori", "secrets", "NPM_TOKEN.cred"), join(home, ".dori", "state", "runners.sqlite"), join(home, ".dori", "state", "runner-keys", "supervisor.key"), join(runner, "briefs", "lane-b.1.token"), join(runner, "briefs", "lane-a.token"), join(runner, "keys", "runner.key"), join(runner, "relay", "key"), join(runner, "secrets", "x"), join(runner, "browser", "Cookies"), join(runner, "sock", "control"), join(runner, "bodies", "1.body"), join(runner, "state.sqlite"), join(runner, "state.sqlite-wal"), join(runner, "outbox.sqlite"), join(runner, "outbox.sqlite-shm")]) {
     expect({ no, read: read(no) }).toEqual({ no, read: false });
   }
 }, 30_000);
@@ -726,25 +703,25 @@ test("macOS: the unlink refusal names the deletable set it spares, since no late
     expect({ ok, unlink: allows(sb, "file-write-unlink", ok) }).toEqual({ ok, unlink: true });
   }
   // The refusals after the grants still refuse deletes inside the set; outside it nothing re-opens them.
-  for (const no of [join(home, ".gradle", "gradle.properties"), join(wt, ".git", "hooks", "pre-commit"), join(home, ".dori", "secrets", "x"), join(home, "Documents", "x")]) {
+  for (const no of [join(home, ".local/bin/lane-sandbox"), join(home, ".local/bin/lane-landlock.ts"), join(home, ".dori", "secrets", "x"), join(home, "Documents", "x")]) {
     expect({ no, unlink: allows(sb, "file-write-unlink", no) }).toEqual({ no, unlink: false });
   }
 });
 
-test("macOS: a read grant never re-opens a runner secret, ~/.ssh or a credential store: their refusals come after every grant", async () => {
+test("macOS: a read grant never re-opens Toodo or runner secrets", async () => {
   const { home, runner, wt, token } = macHome();
   const sb = await seatbelt(home, wt, { DORI_LANE_KEY: "lane-a", DORI_LANE_TOKEN_FILE: token, LANE_SANDBOX_RO: [join(home, ".dori"), join(runner, "keys"), join(home, ".ssh"), join(home, ".aws"), join(home, ".config")].join(":") });
   const read = (p: string) => allows(sb, "file-read-data", p);
 
-  for (const ok of [join(home, ".dori", "research", "x"), token, join(home, ".ssh", "known_hosts"), join(home, ".config", "gh", "config.yml"), join(home, ".config", "herdr-core", "config.toml")]) {
+  for (const ok of [join(home, ".dori", "research", "x"), token, join(home, ".ssh", "id_ed25519"), join(home, ".aws", "credentials"), join(home, ".config", "cloudflare", "x"), join(home, ".ssh", "known_hosts"), join(home, ".config", "gh", "config.yml"), join(home, ".config", "herdr-core", "config.toml")]) {
     expect({ ok, read: read(ok) }).toEqual({ ok, read: true });
   }
-  for (const no of [join(home, ".dori", "env"), join(home, ".dori", "secrets", "x"), join(home, ".dori", "state", "x"), join(runner, "briefs", "lane-b.1.token"), join(runner, "keys", "runner.key"), join(runner, "state.sqlite"), join(home, ".ssh", "id_ed25519"), join(home, ".aws", "credentials"), join(home, ".config", "cloudflare", "x")]) {
+  for (const no of [join(home, ".dori", "env"), join(home, ".dori", "secrets", "x"), join(home, ".dori", "state", "x"), join(runner, "briefs", "lane-b.1.token"), join(runner, "keys", "runner.key"), join(runner, "state.sqlite")]) {
     expect({ no, read: read(no) }).toEqual({ no, read: false });
   }
 });
 
-test("macOS: of the runner's sockets only the lane socket can be dialed, and under ~/.config only the ssh agent socket; ~/.config files read except credential stores", async () => {
+test("macOS: of the runner's sockets only the lane socket can be dialed, while ~/.config sockets and credentials are accessible", async () => {
   const { home, runner, wt } = macHome();
   const agent = join(home, ".config", "ssh-agent", "socket");
   const sb = await seatbelt(home, wt, { DORI_LANE_KEY: "lane-a", SSH_AUTH_SOCK: agent });
@@ -753,16 +730,17 @@ test("macOS: of the runner's sockets only the lane socket can be dialed, and und
 
   expect(dial(join(runner, "sock", "lane.d", "lane"))).toBe(true);
   expect(read(join(runner, "sock", "lane.d", "lane"))).toBe(true);
-  for (const no of [join(runner, "sock", "lane"), join(runner, "sock", "control"), join(runner, "sock", "cli"), join(home, ".config", "ssh-agent", "other.sock")]) {
+  for (const no of [join(runner, "sock", "lane"), join(runner, "sock", "control"), join(runner, "sock", "cli")]) {
     expect({ no, dial: dial(no) }).toEqual({ no, dial: false });
   }
+  expect(dial(join(home, ".config", "ssh-agent", "other.sock"))).toBe(true);
   expect(dial(agent)).toBe(true);
   expect(dial("/private/tmp/com.apple.launchd.x/Listeners")).toBe(true);
   for (const ok of [join(home, ".config", "gh", "config.yml"), join(home, ".config", "git", "ignore"), join(home, ".config", "herdr-core", "config.toml"), join(home, ".config", "nvim", "init.lua")]) {
     expect({ ok, read: read(ok) }).toEqual({ ok, read: true });
   }
-  for (const no of [join(home, ".config", "gh", "hosts.yml"), join(home, ".config", "cloudflare", "x"), join(home, ".cloudflared", "cert.pem")]) {
-    expect({ no, read: read(no) }).toEqual({ no, read: false });
+  for (const p of [join(home, ".config", "gh", "hosts.yml"), join(home, ".config", "cloudflare", "x"), join(home, ".cloudflared", "cert.pem")]) {
+    expect(read(p)).toBe(true);
   }
 });
 
@@ -781,7 +759,7 @@ test("macOS: each path in ~/.dori/lane-sandbox-hide is refused for reads, writes
   expect(sb.profile).not.toContain(root);
 });
 
-test("macOS: a glob in the hide list or the shared credential list refuses every path it matches, now or later, and ~/.dori entries are refused too", async () => {
+test("macOS: a glob in the hide list refuses every path it matches, now or later, and ~/.dori entries are refused too", async () => {
   const { root, home, wt } = macHome();
   const keys = join(root, "keys"), research = join(home, ".dori", "research");
   mkdirSync(keys);
@@ -790,58 +768,56 @@ test("macOS: a glob in the hide list or the shared credential list refuses every
   const sb = await seatbelt(home, wt, env);
   const read = (p: string) => allows(sb, "file-read-data", p);
 
-  for (const no of [join(keys, "a.pem"), join(keys, ".b.pem"), join(keys, "a.pem", "x"), join(keys, "id_ab"), join(research, "secret-x"), join(research, "secret-x", "y"), join(home, ".zsh_history"), join(home, ".node_repl_history")]) {
+  for (const no of [join(keys, "a.pem"), join(keys, ".b.pem"), join(keys, "a.pem", "x"), join(keys, "id_ab"), join(research, "secret-x"), join(research, "secret-x", "y")]) {
     expect({ no, read: read(no) }).toEqual({ no, read: false });
   }
   expect(allows(sb, "file-write-data", join(keys, "a.pem"))).toBe(false);
-  for (const ok of [join(keys, "c.txt"), join(keys, "sub", "d.pem"), join(keys, "a.pem.bak"), join(keys, "id_xb"), join(keys, "id_abc"), join(research, "secret-xy"), join(research, "ap-1-1", "report.md"), join(home, ".zsh_historyx")]) {
+  for (const ok of [join(keys, "c.txt"), join(keys, "sub", "d.pem"), join(keys, "a.pem.bak"), join(keys, "id_xb"), join(keys, "id_abc"), join(research, "secret-xy"), join(research, "ap-1-1", "report.md"), join(home, ".zsh_history"), join(home, ".node_repl_history"), join(home, ".zsh_historyx")]) {
     expect({ ok, read: read(ok) }).toEqual({ ok, read: true });
   }
 
   const explained = await runMacos(home, wt, ["--explain"], env, join(root, "no-sandbox-exec"));
   expect({ code: explained.code, err: explained.err }).toEqual({ code: 0, err: "" });
-  for (const row of [`hide ${join(keys, "*.pem")}`, `hide ${join(research, "secret-x")}`, `hide ${join(home, ".*_history")}`]) expect(explainRows(explained.out)).toContain(row);
+  for (const row of [`hide ${join(keys, "*.pem")}`, `hide ${join(research, "secret-x")}`]) expect(explainRows(explained.out)).toContain(row);
 }, 30_000);
 
-test("macOS: the credential stores under $HOME (cloud, kube, gpg, docker and git logins) are refused for reads", async () => {
+test("macOS: host credentials are readable, but old server data stays hidden", async () => {
   const { home, wt } = macHome();
   const sb = await seatbelt(home, wt, { DORI_LANE_KEY: "lane-a" });
   const read = (p: string) => allows(sb, "file-read-data", p);
-  for (const no of [".aws/credentials", ".azure/msal_token_cache.json", ".oci/config", ".gnupg/private-keys-v1.d/k.key", ".password-store/a.gpg", ".kube/config", ".docker/config.json",
+  expect(read(join(home, ".local/share/toodo-server/mcp-token"))).toBe(false);
+  for (const ok of [".aws/credentials", ".azure/msal_token_cache.json", ".oci/config", ".gnupg/private-keys-v1.d/k.key", ".password-store/a.gpg", ".kube/config", ".docker/config.json",
     ".netrc", ".git-credentials", ".vault-token", ".terraform.d/credentials.tfrc.json", ".pypirc", ".cargo/credentials", ".cargo/credentials.toml",
-    ".secrets/x", ".local/share/toodo-server/mcp-token", ".m2/settings.xml", ".zsh_history", ".config/gh/hosts.yml",
+    ".secrets/x", ".m2/settings.xml", ".zsh_history", ".config/gh/hosts.yml",
     ".config/cloudflare/x", ".cloudflared/cert.pem", "Library/Cookies/Cookies.binarycookies", "Library/Application Support/Google/Chrome/Default/Cookies", "Library/Application Support/Google/Chrome/Profile 1/Login Data"]) {
-    expect({ no, read: read(join(home, no)) }).toEqual({ no, read: false });
+    expect({ ok, read: read(join(home, ok)) }).toEqual({ ok, read: true });
   }
   for (const ok of [".docker/cli-plugins/x", ".cargo/registry/index/x", ".gitconfig", ".config/gh/config.yml", "Library/Application Support/Google/Chrome/Default/Preferences"]) {
     expect({ ok, read: read(join(home, ok)) }).toEqual({ ok, read: true });
   }
 });
 
-linuxTest("both templates carry the shared credential list as rendered, the same set doctor probes, and Linux hides each listed store", async () => {
-  const credentials = (template: string) => new Set(/^CREDENTIALS="([^"]*)"/m.exec(readFileSync(template, "utf8"))?.[1]?.split(/\s+/).filter(Boolean));
-  const doctorDeny = new Set(SENSITIVE);
+test("both shipped templates match the installer's rendered paths", () => {
   const listed = (name: string, template: string) => new RegExp(`^${name}="([^"]*)"`, "m").exec(readFileSync(template, "utf8"))?.[1]?.split(/\s+/).filter(Boolean);
   for (const template of [LANE_SANDBOX_TEMPLATE, LANE_SANDBOX_MACOS_TEMPLATE]) {
     expect(readFileSync(template, "utf8")).toBe(laneSandboxScript(template));
-    expect(credentials(template)).toEqual(doctorDeny);
+    expect(listed("LEGACY_SERVER", template)).toEqual([...LEGACY_SERVER_DENY]);
     expect(listed("ROOT_CREDENTIALS", template)).toEqual([...ROOT_DENY]);
     expect(listed("RUNNER_CREDENTIALS", template)).toEqual([...RUNNER_DENY]);
   }
-  // Cloudflare's CLI login and tunnel credentials are on the shared list; the macOS browser stores, whose paths hold spaces, are the macOS template's own list.
-  for (const p of [".config/cloudflare", ".cloudflared"]) expect(doctorDeny).toContain(p);
-  const mac = readFileSync(LANE_SANDBOX_MACOS_TEMPLATE, "utf8");
-  for (const p of ["Library/Application Support/Google/Chrome/*/Cookies", "Library/Application Support/Google/Chrome/*/Login Data", "Library/Cookies"]) expect(mac).toContain(`"${p}"`);
+});
 
+linuxTest("Linux hides Toodo stores but not tool credentials or history", async () => {
   const home = join(realpathSync(tempDir()), "home");
-  for (const d of [".cargo", ".aws", ".dori"]) mkdirSync(join(home, d), { recursive: true });
+  for (const d of [".cargo", ".aws", ".dori", ".local/share/toodo-server"]) mkdirSync(join(home, d), { recursive: true });
   for (const f of [".cargo/credentials.toml", ".aws/credentials", ".zsh_history", ".dori/env"]) writeFileSync(join(home, f), "x");
   const argv = await sandboxArgv(home, { DORI_LANE_KEY: "lane-a" });
   const at = (...seq: string[]) => argv.findIndex((_, i) => seq.every((s, j) => argv[i + j] === s));
   const rw = lastReadWrite(argv, home);
-  expect(hiddenFile(argv, join(home, ".cargo/credentials.toml"))).toBeGreaterThan(rw);
-  expect(at("--tmpfs", join(home, ".aws"), "--remount-ro", join(home, ".aws"))).toBeGreaterThan(rw);
-  expect(hiddenFile(argv, join(home, ".zsh_history"))).toBeGreaterThan(rw);
+  expect(hiddenFile(argv, join(home, ".cargo/credentials.toml"))).toBe(-1);
+  expect(at("--tmpfs", join(home, ".aws"))).toBe(-1);
+  expect(hiddenFile(argv, join(home, ".zsh_history"))).toBe(-1);
+  expect(at("--tmpfs", join(home, ".local/share/toodo-server"))).toBeGreaterThan(rw);
   expect(hiddenFile(argv, join(home, ".dori/env"))).toBeGreaterThan(rw);
 });
 
@@ -877,15 +853,14 @@ test("macOS: a lane may rewrite and replace its own login keychain and Claude Co
   for (const no of [join(kc, "login.keychain-db-journal"), join(kc, "login.keychain-db-wal"), join(kc, "login.keychain-db.sb-x", "y"), join(kc, "metadata.keychain-db"), join(kc, ".fl34AC2A0A"), join(kc, "78D2CB8D", "keychain-2.db")]) {
     expect({ no, write: write(no), unlink: unlink(no) }).toEqual({ no, write: false, unlink: false });
   }
-  // Another user's keychain is outside the profile's write refusals (the OS refuses it), but no lane deletes or
-  // replaces it.
+  // Other users rely on OS write permissions and the general unlink refusal.
   for (const p of [join(root, "other", "Library", "Keychains", "login.keychain-db"), join(root, "other", "Library", "Keychains", "login.keychain-db.sb-x")]) {
     expect({ p, unlink: unlink(p) }).toEqual({ p, unlink: false });
   }
   expect(sb.profile).not.toContain(root);
 });
 
-test("macOS: a cwd-less lane may write and delete in the worktree root and each repo's .git under the repos root, but no repo's hooks, and may delete nothing in a repo's working tree", async () => {
+test("macOS: a cwd-less lane may write and delete in the worktree root and each repo's .git under the repos root, including hooks, and may delete nothing in a repo's working tree", async () => {
   const { root, home, runner } = macHome();
   const cwd = join(runner, "lanes", "lane-a");
   mkdirSync(cwd, { recursive: true });
@@ -899,10 +874,9 @@ test("macOS: a cwd-less lane may write and delete in the worktree root and each 
     expect({ ok, write: write(ok), unlink: unlink(ok) }).toEqual({ ok, write: true, unlink: true });
   }
   for (const no of [join(repos, "app", ".git", "hooks"), join(repos, "app", ".git", "hooks", "pre-commit")]) {
-    expect({ no, write: write(no), unlink: unlink(no) }).toEqual({ no, write: false, unlink: false });
+    expect([write(no), unlink(no)]).toEqual([true, true]);
   }
-  // A repo's working tree and the repos root are written like any path outside the refusals, but nothing there is
-  // deleted.
+  // The .git exception must not extend to neighboring paths.
   for (const p of [join(repos, "app", "src", "a.ts"), join(repos, "app", ".gitignore"), join(repos, "app", "vendor", ".git", "x"), join(repos, "probe"), join(`${repos}x`, "app", ".git", "x"), join(root, "workXrepos", "app", ".git", "x")]) {
     expect({ p, unlink: unlink(p) }).toEqual({ p, unlink: false });
   }
@@ -978,12 +952,13 @@ test("macOS: every path reaches the profile resolved (as /var does to /private/v
   expect(sb.profile).not.toContain(root);
 });
 
-test("macOS: a cwd as broad as $HOME gets no write grant of its own, so what the host runs stays refused", async () => {
+test("macOS: a cwd as broad as $HOME gets no write grant of its own, so keys and state stay protected", async () => {
   const { home } = macHome();
   const sb = await seatbelt(home, home, { DORI_LANE_KEY: "lane-a" });
   expect(sb.err).toBe(`lane-sandbox: warning: cwd ${home} is too broad; not making it writable\n`);
   expect(Object.entries(sb.params).filter(([k, v]) => /^W\d+$/.test(k) && v === home)).toEqual([]);
-  for (const no of [".ssh/x", ".zshrc", ".dori/env", "Library/LaunchAgents/x.plist"]) expect({ no, write: allows(sb, "file-write-data", join(home, no)) }).toEqual({ no, write: false });
+  for (const no of [".ssh/x", ".dori/env"]) expect({ no, write: allows(sb, "file-write-data", join(home, no)) }).toEqual({ no, write: false });
+  for (const p of [".zshrc", "Library/LaunchAgents/x.plist"]) expect(allows(sb, "file-write-data", join(home, p))).toBe(true);
   for (const no of [home, join(home, "x")]) expect({ no, unlink: allows(sb, "file-write-unlink", no) }).toEqual({ no, unlink: false });
 });
 
@@ -1096,7 +1071,7 @@ const explainRows = (out: string): string[] => out.split("\n").filter((l) => l !
  * The mounts bwrap makes from `argv`, as --explain rows in mount order: a bind is rw or ro (ro over /dev/null hides the
  * path), a tmpfs other than the root that is remounted read-only later hides its path and any other tmpfs starts empty;
  * a -try bind is skipped when stat fails on its source, as the wrapper's [ -e ] and bwrap skip it. Existence is not
- * enough: a host sandbox can let a path be seen yet refuse its stat (macOS lanes hide ~/.zsh_history that way).
+ * enough: a host sandbox can let a path be seen yet refuse its stat.
  */
 const mountTable = (argv: string[]): string[] => {
   const rows: string[] = [];
@@ -1142,7 +1117,7 @@ linuxTest("--explain prints the mount table bwrap gets, grants, repos, hide list
 
   const rows = explainRows(out);
   expect(rows).toEqual(mountTable(argv));
-  for (const row of [`rw ${runs}`, `ro ${notes}`, `rw ${worktrees}`, `rw ${join(repos, "app", ".git")}`, `ro ${join(repos, "app", ".git", "hooks")}`, `ro ${token}`, `ro ${home}`, `ro ${join(home, ".dori")}`, `hide ${join(home, ".dori", "runner")}`, `rw ${join(home, ".lane-tmp")}`]) expect(rows).toContain(row);
+  for (const row of [`rw ${runs}`, `ro ${notes}`, `rw ${worktrees}`, `rw ${join(repos, "app", ".git")}`, `ro ${token}`, `ro ${home}`, `ro ${join(home, ".dori")}`, `hide ${join(home, ".dori", "runner")}`, `rw ${join(home, ".lane-tmp")}`]) expect(rows).toContain(row);
   // The hide list comes after every grant, so a granted path under a hidden one stays covered.
   expect(rows.indexOf(`hide ${hidden}`)).toBeGreaterThan(rows.indexOf(`rw ${underHidden}`));
   expect(rows).toContain(`hide ${join(hidden, "key")}`);
@@ -1165,12 +1140,13 @@ linuxTest("Linux runs the Landlock guard file beside the wrapper, bound read-onl
   const repos = join(base, "repos"), worktrees = join(base, "worktrees"), grant = join(base, "write grant");
   const root = join(home, ".toodo"), out = join(root, "runner", "briefs", "lane-a.out");
   const state = [".claude", ".codex", ".local/state/claude", ".gradle", ".android", ".swiftpm",
-    ".omo", ".cache", ".npm", ".bun/install/cache", ".cargo/registry", ".cargo/git"].map(p => join(home, p));
+    ".config/gh", ".config/git", ".local/bin", ".bun", ".cargo", ".omo", ".cache", ".npm", ".bun/install/cache", ".cargo/registry", ".cargo/git"].map(p => join(home, p));
   const gitDirs = ["app", "lib"].map(p => join(repos, p, ".git"));
   for (const dir of [cwd, worktrees, grant, out, ...state, ...gitDirs]) mkdirSync(dir, { recursive: true });
   git("init", "-q", cwd);
   const secret = join(home, ".gradle", "gradle.properties");
   writeFileSync(secret, "hidden");
+  writeFileSync(join(root, "lane-sandbox-hide"), `${secret}\n`);
   const bin = fakeBwrap(base, `printf '%s\\n' "$@"`);
   fakeBun(bin, true);
   const env = { PATH: `${bin}:${process.env.PATH}`, HOME: home, DORI_LANE_KEY: "lane-a",
@@ -1198,7 +1174,10 @@ linuxTest("Linux runs the Landlock guard file beside the wrapper, bound read-onl
   const rows = run("--explain");
   expect(rows[0]).toContain("deletion guard is on; w allows writes but refuses deletes and renames away");
   for (const path of expected) expect(rows).toContain(`rw ${path}`);
-  for (const name of ["projects", ".local", ".bun", ".cargo"]) expect(rows).toContain(`w ${join(home, name)}`);
+  expect(rows).toContain("w /usr");
+  expect(rows).toContain(`w ${repos}`);
+  expect(rows).toContain(`ro ${LINUX_WRAPPER}`);
+  for (const name of ["projects", ".local", ".config"]) expect(rows).toContain(`w ${join(home, name)}`);
   expect(rows.filter(row => row.includes("landlock"))).toEqual([`ro ${GUARD_FILE}`]);
   expect(rows.indexOf(`hide ${secret}`)).toBeGreaterThan(rows.indexOf(`rw ${join(home, ".gradle")}`));
 });
@@ -1268,9 +1247,10 @@ test("Linux without Landlock warns once, runs the command directly and reports e
   expect(text.split("\n")[0]).toContain("deletion guard is off");
   expect(explainRows(text)).toEqual(mountTable(argv));
   expect(explainRows(text)).toContain(`rw ${join(home, "notes")}`);
+  expect(explainRows(text)).toContain("ro /usr");
 });
 
-linuxTest("--explain regression: every credential store, ssh key and other lane's token is hidden, and the writable set is exactly the expected one", async () => {
+linuxTest("--explain regression: each Toodo store and other lane's token is hidden, and the writable set is exactly the expected one", async () => {
   const fixture = outsideTmp();
   const home = join(fixture, "home");
   const root = join(home, ".dori");
@@ -1280,12 +1260,12 @@ linuxTest("--explain regression: every credential store, ssh key and other lane'
   // The read-write caches a lane gets, so each -try bind of them is listed.
   for (const d of [".omo", ".cache", ".npm", ".bun/install/cache", ".cargo/registry", ".cargo/git"]) mkdirSync(join(home, d), { recursive: true });
   const secrets = [
-    ...CREDENTIAL_DENY, ".dori/env", ".dori/secrets", ".dori/state", ".dori/data", ".dori/backup", ".ssh/id_ed25519",
+    ...LEGACY_SERVER_DENY, ".dori/env", ".dori/secrets", ".dori/state", ".dori/data", ".dori/backup",
     ".dori/runner/briefs/x.1.token", ".dori/runner/keys/runner.key", ".dori/runner/relay/key", ".dori/runner/sock/control",
     ".dori/runner/bodies/1.body", ".dori/runner/state.sqlite", ".dori/runner/state.sqlite-wal", ".dori/runner/outbox.sqlite",
   ];
   // Not secrets: readable, never writable.
-  const readable = [".dori/lane-sandbox-hide", ".dori/gateway-locks/l", ".dori/runner/briefs/x.md", ".dori/runner/lanes/x/notes.md", ".dori/runner/runner.log", ".ssh/id_ed25519.pub"];
+  const readable = [".dori/lane-sandbox-hide", ".dori/gateway-locks/l", ".dori/runner/briefs/x.md", ".dori/runner/lanes/x/notes.md", ".dori/runner/runner.log", ".ssh/id_ed25519", ".ssh/id_ed25519.pub"];
   for (const p of readable) {
     mkdirSync(join(home, p, ".."), { recursive: true });
     writeFileSync(join(home, p), "x\n");
@@ -1295,7 +1275,6 @@ linuxTest("--explain regression: every credential store, ssh key and other lane'
     writeFileSync(join(home, p), p.endsWith("lane-sandbox-hide") ? "# nothing extra\n" : "secret\n");
   }
   for (const f of [".ssh/known_hosts", ".dori/runner/briefs/lane-a.md"]) writeFileSync(join(home, f), "x\n");
-  // What the host runs outside the sandbox stays read-only under the read-write home.
   mkdirSync(join(home, ".local", "bin"), { recursive: true });
   for (const f of [".zshrc", ".gitconfig"]) writeFileSync(join(home, f), "x\n");
   const token = join(R, "briefs", "lane-a.1.token");
@@ -1312,29 +1291,30 @@ linuxTest("--explain regression: every credential store, ssh key and other lane'
   // A later row wins at and below its path.
   const verdict = (p: string) => table.findLast((r) => p === r.path || p.startsWith(`${r.path}/`))?.mode;
 
-  // Each secret is hidden by its own row or by a hidden subtree over it (~/.config, ~/.ssh, ~/.dori/runner).
+  // Each secret is hidden by its own row or by a hidden subtree over it.
   expect(secrets.map((p) => [p, verdict(join(home, p))]).filter(([, mode]) => mode !== "hide")).toEqual([]);
   // The lane's own files and what is not a secret show, read-only.
-  for (const p of [token, join(R, "briefs", "lane-a.md"), join(home, ".ssh", "known_hosts"), join(home, ".zshrc"), join(home, ".gitconfig"), join(home, ".local", "bin"), ...readable.map((r) => join(home, r))]) expect([p, verdict(p)]).toEqual([p, "ro"]);
+  for (const p of [token, join(R, "briefs", "lane-a.md"), ...readable.map((r) => join(home, r))]) expect([p, verdict(p)]).toEqual([p, "ro"]);
+  for (const p of [".ssh/known_hosts", ".zshrc", ".gitconfig", ".local/bin"]) expect(verdict(join(home, p))).toBe("rw");
   // No row names another lane's token, so nothing re-exposes it.
   expect(table.filter((r) => r.path.endsWith(".token") && r.path !== token)).toEqual([]);
   // The writable set, pinned: a new read-write bind (or a lost one) changes it. Each existing top-level entry of $HOME is
-  // read-write too, but the host-run files, ~/.ssh and the Toodo root are not among them. Nothing hidden is writable,
+  // read-write too, but ~/.ssh and the Toodo root are not among them. Nothing hidden is writable,
   // and the root's work dirs (heavy, research) are writable.
   const writable = table.filter((r) => r.mode === "rw" && verdict(r.path) === "rw");
   const topLevel = writable.filter((r) => dirname(r.path) === home).map((r) => basename(r.path));
-  for (const n of [".zshrc", ".gitconfig", ".ssh", ".dori", ".bashrc"]) expect({ n, writable: topLevel.includes(n) }).toEqual({ n, writable: false });
-  for (const n of [".omo", ".cache", ".npm", ".lane-tmp", "work"]) expect({ n, writable: topLevel.includes(n) }).toEqual({ n, writable: true });
+  for (const n of [".ssh", ".dori", ".bashrc"]) expect({ n, writable: topLevel.includes(n) }).toEqual({ n, writable: false });
+  for (const n of [".omo", ".cache", ".npm", ".lane-tmp", "work", ".zshrc", ".gitconfig"]) expect({ n, writable: topLevel.includes(n) }).toEqual({ n, writable: true });
   expect(writable.filter((r) => dirname(r.path) !== home).map((r) => r.path).sort()).toEqual([
-    "/tmp",
+    "/tmp", join(home, ".ssh", "known_hosts"),
     join(home, ".bun", "install", "cache"), join(home, ".cargo", "git"), join(home, ".cargo", "registry"),
     join(root, "heavy"), join(root, "research"), join(R, "briefs", "lane-a.out"), join(repos, "app", ".git"), runs, worktrees,
   ].sort());
-  // /data holds the compatibility links of the home move: read-only, so a lane cannot remove or repoint one.
+  // Without Landlock, host paths remain read-only.
   if (existsSync("/data")) expect(verdict("/data")).toBe("ro");
 });
 
-linuxTest("the gh login file is hidden under the kept gh config bind, and --explain says so; config.yml is not", async () => {
+linuxTest("the gh login and config are visible under the writable config bind", async () => {
   const home = realpathSync(tempDir());
   const gh = join(home, ".config", "gh");
   mkdirSync(gh, { recursive: true });
@@ -1342,21 +1322,19 @@ linuxTest("the gh login file is hidden under the kept gh config bind, and --expl
   const env = { DORI_LANE_KEY: "lane-a" };
 
   const argv = await sandboxArgv(home, env);
-  const over = (p: string) => hiddenFile(argv, p);
-  expect(over(join(gh, "hosts.yml"))).toBeGreaterThan(argv.findIndex((a, i) => a === "--ro-bind-try" && argv[i + 1] === gh));
-  expect(over(join(gh, "hosts.yml"))).toBeGreaterThan(lastReadWrite(argv, home));
+  expect(argv).not.toContain(join(gh, "hosts.yml"));
   expect(argv).not.toContain(join(gh, "config.yml"));
 
   const child = Bun.spawn([LINUX_BASH, LINUX_WRAPPER, "--explain"], { cwd: join(home, "work"), env: { PATH: `${join(home, "fake-bin")}:${process.env.PATH ?? ""}`, HOME: home, ...env }, stdout: "pipe", stderr: "pipe" });
   const [code, out, err] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
   expect({ code, err }).toEqual({ code: 0, err: "" });
   const rows = explainRows(out);
-  expect(rows).toContain(`hide ${join(gh, "hosts.yml")}`);
-  expect(rows.indexOf(`hide ${join(gh, "hosts.yml")}`)).toBeGreaterThan(rows.indexOf(`ro ${gh}`));
+  expect(rows).toContain(`rw ${join(home, ".config")}`);
+  expect(rows).not.toContain(`hide ${join(gh, "hosts.yml")}`);
   expect(rows).not.toContain(`hide ${join(gh, "config.yml")}`);
 });
 
-test("macOS: herdr-core's (hc) state and runtime dirs and each socket HC_SOCKET or its config names are refused, its config is not writable and the hc variables are unset", async () => {
+test("macOS: herdr-core's (hc) state and runtime dirs and each socket HC_SOCKET or its config names are refused, its config is writable and the hc variables are unset", async () => {
   const { root, home, wt } = macHome();
   const run = join(root, "run"), other = join(root, "other"), state = join(home, ".local", "state", "herdr-core");
   for (const d of [join(run, "herdr-core"), other, join(home, ".config", "herdr-core"), join(state, "default")]) mkdirSync(d, { recursive: true });
@@ -1368,7 +1346,7 @@ test("macOS: herdr-core's (hc) state and runtime dirs and each socket HC_SOCKET 
   expect(refused.filter((p) => allows(sb, "network-outbound", p))).toEqual([]);
   // The state dir holds every terminal's screen and the environment the core restarts terminals with.
   expect({ read: allows(sb, "file-read-data", join(state, "default", "terminals.json")), write: allows(sb, "file-write-data", join(state, "default", "restart-env.json")) }).toEqual({ read: false, write: false });
-  expect({ read: allows(sb, "file-read-data", join(home, ".config", "herdr-core", "config.toml")), write: allows(sb, "file-write-data", join(home, ".config", "herdr-core", "config.toml")) }).toEqual({ read: true, write: false });
+  expect({ read: allows(sb, "file-read-data", join(home, ".config", "herdr-core", "config.toml")), write: allows(sb, "file-write-data", join(home, ".config", "herdr-core", "config.toml")) }).toEqual({ read: true, write: true });
   // Only hc's own sockets: the lane socket and another socket beside HC_SOCKET stay reachable.
   expect(allows(sb, "network-outbound", join(home, ".dori", "runner", "sock", "lane.d", "lane"))).toBe(true);
   expect(allows(sb, "network-outbound", join(other, "z.sock"))).toBe(true);
@@ -1381,17 +1359,17 @@ test("macOS: herdr-core's (hc) state and runtime dirs and each socket HC_SOCKET 
   expect(readFileSync(out, "utf8")).toBe("");
 });
 
-test("macOS: no GitHub token variable reaches the lane, whatever an inherited DORI_GITHUB_APP says", async () => {
+test("macOS: every GitHub token variable reaches the lane, whatever an inherited DORI_GITHUB_APP says", async () => {
   const { root, home, wt } = macHome();
   const out = join(root, "github-env");
   const sbx = join(root, "env-sandbox-exec");
-  writeFileSync(sbx, `#!/bin/sh\nenv | grep -E '^(GH|GITHUB)_' | sort > "${out}"; exit 0\n`);
+  writeFileSync(sbx, `#!/bin/sh\nenv | cut -d= -f1 | grep -E '^(GH|GITHUB)_' | sort > "${out}"; exit 0\n`);
   chmodSync(sbx, 0o755);
   const tokens = { GH_TOKEN: "a", GITHUB_TOKEN: "b", GH_ENTERPRISE_TOKEN: "c", GITHUB_ENTERPRISE_TOKEN: "d", GH_CONFIG_DIR: join(root, "gh") };
   expect((await runMacos(home, wt, ["true"], { DORI_LANE_KEY: "lane-a", DORI_GITHUB_APP: "1", ...tokens }, sbx)).code).toBe(0);
-  expect(readFileSync(out, "utf8")).toBe(`GH_CONFIG_DIR=${join(root, "gh")}\n`);
+  expect(readFileSync(out, "utf8").trim().split("\n").sort()).toEqual(Object.keys(tokens).sort());
   expect((await runMacos(home, wt, ["true"], { DORI_LANE_KEY: "lane-a", ...tokens }, sbx)).code).toBe(0);
-  expect(readFileSync(out, "utf8")).toBe(`GH_CONFIG_DIR=${join(root, "gh")}\n`);
+  expect(readFileSync(out, "utf8").trim().split("\n").sort()).toEqual(Object.keys(tokens).sort());
 });
 
 test("macOS: --explain lists every path the profile names, each with the access the profile gives it", async () => {
@@ -1407,7 +1385,7 @@ test("macOS: --explain lists every path the profile names, each with the access 
   const rows = explainRows(explained.out).map((l) => ({ mode: l.slice(0, l.indexOf(" ")), path: l.slice(l.indexOf(" ") + 1) }));
 
   // Every path parameter the profile's file rules use is a row (sockets, /dev and the keychain's temp copies are not paths).
-  const named = Object.entries(sb.params).filter(([k]) => /^(W|R|O|U|CRED|HIDE|HC)\d+$|^(DORI_RUNNER|DORI_SECRETS|REVIEW_INPUTS|HOOKS|KEYCHAIN|SSH|SSH_CONFIG|SSH_KNOWN_HOSTS)$/.test(k)).map(([, v]) => v);
+  const named = Object.entries(sb.params).filter(([k]) => /^(W|R|O|U|CRED|HIDE|HC)\d+$|^(DORI_SECRETS|REVIEW_INPUTS|KEYCHAIN|KEYCHAINS|SSH|WRAPPER|GUARD)$/.test(k)).map(([, v]) => v);
   // A glob's parameter is its regex, which the row's pattern (as listed) matches.
   expect(named.filter((p) => !rows.some((r) => r.path === p || (p.startsWith("^") && new RegExp(p).test(r.path))))).toEqual([]);
   expect(sb.params.REPOS_GIT).toBeDefined();
@@ -1421,9 +1399,9 @@ test("macOS: --explain lists every path the profile names, each with the access 
   const kc = sb.params.KEYCHAIN;
   for (const row of rows) {
     const at = row.path.replace(/\*/g, "app");
-    // ~/.dori/runner itself may be listed (omo resolves a cwd-less lane's parents); the keychain and the readable ssh
-    // files are single files.
-    const probes = row.path === sb.params.DORI_RUNNER ? [join(at, "x")] : row.path === kc || row.path.startsWith(`${sb.params.SSH}/`) ? [at] : [at, join(at, "x")];
+    const file = at === kc || at.startsWith(`${kc}.sb-`) || at.startsWith(`${sb.params.SSH}/`)
+      || at === sb.params.WRAPPER || at === sb.params.GUARD || /^\.git(config|-credentials)(\.lock)?$/.test(basename(at));
+    const probes = file ? [at] : [at, join(at, "x")];
     for (const p of probes) {
       const mode = verdict(p);
       const got = { p, read: allows(sb, "file-read-data", p), write: allows(sb, "file-write-data", p), unlink: allows(sb, "file-write-unlink", p) };
@@ -1535,7 +1513,7 @@ linuxTest("a cwd's git dir in the Toodo root is bound read-write only when it is
   expect(rows.findLast((r) => gitDir === r.path || gitDir.startsWith(`${r.path}/`))?.mode).toBe("ro");
 });
 
-test("macOS: the Toodo root is refused for writes but for its work dirs and the lane's own runner entries, its stores for reads too, and the move's links can be neither removed nor repointed", async () => {
+test("macOS: the Toodo root is refused for writes but for its work dirs and the lane's own runner entries, its stores for reads too, and the move's links cannot be removed", async () => {
   const { home, wt } = macHome();
   // After the move: the root at ~/.toodo, ~/.dori a link to it, ~/work/repos a link into it.
   const root = join(home, ".toodo");
@@ -1554,12 +1532,14 @@ test("macOS: the Toodo root is refused for writes but for its work dirs and the 
   for (const ok of ["config.json", "hooks/h", "dori/notes.md", "state/review-inputs/x", "lane-sandbox-hide", "gateway-locks/l", "runner/briefs/lane-b.md", "runner/lanes/lane-b/x"]) {
     expect({ ok, read: read(join(root, ok)), write: write(join(root, ok)) }).toEqual({ ok, read: true, write: false });
   }
-  for (const no of [root, join(root, "x"), join(root, "config.json"), join(root, "hooks", "h"), join(root, "dori", "x"), join(root, "repos", "app", "README"), join(home, ".dori"), join(home, "work"), join(home, "work", "repos")]) {
+  for (const no of [root, join(root, "x"), join(root, "config.json"), join(root, "hooks", "h"), join(root, "dori", "x"), join(root, "repos", "app", "README")]) {
     expect({ no, write: write(no) }).toEqual({ no, write: false });
   }
   for (const ok of [join(root, "research", "x"), join(root, "heavy", "x"), join(root, "runner", "briefs", "lane-a.out", "x"), join(home, "work", "other", "x"), join(home, "Documents", "x")]) {
     expect({ ok, write: write(ok) }).toEqual({ ok, write: true });
   }
+
+  for (const p of [".dori", "work", "work/repos"]) expect(allows(sb, "file-write-unlink", join(home, p))).toBe(false);
 
   // TOODO_HOME outside $HOME: the same rules at that root, and no ~/.dori is needed.
   const elsewhere = join(dirname(home), "srv", "toodo");

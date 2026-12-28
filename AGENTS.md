@@ -266,7 +266,7 @@ Layout:
   (`wire.ts`), the Noise NX handshake on @noble (`noise.ts`), and sessions (`session.ts`).
   `host/src/cli.ts`
   is the `toodo` command, the owner's one command on the host (`update`, `status`, `quota`,
-  `doctor`, `logs`, `restart`, `review`, `service install`), linked from `package.json`;
+  `doctor`, `review`, `service install`), linked from `package.json`;
   `update`, `status`, `quota`, and `doctor` run dori's CLI in the same checkout rather than
   copying it. `dori` stays the internal CLI of the lead, lanes, and runners.
 - `dori/`: Dori, the executor that runs coding agents in lanes and reports to Toodo, moved
@@ -390,6 +390,10 @@ migrated to, which `server/src/storage/schema.sql` creates. Change it with a mig
 - Commit messages: imperative mood, English, e.g. `Add decision notes to the review report`.
 - Do not commit secrets, SSH keys, or host-specific paths.
 - Treat the task DAG as an invariant: reject edges that would create a cycle.
+- The lane sandbox is a minimal safety net. It refuses only what cannot be undone (deleting files outside the
+  work areas, overwriting Toodo's own state and keys) and the ways around that; everything else stays open. When
+  it gets in the way of work, open it in the sandbox scripts instead of adding a `dori` or `toodo` command that
+  wraps or relays git, gh or a shell.
 - Keep execution out of Toodo: the server stores what an executor reports (status,
   notes, refs) and does not call git, gh, ssh, herdr, tmux, or agent CLIs. The only
   outside call is the HTTP GET of a `url` completion criterion.

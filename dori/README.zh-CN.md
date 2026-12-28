@@ -46,7 +46,7 @@ bash -c "$(curl -fsSL https://raw.githubusercontent.com/Dubusoft/toodo/main/dori
 - hc(herdr-core):主控和各条 lane 运行的无界面终端运行时(`curl -fsSL https://releases.herdr.dev/core/install.sh | sh`)
 - 能加载技能的编程智能体(按 [OmO](https://github.com/code-yeongyu/oh-my-openagent) 设计，启动命令可以在配置里改)
 - Toodo 主机上已登录的 [gh](https://cli.github.com)(`gh auth login`、`gh auth setup-git`):supervisor 用它创建、读取和合并 pull request 并关闭 issue,因此这些操作显示为该账号
-- 每台运行 lane 的机器上的 GitHub git 登录:由 lane 的 runner 代为 push 和 fetch(`dori git push|fetch`,不上传 Git LFS 对象);任何令牌都不会进入 lane,`dori doctor` 会检查这两种登录
+- 每台运行 lane 的机器上的 GitHub git 和 gh 登录(`gh auth login`、`gh auth setup-git`):lane 使用该机器的登录,直接用 `git` 和 `gh` 进行 push、fetch 并创建 pull request;`dori doctor` 会检查这两种登录
 - 安装在你的仓库上的 toodo.dev GitHub App:只投递 webhook(PR 和 CI 更新),以及确认已发布版本的 `npm`
 
 主机监控在 macOS 上功能完整。在 Linux 上只看负载和磁盘，内存和 swap 显示为未知。

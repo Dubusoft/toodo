@@ -5,41 +5,6 @@ import { SECRET_NAME } from "../secret-name.ts";
 
 export const SECRET_NAMES_ENV = "DORI_SECRET_NAMES";
 
-/**
- * The variables gh and git read a GitHub token from; no lane gets any of them, from the secret store or inherited: its
- * runner pushes and fetches for it (`dori git push|fetch`), and the supervisor opens its PR (`dori pr create`).
- */
-export const GITHUB_TOKEN_NAMES = ["GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"] as const;
-
-/** Whether `name` is one of GITHUB_TOKEN_NAMES, in any case. */
-export const isGitHubTokenName = (name: string): boolean => (GITHUB_TOKEN_NAMES as readonly string[]).includes(name.toUpperCase());
-
-/** `values` without the GitHub token names. */
-export const withoutGitHubTokens = (values: Readonly<Record<string, string>>): Record<string, string> =>
-  Object.fromEntries(Object.entries(values).filter(([name]) => !isGitHubTokenName(name)));
-
-/**
- * The git configuration a lane that may push gets, as `GIT_CONFIG_COUNT` / `GIT_CONFIG_KEY_<n>` /
- * `GIT_CONFIG_VALUE_<n>` pairs, so that a plain `git push` or `git fetch` that GitHub asks to sign in says what to run
- * instead: an empty helper resets every inherited helper for https://github.com, then `!<cli> git-credential` names
- * `<cli> git push` and `<cli> git fetch` and gives no credential. The helper is scoped to https://github.com, so other
- * hosts' helpers are unaffected. SSH GitHub remotes (`git@github.com:` and `ssh://git@github.com/`) are rewritten to
- * https so they reach the helper too, rather than fail on the SSH keys the lane sandbox hides.
- * `cli` is the lane's `dori`, already quoted for the shell git runs the helper with.
- */
-export const laneGitConfigEnv = (cli: string): [string, string][] => {
-  const config: readonly (readonly [string, string])[] = [
-    ["credential.https://github.com.helper", ""],
-    ["credential.https://github.com.helper", `!${cli} git-credential`],
-    ["url.https://github.com/.insteadOf", "git@github.com:"],
-    ["url.https://github.com/.insteadOf", "ssh://git@github.com/"],
-  ];
-  return [
-    ["GIT_CONFIG_COUNT", String(config.length)],
-    ...config.flatMap(([key, value], n): [string, string][] => [[`GIT_CONFIG_KEY_${n}`, key], [`GIT_CONFIG_VALUE_${n}`, value]]),
-  ];
-};
-
 export type ExecGrant = {
   readonly values: Readonly<Record<string, string>>;
   readonly revoked: readonly string[];
@@ -81,16 +46,11 @@ const forward = async (source: Readable, target: Writable, patterns: readonly Bu
   }
 };
 
-/**
- * Runs directly in the lane's cwd, with the grant confined to the child's environment. The child gets no GitHub token:
- * none from the grant, and none inherited.
- */
+/** Runs directly in the lane's cwd, with the grant confined to the child's environment. */
 export const laneSecretExec = async (
-  argv: readonly [string, ...string[]], inherited: Readonly<NodeJS.ProcessEnv>, given: ExecGrant,
+  argv: readonly [string, ...string[]], inherited: Readonly<NodeJS.ProcessEnv>, grant: ExecGrant,
 ): Promise<number> => {
   const env = { ...inherited };
-  const grant: ExecGrant = { ...given, values: withoutGitHubTokens(given.values) };
-  for (const name of Object.keys(env)) if (isGitHubTokenName(name)) delete env[name];
   const masks = new Set(Object.values(grant.values));
   const known = new Set([...(env[SECRET_NAMES_ENV] ?? "").split(",").filter((name) => SECRET_NAME.test(name)), ...grant.revoked, ...Object.keys(grant.values)]);
   for (const name of known) {

@@ -46,7 +46,7 @@ bash -c "$(curl -fsSL https://raw.githubusercontent.com/Dubusoft/toodo/main/dori
 - hc(herdr-core):リードとレーンが動くヘッドレスのターミナルランタイム(`curl -fsSL https://releases.herdr.dev/core/install.sh | sh`)
 - スキルを読み込むコーディングエージェント([OmO](https://github.com/code-yeongyu/oh-my-openagent) 向けに作っていますが、起動コマンドは設定で変えられます)
 - Toodo ホストでサインイン済みの [gh](https://cli.github.com)(`gh auth login`、`gh auth setup-git`): スーパーバイザーはこれでプルリクエストの作成、読み取り、マージと issue のクローズを行うため、そのアカウントとして表示されます
-- レーンを実行するすべてのマシンに GitHub 用の git サインイン: レーンの代わりにランナーが push と fetch を行います(`dori git push|fetch`。Git LFS オブジェクトはアップロードしません)。レーンにトークンは渡らず、`dori doctor` が両方のサインインを確認します
+- レーンを実行するすべてのマシンに GitHub 用の git と gh のサインイン(`gh auth login`、`gh auth setup-git`): レーンはそのマシンのサインインで `git` と `gh` をそのまま使い、push、fetch、プルリクエストの作成を行います。`dori doctor` が両方のサインインを確認します
 - リポジトリにインストールした toodo.dev GitHub App: webhook(PR と CI の更新)を届けるだけです。公開バージョンを確認する `npm`
 
 ホスト監視は macOS ですべて動きます。Linux では負荷とディスクだけを見て、メモリとスワップは不明として扱います。

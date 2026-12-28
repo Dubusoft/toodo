@@ -11,8 +11,8 @@ export type ToolVersions = { readonly hc: string | null; readonly omo: string | 
 /**
  * git on a machine (src/lib/machines.ts MachineGit; not imported, to keep the web app's types out of the runner
  * bundle). `ghAuth`: whether gh is signed in to github.com, null when gh is missing or GitHub could not be asked.
- * `pushAuth`: whether git has an https sign-in for github.com there, which the runner pushes lanes' work with; null
- * when git is missing or could not be asked.
+ * `pushAuth`: whether git has an https sign-in for github.com there, which the lanes push with; null when git is
+ * missing.
  */
 type GitTools = {
   readonly git: string | null; readonly gh: string | null; readonly ghAuth: boolean | null; readonly pushAuth: boolean | null;
@@ -50,13 +50,12 @@ const ghSignedIn = async (run: Runner): Promise<boolean | null> => {
   return auth.reason === "signed-out" ? false : null;
 };
 
-/** git and gh with their sign-ins. `gitDir` is the runner's git directory (RUNNER_PATHS.git). */
-export const gitTools = async (run: Runner, gitDir: string): Promise<GitTools> => {
+/** git and gh with their sign-ins. */
+export const gitTools = async (run: Runner): Promise<GitTools> => {
   const [git, gh] = await Promise.all([gitVersion(run), ghVersion(run)]);
   const [signedIn, pushAuth] = await Promise.all([
     gh === null ? null : ghSignedIn(run),
-    // gitAuth throws where the runner's directory is missing or unsafe: that says nothing about the sign-in.
-    git === null ? null : gitAuth(run, gitDir).then((auth) => auth.ok, () => null),
+    git === null ? null : gitAuth(run).then((auth) => auth.ok),
   ]);
   return { git, gh, ghAuth: signedIn, pushAuth };
 };

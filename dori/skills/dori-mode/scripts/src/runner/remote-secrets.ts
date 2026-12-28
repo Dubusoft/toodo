@@ -4,7 +4,6 @@ import type { SecretRunResult } from "./secret-run.ts";
 import { SECRET_NAME } from "../secret-name.ts";
 import type { LaneToodoReader } from "../toodo-lane-read.ts";
 import { isRecord } from "../guards.ts";
-import { withoutGitHubTokens } from "./lane-secret-exec.ts";
 
 type RemoteSecretDeps = {
   readonly client: Pick<RunnerClient, "secretRequest">;
@@ -13,10 +12,7 @@ type RemoteSecretDeps = {
   readonly onGranted?: (values: readonly string[]) => void;
 };
 
-/**
- * Pull every value over the authenticated, sealed supervisor link. Any GitHub token name the supervisor still sent is
- * dropped, whatever the grant's `githubApp` says (secret-serve.ts): no lane gets a GitHub token.
- */
+/** Pull every value over the authenticated, sealed supervisor link. */
 export const remoteSecretGranter = (deps: RemoteSecretDeps) => async (key: string): Promise<SecretGrant> => {
   try {
     const reply = await deps.client.secretRequest("secret.get", { key, names: [] });
@@ -25,7 +21,7 @@ export const remoteSecretGranter = (deps: RemoteSecretDeps) => async (key: strin
     if (!isRecord(parsed) || !isRecord(parsed.values) || !Object.entries(parsed.values).every(([name, value]) => SECRET_NAME.test(name) && typeof value === "string")) {
       return { ok: false, code: "RUNNER_SECRET_FAILED", detail: "the supervisor's grant is not a map of secret names to values" };
     }
-    const values = withoutGitHubTokens(parsed.values as Record<string, string>);
+    const values = parsed.values as Record<string, string>;
     deps.onGranted?.(Object.values(values));
     return { ok: true, values };
   } catch { return { ok: false, code: "RUNNER_SECRET_FAILED", detail: "the supervisor's grant could not be read" }; }

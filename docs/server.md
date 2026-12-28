@@ -244,7 +244,7 @@ Dori is part of every Toodo install. A release carries Dori's source in `dori-sr
 `toodo init` (which install.sh and npx run) sets Dori up from it with no option to leave it
 out. Setting Dori up needs git and the steps below. For GitHub work, the Toodo host also needs the
 `gh` CLI signed in (`gh auth login`, `gh auth setup-git`), and each other machine that runs lanes needs
-a git sign-in for GitHub; the toodo.dev GitHub App only delivers webhooks. The setup:
+git and gh sign-ins for GitHub; the toodo.dev GitHub App only delivers webhooks. The setup:
 
 - installs bun of the version the `toodo` binary embeds into `~/.local/lib/toodo-bun`,
   checked against the `SHASUMS256.txt` of bun's release: Dori's CLI runs on it;

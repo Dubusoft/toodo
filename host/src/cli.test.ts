@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { VERSION } from "../../server/src/surface/version.ts";
 import { openWriter } from "../../server/src/storage/database.ts";
 import { createDatabase } from "../../server/src/storage/testing.ts";
-import { type Check, type DoctorDeps, hostConfig, logsArgs, ROOT, renderCheckoutUnit, runDoctor, serviceInstall, updateArgs } from "./cli.ts";
+import { type Check, type DoctorDeps, hostConfig, ROOT, renderCheckoutUnit, runDoctor, serviceInstall, updateArgs } from "./cli.ts";
 import { type Ran, UNIT } from "./util.ts";
 
 const TEMPLATE = readFileSync(join(ROOT, "host", UNIT), "utf8");
@@ -77,14 +77,6 @@ describe("toodo update", () => {
     expect(updateArgs(["--dev", "--force"], "main")).toEqual(["update", "--dev", "--force"]);
     expect(() => updateArgs(["--dev", "--main"], "dev")).toThrow("opposite channels");
     expect(() => updateArgs(["--channel", "dev"], "dev")).toThrow();
-  });
-});
-
-describe("toodo logs", () => {
-  test("reads the unit's journal, following it with --follow", () => {
-    expect(logsArgs([])).toEqual(["journalctl", "--user", "-u", UNIT, "-n", "100"]);
-    expect(logsArgs(["-f", "--lines", "20"])).toEqual(["journalctl", "--user", "-u", UNIT, "-n", "20", "-f"]);
-    expect(() => logsArgs(["--lines", "all"])).toThrow("--lines");
   });
 });
 

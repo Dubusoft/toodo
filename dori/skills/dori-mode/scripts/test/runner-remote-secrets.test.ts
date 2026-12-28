@@ -157,20 +157,14 @@ describe("remote runner secrets over the link", () => {
     expect([...logs, ...run.logs].join("\n")).not.toContain(VALUE);
   });
 
-  test("a grant loses every GitHub token name whether its githubApp is true, false or absent", async () => {
+  test("a GitHub token is granted like any other value, whatever githubApp an older supervisor still says", async () => {
     const { sup, run } = await connected();
-    let app: boolean | undefined = true;
+    const values = { API_TOKEN: VALUE, GH_TOKEN: "gh-1" };
     sup.onSecret = (frame, session, reply) => {
-      const values = { API_TOKEN: VALUE, GH_TOKEN: "gh-1", GITHUB_TOKEN: "gh-2", GH_ENTERPRISE_TOKEN: "gh-3" };
-      reply("secret.value", { rid: frame.body.rid, ok: true, sealed: sealFor(session as Session, frame, JSON.stringify({ values, ...(app === undefined ? {} : { githubApp: app }) })) });
+      reply("secret.value", { rid: frame.body.rid, ok: true, sealed: sealFor(session as Session, frame, JSON.stringify({ values, githubApp: true })) });
     };
-    const masked: string[] = [];
-    const grant = remoteSecretGranter({ client: run.client, laneRepo: async () => undefined, log: () => {}, onGranted: (v) => { masked.push(...v); } });
-    for (const said of [true, false, undefined]) {
-      app = said;
-      expect(await drive(sup, grant("lane-a"))).toEqual({ ok: true, values: { API_TOKEN: VALUE } });
-    }
-    expect(masked).toEqual([VALUE, VALUE, VALUE]);
+    const grant = remoteSecretGranter({ client: run.client, laneRepo: async () => undefined, log: () => {} });
+    expect(await drive(sup, grant("lane-a"))).toEqual({ ok: true, values });
   });
 
   test("a refusal passes through with its code and detail, logged without values", async () => {

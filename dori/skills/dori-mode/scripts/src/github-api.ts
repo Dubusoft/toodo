@@ -393,17 +393,6 @@ export const makeGitHubApi = (deps: { readonly run: Runner; readonly timeoutMs?:
       return { ok: true, value: r.value.some((item) => obj(item)?.ref === `refs/heads/${ref}`) };
     },
 
-    createPull: async (repo, request) => {
-      const bad = badRepo(repo) ?? badRef(request.head) ?? badRef(request.base);
-      if (bad) return bad;
-      const r = await call("POST", `${ORIGIN}/repos/${repo}/pulls`, {
-        title: request.title, head: request.head, base: request.base, body: request.body,
-      });
-      if (!r.ok) return r;
-      const pull = toPull(r.value);
-      return pull ? { ok: true, value: pull } : wrongShape("pull request", r.value);
-    },
-
     mergePull: async (repo, number, sha) => {
       const bad = badRepo(repo) ?? badNumber(number) ?? badSha(sha);
       if (bad) return bad;

@@ -56,19 +56,10 @@ test("the child gets none of the withheld names, GH_TOKEN and GITHUB_TOKEN among
   await settle();
 });
 
-test("the child gets no GitHub token name in any case, withheld or not, and lists only the withheld ones", async () => {
-  const w = world();
-  const controller = new AbortController();
-  const env = {
-    PATH: "/bin", DORI_EXAMPLE_TOKEN: "x", GH_TOKEN: "g", GITHUB_TOKEN: "h", GH_ENTERPRISE_TOKEN: "e", github_enterprise_token: "f",
-  };
-  const withheld = ["DORI_EXAMPLE_TOKEN", "GH_TOKEN", "GITHUB_TOKEN"];
-  startLocalRunner({ spawn: w.spawn, argv: ["bun"], env, withheld, clock: manualClock(), log: () => {} }, controller.signal);
-  expect(w.envs[0]).toEqual({ PATH: "/bin", [LANE_WITHHELD_ENV]: "DORI_EXAMPLE_TOKEN,GH_TOKEN,GITHUB_TOKEN" });
-  // Nothing withheld: the GitHub tokens are still dropped, and no list is passed on.
-  expect(childEnv({ PATH: "/bin", GH_TOKEN: "g", gh_token: "h" })).toEqual({ PATH: "/bin" });
-  controller.abort();
-  await settle();
+test("a GitHub token of the host's own environment reaches the child unless it is withheld", () => {
+  const env = { PATH: "/bin", GH_TOKEN: "g", GITHUB_TOKEN: "h" };
+  expect(childEnv(env)).toEqual(env);
+  expect(childEnv(env, ["GH_TOKEN"])).toEqual({ PATH: "/bin", GITHUB_TOKEN: "h", [LANE_WITHHELD_ENV]: "GH_TOKEN" });
 });
 
 test("the child restarts after each exit with backoff from the clock, and is killed on abort", async () => {

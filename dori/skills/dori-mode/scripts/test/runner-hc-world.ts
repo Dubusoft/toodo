@@ -83,19 +83,9 @@ export const hcAnswer = (w: HcWorld, argv: readonly string[]): Ran | undefined =
 export const sentTo = (calls: readonly (readonly string[])[], pane?: string): string[] =>
   calls.filter((a) => a[0] === "hc" && a[2] === "send" && (pane === undefined || a[3] === addressOf(pane))).map((a) => a[5] ?? "");
 
-/** The launch lines the runner typed (each starts with its `unset ...; export`), oldest first. */
+/** The launch lines the runner typed (an `export`, after an `unset ...;` when names are withheld), oldest first. */
 export const launchLines = (calls: readonly (readonly string[])[]): string[] =>
-  sentTo(calls).filter((text) => /^unset [^;]*; export |^pwsh |^powershell /.test(text));
-
-/** The GitHub token names every lane launch line unsets first (lane-secret-exec.ts GITHUB_TOKEN_NAMES). */
-export const GITHUB_UNSET = "GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN";
-
-/** The POSIX exports that send a lane's plain git push to `<cli> git-credential` (laneGitConfigEnv). */
-export const gitCredentialExports = (cli = "dori"): string =>
-  "GIT_CONFIG_COUNT=4 GIT_CONFIG_KEY_0=credential.https://github.com.helper GIT_CONFIG_VALUE_0='' "
-  + `GIT_CONFIG_KEY_1=credential.https://github.com.helper GIT_CONFIG_VALUE_1='!${cli} git-credential' `
-  + "GIT_CONFIG_KEY_2=url.https://github.com/.insteadOf GIT_CONFIG_VALUE_2=git@github.com: "
-  + "GIT_CONFIG_KEY_3=url.https://github.com/.insteadOf GIT_CONFIG_VALUE_3=ssh://git@github.com/";
+  sentTo(calls).filter((text) => /^(?:unset [^;]*; )?export |^pwsh |^powershell /.test(text));
 
 /** Whether any call opened (`hc run`) or closed (`hc kill`/`hc rm`) a terminal. */
 export const opens = (calls: readonly (readonly string[])[]): number => calls.filter((a) => a[0] === "hc" && a[2] === "run").length;

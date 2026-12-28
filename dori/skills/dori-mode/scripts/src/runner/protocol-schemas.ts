@@ -318,12 +318,6 @@ export const RUNNER_CONTROL_SCHEMAS = {
   "lanes.closed": { rid: req("string") },
   /** Since proto 10: a read-only Toodo read (`op` get, search or guidelines) for lane `key`, answered sealed. */
   "toodo.read": { rid: req("string"), key: req("string"), op: req("string"), id: opt("int"), query: opt("string") },
-  /**
-   * With GITHUB_OP_FEATURE, only to a supervisor whose `hello.ok` said `githubOps`: a lane's GitHub operation. The
-   * whole request (op, lane key, repo, head, base, title, body) is sealed in direction r2s, so none of it is in
-   * clear.
-   */
-  "github.op": { rid: req("string"), sealed: req({ object: SEALED }) },
 } satisfies Readonly<Record<string, Shape>>;
 
 const SECRET_ANSWER = {
@@ -374,10 +368,7 @@ const QUERY_SCHEMAS = {
 
 export const SUPERVISOR_CONTROL_SCHEMAS = {
   /**
-   * `eventAck` tells the runner where to resume its outbox replay. `githubOps` and `githubApp` go only to a runner
-   * announcing GITHUB_OP_FEATURE (an older runner never sees them), always together: `githubOps` says the supervisor
-   * serves `github.op`; `githubApp` is kept for runners from before no lane got a GitHub token, which
-   * read it to withhold GitHub tokens from their lanes. A current runner ignores `githubApp` and always withholds them.
+   * `eventAck` tells the runner where to resume its outbox replay.
    * `questionClosed` goes only to a runner announcing LANE_QUESTION_CLOSED_FEATURE: the supervisor takes
    * `lane.progress` `questionClosed`. `questionTimedOut` goes only to a runner announcing
    * LANE_QUESTION_TIMEOUT_FEATURE: the supervisor takes `lane.progress` `questionTimedOut`. `laneSession` goes only to
@@ -385,8 +376,7 @@ export const SUPERVISOR_CONTROL_SCHEMAS = {
    */
   "hello.ok": {
     proto: req("int"), epoch: req("int"), eventAck: req("int"), trackAsking: opt("bool"), trackActivity: opt("bool"),
-    githubOps: opt("bool"), githubApp: opt("bool"), questionClosed: opt("bool"), laneSession: opt("bool"),
-    questionTimedOut: opt("bool"),
+    questionClosed: opt("bool"), laneSession: opt("bool"), questionTimedOut: opt("bool"),
   },
   "hello.reject": {
     code: req({ enum: ["RUNNER_PROTO_MISMATCH", "RUNNER_CONFLICT", "RUNNER_REVOKED", "RUNNER_AUTH_FAILED", "RUNNER_ENROLL_REFUSED"] }),
@@ -409,11 +399,6 @@ export const SUPERVISOR_CONTROL_SCHEMAS = {
   "secret.run.result": SECRET_ANSWER,
   /** Since proto 10: the answer to `toodo.read` `rid`, shaped like `secret.value`; the sealed result is `{text, truncated}`. */
   "toodo.read.result": SECRET_ANSWER,
-  /**
-   * The answer to `github.op` `rid`, shaped like `secret.value`: on `ok` the sealed result (s2r) is the PR receipt, the
-   * PR status or the push or fetch grant; a refusal carries its code (GITHUB_OP_CODES) and a detail in clear.
-   */
-  "github.op.result": SECRET_ANSWER,
   /** Since proto 9: the answer to `lanes.closed` `rid`; `lanes` on `ok`, the reason in `detail` otherwise. Nothing sealed (no secret). */
   "lanes.closed.result": {
     rid: req("string"), ok: req("bool"), detail: opt("string"),

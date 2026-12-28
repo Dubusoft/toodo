@@ -59,7 +59,6 @@ const fixture = (patch: Patch = {}) => {
   const calls: string[] = [];
   const clock = fakeClock(NOW);
   const run = async (argv: readonly string[]): Promise<Ran> => {
-    // git-transport.ts puts its credential helper, whose path depends on this host, before the command.
     const line = argv.includes("credential") ? "git credential fill" : argv.join(" ");
     calls.push(line);
     if (argv[0] === "df") return ok(`Filesystem 1024-blocks Used Available Capacity Mounted\n/dev/x 1 1 ${Math.round((patch.free ?? 100) * 1024 * 1024)} 1% /`);
@@ -125,7 +124,8 @@ test("doctor names the sensitive host paths a lane can read, probed through the 
   const backups = join(home, "backups");
   mkdirSync(backups);
   writeFileSync(join(backups, "snap"), "x");
-  // Glob entries are probed match by match: the shared list's history files, the hide list's keys.
+  mkdirSync(join(home, ".local/share/toodo-server"), { recursive: true });
+  writeFileSync(join(home, ".local/share/toodo-server/data"), "x");
   writeFileSync(join(home, ".node_repl_history"), "x");
   mkdirSync(join(home, "keys"));
   writeFileSync(join(home, "keys", "a.pem"), "x");
@@ -141,15 +141,14 @@ test("doctor names the sensitive host paths a lane can read, probed through the 
   const check = find(await runDoctor({ ...f.deps, run: real }), "lane exposure");
   expect(argvs[0]?.slice(0, 3)).toEqual(["env", "DORI_LANE_KEY=doctor-probe", wrapper]);
   expect(check).toMatchObject({ level: "WARN", fix: expect.stringContaining("lane-sandbox-hide") });
-  expect(check.detail).toContain("~/.aws");
-  expect(check.detail).toContain("~/.ssh/id_rsa");
+  expect(check.detail).toContain("~/.local/share/toodo-server");
+  expect(check.detail).not.toContain("~/.aws");
+  expect(check.detail).not.toContain("~/.ssh/id_rsa");
   expect(check.detail).toContain("~/backups");
-  expect(check.detail).toContain("~/.node_repl_history");
+  expect(check.detail).not.toContain("~/.node_repl_history");
   expect(check.detail).toContain("~/keys/a.pem");
   expect(check.detail).not.toContain("~/keys/c.txt");
-  // gh's login file is no longer bound on purpose: a wrapper that hides nothing exposes it like any credential.
-  expect(check.detail).toContain("~/.config/gh/hosts.yml");
-  expect(check.detail).not.toContain("bound on purpose: ~/.config/gh");
+  expect(check.detail).not.toContain("~/.config/gh/hosts.yml");
   // Empty on the host (an empty file, an empty dir) or a public key: not probed.
   for (const no of ["~/.netrc", "~/.kube", "id_rsa.pub"]) expect(check.detail).not.toContain(no);
 
@@ -222,8 +221,8 @@ test("doctor probes lane exposure through the shipped Linux template, whose lane
   writeFileSync(join(bin, "bwrap"), '#!/bin/sh\nprev=\nfor a do [ "$a" = -- ] && exit 0; case "$prev" in --ro-bind|--bind) [ -e "$a" ] || { echo "bwrap: Can\'t find source path $a: No such file or directory" >&2; exit 1; } ;; esac; prev=$a; done\nexit 0\n');
   chmodSync(join(bin, "bwrap"), 0o755);
   process.env.PATH = `${bin}:${PATH}`;
-  mkdirSync(join(home, ".aws"));
-  writeFileSync(join(home, ".aws", "credentials"), "x");
+  mkdirSync(join(home, ".local/share/toodo-server"), { recursive: true });
+  writeFileSync(join(home, ".local/share/toodo-server/data"), "x");
   const real = async (argv: readonly string[], opts?: { cwd?: string }): Promise<Ran> => {
     if (argv[0] !== "env" && argv[1] !== "--check") return f.deps.run(argv, {});
     const child = Bun.spawn([...argv], { cwd: opts?.cwd, env: { ...process.env, HOME: home }, stdout: "pipe", stderr: "pipe" });
@@ -308,29 +307,6 @@ test("doctor shows what a lane may write and what it cannot see, read off the in
 
   const failing = async (argv: readonly string[]): Promise<Ran> => (argv.at(-1) === "--explain" ? { code: 2, out: "", err: "usage: lane-sandbox\n" } : f.deps.run(argv, {}));
   expect(find(await runDoctor({ ...f.deps, run: failing }), "lane permissions")).toMatchObject({ level: "WARN", detail: `${wrapper} --explain failed: usage: lane-sandbox` });
-});
-
-test("doctor warns about $HOME dot entries and ~/.dori entries a lane can read that dori does not know, unless hidden", async () => {
-  const f = fixture();
-  const home = f.deps.home;
-  expect(find(await runDoctor(f.deps), "lane home entries")).toMatchObject({ level: "OK" });
-
-  // Known: a shell file, a credential store (hidden by the sandbox), dori's own entries and its credential stores.
-  for (const d of [".aws", ".config/gcloud", ".dori/research", ".dori/state", ".dori/lead"]) mkdirSync(join(home, d), { recursive: true });
-  for (const p of [".zshrc", ".netrc", ".dori/env", ".dori/config.json"]) writeFileSync(join(home, p), "x");
-  expect(find(await runDoctor(f.deps), "lane home entries")).toMatchObject({ level: "OK" });
-
-  // Unknown: a new tool's dot dir, a stray file next to dori's env, and a hidden entry only once it is in the hide list.
-  mkdirSync(join(home, ".newtool"), { recursive: true });
-  mkdirSync(join(home, ".private"), { recursive: true });
-  for (const p of [".dori/env.bak", ".dori/notes", "plain-file"]) writeFileSync(join(home, p), "x");
-  writeFileSync(join(home, ".dori", "lane-sandbox-hide"), `# owner's list\n${join(home, ".private")}\n`);
-  const check = find(await runDoctor(f.deps), "lane home entries");
-  expect(check).toMatchObject({ level: "WARN", detail: "a lane can read ~/.dori/env.bak, ~/.dori/notes, ~/.newtool, which dori does not know; check that none holds a credential", fix: expect.stringContaining("~/.dori/lane-sandbox-hide") });
-  expect(doctorExit(await runDoctor(f.deps))).toBe(0);
-
-  // No lane sandbox on Windows, so nothing to check there.
-  expect((await runDoctor({ ...f.deps, platform: "win32" })).find((c) => c.id === "lane home entries")).toBeUndefined();
 });
 
 test("doctor fails a wrapper whose --check passes without the lane-files marker: the runner refuses its sandboxed lanes", async () => {
@@ -595,6 +571,17 @@ test("gh: signed in is OK with its version, login and where the sign-in comes fr
   expect(env.detail).not.toContain("env-secret");
 });
 
+test.each(["GH_TOKEN", "GITHUB_TOKEN"])("gh: %s alone cannot sign lanes in", async (name) => {
+  const { deps } = fixture();
+  const checks = await githubSignInChecks({
+    ...deps, env: { ...deps.env, [name]: "env-only" },
+    run: (argv, opts) => argv.join(" ") === GH_USER && opts?.env?.GH_TOKEN === "" && opts.env.GITHUB_TOKEN === ""
+      ? Promise.resolve(no("", 4)) : deps.run(argv, opts),
+  });
+  expect(find(checks, "gh")).toMatchObject({ level: "WARN", detail: expect.stringContaining("no gh sign-in"), fix: "gh auth login" });
+  expect(renderDoctor(checks)).not.toContain("env-only");
+});
+
 test("gh: missing or signed out is FAIL with the fix, GitHub out of reach is WARN", async () => {
   const gone = { code: 127, out: "", err: "gh: not found" };
   const missing = find(await githubSignInChecks(fixture({ run: { "gh --version": gone, [GH_USER]: gone } }).deps), "gh");
@@ -630,16 +617,16 @@ test("git push: without an https sign-in GitHub's SSH greeting is OK for SSH ori
   expect(denied).toMatchObject({ level: "FAIL", fix: expect.stringContaining("gh auth setup-git") });
 });
 
-test("git push: without a runner directory the sign-in cannot be checked, a WARN", async () => {
+test("git push: the machine sign-in works even without a runner directory", async () => {
   const f = fixture();
   rmSync(defaultRunnerDir(f.deps.home), { recursive: true });
-  expect(find(await githubSignInChecks(f.deps), "git push").level).toBe("WARN");
+  expect(find(await githubSignInChecks(f.deps), "git push").level).toBe("OK");
 });
 
-test("a worker host is not asked for a gh sign-in, which only the lead host uses", async () => {
+test("a worker host needs both gh and git sign-ins", async () => {
   const f = fixture();
   writeFileSync(join(defaultRunnerDir(f.deps.home), RUNNER_PATHS.identity), JSON.stringify({ label: "worker" }));
-  expect((await githubSignInChecks(f.deps)).map((c) => c.id)).toEqual(["git push"]);
+  expect((await githubSignInChecks(f.deps)).map((c) => c.id)).toEqual(["gh", "git push"]);
 });
 
 test("the GitHub App line says it only delivers webhooks and is not checked", async () => {

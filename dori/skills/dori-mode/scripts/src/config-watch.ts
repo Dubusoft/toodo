@@ -186,7 +186,7 @@ export const configReloader = (deps: ConfigReloaderDeps) => async (): Promise<Co
     deps.enqueue(`config-reloaded:${tag}`, line);
   }
   if (restart.length) {
-    const line = `CONFIG_RELOAD_RESTART_NEEDED ${restart.join(", ")} changed in ${deps.path}; the running supervisor keeps the old values until it restarts (toodo restart)`;
+    const line = `CONFIG_RELOAD_RESTART_NEEDED ${restart.join(", ")} changed in ${deps.path}; the running supervisor keeps the old values until the Toodo service restarts`;
     deps.log(line);
     deps.enqueue(`config-reload-restart:${tag}`, line);
   }

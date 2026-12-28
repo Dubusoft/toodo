@@ -13,8 +13,7 @@ import { GitHubAuthError, type GitHubResult } from "./github-types.ts";
 import { briefBody, installedLaneFile } from "./lane-files.ts";
 import { FILE_LIMITS } from "./lane-file-contract.ts";
 import { machineRunner } from "./lane-ops.ts";
-import { defaultRunnerDir, RUNNER_PATHS } from "./runner/fs-safety.ts";
-import { fetchHeads, remoteUrl } from "./runner/git-transport.ts";
+import { networkGit } from "./runner/git-transport.ts";
 import { type Lane, LANE_KEY, statusOf } from "./registry.ts";
 import {
   annotate, capHoldReason, complete, dismissalOf, enqueue, escalate, fail, markRunning, markStale, openCap, recoverAfterRestart, requeue,
@@ -182,11 +181,7 @@ export const defaultReviewGateIo = (deps: FlowDeps): ReviewGateIo => ({
   mergeParent: async (repo, mergeSha) =>
     (await githubValue(`commit ${short(mergeSha)}`, deps.github.commitParent(repo, mergeSha))).trim(),
   fetchHead: async (repoDir, sha) => {
-    const origin = await deps.run(["git", "-C", repoDir, "config", "--get", "remote.origin.url"]);
-    const url = origin.code === 0 ? remoteUrl(origin.out) : undefined;
-    if (!url) throw new Error("git fetch origin: unreadable or unsafe remote");
-    const port = { run: deps.run, dir: join(defaultRunnerDir(), RUNNER_PATHS.git) };
-    const r = await fetchHeads(port, { repoDir, url, refspecs: [sha] });
+    const r = await networkGit(deps.run, ["git", "-C", repoDir, "fetch", "--quiet", "origin", sha], 120_000);
     if (r.code !== 0) throw new Error(`git fetch origin ${short(sha)} exit ${r.code}: ${oneLine(r.err || r.out, 160)}`);
   },
   prepareSnapshot: (input) => prepareReviewSnapshot(deps.run, input),

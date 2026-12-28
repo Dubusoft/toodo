@@ -57,9 +57,7 @@ export const supervisorSecretHandler = (deps: SupervisorSecretDeps) => async (la
     }
     const grant = await deps.granter(label, frame.body.repo)(key, frame.body.names);
     if (!grant.ok) { refuse(grant.code, grant.detail); return; }
-    // The granter leaves the GitHub token names out itself; `githubApp: true` tells an older remote runner,
-    // which decides by it, to withhold them too (remote-secrets.ts).
-    const plaintext = JSON.stringify({ values: grant.values, githubApp: true });
+    const plaintext = JSON.stringify({ values: grant.values });
     const sealed = session.sealSecret("s2r", { ...ctx.head, type, rid }, plaintext);
     ctx.reply(type, { rid, ok: true, sealed });
   } catch (e) {

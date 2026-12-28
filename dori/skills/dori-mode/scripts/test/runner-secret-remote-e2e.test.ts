@@ -155,18 +155,14 @@ describe("remote secrets end to end", () => {
     expect(await child.exited).toBe(0);
     expect(secretFrames(s.wire, "secret.get")[0]?.body).toMatchObject({ key: "lane-a", names: [] });
     expect(secretFrames(s.wire, "secret.value")[0]?.body).toMatchObject({ ok: true, sealed: { n: expect.any(String), c: expect.any(String) } });
-    expect(s.masked).toEqual([VALUE]);
+    expect(s.masked).toEqual([VALUE, VALUE]);
     await s.leakCheck();
   });
 
-  test("no GitHub token reaches the lane, its names or an exec child, with no DORI_GITHUB_APP anywhere", async () => {
-    const s = await system({ GH_TOKEN: VALUE, GITHUB_TOKEN: VALUE, GH_ENTERPRISE_TOKEN: VALUE, OTHER_TOKEN: "other-throwaway" });
-    const result = await s.lane("lane-a", TOKENS["lane-a"]!);
-    expect(result).toEqual({ code: 0, out: ["export DORI_SECRET_NAMES=''"], err: [] });
-    // Neither the grant the supervisor seals nor the runner's mask ever holds a GitHub token.
-    expect(s.masked).toEqual(["other-throwaway"]);
-    expect(await s.exec('test -z "${GH_TOKEN+x}${GITHUB_TOKEN+x}${GH_ENTERPRISE_TOKEN+x}${github_token+x}" || exit 99; printf "%s" "$OTHER_TOKEN"',
-      { GH_TOKEN: "inherited-gh", GITHUB_TOKEN: "inherited-github", github_token: "inherited-lower" })).toEqual({ code: 0, out: "***", err: "" });
+  test("secret exec hands out a stored GitHub token like any other value and leaves an inherited one alone", async () => {
+    const s = await system({ GH_TOKEN: VALUE });
+    expect(await s.exec('test "$GH_TOKEN" = "$EXPECTED" || exit 99; printf "%s %s" "$GH_TOKEN" "$GITHUB_TOKEN"', { EXPECTED: VALUE, GITHUB_TOKEN: "inherited-github" }))
+      .toEqual({ code: 0, out: "*** inherited-github", err: "" });
     await s.leakCheck();
   });
 

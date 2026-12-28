@@ -1,5 +1,4 @@
 import { type Clock, doriBun } from "../run.ts";
-import { isGitHubTokenName } from "./lane-secret-exec.ts";
 import { backoffMs, RECONNECT_MAX_MS } from "./transport.ts";
 
 /**
@@ -49,13 +48,12 @@ export const spawnProcess: LocalChildDeps["spawn"] = (argv, env) => {
 };
 
 /**
- * `env` without the lane-mode variable, the `withheld` names and every GitHub token name (lane-secret-exec.ts
- * GITHUB_TOKEN_NAMES, any case, withheld or not). When any name is withheld, LANE_WITHHELD_ENV lists them so the
- * runner's launch lines unset them too.
+ * `env` without the lane-mode variable and the `withheld` names. When any name is withheld, LANE_WITHHELD_ENV lists
+ * them so the runner's launch lines unset them too.
  */
 export const childEnv = (env: Readonly<Record<string, string>>, withheld: readonly string[] = []): Record<string, string> => {
   const out = Object.fromEntries(Object.entries(env).filter(([name]) =>
-    !(LANE_MODE_ENV as readonly string[]).includes(name) && !withheld.includes(name) && !isGitHubTokenName(name)));
+    !(LANE_MODE_ENV as readonly string[]).includes(name) && !withheld.includes(name)));
   if (withheld.length > 0) out[LANE_WITHHELD_ENV] = withheld.join(",");
   return out;
 };

@@ -66,10 +66,10 @@ test("env exports no stored value, GH_TOKEN and GITHUB_TOKEN included, and sends
 });
 
 test("names lists every stored name on stdout and no value", async () => {
-  const sock = socket(async () => ({ ok: true, values: { OTHER_KEY: `${VALUE}-2`, API_TOKEN: VALUE } }));
+  const sock = socket(async () => ({ ok: true, values: { OTHER_KEY: `${VALUE}-2`, GH_TOKEN: `${VALUE}-3`, API_TOKEN: VALUE } }));
   const r = io();
   expect(await laneCliMain(["secret", "names"], { env, connect: sock.connect, ...r.deps })).toBe(0);
-  expect(r.out).toEqual(["API_TOKEN", "OTHER_KEY"]);
+  expect(r.out).toEqual(["API_TOKEN", "GH_TOKEN", "OTHER_KEY"]);
   expect(r.err).toEqual([]);
   expect([...r.out, ...r.err].join("\n").includes(VALUE)).toBe(false);
   expect(sock.published).toEqual([]);
@@ -273,41 +273,10 @@ test("env pulls a local store through the granter without publishing values", as
     const r = io();
     expect(await laneCliMain(["secret", "env"], { env: launch, connect: sock.connect, ...r.deps })).toBe(0);
     expect(r.out).toEqual(["export DORI_SECRET_NAMES=''"]);
-    expect(masked).toEqual(["local throwaway"]);
+    expect(masked.sort()).toEqual(["gh throwaway", "local throwaway"]);
     expect(sock.published).toEqual([]);
     expect(sock.logs).toEqual([]);
   } finally { state.done(); }
-});
-
-test("with a stale DORI_GITHUB_APP=0 or none, env exports no GitHub token and names lists none, even from a grant that still holds them", async () => {
-  const state = withState();
-  try {
-    const store = new SecretStore({ dir: state.dir + "/secrets" });
-    await store.add("LOCAL_TOKEN", "local throwaway");
-    await store.add("GH_TOKEN", "gh throwaway");
-    const stale = { DORI_GITHUB_APP: "0" };
-    const masked: string[] = [];
-    const local = socket(secretGranter({ store, onGranted: (values) => { masked.push(...values); } }));
-    const r = io();
-    expect(await laneCliMain(["secret", "env"], { env: { ...launch, ...stale }, connect: local.connect, ...r.deps })).toBe(0);
-    expect(r.out).toEqual(["export DORI_SECRET_NAMES=''"]);
-    expect(masked).toEqual(["local throwaway"]);
-  } finally { state.done(); }
-
-  // A runner that still hands out GitHub tokens (an older one) gets them no further than the lane CLI.
-  const older = socket(async () => ({ ok: true, values: { GH_TOKEN: VALUE, GITHUB_TOKEN: VALUE, API_TOKEN: `${VALUE}-2` } }));
-  const env2 = io();
-  expect(await laneCliMain(["secret", "env"], { env: launch, connect: older.connect, ...env2.deps })).toBe(0);
-  expect(env2.out).toEqual(["export DORI_SECRET_NAMES=''"]);
-  const names = io();
-  expect(await laneCliMain(["secret", "names"], { env, connect: older.connect, ...names.deps })).toBe(0);
-  expect(names.out).toEqual(["API_TOKEN"]);
-  const withheld = io();
-  expect(await laneCliMain(["secret", "env"], { env, connect: older.connect, ...withheld.deps })).toBe(2);
-  expect(withheld.err).toHaveLength(1);
-  expect(withheld.err[0]).toStartWith("SECRET_ENV_VALUES_WITHHELD ");
-  expect(withheld.err[0]).toEndWith("Stored names: API_TOKEN");
-  expect(withheld.err[0]).not.toContain(VALUE);
 });
 
 test("local secret exec refreshes the child only, redacts both streams, and passes through exit and signal", async () => {

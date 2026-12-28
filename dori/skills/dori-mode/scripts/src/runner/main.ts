@@ -9,8 +9,6 @@ import { browserWindowCheck } from "./browser-window.ts";
 import { connectLaneSocket, LANE_SOCKET_DIR, laneSocketPath, type LaneSocketLanes, serveLaneSocket } from "./lane-socket.ts";
 import { laneRepoOf, maskStoreSecrets, ruleMatches, secretGranter } from "./secret-grant.ts";
 import { hostCommandRouter, remoteSecretGranter, remoteSecretRunner, remoteToodoReader } from "./remote-secrets.ts";
-import { supervisorGitHubOp } from "./github-op.ts";
-import { runnerGitHubOp } from "./runner-git-op.ts";
 import { ToodoClient } from "../toodo-client.ts";
 import { laneToodoReader, registryTaskOf } from "../toodo-lane-read.ts";
 import { Registry } from "../registry.ts";
@@ -141,7 +139,7 @@ export const runnerEffects = (deps: {
   "lane.resume": async (command) => deps.lanes.resume(command.body.key, command.body.cmdId),
   "lane.notify": async (command) => deps.lanes.notify(command.body),
   "lane.attach": async (command) => deps.lanes.attach(command.body),
-  "lane.git": async (command) => laneGitEffect(deps.run, command.body, defaultRunnerDir(), deps.worktreeRoot?.()),
+  "lane.git": async (command) => laneGitEffect(deps.run, command.body, deps.worktreeRoot?.()),
   "lane.recover": async (command) => {
     if (command.body.files) checkLaneFilesBody(command.body.key, command.body);
     return deps.lanes.recover(command.body.key, command.body.session, command.body.briefText, command.body.files, command.body.conversation);
@@ -467,12 +465,6 @@ const serveMain = async (values: { label?: string; enroll?: boolean; "enroll-onl
     const audit = secretAuditFile(join(ensureRunnerSubdir(runnerDir, RUNNER_PATHS.logs), SECRET_AUDIT_FILE), { now: realClock.now, log });
     // The local runner hands out store secrets itself; a remote one asks the supervisor over the authenticated link.
     let laneSocketLanes: LaneSocketLanes = runnerLanes;
-    // A lane's dori pr and dori git are the supervisor's to allow on both runner modes (github.op over the link), so
-    // the local runner takes the same authorization path. An allowed push or fetch runs here, with this machine's git.
-    const githubOp = runnerGitHubOp({
-      authorize: supervisorGitHubOp(() => client), policy, realpath: realpathSync, log,
-      git: { run, dir: join(runnerDir, RUNNER_PATHS.git) },
-    });
     if (remote) {
       const linked = client;
       const laneRepo = laneRepoOf(run, (key) => runnerLanes.cwdOf(key));
@@ -505,7 +497,6 @@ const serveMain = async (values: { label?: string; enroll?: boolean; "enroll-onl
         }),
         // A lane's Toodo read goes to the supervisor (toodo.read over the link), which holds the token and decides the scope.
         toodoRead: remoteToodoReader({ client: linked }),
-        githubOp,
         audit,
       };
     } else {
@@ -530,7 +521,6 @@ const serveMain = async (values: { label?: string; enroll?: boolean; "enroll-onl
           taskOf: async (key) => registryTaskOf(new Registry((await loadConfig()).stateDir))(key),
           log,
         }),
-        githubOp,
         audit,
       };
       // Store values are masked in this runner's output from the start, not only once a lane asked for them.
@@ -604,7 +594,6 @@ export const runnerHostMain = async (args: readonly string[]): Promise<number> =
     return laneCliMain(args, {
       env: process.env, connect: connectLaneSocket(defaultRunnerDir(), (path) => connectLane(path)), stdoutIsTTY: process.stdout.isTTY === true,
       out: (line) => { console.log(line); }, err: (line) => { console.error(line); },
-      cli: join(defaultRunnerDir(), "bin", "dori"),
     });
   }
   try {

@@ -40,7 +40,7 @@ Control frames, used in this release:
   `cmd.status.result {cmdId, state, detail?}`, `q.result {qid, ok, detail, result?}` (protocol 3, see [Queries](#queries)),
   `secret.get {rid, key, names, repo?}` and `secret.run {rid, key, op, repo?}` (protocol 6, see [Secrets](#secrets-over-the-link)),
   `toodo.read {rid, key, op, id?, query?}` (protocol 10, see [Toodo reads](#toodo-reads-over-the-link)).
-- Supervisor to runner: `enroll.ok`, `hello.challenge {nonce, dh, sig, keyFp}`, `hello.ok {proto, epoch, eventAck, trackAsking?, trackActivity?, githubOps?, githubApp?}`,
+- Supervisor to runner: `enroll.ok`, `hello.challenge {nonce, dh, sig, keyFp}`, `hello.ok {proto, epoch, eventAck, trackAsking?, trackActivity?}`,
   `hello.reject {code, detail}`, `rotate.ok`, `ack {eventAck}`, `cmd.status {cmdId}`, and the queries `q.panes`,
   `q.screen`, `q.process`, `q.stat`, `q.lane.inspect`, `q.machine.observe` (protocol 3), and `secret.value` and
   `secret.run.result {rid, ok, code?, detail?, sealed?: {n, c}}` (protocol 6), and `toodo.read.result` shaped like them
@@ -54,16 +54,6 @@ fencing rules in [Fencing](#fencing).
 A runner advertising `lane-asking-v1` gets `trackAsking: true` in `hello.ok` from a supporting supervisor.
 It sends `lane.asking` as usual and clears the prompt with `lane.progress` (`askingCleared: true`).
 Without that opt-in it omits the field, even on replay. Older runners need a watched screen for `asking`.
-
-A runner advertising `github-op-v1` gets `githubOps: true` in `hello.ok` from a supervisor that serves `github.op`,
-and with it `githubApp: true`, kept only for older runners that read it: a current runner ignores `githubApp` on
-receipt, and a successful sealed `secret.value` also carries `githubApp: true` for them. GitHub tokens are filtered from
-every grant whatever the field says, and no launch line exports `DORI_GITHUB_APP`.
-
-A `github.op` is one of `pr-create`, `pr-status`, `push` and `fetch`, allowed only for the repo and branch of the
-lane's `pr` Done signal. The supervisor runs a PR operation itself with the `gh` sign-in of its host. For a push or
-fetch it only grants the repo and branch; the runner then runs git outside the sandbox with its machine's own git
-sign-in. No credential crosses the link.
 
 A runner advertising `lane-activity-v1` in `hello.features` sends `lane.activity` only after receiving
 `trackActivity: true` in that connection's `hello.ok`. This is a live control frame, never queued or journaled.
@@ -294,10 +284,11 @@ write and delete in its own directory; update the wrapper (`dori runner update`)
 
 A sandboxed lane reads (all but hidden paths), writes, and connects to sockets and the network freely, but deleting a
 file or directory and renaming one away from its directory are refused outside its deletable set: the cwd and its git
-common dir, the worktree root, each repo's `.git` (hooks stay read-only), `briefs/<key>.out`, the lane TMPDIR, `/tmp`,
+common dir, the worktree root, each repo's `.git` (hooks included), `briefs/<key>.out`, the lane TMPDIR, `/tmp`,
 `~/.omo`, `~/.cache`, the package caches, the Toodo root's work dirs, `LANE_SANDBOX_RW`, and the agent and build tool
 state the wrappers' `DELETABLE_HOME` names under `$HOME`. Truncating a file in place is a write and stays allowed. The
-write refusals that keep a lane inside the sandbox, and the hidden set, are unchanged. On Linux bubblewrap keeps its
+sandbox also refuses writes to Toodo's own state, keys and wrapper and hides them
+([secrets.md](secrets.md#lane-sandbox)). On Linux bubblewrap keeps its
 mounts and a Landlock rule applied inside the sandbox, before the agent starts, refuses the deletes; without Landlock
 (an older kernel, or no `bun`) the lane starts without that rule, the wrapper warns on stderr and `--explain` says the
 guard is off. `--explain` marks a read-write path where deletes are refused `w`. On macOS Seatbelt refuses

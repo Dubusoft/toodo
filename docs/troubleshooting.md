@@ -16,10 +16,10 @@ toodo doctor          # versions, health, and data files, with the fix of each p
 toodo start
 ```
 
-Read the server log with `toodo logs` (`--follow` keeps printing new lines); it reads
-`journalctl --user -u toodo.service` for the systemd user service and `server.log` in the
-data directory for a server started by `toodo start`. `toodo restart` starts the server
-again. `toodo start` and `toodo init` stop with
+Read the server log with `journalctl --user -u toodo.service` for the systemd user service (`-f` keeps printing new
+lines), or in `server.log` in the data directory for a server started by `toodo start`. `toodo restart` starts a
+server that `toodo init` installed again; on a host that runs a checkout ([host.md](host.md)) use
+`systemctl --user restart toodo.service`. `toodo start` and `toodo init` stop with
 `127.0.0.1:47616 is already in use by another program; pick another port with: toodo init --port <port>`
 when another program has the port; run the command it prints.
 
@@ -34,7 +34,7 @@ before this default, answers on the server itself only (run `toodo init --listen
 
 When the database is damaged, the server stops at start and the web app and
 `POST /api/backups/restore` cannot restore a backup. `toodo start` then ends with
-`toodo-server exited (exit status: 1) before it accepted connections`, and `toodo logs`
+`toodo-server exited (exit status: 1) before it accepted connections`, and the server log
 shows the cause, e.g.
 `cannot back up .../toodo.sqlite3 before migrating it to the schema of this version: database error: file is not a database`.
 Put a backup in its place by hand:
