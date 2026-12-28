@@ -57,17 +57,20 @@ from recorded facts: status changes and their reasons, decision notes, reference
 completion notes you write. Commit and pull request figures recorded by earlier versions
 still show in the periods they cover.
 
-- A summary counts the tasks completed, awaiting completion, started, and planned, and
-  what was completed by type and by workspace. Commits and pull request changes show
-  when a listed task links a pull request.
-- "Plan vs actual" compares estimates with active time and due dates with completion
-  dates, when tasks have them; a year adds a "Year in review" section.
-- Each task is listed once, under the most advanced milestone it reached in the period,
-  with its references and completion note.
-- Export & advanced copies the recap as Markdown, saves it as Markdown, CSV, or a
-  snapshot, or prints it. Its "Show advanced details" adds the median lead, cycle,
-  active, and review times, the commit count, the time zone, and saved recaps; the
-  choice is kept in the browser.
+- One line of numbers counts completed tasks, tasks ended without changes, remaining
+  work, and commits, leaving out any that are zero. Pull request changes and
+  completions per month show when there are values.
+- More than 10 completed tasks are sorted into "New and changed", "Fixed", "Looked
+  into", "Upkeep and checks", and "Ended without changes", with follow-ups folded under
+  the task they came from. 10 or fewer form one list, each with the first sentence of its
+  completion note.
+- "Remaining work" lists the tasks with activity in the period that weren't completed in
+  it and are still open. A task's "Details" holds its labels, full completion note, time,
+  waits, and commits.
+- "Time and plan" shows median durations, estimates against active time, due dates met,
+  and late tasks, when there are any. A year adds a "Year in review" section.
+- Export copies the recap as Markdown, saves it as Markdown, CSV, or a snapshot, prints
+  it, or changes the recap's time zone. Saved recaps are listed whenever there are some.
 
 The recap is the source for status updates and a year-end report.
 [docs/architecture.md](docs/architecture.md#review) defines each number.

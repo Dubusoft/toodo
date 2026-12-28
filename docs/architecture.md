@@ -324,18 +324,20 @@ kept apart from it.
   period `[start, end)` from midnight of the first day to midnight after the last day in
   its review time zone, so the same days give the same numbers on every device.
 - The review time zone is a server setting (`settings` table), changed from the Recap
-  page (Change time zone, with Export & advanced > Show advanced details) or with `set_review_time_zone`; until one is set, it's the
-  server's own time zone (UTC when that has no IANA name). The review's monthly counts are
-  in it too.
-- A review can be saved as a snapshot (Export & advanced > Save as snapshot, or
+  page (Export > Change time zone) or with `set_review_time_zone`; until one is set, it's
+  the server's own time zone (UTC when that has no IANA name). The review's monthly counts
+  are in it too.
+- A review can be saved as a snapshot (Export > Save as snapshot, or
   `save_review_snapshot`): the server stores its reviewed tasks as JSON, the names of
   their workspaces, the time zone, and the Markdown and CSV reports in
-  `review_snapshots`. Reopening it from Saved recaps (shown with the advanced details) shows and exports exactly what was
-  saved, with durations and due dates judged at the time it was saved, however the tasks
-  change later. Snapshots are kept until deleted and aren't merged by
-  `toodo-server import`.
-- The review can be narrowed to one workspace and to one label. The summary, plan, and
-  exports cover the narrowed tasks.
+  `review_snapshots`. Reopening it from Saved recaps (listed whenever there are some) shows
+  and exports exactly what was saved, with durations and due dates judged at the time it
+  was saved, however the tasks change later. Snapshots are kept until deleted and aren't
+  merged by `toodo-server import`.
+- The review can be narrowed to one workspace and to one label; the label filter shows
+  only when the period has labels. The screen and the exports cover the narrowed tasks.
+  Filters that match nothing offer Clear filters. A period without records offers the
+  period before and has no Export.
 - A task is in the review when it reached a milestone in the period (or, for past
   periods, got a historic commit record in it). Its outcome is the most advanced
   milestone reached in the period, in this order:
@@ -348,15 +350,42 @@ kept apart from it.
   | Worked on | No milestone, but a historic commit record |
   | Planned | `plannedAt` |
 
-- Each task is listed once, under its outcome, with its workspace, the time of the
-  outcome, its completion note, its refs, and the decision notes left in the period. A
+- The Markdown report lists each task once, under its outcome, with its workspace, the
+  day of the outcome, its completion note, its refs, and the notes left in the period. A
   started task also shows its active time (`in_progress` or `in_review`) against its
   waiting time (back in `planned` after its first start: paused, blocked by a
   prerequisite, or reopened, until it was started again), and each wait in the period
   with the reason its event recorded; time still under way counts until now. The CSV
   export has both as `Active hours` and `Waiting hours`.
-- A summary leads the review: the count of tasks per outcome, completed tasks by task
-  type and by workspace, and the median durations of the tasks completed in the period:
+- The screen opens with one line of numbers, leaving out any that are zero: completed
+  tasks, tasks ended without changes (concluded without adopting), remaining work, and
+  commits. Pull request changes and completions per month (for a period over several
+  calendar months) show when there are values.
+- With more than 10 completed tasks, the screen sorts them into five sections:
+
+  | Section | Tasks |
+  | --- | --- |
+  | New and changed | `feat`, `modify` |
+  | Fixed | `fix` |
+  | Looked into | `rnd` |
+  | Upkeep and checks | `refactor`, `docs`, `test`, `chore` |
+  | Ended without changes | Concluded without adopting, of any type |
+
+  A follow-up folds under the task it came from: the first `#N` in its title that is
+  another task completed in the period with a lower number. A task that ended without
+  changes keeps its own row, and its follow-ups join the task above it. Related links
+  play no part. A thread of a task and its follow-ups sits in the section of the original
+  task. Each section shows three tasks, those with the most follow-ups first, until "Show
+  N more" is pressed.
+- With 10 or fewer completed tasks, the screen lists them in one open list, each with the
+  first sentence of its completion note.
+- "Remaining work" holds the tasks with activity in the period, not completed in it, that
+  are still open now; deleted tasks and tasks finished later are left out. It starts
+  folded beside the sections.
+- "Details" of a task holds its labels, full completion note, active and waiting time
+  (from one hour), waits, and commits.
+- The screen's "Time and plan" and the Markdown report's summary give the median durations
+  of the tasks completed in the period; the screen shows those of at least one hour:
 
   | Duration | From | To |
   | --- | --- | --- |
@@ -367,16 +396,17 @@ kept apart from it.
 
   Cycle time includes pauses and active time leaves them out, so the two together show
   how long a task took and how long it was worked on. A task without one of the
-  milestones (or without status history, for active time) is left out of that median. A
-  period over several calendar months also counts the tasks completed in each month.
-  The review also says how many completed tasks were concluded without adopting them;
-  the Markdown report marks those tasks "not adopted" and lists their conclusion.
-- When reviewed tasks have estimates or due dates, a "Plan vs actual" section compares the
-  plan with what happened: the summed estimates of the completed tasks against their
-  summed active time, how many completed tasks met their due date, and the late tasks:
+  milestones (or without status history, for active time) is left out of that median.
+- The Markdown report also counts the completed tasks by task type and by workspace, and
+  those of each month in a period over several calendar months. It says how many were
+  concluded without adopting them, marks those "not adopted", and lists their conclusion.
+- When reviewed tasks have estimates or due dates, "Time and plan" and the Markdown report
+  compare the plan with what happened: the summed estimates of the completed tasks against
+  their summed active time, how many completed tasks met their due date, and the late tasks:
   those completed after their due date, and open tasks whose due date passed before the
-  end of the period (or before now, while the period is under way). The Markdown report
-  adds these lines to its summary and a "Late" section.
+  end of the period (or before now, while the period is under way). The screen shows each
+  only when it has a value. The Markdown report puts the first two in its summary and the
+  late tasks in a "Late" section.
 - A year review adds a "Year in review" section, also in its Markdown report, from the
   tasks completed in the year: every completed `rnd` task with whether it was adopted and
   its conclusion, and the three tasks whose active time overran their estimate the most.
@@ -392,7 +422,8 @@ kept apart from it.
   the same report from the MCP tool `review_report`, and the CLI prints it with
   `toodo review` (see [server.md](server.md)).
 - Printing the review (Export > Print or save as PDF, or the browser's print command)
-  leaves out the sidebar, the controls, and banners, and uses the light theme.
+  leaves out the sidebar, the controls, and banners, uses the light theme, and opens every
+  fold, so the page holds every task.
 
 ### Review Summaries
 

@@ -1,15 +1,17 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { ReviewEntry, Task, Workspace } from "@/lib/bindings";
+import type { ReviewEntry, Task } from "@/lib/bindings";
 import {
   addDays,
+  completedSections,
   dayIn,
   filterEntries,
   formatDuration,
-  groupByOutcome,
+  noteLead,
   periodContaining,
   periodLabel,
   planVsActual,
   pullRequestRef,
+  remainingEntries,
   reviewLabels,
   shiftPeriod,
   startOfWeek,
@@ -105,16 +107,6 @@ function snapshot(number: number): NonNullable<ReviewEntry["pullRequest"]> {
   };
 }
 
-const toodo: Workspace = {
-  id: 1,
-  name: "toodo",
-  description: null,
-  repository: null,
-  machine: null,
-  archivedAt: null,
-};
-const herdr: Workspace = { ...toodo, id: 2, name: "herdr" };
-
 describe("startOfWeek", () => {
   it("finds the Monday of the week, Sunday included", () => {
     expect(startOfWeek(new Date(2026, 9, 12, 0, 0))).toBe("2026-10-12");
@@ -197,22 +189,127 @@ describe("periodLabel", () => {
   });
 });
 
-describe("groupByOutcome", () => {
-  it("orders groups from most advanced and drops empty ones", () => {
-    const groups = groupByOutcome([entry(1, "planned"), entry(2, "completed"), entry(3, "planned")]);
+describe("completedSections", () => {
+  const at = local(2026, 5, 1);
+  const done = (id: number, overrides: Partial<Task> = {}, completedAt = at) =>
+    completed(id, completedAt, {}, overrides);
+  const shape = (entries: ReviewEntry[]) =>
+    completedSections(entries).map(({ section, tasks, threads }) => ({
+      section,
+      tasks,
+      threads: threads.map(({ entry, followUps }) => [entry.task.id, followUps.map(({ task }) => task.id)]),
+    }));
 
-    expect(groups.map((group) => [group.outcome, group.entries.map((e) => e.task.id)])).toEqual([
-      ["completed", [2]],
-      ["planned", [1, 3]],
+  it("sorts completed tasks into sections by type, a result that was not adopted last whatever its type", () => {
+    const types = ["chore", "test", "docs", "refactor", "rnd", "fix", "modify", "feat"] as const;
+    const entries = [
+      ...types.map((taskType, index) => done(index + 1, { taskType })),
+      done(9, { taskType: "feat", resolution: "not_adopted" }),
+      entry(10, "started"),
+    ];
+
+    expect(shape(entries).map(({ section, threads }) => [section, threads.map(([id]) => id)])).toEqual([
+      ["changed", [8, 7]],
+      ["fixed", [6]],
+      ["learned", [5]],
+      ["maintained", [4, 3, 2, 1]],
+      ["unchanged", [9]],
     ]);
+  });
+
+  it("folds a chain of follow-ups under its first task, in that task's section, each task once", () => {
+    const entries = [
+      done(3, { title: "Tidy up after #2", taskType: "chore" }),
+      done(2, { title: "Repair #1", taskType: "fix" }),
+      done(1),
+    ];
+
+    expect(shape(entries)).toEqual([{ section: "changed", tasks: 3, threads: [[1, [2, 3]]] }]);
+  });
+
+  it("passes over a task that was not adopted, which keeps no follow-ups", () => {
+    const entries = [
+      done(1),
+      done(2, { title: "Try another way for #1", resolution: "not_adopted" }),
+      done(3, { title: "Repair #2", taskType: "fix" }),
+      done(4, { resolution: "not_adopted" }),
+      done(5, { title: "Follow up on #4" }),
+    ];
+
+    expect(shape(entries)).toEqual([
+      { section: "changed", tasks: 3, threads: [[1, [3]], [5, []]] },
+      { section: "unchanged", tasks: 2, threads: [[4, []], [2, []]] },
+    ]);
+  });
+
+  it("follows the first number in the title that names a completed task with a lower number", () => {
+    const entries = [
+      done(1),
+      done(2),
+      done(3, { title: "Move #99 and #4 and #3 next to #2, not #1" }),
+      done(4, { title: "Wait for #7" }),
+      entry(7, "started"),
+    ];
+
+    expect(shape(entries)[0].threads).toEqual([[2, [3]], [4, []], [1, []]]);
+  });
+
+  it("orders threads by follow-ups, then latest completion, and follow-ups oldest first", () => {
+    const entries = [
+      done(1, {}, at),
+      done(2, {}, at + 2 * day),
+      done(3, {}, at + day),
+      done(4, { title: "More for #1" }, at + 4 * day),
+      done(5, { title: "Again #1" }, at + 3 * day),
+    ];
+
+    expect(shape(entries)[0].threads).toEqual([[1, [5, 4]], [2, []], [3, []]]);
+  });
+});
+
+describe("remainingEntries", () => {
+  it("keeps open work, leaving out completed, done, and archived tasks", () => {
+    const entries = [
+      entry(1, "started"),
+      completed(2, local(2026, 5, 1), {}),
+      entry(3, "worked_on", { status: "done" }),
+      { ...entry(4, "planned"), archived: true },
+      entry(5, "planned", { status: "planned" }),
+    ];
+
+    expect(remainingEntries(entries).map(({ task }) => task.id)).toEqual([1, 5]);
+  });
+});
+
+describe("noteLead", () => {
+  const lead = (completionNote: string | null) => noteLead({ id: 12, title: "Add search", completionNote });
+
+  it("takes the first sentence of the first line with text", () => {
+    expect(lead("\n  Search works now. It is fast.\nMore.")).toBe("Search works now.");
+    expect(lead("Does it work? Yes")).toBe("Does it work?");
+    expect(lead("Search works。Next")).toBe("Search works。");
+    expect(lead("Shipped in v1.2 now")).toBe("Shipped in v1.2 now");
+    expect(lead("1. Index the titles. 2. Rank them")).toBe("1. Index the titles.");
+  });
+
+  it("passes over a first line that only names the task and its result", () => {
+    expect(lead("Task #12: merged.\nTitles are searchable.")).toBe("Titles are searchable.");
+    expect(lead("Add search: done\nTitles are searchable.")).toBe("Titles are searchable.");
+    expect(lead("Task #12: merged.")).toBe("Task #12: merged.");
+    expect(lead("Task #13: merged.\nTitles are searchable.")).toBe("Task #13: merged.");
+  });
+
+  it("is null without a note", () => {
+    expect(lead(null)).toBeNull();
+    expect(lead(" \n ")).toBeNull();
   });
 });
 
 describe("summarize", () => {
   const year = periodContaining("year", "2026-06-01");
 
-  it("counts outcomes, commits, and completed tasks by type and workspace", () => {
-    const fix = completed(2, local(2026, 3, 5), {}, { taskType: "fix", workspaceId: 2 });
+  it("counts completed, not adopted, and remaining tasks, commits, and completions per month", () => {
+    const dropped = completed(2, local(2026, 3, 5), {}, { resolution: "not_adopted" });
     const worked = entry(4, "worked_on");
     worked.commits = [
       { taskId: 4, sha: "a", message: "A", author: "Ada", committedAt: worked.at },
@@ -220,25 +317,14 @@ describe("summarize", () => {
     ];
     const summary = summarize(
       year,
-      [completed(1, local(2026, 3, 1), {}), fix, completed(3, local(2026, 10, 1), {}), worked, entry(5, "started")],
-      [toodo, herdr],
+      [completed(1, local(2026, 3, 1), {}), dropped, completed(3, local(2026, 10, 1), {}), worked, entry(5, "started")],
       zone,
     );
 
-    expect(summary.outcomes).toEqual([
-      { outcome: "completed", count: 3 },
-      { outcome: "started", count: 1 },
-      { outcome: "worked_on", count: 1 },
-    ]);
+    expect(summary.completed).toBe(3);
+    expect(summary.notAdopted).toBe(1);
+    expect(summary.remaining).toBe(2);
     expect(summary.commits).toBe(2);
-    expect(summary.completedByType).toEqual([
-      { taskType: "feat", count: 2 },
-      { taskType: "fix", count: 1 },
-    ]);
-    expect(summary.completedByWorkspace).toEqual([
-      { workspace: "toodo", count: 2 },
-      { workspace: "herdr", count: 1 },
-    ]);
     expect(summary.completedPerMonth).toHaveLength(12);
     expect(summary.completedPerMonth?.[2]).toEqual({ month: "2026-03", count: 2 });
     expect(summary.completedPerMonth?.[9]).toEqual({ month: "2026-10", count: 1 });
@@ -257,7 +343,6 @@ describe("summarize", () => {
           milestones: { ...entry(4, "started").task.milestones, plannedAt: end - 100 * day, startedAt: end },
         }),
       ],
-      [toodo],
       zone,
     );
 
@@ -268,12 +353,12 @@ describe("summarize", () => {
   });
 
   it("leaves out durations without data and months for a period inside one month", () => {
-    const summary = summarize(periodContaining("month", "2026-10-01"), [entry(1, "started")], [toodo], zone);
+    const summary = summarize(periodContaining("month", "2026-10-01"), [entry(1, "started")], zone);
 
     expect(summary.leadTime).toBeNull();
-    expect(summary.completedByType).toEqual([]);
+    expect(summary.completed).toBe(0);
     expect(summary.completedPerMonth).toBeNull();
-    expect(summarize({ kind: "custom", from: "2026-10-30", to: "2026-11-02" }, [], [], zone).completedPerMonth).toEqual([
+    expect(summarize({ kind: "custom", from: "2026-10-30", to: "2026-11-02" }, [], zone).completedPerMonth).toEqual([
       { month: "2026-10", count: 0 },
       { month: "2026-11", count: 0 },
     ]);
@@ -292,7 +377,7 @@ describe("summarize", () => {
       ],
     });
 
-    const summary = summarize(year, [resumed], [toodo], zone);
+    const summary = summarize(year, [resumed], zone);
 
     expect(summary.cycleTime).toEqual({ median: 10 * day, tasks: 1 });
     expect(summary.activeTime).toEqual({ median: 3 * day, tasks: 1 });
@@ -303,7 +388,7 @@ describe("summarize", () => {
     const lateOnMarch31 = completed(1, Date.UTC(2026, 2, 31, 20) / 1000, {});
 
     const count = (timeZone: string) =>
-      summarize(spring, [lateOnMarch31], [toodo], timeZone).completedPerMonth?.find(({ count }) => count > 0)?.month;
+      summarize(spring, [lateOnMarch31], timeZone).completedPerMonth?.find(({ count }) => count > 0)?.month;
 
     expect(count("UTC")).toBe("2026-03");
     expect(count("Asia/Seoul")).toBe("2026-04");
@@ -377,6 +462,14 @@ describe("planVsActual", () => {
     expect(planVsActual(weekEnd, [entry(5, "started")], reviewNow)).toBeNull();
   });
 
+  it("is null when an estimate or an open due date leaves nothing to compare", () => {
+    const entries = [
+      entry(1, "started", { estimate: { unit: "hours", amount: 2 }, dueDate: "2026-10-20" }),
+      completed(2, local(2026, 10, 13), {}, { estimate: { unit: "hours", amount: 1 } }),
+    ];
+
+    expect(planVsActual(weekEnd, entries, reviewNow)).toBeNull();
+  });
 });
 
 describe("yearInReview overruns", () => {
