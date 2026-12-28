@@ -397,8 +397,6 @@ export const takeCarriedReminders = (stateDir: string): string[] =>
 
 /** Owner chat lines. */
 const OWNER_LINE = /^INBOUND\b/;
-/** The owner's sticky notes: listed right after the owner chat, under `## memo`, and never counted as chat to answer. */
-const MEMO_LINE = /^STICKY_NOTE\b/;
 
 const metaHeader = (meta: TakenEvent["meta"]): string =>
   `## ${[meta?.lane ? `lane ${meta.lane}` : "", meta?.thread ? `thread ${meta.thread}` : "", meta?.cwd ? `cwd ${meta.cwd}` : ""].filter(Boolean).join("  ")}`;
@@ -409,7 +407,7 @@ const metaHeader = (meta: TakenEvent["meta"]): string =>
  * was nothing.
  * When any event carries meta, the events are grouped under `## lane <lane>  thread <thread>  cwd <cwd>` headers in
  * first-seen order (absent parts omitted), and the events without meta follow under `## other`. Owner chat leads under
- * `## owner` and the owner's sticky notes follow under `## memo`, ahead of the lane groups. An event `resolves`
+ * `## owner`, ahead of the lane groups. An event `resolves`
  * accepts (one that opens a decision obligation) reads `id<TAB>[resolve] line`.
  */
 export const takeOutput = (result: Take, resolves: (line: string) => boolean = () => false): string[] => {
@@ -417,15 +415,13 @@ export const takeOutput = (result: Take, resolves: (line: string) => boolean = (
   const text = (event: TakenEvent): string => `${event.id}\t${resolves(event.line) ? "[resolve] " : ""}${event.line}`;
   // Owner chat leads, whatever lane groups follow: it never hides behind lane output (log order kept within each part).
   const ownerEvents: TakenEvent[] = [];
-  const memoEvents: TakenEvent[] = [];
   const rest: TakenEvent[] = [];
-  for (const event of result.events) (OWNER_LINE.test(event.line) ? ownerEvents : MEMO_LINE.test(event.line) ? memoEvents : rest).push(event);
-  const events = [...ownerEvents, ...memoEvents, ...rest];
+  for (const event of result.events) (OWNER_LINE.test(event.line) ? ownerEvents : rest).push(event);
+  const events = [...ownerEvents, ...rest];
   let body: string[];
   if (events.some((event) => event.meta)) {
     const groups = new Map<string, string[]>();
     const owner = ownerEvents.map(text);
-    const memo = memoEvents.map(text);
     const other: string[] = [];
     for (const event of rest) {
       if (!event.meta) { other.push(text(event)); continue; }
@@ -434,7 +430,7 @@ export const takeOutput = (result: Take, resolves: (line: string) => boolean = (
       if (lines) lines.push(text(event));
       else groups.set(header, [text(event)]);
     }
-    body = [...(owner.length ? ["## owner", ...owner] : []), ...(memo.length ? ["## memo", ...memo] : []), ...[...groups].flatMap(([header, lines]) => [header, ...lines]), ...(other.length ? ["## other", ...other] : [])];
+    body = [...(owner.length ? ["## owner", ...owner] : []), ...[...groups].flatMap(([header, lines]) => [header, ...lines]), ...(other.length ? ["## other", ...other] : [])];
   } else body = events.map(text);
   return [
     ...body,
