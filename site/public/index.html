@@ -14,7 +14,12 @@
   <link rel="stylesheet" href="/styles.css">
   <!-- Without JS the session check never runs and the download list cannot ask which builds exist, so neither may stay hidden. -->
   <noscript><style>.account-nav[aria-busy="true"] { visibility: visible; } .desktop-links [data-target][hidden] { display: inline-flex; }</style></noscript>
-  <script>document.documentElement.classList.add("js")</script>
+  <script>
+    document.documentElement.classList.add("js");
+    // The app store of a visitor on a phone or tablet. An iPad reports a Mac platform; its touch screen gives it away.
+    if (/Android/.test(navigator.userAgent)) document.documentElement.dataset.mobile = "android";
+    else if (/iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1)) document.documentElement.dataset.mobile = "ios";
+  </script>
   <script type="module" src="/account-nav.js"></script>
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="Toodo">
@@ -86,7 +91,25 @@
           <a class="btn btn--primary" id="hero-download" href="#download"><svg class="icon" aria-hidden="true"><use href="#icon-download"/></svg><span>Download the desktop app</span></a>
           <a class="btn btn--ghost" href="https://github.com/Dubusoft/toodo/blob/main/docs/quickstart.md">Quickstart <svg class="icon arrow" aria-hidden="true"><use href="#icon-arrow"/></svg></a>
         </div>
-        <p class="hero-note rise" style="--delay: 200ms">Windows, macOS, and Linux. Installs and starts the Toodo server on this computer.<br><a href="#mobile">Mobile app</a> <span aria-hidden="true">·</span> <a href="#download">Other platforms</a> <span aria-hidden="true">·</span> <a href="#server">Install on a server</a></p>
+        <div class="store-badges hero-stores rise" style="--delay: 180ms">
+          <a data-store="ios" href="https://apps.apple.com/us/app/toodo-tasks/id6842308176"><img src="/assets/app-store-badge.svg" width="120" height="40" alt="Download on the App Store"></a>
+          <a data-store="android" href="https://play.google.com/store/apps/details?id=com.dubusoft.toodo"><img class="store-badge-google" src="/assets/google-play-badge.png" width="646" height="250" alt="Get it on Google Play"></a>
+        </div>
+        <script>
+          // On a phone or tablet its own store comes first and the desktop download steps back. This runs before the first
+          // paint so nothing jumps, and moves the element rather than its box so the focus order matches what is seen.
+          (() => {
+            const { mobile } = document.documentElement.dataset;
+            if (!mobile) return;
+            const stores = document.querySelector(".hero-stores");
+            for (const link of stores.querySelectorAll("[data-store]")) link.hidden = link.dataset.store !== mobile;
+            document.querySelector(".hero-cta").before(stores);
+            const desktop = document.getElementById("hero-download");
+            desktop.classList.replace("btn--primary", "btn--ghost");
+            desktop.querySelector("span").textContent = "Desktop app";
+          })();
+        </script>
+        <p class="hero-note rise" style="--delay: 200ms">The desktop app installs and starts the Toodo server on Windows, macOS, or Linux. The mobile app connects to it.<br><a href="#install">Other platforms</a> <span aria-hidden="true">·</span> <a href="#server">Install on a server</a></p>
         <p class="hero-makers rise" style="--delay: 220ms">Made by <a href="https://dubusoft.com">Dubusoft</a>. MIT licensed, on <a href="https://github.com/Dubusoft/toodo">GitHub</a>.</p>
       </div>
 
@@ -374,9 +397,9 @@
         const heroLabel = hero.querySelector("span");
         const fallbackLabel = heroLabel.textContent;
         const platform = (navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || navigator.userAgent;
-        // An iPad reports a Mac platform; its touch screen gives it away, and like a phone it gets the list.
-        const os = /win/i.test(platform) ? "windows" : /mac/i.test(platform) ? (navigator.maxTouchPoints > 1 ? null : "macos")
-          : /linux|x11/i.test(platform) && !/android/i.test(navigator.userAgent) ? "linux" : null;
+        // A phone or tablet runs none of the builds, so it gets the list.
+        const os = document.documentElement.dataset.mobile ? null
+          : /win/i.test(platform) ? "windows" : /mac/i.test(platform) ? "macos" : /linux|x11/i.test(platform) ? "linux" : null;
         const rows = [...desktop.querySelectorAll("[data-os]")];
         for (const row of rows) row.toggleAttribute("data-current", row.dataset.os === os);
         // The hero names the OS at once, but links to its build only once the list confirms there is one.
