@@ -22,7 +22,7 @@ afterEach(() => { for (const done of cleanups.splice(0)) done(); });
 
 const choices = { question: "Which path?", options: ["Keep", "Replace", "Drop"], recommend: 2, reason: "smaller", waiting: "the choice", blocking: true };
 
-type Posted = { id: number; threadId: number | null; body: string; actions: { key: string; label: string; style?: string }[]; handles: number[]; changeable: boolean; form?: unknown };
+type Posted = { id: number; threadId: number | null; body: string; actions: { key: string; label: string; style?: string }[]; handles: number[]; changeable: boolean; form?: unknown; attachments?: unknown };
 
 /**
  * toodo-server's chat tools as Dori calls them, in memory: task threads, posts, the waiting marks with their questions,
@@ -60,6 +60,7 @@ const fakeToodo = ({ keepsQuestion = true, decided = false, formNotice = false }
           if (fail.reply) throw new Error("post failed");
           const post: Posted = { id: ++ids, threadId: (args.thread_id as number | undefined) ?? null, body: args.body as string, actions: (args.actions as Posted["actions"] | undefined) ?? [], handles: args.handles as number[], changeable: args.changeable === true };
           if (args.form !== undefined) post.form = args.form;
+          if (args.attachments !== undefined) post.attachments = args.attachments;
           posts.push(post);
           events.push("reply");
           return { id: post.id, channelId: 1, threadId: post.threadId, author: "agent", body: post.body, attachments: [] };
@@ -307,6 +308,52 @@ test("a request card names its file as written, outside the supervisor's home to
   expect(body).not.toContain("chmod");
   expect(body).toContain("이유: the old [REDACTED] was revoked");
   expect(body).not.toContain(token);
+});
+
+test("a request card carries no captures and keeps its text, and a lead's form asks for none", async () => {
+  const w = world();
+  const text = serializeRequestText({ need: "the code shown in login.png", reason: "login", waiting: "deploy", blocking: true });
+  await w.ask("ap-1734-1", 1734, text);
+  const asked: string[] = [];
+  const ctx: DecisionContext = { ...w.ctx, captures: async (d) => { asked.push(d.id); return { attachments: [41], missed: true }; } };
+  await openLaneDecision(ctx, { key: "ap-1735-1", task: 1735, thread: "toodo:thread/99" }, { id: "request", text });
+  await openOwnerDecision(ctx, { ...choices, source: "lead", task: 1736 });
+  expect(asked).toEqual([]);
+  const [plain, request, lead] = w.toodo.posts;
+  expect(request?.body).toBe((plain?.body ?? "").replace("d1", "d2").replaceAll("1734", "1735"));
+  expect(request).not.toHaveProperty("attachments");
+  expect(request?.form).toBeUndefined();
+  expect(lead).not.toHaveProperty("attachments");
+});
+
+test("a form with missed captures says so on its first item with room, never in the stored decision", async () => {
+  const w = world();
+  const ctx: DecisionContext = { ...w.ctx, captures: async () => ({ attachments: [41, 42], missed: true }) };
+  const fixture = interviewFixture();
+  const full = Array.from({ length: 6 }, (_, i) => ({ label: `L${i}`, text: "x" }));
+  const items = fixture.form.items.map((item, i) => (i === 0 ? { ...item, details: full } : item));
+  const opened = await openLaneDecision(ctx, { key: "ap-1731-1", task: 1731, thread: "toodo:thread/99" },
+    { id: "form", text: serializeInterviewText({ ...fixture, form: { ...fixture.form, items } }) });
+  const note = { label: "캡처", text: "일부 캡처를 첨부하지 못했습니다. 필요하시면 레인에 캡처를 다시 요청해 주세요." };
+  const posted = w.toodo.posts[0]?.form as { items: { details: unknown[] }[] };
+  expect(w.toodo.posts[0]?.attachments).toEqual([41, 42]);
+  expect(posted.items.map((i) => i.details)).toEqual([full, [{ label: "근거", text: "Less work" }, note], [{ label: "근거", text: "Less work" }]]);
+  expect(JSON.stringify(w.decision(opened?.decision.id ?? ""))).not.toContain("캡처");
+});
+
+test("a card posted before a crash is taken as the decision's card when its captures got other ids", async () => {
+  const w = world();
+  const ctx: DecisionContext = {
+    ...w.ctx, captures: async () => ({ attachments: [41], missed: false }),
+    toodo: () => ({
+      taskThread: (task, title) => w.toodo.chat.taskThread(task, title), ensureOpen: (id) => w.toodo.chat.ensureOpen(id),
+      awaiting: (thread, on, question) => w.toodo.chat.awaiting(thread, on, question),
+      reply: async () => { throw new Error("effect_key \"k\" already posted chat message 77 with other content; resend the exact earlier content"); },
+    }),
+  };
+  const opened = await openLaneDecision(ctx, { key: "ap-1731-1", task: 1731, thread: "toodo:thread/99" },
+    { id: "form", text: serializeInterviewText(interviewFixture()) });
+  expect(opened?.decision).toMatchObject({ state: "open", message: "77", toodo: { message: 77, awaiting: true } });
 });
 
 test("a decision without a task gets its card in the Toodo thread it was asked from, and only one with neither goes to the default room", async () => {

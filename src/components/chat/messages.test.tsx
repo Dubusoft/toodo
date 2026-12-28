@@ -1,10 +1,15 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { REQUEST_TAG } from "@/components/chat/decision-panel";
 import { receipt } from "@/components/chat/messages";
 import { message, mocked, renderChat, serve, setupChatTests } from "@/components/chat/test-fixtures";
 import type { ChatMessage } from "@/lib/bindings";
 import { en } from "@/locales/en";
+
+vi.mock("@/web/session", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/web/session")>()),
+  apiRequest: vi.fn(async (path: string) => new Response(path)),
+}));
 
 vi.mock("@/lib/bindings", () => ({
   commands: {
@@ -130,6 +135,48 @@ describe("Dori's cards in the chat", () => {
     expect(within(card).getByRole("tablist", { name: "Questions" })).toBeInTheDocument();
     expect(within(card).getByRole("tabpanel", { name: "1/1" })).toHaveTextContent("When should it ship?");
     expect(within(card).queryByRole("button", { name: "Message actions" })).not.toBeInTheDocument();
+  });
+
+  it("shows a form's photos once, above its title on every tab, and its other files under it", async () => {
+    // jsdom has no object URLs.
+    URL.createObjectURL = () => `blob:${crypto.randomUUID()}`;
+    onTestFinished(() => void Reflect.deleteProperty(URL, "createObjectURL"));
+    serve([
+      message(1, "agent", "[Interview] New header", {
+        form: {
+          form: {
+            title: "New header",
+            items: [{ id: "A", question: "Ship it?", details: [], options: ["Approve", "Reject"], recommend: null, allowText: false }],
+          },
+          draft: [],
+          draftAt: null,
+          submitted: null,
+        },
+        attachments: [
+          { id: 1, name: "header.png", contentType: "image/png", size: 2048 },
+          { id: 2, name: "notes.pdf", contentType: "application/pdf", size: 2048 },
+        ],
+      }),
+    ]);
+    renderChat();
+    fireEvent.click(await screen.findByRole("button", { name: "Open chat" }));
+
+    await screen.findByText("New header");
+    const card = row(1);
+    const photos = await within(card).findAllByRole("button", { name: "header.png" });
+    // Once, in the card: not again in a bubble of its own under the form's buttons.
+    expect(photos).toHaveLength(1);
+    const [photo] = photos;
+    // Before the form's title, so the person sees it before answering.
+    const title = within(card).getByText("New header");
+    expect(photo.compareDocumentPosition(title) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const files = within(card).getByRole("list", { name: "Attachments" });
+    expect(within(files).getByRole("button", { name: /notes\.pdf/ })).toBeInTheDocument();
+
+    // It stays in view on the review too.
+    fireEvent.click(within(card).getByRole("tab", { name: "Review" }));
+    expect(within(card).getByRole("tabpanel", { name: "Review" })).toBeInTheDocument();
+    expect(photo).toBeInTheDocument();
   });
 });
 
