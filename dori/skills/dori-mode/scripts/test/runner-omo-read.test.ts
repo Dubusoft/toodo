@@ -721,6 +721,74 @@ test("a session file whose newest line is longer than the tail read pages before
   }
 });
 
+/** A blocking question's answer as omo records it while the question's call waits: held in a `work-custody` line. */
+const queuedAnswer = JSON.stringify({
+  type: "custom", customType: "work-custody",
+  data: {
+    state: "queued",
+    payload: {
+      message: {
+        role: "custom", customType: "session_control_delivery", content: "answer", details: { delivery_id: "q1" },
+      },
+    },
+  },
+});
+
+test("a page never starts at an answer queued between a question and its result", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "omo-read-"));
+  try {
+    // The newest LANE_CONVERSATION_MAX_ENTRIES entries start at the queued answer, between the call and its result.
+    const later = Array.from({ length: LANE_CONVERSATION_MAX_ENTRIES - 1 }, (_, i) => `m${i}`);
+    const lines = [
+      fileLine(user("before")), fileLine(assistant(call("ask_user_question"))), queuedAnswer,
+      fileLine(tool("answered")),
+      ...later.map((t) => fileLine(user(t))),
+    ];
+    await writeFile(join(dir, `2026-12-18T00-07-50-438Z_${SESSION}.jsonl`), file(...lines));
+
+    const window = sessionWindow((await readSessionTail(dir, SESSION))!, { cwd: "/repo", older: true });
+    const all = await pagedBack(dir, window);
+    expect(said({ entries: all, more: false, state: null }))
+      .toEqual(["user:before", "tool:ask_user_question", "user:answer", ...later.map((t) => `user:${t}`)]);
+    expect(new Set(all.map((e) => e.id)).size).toBe(all.length);
+    expect(all[1]).toMatchObject({ kind: "tool", output: "answered" });
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("a page never starts between parallel calls' results when a message was delivered between them", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "omo-read-"));
+  try {
+    // The newest LANE_CONVERSATION_MAX_ENTRIES entries start at the delivery, after the first result only.
+    const later = Array.from({ length: LANE_CONVERSATION_MAX_ENTRIES - 1 }, (_, i) => `m${i}`);
+    const lines = [
+      fileLine(user("before")), fileLine(assistant(call("read"), call("ask_user_question"))),
+      fileLine(tool("file text")),
+      queuedAnswer, fileLine(tool("answered")), ...later.map((t) => fileLine(user(t))),
+    ];
+    await writeFile(join(dir, `2026-12-18T00-07-50-438Z_${SESSION}.jsonl`), file(...lines));
+    const calls = ["tool:read", "tool:ask_user_question"];
+    const entries = ["user:before", ...calls, "user:answer", ...later.map((t) => `user:${t}`)];
+    const expectWhole = (all: ReturnType<typeof sanitizeConversation>["entries"]) => {
+      expect(said({ entries: all, more: false, state: null })).toEqual(entries);
+      expect(new Set(all.map((e) => e.id)).size).toBe(all.length);
+      expect(all.slice(1, 3)).toMatchObject([{ output: "file text" }, { output: "answered" }]);
+    };
+
+    const window = sessionWindow((await readSessionTail(dir, SESSION))!, { cwd: "/repo", older: true });
+    expectWhole(await pagedBack(dir, window));
+
+    // A slice whose first line is the first result: its call lies before it, so no entry up to the second result may
+    // start the page, the slice's first entry included.
+    const from = lines.slice(0, 2).reduce((sum, line) => sum + Buffer.byteLength(line) + 1, 0);
+    const cut = sessionWindow({ text: file(...lines.slice(2)), from }, { cwd: "/repo", older: true });
+    expectWhole(await pagedBack(dir, cut));
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test("an omo window placed in the session file says where its oldest message starts, only when asked and older ones exist", async () => {
   const items = [user("brief"), assistant(text("on it"))];
   const older = fileLine(user("earlier"));
