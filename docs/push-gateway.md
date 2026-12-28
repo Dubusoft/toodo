@@ -120,8 +120,9 @@ Opening (on the device), with the device's X25519 secret key:
 3. AES-256-GCM decryption, which fails on any changed byte.
 
 The plaintext is the UTF-8 JSON of the notification, the same object the web app's service worker gets through Web
-Push, or of the clear signal (see [Clearing Finished Decisions](#clearing-finished-decisions)), which Web Push never
-carries. Each envelope has its own ephemeral key, so a key and iv are never reused.
+Push, or of the clear signal, which Web Push never carries. A notification to an iOS app may also have `settled`; for
+both, see [Clearing Finished Decisions](#clearing-finished-decisions). Each envelope has its own ephemeral key, so a
+key and iv are never reused.
 
 How the envelope reaches the app:
 
@@ -168,8 +169,9 @@ which the app embeds.
   reads `e` from the push, opens it, and replaces the placeholder alert with the notification's title and body (the
   title falls back to "Toodo", the body to "Open Toodo to see what changed."). Its `tag` becomes the thread
   identifier, and `taskId`, `chat`, `channelId`, `threadId`, `stickyNoteId`, and `tag` are copied into the
-  notification's user info. If anything fails, or the extension runs out of time, the generic alert from the gateway
-  is shown as it is.
+  notification's user info. Before it shows the notification, it removes the delivered ones whose `tag` is listed in
+  `settled` (see [Clearing on iOS](#clearing-on-ios)). If the envelope can't be opened, the generic alert from the
+  gateway is shown as it is.
 - [`Shared/PushEnvelope.swift`](../mobile/ios/App/Shared/PushEnvelope.swift), compiled into both targets, opens the
   envelope with CryptoKit and keeps the device key in the keychain (`PushKeyStore`). The extension only reads the
   key, and only the app creates it.
@@ -290,6 +292,26 @@ notification's collapse id. Its urgency is always `normal`, because Android lowe
 high-priority pushes show nothing; a dozing device may therefore get it late. It shows and sounds nothing. Older
 Android builds don't say `clears`, since they would show the signal as a notification.
 
+### Clearing on iOS
+
+An iPhone clears a finished decision with the next notification it gets, not at once. Every notification the server
+delivers to an `apns` device, except the test notification, carries `"settled": ["<tag>", ...]` in its sealed JSON:
+the tags of the decisions settled last, newest first, at most 20 (`SETTLED_TAGS` in
+[`server/src/push/deliver.ts`](../server/src/push/deliver.ts)). A decision that still waits is never listed, also when
+it was raised again under a tag settled before. The Notification Service Extension removes the delivered notifications
+with those tags before it shows the new one. iOS runs the extension for every alert push, so this also works after the
+app was force-quit.
+
+The field is left out when nothing has settled, and when the envelope would be longer than `MAX_ENVELOPE_BYTES` with
+it, so it never costs a notification. App versions without support ignore it. Android apps and browsers never get it.
+
+The server doesn't send iOS a signal of its own when a decision ends:
+
+- A background push isn't reliable: Apple may defer or drop it, and it doesn't launch an app the user force-quit.
+- An alert push always shows something. An extension may show nothing only with Apple's
+  `com.apple.developer.usernotifications.filtering` entitlement, which Apple grants on request and the app doesn't
+  have.
+
 ### Checking while the App Is Open
 
 The app also asks. On start and sign-in, when it comes back to the foreground, and on each chat or sticky note change,
@@ -298,10 +320,8 @@ answer `{ "tags": [...] }` lists as over. A request takes at most 200 tags of at
 never recorded are left out, as are those it settled more than 30 days ago once it has pruned them. Any signed-in
 caller may ask.
 
-This is how iOS and browsers clear:
-
-- Web Push subscriptions never get the clear signal, because Safari ends subscriptions whose pushes show nothing.
-- iOS can't be cleared in the background: the gateway sends APNs only visible alerts.
+This is the only way browsers clear: Web Push subscriptions never get the clear signal, because Safari ends
+subscriptions whose pushes show nothing. On iOS it clears what no later notification has cleared yet.
 
 The desktop app runs the same check, but it has no service worker to list notifications through, so it removes none.
 

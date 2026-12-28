@@ -34,6 +34,9 @@ export type Alert = {
   readonly message: number | null;
   /** The sticky note it asks about; clicking it opens the sticky note board. */
   readonly stickyNoteId: number | null;
+  /** The tags of the decisions settled last, whose notifications the iOS app takes off the device when this
+   * one arrives; only alerts to that app carry them (see `deliver`). */
+  readonly settled?: readonly string[];
 };
 
 /** A place in the chat a notification opens: a channel, or a thread under it. */
@@ -43,8 +46,8 @@ export type ChatTarget = {
 };
 
 /** The notification as the service worker receives it: `kind` and `urgent` stay on the
- * server, the chat place is sent only when set, as `chat: true` beside the ids, and so is
- * `stickyNoteId`. */
+ * server, the chat place is sent only when set, as `chat: true` beside the ids, and so are
+ * `stickyNoteId` and a non-empty `settled`. */
 export function alertPayload(alert: Alert): Record<string, unknown> {
   const payload: Record<string, unknown> = {
     title: alert.title,
@@ -58,6 +61,7 @@ export function alertPayload(alert: Alert): Record<string, unknown> {
     payload.threadId = alert.chat.threadId;
   }
   if (alert.stickyNoteId !== null) payload.stickyNoteId = alert.stickyNoteId;
+  if (alert.settled !== undefined && alert.settled.length > 0) payload.settled = alert.settled;
   return payload;
 }
 

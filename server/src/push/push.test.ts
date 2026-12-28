@@ -1,6 +1,7 @@
 import type { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
 
+import { MAX_ENVELOPE_BYTES, fromBase64Url } from "../../../src/lib/push-gateway/wire.ts";
 import { chatChannelId, chatMessageId, chatThreadId } from "../domain/chat.ts";
 import { deviceId } from "../domain/device.ts";
 import { DEFAULT_PUSH_SETTINGS } from "../domain/push.ts";
@@ -13,7 +14,15 @@ import { activePushSubscriptions, activePushTargets, nativePushDevice, pushSubsc
 import { memoryStorage, newTask, workspace } from "../storage/storage-fixtures.ts";
 import { watchedTasks } from "../storage/task-watch.ts";
 import { openMemoryDatabase } from "../storage/testing.ts";
-import { type WatchedTask, Watch, agentMessageAlert, awaitingAlert, stickyNoteAskingAlert, testAlert } from "./alerts.ts";
+import {
+  type WatchedTask,
+  Watch,
+  agentMessageAlert,
+  alertPayload,
+  awaitingAlert,
+  stickyNoteAskingAlert,
+  testAlert,
+} from "./alerts.ts";
 import { PushTestError, deliver, sendTest } from "./deliver.ts";
 import { RETRY_DELAYS_MS, TIME_TO_LIVE } from "./push.ts";
 import { PushInputError, parseSubscription } from "./subscription.ts";
@@ -668,6 +677,7 @@ describe("native push delivery", () => {
 describe("notifications of decisions that are over", () => {
   const PHONE = "phone".padEnd(22, "0");
   const OLD_PHONE = "old".padEnd(22, "0");
+  const IPHONE = "iphone".padEnd(22, "0");
   const NOTICE: ChatNotice = {
     channel: "general",
     thread: null,
@@ -769,6 +779,47 @@ describe("notifications of decisions that are over", () => {
       oldPhone: [`chat-${first}`],
     });
     await worker.close();
+  });
+
+  test("the iOS app gets no signal, but its next notification names the decision that is over", async () => {
+    const { fake, storage, phone, worker, ask, answer } = await setup();
+    const iphone = registered(storage.db, "iPhone", IPHONE);
+    const to = (handle: string) => fake.messages.filter((message) => message.handle === handle);
+    const [answered, open] = [ask(), ask()];
+    await worker.idle();
+    expect(to(IPHONE).length).toBe(2);
+    for (const message of to(IPHONE)) expect(await iphone.open(message)).not.toHaveProperty("settled");
+
+    answer(answered);
+    await worker.idle();
+    expect(to(IPHONE).length).toBe(2);
+
+    const next = ask();
+    await worker.idle();
+    expect(to(IPHONE).length).toBe(3);
+    const opened = (await iphone.open(to(IPHONE).at(-1)!)) as { tag: string; settled: string[] };
+    expect(opened.tag).toBe(`chat-${next}`);
+    expect(opened.settled).toEqual([`chat-${answered}`]);
+    expect(opened.settled).not.toContain(`chat-${open}`);
+    const android = await phone.open(to(PHONE).at(-1)!);
+    expect(android).toMatchObject({ tag: `chat-${next}` });
+    expect(android).not.toHaveProperty("settled");
+  });
+
+  test("a notification to the iOS app too long with the settled tags goes out without them", async () => {
+    const { fake, storage, worker, ask, answer } = await setup();
+    answer(ask());
+    await worker.idle();
+    const iphone = registered(storage.db, "iPhone", IPHONE);
+    // Fills the envelope to its last byte: it adds an ephemeral key of 32 bytes and a tag of 16.
+    const bare = JSON.stringify(alertPayload({ ...testAlert(), body: "" }));
+    const alert = { ...testAlert(), body: "x".repeat(MAX_ENVELOPE_BYTES - 48 - bare.length) };
+    worker.alert(alert);
+    await worker.idle();
+    const messages = fake.messages.filter((message) => message.handle === IPHONE);
+    expect(messages.length).toBe(1);
+    expect(fromBase64Url(messages[0]!.envelope)!.byteLength).toBe(MAX_ENVELOPE_BYTES);
+    expect(await iphone.open(messages[0]!)).toEqual(alertPayload(alert));
   });
 
   test("a sticky note asked about again is notified again and not cleared by the earlier answer", async () => {

@@ -4,7 +4,13 @@ import { type ChatPlace, FIRST_CHANNEL } from "../domain/chat.ts";
 import { type AgentPost, chooseChatAction, closeChatActions, dismissChatForm, postAgentMessage, submitChatForm } from "./chat.ts";
 import { createChatChannel, deleteChatChannel } from "./chat-channels.ts";
 import { createChatThread, updateChatThread } from "./chat-threads.ts";
-import { type DecisionAlert, raiseDecisionAlert, settleDecisionAlerts, settledAmong } from "./decision-alerts.ts";
+import {
+  type DecisionAlert,
+  latestSettled,
+  raiseDecisionAlert,
+  settleDecisionAlerts,
+  settledAmong,
+} from "./decision-alerts.ts";
 import { memoryStorage } from "./storage-fixtures.ts";
 import type { Storage } from "./storage.ts";
 
@@ -122,6 +128,30 @@ test("a message that offers a choice waits on it alone, whatever its thread wait
   expect(settledAmong(storage.db, [tag])).toEqual([]);
   updateChatThread(storage.db, thread, { awaiting: false }, 400);
   expect(settleDecisionAlerts(storage.db, 400)).toEqual([tag]);
+});
+
+test("the tags settled last come newest first, up to the limit, without one raised anew", () => {
+  const storage = memoryStorage();
+  const asked = [ask(storage, CHOICE), ask(storage, CHOICE), ask(storage, CHOICE)] as const;
+  const [first, second, third] = asked;
+  const note = askNote(storage, "n");
+  expect(latestSettled(storage.db, 10)).toEqual([]);
+
+  // The last one asked settles first, and the other two at the same time.
+  closeChatActions(storage.db, third.id, 200);
+  settleDecisionAlerts(storage.db, 200);
+  closeChatActions(storage.db, second.id, 300);
+  closeChatActions(storage.db, first.id, 300);
+  settleDecisionAlerts(storage.db, 300);
+  storage.answerStickyNote(note.id, "Beta");
+  settleDecisionAlerts(storage.db, 400);
+  expect(latestSettled(storage.db, 10)).toEqual([note.tag, first.tag, second.tag, third.tag]);
+  expect(latestSettled(storage.db, 2)).toEqual([note.tag, first.tag]);
+
+  storage.db.run("UPDATE sticky_notes SET status = 'taken', held_until = NULL WHERE id = ?1", [note.id]);
+  storage.askStickyNote(note.id, "Which build?");
+  raise(storage, { tag: note.tag, stickyNote: note.id }, 500);
+  expect(latestSettled(storage.db, 10)).toEqual([first.tag, second.tag, third.tag]);
 });
 
 test("raising forgets the notifications settled more than 30 days ago", () => {
