@@ -317,16 +317,20 @@ const GATEWAY_CONTENT = /^From [^\n]+ \/ [^\n]+ \[OMO_GATEWAY /;
 
 /**
  * The text of a delivered message (a `session_control_delivery`): its `display_text` without the sender header line.
- * One steered through the terminal's endpoint, as every message to a Windows lane is (omo-watch.ts `OmoWatch.steer`),
- * has no `display_text` (omo's terminal labels it "remote message"): its content is the text as it was sent. Undefined
- * when it has neither, as a `display_text`-less one whose content is the gateway's wrapped text.
+ * A message to a Windows lane steered through the terminal's endpoint (omo-watch.ts `OmoWatch.steer`) has an external
+ * Toodo sender and carries the text as sent in `display_text`; older versions that steered it have no `display_text`,
+ * and their content is the text as sent. Other displayed messages have the sender header removed. Undefined when it has
+ * neither, as a `display_text`-less one whose content is the gateway's wrapped text.
  */
 const deliveryText = (message: Obj): string | undefined => {
-  const shown = record(message.details)?.display_text;
+  const details = record(message.details);
+  const shown = details?.display_text;
   if (typeof shown !== "string") {
     const sent = textOf(message.content);
     return sent === "" || GATEWAY_CONTENT.test(sent) ? undefined : sent;
   }
+  const sender = record(details?.sender);
+  if (sender?.kind === "external" && sender.platform === "Toodo") return shown;
   const at = shown.indexOf("\n");
   const first = at < 0 ? shown : shown.slice(0, at);
   return DELIVERY_HEADER.test(first) ? (at < 0 ? "" : shown.slice(at + 1)) : shown;
