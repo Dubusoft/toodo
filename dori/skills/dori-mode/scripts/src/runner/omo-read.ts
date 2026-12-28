@@ -367,22 +367,27 @@ type SessionLine = { readonly offset: number; readonly timestamp?: string } & (
 );
 
 /**
- * The messages delivered to the session that a line of its file records: a `session_control_delivery` entry, or the
- * held ones of a `session-notice`, which omo writes when a message reaches a session its user stopped. When the session
- * goes on, omo either writes a held message again as its own entry or only folds it into a `session-resumed` one.
+ * The messages delivered to the session that a line of its file records: a `session_control_delivery` entry, the one a
+ * `work-custody` entry's payload carries, which omo writes as soon as it queues a message behind a running tool, long
+ * before that entry, or the held ones of a `session-notice`, which omo writes when a message reaches a session its user
+ * stopped. When the session goes on, omo either writes a held message again as its own entry or only folds it into a
+ * `session-resumed` one. Custody of other work, and its later states, which have no payload, give none.
  */
 const deliveriesOf = (entry: Obj): Obj[] => {
-  if (entry.type === "custom_message") return entry.customType === "session_control_delivery" ? [entry] : [];
-  const notices = entry.type === "custom" && entry.customType === "session-notice" ? record(entry.data)?.notices : undefined;
-  return !Array.isArray(notices) ? [] : notices.flatMap((notice) => {
-    const message = record(record(notice)?.message);
+  const data = entry.type === "custom" ? record(entry.data) : undefined;
+  const carried: unknown[] = entry.type === "custom_message" ? [entry]
+    : entry.customType === "work-custody" ? [record(data?.payload)?.message]
+    : entry.customType === "session-notice" && Array.isArray(data?.notices)
+    ? data.notices.map((notice) => record(notice)?.message) : [];
+  return carried.flatMap((value) => {
+    const message = record(value);
     return message?.customType === "session_control_delivery" ? [message] : [];
   });
 };
 
 /**
- * The messages and deliveries of `slice`, oldest first; other lines (bookkeeping, custom entries, a cut line) give
- * none. A delivery the file records more than once (`delivery_id`) is given where it came first.
+ * The messages and deliveries of `slice`, oldest first; other lines (bookkeeping, other custom entries, a cut line)
+ * give none. A delivery the file records more than once (`delivery_id`) is given where it came first.
  */
 const sessionLines = (slice: SessionSlice): SessionLine[] => {
   const lines: SessionLine[] = [];

@@ -19,7 +19,7 @@ type ToolStatus = "running" | "done" | "failed" | "no-result";
 
 /**
  * The status of tool call `entry`. `awaited` says whether the session still works on a call without a result: it works,
- * and no message came after the call (calls after it may run beside it).
+ * and its agent wrote no message after the call (calls after it may run beside it, and a user's message ends none).
  */
 export function toolStatus(entry: ToolEntry, awaited: boolean): ToolStatus {
   if (entry.failed === true) return "failed";

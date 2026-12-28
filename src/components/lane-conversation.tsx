@@ -399,13 +399,14 @@ function RequestAnswer({ request, place }: { request: string; place: ChatPlace }
  * made as one compact, muted row with the call's one line (`title`) when the runner sent one, as the terminal shows
  * it, saying whether the call runs, failed, or got no result (a call that is done says so only to a screen reader,
  * and a failed one is tinted), whose output unfolds under it. A call runs while its result has not come, the session
- * works, and no message came after it; it shows open with what the call wrote so far, and folds once the call ends
- * (`ToolCall`). Only a runner that watches the session live says that a call failed: read otherwise, it shows as
- * done. How long its agent thought before a message shows as a muted line before the message's text and calls, as the
- * terminal shows it (`Thought`); while it thinks now, which only a runner that watches the session live says
- * (`thinking`), a line after the entries counts how long it has thought so far (`ThinkingLine`). While the session
- * works and nothing else on screen says so (no call runs, no message is being written, its agent is not said to think,
- * and no prompt waits on the owner), a line after the entries says that it works, as the terminal does.
+ * works, and its agent wrote no message after it (one the lane received meanwhile does not end it); it shows open with
+ * what the call wrote so far, and folds once the call ends (`ToolCall`). Only a runner that watches the session live
+ * says that a call failed: read otherwise, it shows as done. How long its agent thought before a message shows as a
+ * muted line before the message's text and calls, as the terminal shows it (`Thought`); while it thinks now, which only
+ * a runner that watches the session live says (`thinking`), a line after the entries counts how long it has thought so
+ * far (`ThinkingLine`). While the session works and nothing else on screen says so (no call runs, no message is being
+ * written, its agent is not said to think, and no prompt waits on the owner), a line after the entries says that it
+ * works, as the terminal does.
  * Over the entries, the status line of the lane's session shows its working folder, model, context, cost, monitors,
  * background work and goal as a runner that watches the session live reads them from omo (`LaneSessionStatusLine`),
  * renewed with every read, never on a closed lane's conversation.
@@ -596,10 +597,14 @@ export function LaneConversation(props: { laneKey: string; thread?: ChatThread }
   // The session works as the runner last read it, or, when the runner did not say, as the lane does; a closed lane's
   // works no more, whatever omo last recorded of it.
   const works = !closed && (latest === null || latest.state === null ? working : latest.state === "running");
-  // The newest entry that is no call: a message, or the thinking that starts one.
-  const lastMessage = entries.reduce((last, entry, index) => (entry.kind === "tool" ? last : index), -1);
+  // The newest message of the agent's own: its text, or the thinking that starts one. A user's message is none: a
+  // working lane receives it while its call runs, and its agent reads it only once the call ends.
+  const lastAgentMessage = entries.reduce(
+    (last, entry, index) => (entry.kind === "tool" || entry.kind === "user" ? last : index),
+    -1,
+  );
   // Whether the session still works on the call at `index`, should it have no result (`toolStatus`).
-  const awaited = (index: number) => works && index > lastMessage;
+  const awaited = (index: number) => works && index > lastAgentMessage;
   // The session works and nothing on screen says so, as while its agent thinks between calls and the runner does not
   // say so (`thinking`): no call runs, no message is being written, the agent is not said to think, and no prompt
   // waits on the owner. A line after the entries says so then, as the terminal does.
