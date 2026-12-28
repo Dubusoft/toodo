@@ -10,6 +10,7 @@ import type { LatestMessage } from "../domain/chat.ts";
 import type { WorkspaceId } from "../domain/model.ts";
 import { agentMessageAlert, awaitingAlert, stickyNoteAskingAlert } from "../push/alerts.ts";
 import type { Push } from "../push/push.ts";
+import { NativeRegistrations } from "../push/registrations.ts";
 import type { PushWorker } from "../push/worker.ts";
 import type { ChatNotice } from "../storage/chat-channels.ts";
 import type { Storage } from "../storage/storage.ts";
@@ -51,6 +52,8 @@ export class Services implements Notifier {
   readonly mcp: B.McpServerInfo;
   readonly push: Push;
   readonly pushWorker: PushWorker | null;
+  /** Registers apps at the push gateway and deletes the handles the server gave up. */
+  readonly nativeRegistrations: NativeRegistrations;
   readonly chat: ChatState;
   readonly attachmentDir: string;
   readonly restoreLimit: number;
@@ -73,6 +76,7 @@ export class Services implements Notifier {
     this.mcp = init.mcp;
     this.push = init.push;
     this.pushWorker = init.pushWorker;
+    this.nativeRegistrations = new NativeRegistrations(init.storage.db, init.push.gateway);
     this.chat = init.chat;
     this.attachmentDir = init.attachmentDir;
     this.restoreLimit = init.restoreLimit ?? RESTORE_LIMIT;

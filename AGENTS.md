@@ -177,8 +177,10 @@ Layout:
     (`push.ts`, posting and send errors in `transport.ts`), delivery to every device and the
     test notification (`deliver.ts`), the change worker that holds chat notifications for the
     other devices meanwhile (`worker.ts`), and checking a browser's subscription
-    (`subscription.ts`), the same for both kinds of device. Its HTTP routes are
-    in `server/src/http/push.ts`, `PUT`/`DELETE /api/push/native` among them.
+    (`subscription.ts`), the same for both kinds of device. `registrations.ts` registers
+    apps at the gateway and deletes revoked or replaced device handles there, with retries.
+    Its HTTP routes are in `server/src/http/push.ts`, `PUT`/`DELETE /api/push/native` among
+    them.
   - `server/src/http/`: the HTTP surface on one `Bun.serve` port (`server.ts`): every
     command of the API over `/api/rpc` (`rpc.ts`, whose table is checked against
     `src/lib/api.ts` by `rpc.test.ts`), events over SSE with

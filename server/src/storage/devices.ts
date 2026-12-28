@@ -19,6 +19,7 @@ import {
 } from "../domain/device.ts";
 import { debugString } from "../domain/rust.ts";
 import { StorageError } from "./errors.ts";
+import { deleteNativePushDevice } from "./push.ts";
 
 const COLUMNS = "id, label, created_at, last_seen_at, revoked_at, expires_at, scope";
 
@@ -94,9 +95,9 @@ export interface NewDevice {
  * A device that is not revoked and has the same browser key, or without a key the same
  * name and no key, is the same browser signing in again, e.g. after it lost its stored
  * token: the most recently seen one keeps its id and takes the new name, token, scope, and
- * lifetime, so its old token stops working and its push subscription, which belonged to the
- * lost state, is dropped. Any other such device that is not revoked is revoked, so repeated
- * sign-ins leave one.
+ * lifetime, so its old token stops working and its push subscription or app registration, which
+ * belonged to the lost state, is dropped (see `deleteNativePushDevice`). Any other such device
+ * that is not revoked is revoked, so repeated sign-ins leave one.
  */
 export function createDevice(db: Database, created: NewDevice, at: number): Device {
   const expiresAt = expiry(at, created.lifetimeDays);
@@ -132,7 +133,7 @@ export function createDevice(db: Database, created: NewDevice, at: number): Devi
       }
       for (const namesake of namesakes) {
         db.run("DELETE FROM push_subscriptions WHERE device_id = ?", [namesake]);
-        db.run("DELETE FROM native_push_devices WHERE device_id = ?", [namesake]);
+        deleteNativePushDevice(db, deviceId(namesake), at);
       }
       id = kept;
     }
@@ -196,8 +197,8 @@ export function markDeviceSeen(db: Database, id: DeviceId, at: number): void {
  * Revokes, at `at`, every device that a newer sign-in superseded and that went unused for
  * `SUPERSEDED_IDLE` since: it has a lifetime, is not revoked, was last seen at least that
  * long before `at`, and another device that is not revoked has its name and was created
- * after it was last seen. Like `revokeDevice` it drops their push subscriptions; devices
- * registered to never expire are left alone, and no row is deleted. Returns the revoked ids.
+ * after it was last seen. Like `revokeDevice` it drops their push subscriptions and app
+ * registrations; devices registered to never expire are left alone, and no row is deleted. Returns the revoked ids.
  */
 export function retireSupersededDevices(db: Database, at: number): DeviceId[] {
   return db.transaction(() => {
@@ -216,21 +217,21 @@ export function retireSupersededDevices(db: Database, at: number): DeviceId[] {
     for (const id of ids) {
       db.run("UPDATE devices SET revoked_at = ?2 WHERE id = ?1", [id, at]);
       db.run("DELETE FROM push_subscriptions WHERE device_id = ?", [id]);
-      db.run("DELETE FROM native_push_devices WHERE device_id = ?", [id]);
+      deleteNativePushDevice(db, id, at);
     }
     return ids;
   })();
 }
 
 /**
- * Revokes the device's token for good, and drops its push subscription. Revoking it again
- * keeps the first time.
+ * Revokes the device's token for good, and drops its push subscription or app registration.
+ * Revoking it again keeps the first time.
  */
 export function revokeDevice(db: Database, id: DeviceId, at: number): Device {
   return db.transaction(() => {
     db.run("UPDATE devices SET revoked_at = coalesce(revoked_at, ?2) WHERE id = ?1", [id, at]);
     db.run("DELETE FROM push_subscriptions WHERE device_id = ?", [id]);
-    db.run("DELETE FROM native_push_devices WHERE device_id = ?", [id]);
+    deleteNativePushDevice(db, id, at);
     return find(db, id);
   })();
 }

@@ -121,13 +121,17 @@ export type GatewayRequest = {
  * A push gateway that records every request. Registering a token returns its handle (the
  * same one again for the same token); deleting a handle it does not know answers 404. Each
  * notification is answered with the next status queued, else 200; a queued 0 fails as an
- * unreachable gateway. A refused registration answers with `registerStatus`.
+ * unreachable gateway. A refused registration answers with `registerStatus`. A deletion waits
+ * for `beforeDelete`, failing when its request is aborted meanwhile, then takes the next of
+ * `deleteStatuses`: 0 fails as an unreachable gateway, any other refuses it.
  */
 export class FakeGateway {
   readonly requests: GatewayRequest[] = [];
   readonly statuses: number[] = [];
   readonly handles = new Map<string, string>();
   registerStatus: number | null = null;
+  readonly deleteStatuses: number[] = [];
+  beforeDelete: () => Promise<void> = async () => {};
 
   /** The notifications posted, as sent. */
   get messages(): PushMessage[] {
@@ -150,6 +154,12 @@ export class FakeGateway {
       return Response.json({ handle });
     }
     if (request.path.startsWith("/v1/devices/") && request.method === "DELETE") {
+      const aborted = Promise.withResolvers<never>();
+      init.signal?.addEventListener("abort", () => aborted.reject(init.signal!.reason), { once: true });
+      await Promise.race([this.beforeDelete(), aborted.promise]);
+      const status = this.deleteStatuses.shift();
+      if (status === 0) throw new TypeError("connection refused");
+      if (status !== undefined) return error(status, "provider");
       const handle = request.path.slice("/v1/devices/".length);
       const token = [...this.handles].find(([, known]) => known === handle)?.[0];
       if (token === undefined) return error(404, "not_found");

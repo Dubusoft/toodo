@@ -225,8 +225,8 @@ export class Gateway {
   }
 
   /** Registers a device token; resolves with the handle the server sends to. */
-  async register(device: RegisterDevice): Promise<string> {
-    const answer = await this.request("POST", "/v1/devices", device);
+  async register(device: RegisterDevice, signal: AbortSignal = NEVER): Promise<string> {
+    const answer = await this.request("POST", "/v1/devices", device, signal);
     if (answer.status < 200 || answer.status > 299) throw new GatewayRefusal(answer);
     let handle: unknown;
     try {
@@ -241,8 +241,8 @@ export class Gateway {
   }
 
   /** Deletes a handle; one the gateway does not know is gone already. */
-  async unregister(handle: string): Promise<void> {
-    const answer = await this.request("DELETE", devicePath(handle));
+  async unregister(handle: string, signal: AbortSignal = NEVER): Promise<void> {
+    const answer = await this.request("DELETE", devicePath(handle), undefined, signal);
     if ((answer.status < 200 || answer.status > 299) && answer.status !== 404) throw new GatewayRefusal(answer);
   }
 

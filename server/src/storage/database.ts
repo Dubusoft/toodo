@@ -432,6 +432,12 @@ export const MIGRATIONS: readonly string[] = [
   // 85: what the agent tells people on its form while the form takes answers, such as that the agent went on
   // without them; unset while it says nothing.
   "ALTER TABLE chat_forms ADD COLUMN notice TEXT",
+  // 86: the push gateway handles given up and not yet deleted at the gateway, queued at queued_at; a row stays
+  // until the gateway confirms the deletion.
+  `CREATE TABLE native_push_removals (
+    handle TEXT PRIMARY KEY,
+    queued_at INTEGER NOT NULL
+  )`,
 ];
 
 /** The schema version this server reads and writes. */

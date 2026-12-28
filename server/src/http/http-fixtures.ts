@@ -196,6 +196,8 @@ export async function startTestServer(options: TestServerOptions = {}): Promise<
     close() {
       server.stop(true);
       remote.stop(true);
+      // Aborts a removal still waiting for the gateway, so it does not use the closed database.
+      void services.nativeRegistrations.close();
       connections.close();
     },
   };
