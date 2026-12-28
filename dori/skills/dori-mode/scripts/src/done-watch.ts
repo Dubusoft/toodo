@@ -20,7 +20,8 @@ import { releaseFinalReport, pushClaimClose, finishSupervisorClose, laneMerges, 
 
 /**
  * The objection window of a claim that waits for the lead's judgment (claimWaitsForLead); other claims settle at once,
- * and so does a waiting claim once its PR merged (mergeConfirmed) or its no-PR close is confirmed (noPrConfirmed).
+ * and so does a waiting claim once its PR merged (mergeConfirmed) or, with no PR bound, its close is confirmed
+ * (noPrConfirmed).
  */
 const windowMs = (deps: FlowDeps): number => deps.tunables.closeAfterMin * 60_000;
 
@@ -219,15 +220,20 @@ const boundMergeWait = async (deps: FlowDeps, lane: Lane, start: number): Promis
 };
 
 /**
- * A no-PR claim confirmed on the file it closes on: undefined when the claim bound a PR, a worktree holds unpushed
- * work (the settle at the window's end objects to it), or noPrClose finds neither its not-adopted.md nor its report.md;
- * else the reason it closes now. Like a merged PR, nothing is left for the lead's window to wait for.
+ * A claim with no PR that is already confirmed: the reason it closes now, else undefined. It is confirmed when every Done
+ * signal (at least one, none a `pr` signal) reads back live, or on the not-adopted.md or report.md noPrClose finds.
+ * Never when the claim bound a PR or a worktree holds unpushed work (the settle at the window's end objects to it), nor
+ * on a live `pr` signal, which means a PR exists that the claim did not bind. Like a merged PR, nothing is left for the
+ * lead's window to wait for.
  */
 const noPrConfirmed = async (deps: FlowDeps, lane: Lane): Promise<string | undefined> => {
   if (lane.claim?.pulls?.length) return undefined;
   const read = await readLane(deps, lane, { done: true });
   if (unpushedIn(read.worktrees).length) return undefined;
-  const noPr = await noPrClose(deps, lane, read.checks ?? []);
+  const checks = read.checks ?? [];
+  // A passing check's signal parsed to be checked, so parseSignal cannot throw here.
+  if (checks.length && checks.every((c) => c.ok) && !checks.some((c) => parseSignal(c.signal).kind === "pr")) return "every Done signal holds";
+  const noPr = await noPrClose(deps, lane, checks);
   return noPr?.notAdopted ? "not adopted on its conclusion" : noPr?.reported ? "completed on its report" : undefined;
 };
 
@@ -293,7 +299,7 @@ const settle = async (deps: FlowDeps, lane: Lane, evidence: string, start: numbe
 
 /**
  * One lane's pass: announces a new claim, then settles it. A claim the lead is asked to judge closes closeAfterMin after
- * the lead receives it (sooner once its PR is merged, or once a no-PR claim's not-adopted.md or report.md is confirmed);
+ * the lead receives it (sooner once its PR is merged, or once a claim with no PR is confirmed, noPrConfirmed);
  * any other claim is settled on the pass that announced it.
  */
 const watchLane = async (deps: FlowDeps, listed: Lane, push: Emit): Promise<void> => {
@@ -359,8 +365,8 @@ const watchLane = async (deps: FlowDeps, listed: Lane, push: Emit): Promise<void
   let evidence = claim.evidence;
   // Only a claim the lead is asked to judge waits out its window; any other is settled on the pass that announced it.
   if (inWindow) {
-    // A merged PR, or a no-PR claim confirmed on its not-adopted.md or report.md, settles the claim: nothing is left to
-    // object to, so the lane closes now (its signals still re-read).
+    // A merged PR, or a confirmed claim with no PR (noPrConfirmed), settles the claim: nothing is left to object to, so
+    // the lane closes now (its signals still re-read).
     const confirmed = (await mergeConfirmed(deps, lane)) ?? (await noPrConfirmed(deps, lane));
     if (!confirmed) return remember();
     evidence = `${claim.evidence} (closed at once: ${confirmed})`;
