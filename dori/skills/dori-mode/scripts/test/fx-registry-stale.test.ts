@@ -79,12 +79,18 @@ test("done-flow: claim, objection and close from a stale lane keep the fields wr
   await objectDone(deps(T0 + MIN), stale, ["changelog missing"]);
   let after = await stored();
   expect(after).toMatchObject({ status: "not-done", lastProgressPost: "todo 3", claim: { evidence: "merged acme/app#1" } });
+  expect(after.objection).toEqual({ at: new Date(T0 + MIN).toISOString(), reasons: ["changelog missing"] });
   expect(after.history?.map((h) => h.status)).toEqual(["done-claimed", "not-done"]);
-  expect((await closeLane(deps(T0 + 2 * MIN), stale, "closed by lead")).closed).toBe(true);
+  const refused = await closeLane(deps(T0 + 2 * MIN), stale, "closed by lead");
+  expect(refused.closed).toBe(false);
+  expect(refused.lines[0]).toStartWith("REFUSED race-lane: the lane is not done");
+  expect(await stored()).toMatchObject({ status: "not-done", lastProgressPost: "todo 3" });
+  await claimDone(deps(T0 + 3 * MIN), stale, "merged acme/app#1");
+  expect((await closeLane(deps(T0 + 4 * MIN), stale, "closed by lead")).closed).toBe(true);
   after = await stored();
   expect(statusOf(after)).toBe("closed");
   expect(after).toMatchObject({ lastProgressPost: "todo 3", objection: { reasons: ["changelog missing"] } });
-  expect(after.history?.map((h) => h.status)).toEqual(["done-claimed", "not-done", "closed"]);
+  expect(after.history?.map((h) => h.status)).toEqual(["done-claimed", "not-done", "done-claimed", "closed"]);
   expect(staleWrites()).toEqual([]);
 });
 
