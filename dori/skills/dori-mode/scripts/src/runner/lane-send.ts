@@ -8,7 +8,7 @@ import { omoCommandIndex } from "./lane-launch.ts";
 import { markToolAsk, toolAsking, type LaneQuestionContext } from "./lane-question-report.ts";
 import type { Effect, LaneRecord, RunnerLanesDeps } from "./lanes.ts";
 import { omoSendKey, omoThreadSend } from "./omo-send.ts";
-import type { OmoAnswer, OmoQuestion } from "./omo-watch.ts";
+import type { OmoAnswer } from "./omo-watch.ts";
 
 /**
  * How a runner delivers text to its lanes (runner/lanes.ts `RunnerLanes`): `lane.send` over omo thread RPC (on win32,
@@ -124,23 +124,37 @@ export async function send(ctx: LaneSendContext, key: string, text: string, veri
 }
 
 /**
- * Closes the lane's open question call that asks exactly `answer.questions` (same texts, same order) in the session
- * the activity pass last sampled for this launch, with the chosen labels and `text` as the comment, or dismisses it
- * for an answer that is `cancelled`. False, logged,
- * when no call matches, there is no omo watch, or omo refused the answer or could not be reached: the caller steers.
+ * The lane's open question call that asks exactly `questions` (same texts, same order), in the session the activity
+ * pass last sampled for this launch.
+ */
+export function openQuestionCall(
+  samples: LaneSendContext["samples"], record: LaneRecord, questions: readonly string[],
+): { readonly session: string; readonly call: string } | undefined {
+  const sample = samples.get(record.key);
+  if (sample?.record.tokenHash !== record.tokenHash) return undefined;
+  for (const [call, asked] of sample.calls) {
+    if (asked.length === questions.length && asked.every((q, i) => q.question === questions[i])) {
+      return { session: sample.id, call };
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Closes the lane's open question call that asks `answer.questions` (`openQuestionCall`), with the chosen labels and
+ * `text` as the comment, or dismisses it for an answer that is `cancelled`. False, logged, when no call matches, there
+ * is no omo watch, or omo refused the answer or could not be reached: the caller steers.
  */
 async function answerQuestion(ctx: LaneSendContext, record: LaneRecord, text: string, answer: LaneQuestionAnswer): Promise<boolean> {
   const log = ctx.deps.log ?? console.log;
-  const sample = ctx.samples.get(record.key);
-  const asks = (questions: readonly OmoQuestion[]) => questions.length === answer.questions.length
-    && questions.every((q, i) => q.question === answer.questions[i]);
-  const call = sample?.record.tokenHash === record.tokenHash
-    ? [...sample.calls].find(([, questions]) => asks(questions))?.[0] : undefined;
-  if (!sample || call === undefined || !ctx.deps.respond) {
+  const open = openQuestionCall(ctx.samples, record, answer.questions);
+  if (!open || !ctx.deps.respond) {
     log(`LANE_QUESTION_ANSWER_STEERED ${record.key} -: ${ctx.deps.respond ? "no open question call matches" : "no omo watch"}`);
     return false;
   }
-  const result = await ctx.deps.respond(sample.id, call, answer.cancelled ? { cancelled: true as const } : { answers: answer.answers, comment: text });
+  const { session, call } = open;
+  const response = answer.cancelled ? { cancelled: true as const } : { answers: answer.answers, comment: text };
+  const result = await ctx.deps.respond(session, call, response);
   if (result.ok) log(`LANE_QUESTION_ANSWERED ${record.key} ${call}: ${answer.cancelled ? "dismissed" : "closed"} in omo`);
   else log(`LANE_QUESTION_ANSWER_STEERED ${record.key} ${call}: omo answer failed (${result.reason})`);
   return result.ok;

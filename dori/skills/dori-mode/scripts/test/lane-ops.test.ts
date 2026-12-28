@@ -607,6 +607,22 @@ describe("laneOps failures", () => {
     expect(heard).toBe(1);
   });
 
+  test("send distinguishes a missing verdict from a runner's own uncertainty and an unsent request", async () => {
+    let pending = 0;
+    const send = (answer: () => CallResult<unknown>) =>
+      laneOps(recording({ calls: { "lane.send": answer } }), clock()).send(local, "x", {
+        onPending: () => { pending++; },
+      });
+    expect(await send(down("local", "timeout"))).toBe("unconfirmed");
+    expect(pending).toBe(1);
+    expect(await send(() => { throw new RunnerUnavailable("local", "lost", "relay closed"); })).toBe("unconfirmed");
+    expect(pending).toBe(2);
+    expect(await send(ambiguous("interrupted"))).toBe("unconfirmed");
+    expect(await send(verified({ delivery: "unconfirmed" }))).toBe("unconfirmed");
+    expect(await send(down("local"))).toBe("failed");
+    expect(pending).toBe(2);
+  });
+
   test("send: a failed result is failed, an ambiguous one unconfirmed, a refusal failed", async () => {
     const one = async (answer: () => CallResult<unknown>) => laneOps(recording({ calls: { "lane.send": answer } }), clock()).send(local, "x");
     expect(await one(failed("RUNNER_LANE_PANE_MISSING"))).toBe("failed");

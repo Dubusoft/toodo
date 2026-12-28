@@ -9,6 +9,7 @@ import { diskGuardPath, sampleHost } from "./host-guard.ts";
 import { launchLane, SandboxRefusal } from "./launch.ts";
 import { RUNNER_LANE_CLI } from "./launch-footer.ts";
 import { machineRunner } from "./lane-ops.ts";
+import { COMMAND_RETENTION_MS } from "./runner/durability.ts";
 import { runnerWorktreeRoot } from "./runner/hub.ts";
 import {
   type LaneMessage, type LaneMessageStore, OPEN_MESSAGE_STATES, openLaneMessages, queueLaneMessage, updateLaneMessage,
@@ -47,6 +48,8 @@ import { parseSignal, splitDone } from "./signals.ts";
  * - a merged PR of an open lane that the supervisor did not merge itself: its merge is read back once (a `merge-verify`
  *   operation) as engine-only MERGE_VERIFIED with the merge SHA, or urgent MERGE_UNVERIFIED when it cannot be confirmed.
  *   The watcher then closes a done-claimed lane at once (done-flow.ts mergeConfirmed), with its worktree and branch.
+ * - a merge the supervisor was killed in (its `merge` row still attempted) that GitHub did make: settled from the row
+ *   and reported as any merge of its own, CI_MERGED, even when its lane closed meanwhile.
  * - an open lane PR the supervisor cannot merge for a reason only a person fixes (claimed at its head but no checks, a
  *   required review, a draft; or green and clean while its lane never claimed at that head) for `mergeStallMin`: urgent
  *   MERGE_STALLED once per head. Pending CI is no stall: the claim's own merge wait (done-flow.ts mergeWait) bounds it.
@@ -152,10 +155,16 @@ export const laneDown = (lane: Lane, panes: readonly Pane[] | Error): string | u
 
 /**
  * A delivery attempt of the same message this recent, still `attempted`, is taken to be running in another process (the
- * CLI's first attempt, the supervisor's pass): left alone, not reconciled to ambiguous under it. One older than this was
- * interrupted, and its read-back decides as for any crash.
+ * CLI's first attempt, the supervisor's pass): left alone. One older than this was interrupted, and is sent again under
+ * its own cmdId (deliver).
  */
 export const ATTEMPT_IN_FLIGHT_MS = 2 * 60_000;
+
+/**
+ * A failed send's detail (lane-ops.ts LaneOpsError) when no runner answered it: it says nothing about an earlier
+ * attempt under the same cmdId, unlike the runner's own refusal.
+ */
+const SEND_UNANSWERED = /^(?:RUNNER_UNAVAILABLE|RUNNER_OUTDATED|LANE_OP_FAILED) runner=/;
 
 const panesReader = (deps: FlowDeps): ((lane: Lane) => Promise<Pane[] | Error>) => {
   const panes = new Map<string, Promise<Pane[] | Error>>();
@@ -218,9 +227,10 @@ const steeringRefusal = (lane: Lane): string | undefined =>
 
 /**
  * Delivers queued lane messages and tells the lead about unconfirmed ones. A message is typed (send-text, then one
- * Enter) only when paneRefusal allows it, as its own operation: an interrupted delivery is never retyped. Anything
- * still queued, or delivered without an ack, `ciConfirmMin` after it was queued is one LANE_MESSAGE_UNCONFIRMED, naming
- * the message and why it was not delivered (the pane's state and the runner's refusal); the message stays queued.
+ * Enter) only when paneRefusal allows it, as its own operation: an interrupted delivery is sent again under the same
+ * cmdId, which its runner never types twice. Anything still queued, or delivered without an ack, `ciConfirmMin` after
+ * it was queued is one LANE_MESSAGE_UNCONFIRMED, naming the message and why it was not delivered (the pane's state and
+ * the runner's refusal); the message stays queued.
  */
 export const deliverLaneMessages = async (deps: FlowDeps, ops: OperationStore, messages: LaneMessageStore, emit: CiEmit): Promise<void> => {
   const panesOf = panesReader(deps);
@@ -276,50 +286,72 @@ const deliver = async (
   if (refusal) return refusal === message.blocked ? message : updateLaneMessage(messages, message, { blocked: refusal }, now);
   const spec: OperationSpec = { lane: lane.key, action: "lane-message", target: message.id };
   const inFlight = ops.get(operationId(spec));
-  if (inFlight?.state === "attempted" && now - inFlight.updatedAt < ATTEMPT_IN_FLIGHT_MS) return message;
-  // The runner's send refuses while the lane's input box holds the owner's text and presses Enter at most once; its
-  // verdict is the only evidence of this attempt. A failed send typed nothing (not done), delivered or unconfirmed is
-  // done. An interrupted attempt (a new process, no verdict seen) stays unknown, so it is ambiguous and never retyped.
-  // The lane's ack proves the text arrived and wins over everything.
-  let typedHere: Observed = "unknown";
-  const readBack: ReadBack = async () => (messages.get(message.id)?.state === "acked" ? "done" : typedHere);
+  const interruptedMs = inFlight?.state === "attempted" ? now - inFlight.updatedAt : undefined;
+  if (interruptedMs !== undefined && interruptedMs < ATTEMPT_IN_FLIGHT_MS) return message;
+  // Unlike perform, a send can finish without a verdict. Keep the durable attempt open in that case: settling
+  // even briefly and then restoring it would lose the message if the supervisor stopped between the writes.
+  let op = inFlight ?? plan(ops, now, spec);
   let refused: string | undefined;
+  let pending = false;
   let unconfirmed = false;
   let answeredOnScreen = false;
-  const { op } = await perform(ops, deps.clock.now, spec, async () => {
-    const lostQuestion = questionRefusal();
-    if (lostQuestion) return { ok: false, detail: lostQuestion };
-    // The runner answers a repeated cmdId with its first result, so each attempt has its own id (done-flow.ts act):
-    // a retry after a definitive failure reaches the effect again, while a replay of one attempt keeps its id.
-    const id = operationId(spec);
+  const send = () => {
+    refused = undefined;
     // An answer to the lane's own question tool closes its open call in omo; the text is steered only as a fallback.
     const answer = decisionQuestionAnswer(deps.config.stateDir, messages, message);
-    const delivery = await deps.ops.send(lane, message.text, {
-      mode: "verified", inputCheck: true, cmdId: `op:${id}:${ops.get(id)?.attempts ?? 0}`, onFailed: (detail) => { refused = detail; },
+    return deps.ops.send(lane, message.text, {
+      mode: "verified", inputCheck: true, cmdId: `op:${op.id}:${op.attempts}`,
+      onFailed: (detail) => { refused = detail; },
+      onPending: () => { pending = true; },
       onAnsweredOnScreen: () => { answeredOnScreen = true; },
       // A late answer queued to wait behind another prompt carries one only once the lane asked its question again.
       ...(message.refuseWhileAsking && !answer ? { refuseWhileAsking: true } : {}), ...(answer ? { answer } : {}),
     });
-    if (delivery === "failed") {
-      typedHere = "not-done";
-      return { ok: false, detail: refused ?? "the runner could not deliver the text (input line busy, refused, or runner unavailable)" };
+  };
+  const settle = (state: Operation["state"], detail: string) => {
+    op = settleOperation(ops, deps.clock.now(), op.id, state, detail)!;
+  };
+  // A replay uses the original cmdId while the runner still keeps its records. Only a definite refusal permits
+  // a new attempt. An ack that raced either call is stronger evidence than the runner's verdict.
+  if (interruptedMs !== undefined) {
+    const delivery = interruptedMs < COMMAND_RETENTION_MS ? await send() : "unconfirmed";
+    if (messages.get(message.id)?.state === "acked") settle("verified", "lane acknowledged");
+    else if (pending) return messages.get(message.id) ?? message;
+    else if (delivery === "failed" && refused !== undefined && SEND_UNANSWERED.test(refused)) {
+      const current = messages.get(message.id) ?? message;
+      const blocked = `interrupted delivery not settled yet: ${refused.replace(/\s+/g, " ").slice(0, 240)}`;
+      return current.blocked === blocked ? current : updateLaneMessage(messages, current, { blocked }, deps.clock.now());
+    } else if (delivery === "failed") settle("failed", refused ?? "runner refused delivery");
+    else if (delivery === "unconfirmed") settle("ambiguous", "interrupted delivery not confirmed");
+    else settle("verified", "runner confirmed delivery");
+  }
+  if (op.state === "planned" || op.state === "failed") {
+    const lostQuestion = questionRefusal();
+    if (!lostQuestion && messages.get(message.id)?.state === "queued") {
+      op = { ...op, state: "attempted", attempts: op.attempts + 1, updatedAt: deps.clock.now(), detail: "attempted" };
+      ops.put(op);
+      const delivery = await send();
+      if (messages.get(message.id)?.state === "acked") settle("verified", "lane acknowledged");
+      else if (pending) return messages.get(message.id) ?? message;
+      else if (delivery === "failed") settle("failed", refused ?? "the runner could not deliver the text");
+      else {
+        unconfirmed = delivery === "unconfirmed";
+        settle("verified", unconfirmed ? "typed, not confirmed in the pane" : "runner confirmed delivery");
+      }
     }
-    typedHere = "done";
-    unconfirmed = delivery === "unconfirmed";
-    return { ok: true, detail: delivery === "unconfirmed" ? "typed, not confirmed in the pane" : "" };
-  }, readBack);
+  }
   const current = messages.get(message.id) ?? message;
   if (current.state === "acked" || (questions && current.state === "superseded")) return current;
   const lostQuestion = questionRefusal();
   if (lostQuestion) return updateLaneMessage(messages, current, { state: "superseded", blocked: lostQuestion }, deps.clock.now());
-  if (op.state === "verified" && answeredOnScreen) {
-    // The lane's question tool took the owner's choice itself, so that is the confirmation: the lead's text, which
-    // tells the lane to run `dori report ack`, was never delivered and no ack will come.
-    const at = deps.clock.now();
-    return updateLaneMessage(messages, current, { state: "acked", ackedAt: at, deliveredAt: at, blocked: undefined }, at);
-  }
   if (op.state === "verified") {
-    return updateLaneMessage(messages, current, { state: "delivered", deliveredAt: deps.clock.now(), blocked: undefined, failingSince: undefined, ...(unconfirmed ? { unconfirmed } : {}) }, deps.clock.now());
+    // Neither a choice keyed into the question tool nor the owner's own words carry an instruction to report ack.
+    const confirmed = answeredOnScreen || current.subject === `owner:${current.id}`;
+    const at = deps.clock.now();
+    return updateLaneMessage(messages, current, {
+      state: confirmed ? "acked" : "delivered", deliveredAt: at, blocked: undefined, failingSince: undefined,
+      ...(confirmed ? { ackedAt: at } : {}), ...(unconfirmed ? { unconfirmed } : {}),
+    }, at);
   }
   const panes = await panesOf(lane);
   const status = panes instanceof Error ? "status unreadable" : (panes.find((p) => p.pane_id === lane.pane)?.agent_status ?? "not listed");
@@ -461,6 +493,7 @@ export class CiFollowUp {
     refreshed?: ReadonlySet<string>): Promise<void> {
     await this.follow(pulls, emit, refreshed);
     await this.closeIssues(merged, emit);
+    await this.settleMerges(merged, emit);
     await this.verifyMerges(merged, emit);
     await this.deliver(emit);
   }
@@ -663,10 +696,42 @@ export class CiFollowUp {
   }
 
   /**
+   * Settles every `merge` row a killed supervisor left attempted whose PR the last pass saw merged: follow() sees only
+   * open PRs. Merged at the row's own head is the supervisor's merge, reported as one (reportMerge); at another head
+   * someone else merged it, and the row goes back to planned. A failed read is tried again on the next pass. A PR
+   * verifyMerges already settled is left alone.
+   */
+  private async settleMerges(merged: readonly MergedPull[], emit: CiEmit): Promise<void> {
+    const deps = this.deps;
+    for (const row of this.ops.list({ states: ["attempted"] }).filter((op) => op.action === "merge")) {
+      const [ref = "", head = ""] = row.target.split("@");
+      const found = merged.find((p) => `${p.repo}#${p.number}`.toLowerCase() === ref.toLowerCase());
+      if (!found) continue;
+      const verify = { lane: row.lane, action: MERGE_VERIFY, target: `${found.repo}#${found.number}` };
+      const told = this.ops.get(operationId(verify));
+      const lane = await deps.registry.read(row.lane);
+      if (!lane || (told && FINAL_STATES.has(told.state))) continue;
+      const pull: OpenPull = { ...found, sha: head, branch: found.branch ?? "", conflicting: false, checks: "green" };
+      try {
+        const view = await viewPull(deps, pull, false);
+        const own = view.state === "MERGED" && view.headRefOid === head;
+        await reconcile(this.ops, deps.clock.now, row, async () => (own ? "done" : "not-done"));
+        if (!own) continue;
+        const { lane: claimant } = await this.claimant(lane, pull);
+        await this.reportMerge(lane, claimant, pull, view.mergeCommit?.oid ?? "unknown", emit);
+      } catch (e) {
+        if (e instanceof GitHubAuthError) emit(`ci-auth:${row.target}`, `HOST_GITHUB ${ref} ${e.message}`);
+        console.error(`CI_FOLLOW_ERROR ${row.id} ${e instanceof Error ? e.message : String(e)}`);
+      }
+    }
+  }
+
+  /**
    * Reads back, once, the merge of every merged PR that belongs to an open lane and was not merged by the supervisor (its
    * own merges are read back as CI_MERGED): MERGE_VERIFIED (engine-only) with the base and merge SHA, or MERGE_UNVERIFIED
    * (urgent) when GitHub does not call it merged or the PR read fails MERGE_ATTEMPTS passes in a row. The line is
-   * journaled before the row settles: a crash in between re-emits the same id, which the journal dedupes.
+   * journaled before the row settles: a crash in between re-emits the same id, which the journal dedupes. A PR whose
+   * `merge` row settleMerges could not read back yet waits for it.
    */
   private async verifyMerges(merged: readonly MergedPull[], emit: CiEmit): Promise<void> {
     const deps = this.deps;
@@ -679,7 +744,7 @@ export class CiFollowUp {
       const existing = this.ops.get(operationId(spec));
       if (existing && FINAL_STATES.has(existing.state)) continue;
       const prefix = `${ref.toLowerCase()}@`;
-      if (this.ops.list({ lane: lane.key }).some((op) => op.action === "merge" && op.state === "verified" && op.target.toLowerCase().startsWith(prefix))) continue;
+      if (this.ops.list({ lane: lane.key }).some((op) => op.action === "merge" && (op.state === "verified" || op.state === "attempted") && op.target.toLowerCase().startsWith(prefix))) continue;
       const op = plan(this.ops, deps.clock.now(), spec);
       let view: PrView;
       try { view = await viewPull(deps, pull, false); } catch (e) {
@@ -807,10 +872,17 @@ export class CiFollowUp {
       }
     }
     const sha = merged?.mergeCommit?.oid ?? (await viewPull(deps, pull, false).catch(() => undefined))?.mergeCommit?.oid ?? "unknown";
+    await this.reportMerge(lane, claimant, pull, sha, emit);
+  }
+
+  /** What follows a merge the supervisor made, once read back: CI_MERGED, the merged hook and the review's records. */
+  private async reportMerge(lane: Lane, claimant: Lane, pull: OpenPull, sha: string, emit: CiEmit): Promise<void> {
+    const base = this.deps.config.ciMergeBase;
+    const target = subjectOf(pull);
     emit(`ci-merged:${target}`, `CI_MERGED ${pull.repo}#${pull.number} into ${base} lane=${lane.key} head=${short(pull.sha)} merge=${sha} ${pull.url}`);
     await this.io.merged?.(pull, base);
     this.reportedMerges.add(target);
-    if (sha === "unknown" || !reviewed) return;
+    if (sha === "unknown" || !reviewEnabledFor(this.deps.config, pull.repo)) return;
     // The owner lane's review status shows the merge (review-status.ts); a failed record only costs that line.
     try { this.review.recordMerge?.(lane, pull, sha); } catch (e) {
       console.error(`CI_FOLLOW_ERROR ${pull.repo}#${pull.number} merge record: ${e instanceof Error ? e.message : String(e)}`);

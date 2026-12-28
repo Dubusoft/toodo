@@ -450,11 +450,16 @@ test("a merge a crash left attempted is settled by read-back: merged verifies wi
   const id = `demo-lane/merge/acme/app#7@${SHA}`;
   const attempted = { id, lane: "demo-lane", action: "merge", target: `acme/app#7@${SHA}`, state: "attempted" as const, detail: "attempted", attempts: 1, at: T0, updatedAt: T0 };
   const ci = follow();
-  ci.ops.put(attempted);
   gh.view = greenView({ state: "MERGED", mergeCommit: { oid: "m3rge5ha" } });
-  await ci.tick([pull({ checks: "green" })], emit);
-  expect(ci.ops.get(id)?.state).toBe("verified");
-  expect(lines("CI_MERGED")[0]).toContain("merge=m3rge5ha");
+  // The startup sync lists the PR as merged; a sync that failed still has it open.
+  for (const [open, merged] of [[[], [pull()]], [[pull({ checks: "green" })], []]] as const) {
+    events = [];
+    ci.ops.put(attempted);
+    await follow().tick(open, emit, merged);
+    expect(ci.ops.get(id)?.state).toBe("verified");
+    expect(lines("CI_MERGED")[0]).toContain("merge=m3rge5ha");
+    expect(lines("MERGE_VERIFIED")).toEqual([]);
+  }
 
   ci.ops.put(attempted);
   gh.view = greenView();

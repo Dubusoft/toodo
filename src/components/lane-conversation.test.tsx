@@ -193,8 +193,8 @@ function watchIntersections(): { see: () => void } {
  * Answers the owner's messages to lane ap-7-1 with `replies` in turn, each once it settles and with the status the core
  * gives it, and leaves every other request to the fetch stubbed before; returns the bodies sent.
  */
-function answerSends(...replies: (LaneSendReply | Promise<LaneSendReply>)[]): unknown[] {
-  const sends: unknown[] = [];
+function answerSends(...replies: (LaneSendReply | Promise<LaneSendReply>)[]): { text: string; clientId: string }[] {
+  const sends: { text: string; clientId: string }[] = [];
   const other = globalThis.fetch;
   const refused = { asking: 409, takeover: 409, "not-found": 404, unavailable: 503, invalid: 400 } as const;
   vi.stubGlobal(
@@ -211,6 +211,9 @@ function answerSends(...replies: (LaneSendReply | Promise<LaneSendReply>)[]): un
   );
   return sends;
 }
+
+/** The body that sends `text` to a lane, under whatever client id it got. */
+const sentAs = (text: string) => ({ text, clientId: expect.any(String) as string });
 
 /**
  * Answers the owner's answers to the prompt lane ap-7-1 shows with `replies` in turn, each once it settles and with a
@@ -1598,7 +1601,7 @@ describe("LaneConversation", () => {
     expect(send).not.toHaveAttribute("aria-disabled", "true");
     fireEvent.keyDown(input, { key: "Enter" });
     await vi.waitFor(() => expect(reads).toHaveLength(2));
-    expect(sends).toEqual([{ text: "Ship it" }]);
+    expect(sends).toEqual([sentAs("Ship it")]);
     // The text left the input for a bubble of its own, which stays while the lane's copy of it has not come.
     expect(await within(conversation).findByText("Ship it")).toBeVisible();
     expect(input).toHaveTextContent("");
@@ -1648,7 +1651,7 @@ describe("LaneConversation", () => {
     expect(await within(conversation).findByText(t.notConfirmed)).toBeVisible();
     expect(within(conversation).queryByText(t.sending)).toBeNull();
     expect(within(conversation).getByText("Ship it")).toBeVisible();
-    expect(sends).toEqual([{ text: "Ship it" }]);
+    expect(sends).toEqual([sentAs("Ship it")]);
   });
 
   it("shows a sent text at once, before the lane took it, and takes the next one meanwhile", async () => {
@@ -1674,11 +1677,11 @@ describe("LaneConversation", () => {
     fireEvent.keyDown(input, { key: "Enter" });
     expect(within(conversation).getByText("Then rebase")).toBeVisible();
     // The lane takes the texts in the order sent: the second waits for the first to be delivered.
-    await vi.waitFor(() => expect(sends).toEqual([{ text: "Ship it" }]));
+    await vi.waitFor(() => expect(sends).toEqual([sentAs("Ship it")]));
     expect(reads).toHaveLength(1);
 
     await act(async () => deliver({ ok: true, delivery: "delivered" }));
-    await vi.waitFor(() => expect(sends).toEqual([{ text: "Ship it" }, { text: "Then rebase" }]));
+    await vi.waitFor(() => expect(sends).toEqual([sentAs("Ship it"), sentAs("Then rebase")]));
     // Once delivered, the lane's copy is read at once and takes the bubble's place.
     await vi.waitFor(() => expect(reads.length).toBeGreaterThanOrEqual(2));
     await waitFor(() => expect(within(conversation).getAllByText("Ship it")).toHaveLength(1));
@@ -1716,7 +1719,114 @@ describe("LaneConversation", () => {
     await waitFor(() => expect(within(conversation).queryByRole("alert")).toBeNull());
     expect(within(conversation).getAllByText("Ship it")).toHaveLength(1);
     expect(within(conversation).queryByText(t.sending)).toBeNull();
-    expect(sends).toEqual([{ text: "Ship it" }, { text: "Ship it" }, { text: "Ship it" }]);
+    expect(sends).toEqual([sentAs("Ship it"), sentAs("Ship it"), sentAs("Ship it")]);
+    // Each retry names the text by the id it first had, so that the lane gets it once.
+    expect(new Set(sends.map((body) => body.clientId)).size).toBe(1);
+  });
+
+  it("shows a text that did not go again after a reload, with a retry under the id it had, until the lane took it", async () => {
+    serve(windowOf(brief));
+    const failed = answerSends({ ok: false, code: "unavailable", error: "the supervisor stopped before it answered" });
+    const page = renderConversation();
+    await screen.findByText(brief.text);
+    fireEvent.input(composerInput(), { target: { textContent: "Ship it" } });
+    fireEvent.keyDown(composerInput(), { key: "Enter" });
+    const why = t.sendFailed("the supervisor stopped before it answered");
+    expect(await screen.findByRole("alert")).toHaveTextContent(why);
+    page.unmount();
+
+    serve(windowOf(brief));
+    const retried = answerSends({ ok: true, delivery: "delivered" });
+    const reloaded = renderConversation();
+    expect(await screen.findByRole("alert")).toHaveTextContent(why);
+    expect(screen.getByText("Ship it")).toBeVisible();
+    expect(retried).toEqual([]);
+    fireEvent.click(screen.getByRole("button", { name: en.common.retry }));
+    await waitFor(() => expect(retried).toEqual(failed));
+    await waitFor(() => expect(localStorage.getItem("toodo-lane-outbox:ap-7-1")).toBeNull());
+    reloaded.unmount();
+
+    serve(windowOf(brief));
+    renderConversation();
+    await screen.findByText(brief.text);
+    expect(screen.queryByText("Ship it")).toBeNull();
+  });
+
+  it("says after a reload that a text on its way is not confirmed, and lets the lane's copy replace it", async () => {
+    // An earlier message of the same words is no copy of the text sent after it, on the reloaded page neither.
+    const earlier: LaneConversationEntry = { kind: "user", id: "u2", text: "Ship it" };
+    const copy: LaneConversationEntry = { kind: "user", id: "u3", text: "Ship it" };
+    serve(windowOf(brief, earlier));
+    const sends = answerSends(new Promise(() => {}));
+    const page = renderConversation();
+    await screen.findByText(brief.text);
+    fireEvent.input(composerInput(), { target: { textContent: "Ship it" } });
+    fireEvent.keyDown(composerInput(), { key: "Enter" });
+    await waitFor(() => expect(sends).toHaveLength(1));
+    page.unmount();
+
+    serve(windowOf(brief, earlier), windowOf(brief, earlier, copy));
+    const { queryClient } = renderConversation();
+    expect(await screen.findByText(brief.text)).toBeVisible();
+    expect(screen.getByText(t.notConfirmed)).toBeVisible();
+    expect(screen.getByRole("button", { name: en.common.retry })).toBeVisible();
+    expect(screen.getAllByText("Ship it")).toHaveLength(2);
+
+    await act(() => queryClient.refetchQueries());
+    await waitFor(() => expect(screen.queryByText(t.notConfirmed)).toBeNull());
+    expect(screen.getAllByText("Ship it")).toHaveLength(2);
+    expect(localStorage.getItem("toodo-lane-outbox:ap-7-1")).toBeNull();
+  });
+
+  it("keeps the composer after a reload though a text was refused for a prompt before it", async () => {
+    serve(windowOf(brief));
+    answerSends({ ok: false, code: "asking", error: "RUNNER_LANE_ASKING: the lane shows a question prompt" });
+    const page = renderConversation();
+    await screen.findByText(brief.text);
+    fireEvent.input(composerInput(), { target: { textContent: "Ship it" } });
+    fireEvent.keyDown(composerInput(), { key: "Enter" });
+    expect(await screen.findByText(t.askingHint)).toBeVisible();
+    page.unmount();
+
+    serve(windowOf(brief));
+    renderConversation();
+    expect(await screen.findByRole("alert")).toHaveTextContent(t.sendAsking);
+    expect(composerInput()).toBeVisible();
+  });
+
+  it("keeps another lane's texts apart, and starts over empty from texts it cannot read", async () => {
+    const kept = { clientId: "c-1", text: "Ship it", seen: [], delivery: "unconfirmed" };
+    localStorage.setItem("toodo-lane-outbox:ap-8-1", JSON.stringify([kept]));
+    localStorage.setItem("toodo-lane-outbox:ap-7-1", "{not json");
+    serve(windowOf(brief));
+    const page = renderConversation();
+    await screen.findByText(brief.text);
+    expect(screen.queryByText("Ship it")).toBeNull();
+    page.unmount();
+
+    localStorage.setItem("toodo-lane-outbox:ap-7-1", JSON.stringify([{ clientId: 1 }, { ...kept, text: "Then rebase" }]));
+    renderConversation();
+    expect(await screen.findByText("Then rebase")).toBeVisible();
+    expect(screen.getAllByText(t.notConfirmed)).toHaveLength(1);
+  });
+
+  it("still sends a text this device has no room to keep", async () => {
+    serve(windowOf(brief));
+    const sends = answerSends({ ok: true, delivery: "unconfirmed" });
+    renderConversation();
+    await screen.findByText(brief.text);
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const full = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new DOMException("full", "QuotaExceededError");
+    });
+    onTestFinished(() => {
+      full.mockRestore();
+      vi.mocked(console.warn).mockRestore();
+    });
+    fireEvent.input(composerInput(), { target: { textContent: "Ship it" } });
+    fireEvent.keyDown(composerInput(), { key: "Enter" });
+    expect(await screen.findByText(t.notConfirmed)).toBeVisible();
+    expect(sends).toEqual([sentAs("Ship it")]);
   });
 
   it("keeps a bubble for each of two sends of the same text until a copy of each shows", async () => {
@@ -1794,7 +1904,7 @@ describe("LaneConversation", () => {
     fireEvent.input(input, { target: { textContent: "Ship it" } });
     fireEvent.keyDown(input, { key: "Enter" });
     expect(await screen.findByText(t.askingHint)).toBeVisible();
-    expect(sends).toEqual([{ text: "Ship it" }]);
+    expect(sends).toEqual([sentAs("Ship it")]);
     expect(input).not.toBeInTheDocument();
     // The text stays in the conversation, saying why it did not go, until it is sent again.
     expect(within(conversation).getByText("Ship it")).toBeVisible();
@@ -2129,7 +2239,7 @@ describe("LaneConversation with the task's thread", () => {
     const input = composerInput();
     fireEvent.input(input, { target: { textContent: "Go with the split view" } });
     fireEvent.keyDown(input, { key: "Enter" });
-    await waitFor(() => expect(sends).toEqual([{ text: "Go with the split view" }]));
+    await waitFor(() => expect(sends).toEqual([sentAs("Go with the split view")]));
     expect(await within(conversation).findByText("Go with the split view")).toBeVisible();
     expect(input).toHaveTextContent("");
     expect(sent.map((call) => call.name)).not.toContain("send_chat_message");
@@ -2568,7 +2678,7 @@ describe("LaneConversation's @ menu", () => {
     fireEvent.mouseDown(screen.getByText("a.ts"));
     expect(input.textContent).toBe("@src/a.ts ");
     fireEvent.keyDown(input, { key: "Enter" });
-    await waitFor(() => expect(sends).toEqual([{ text: "@src/a.ts" }]));
+    await waitFor(() => expect(sends).toEqual([sentAs("@src/a.ts")]));
   });
 
   it("quotes a picked path that holds a space", async () => {
@@ -2593,7 +2703,7 @@ describe("LaneConversation's @ menu", () => {
     const menu = await screen.findByRole("listbox", { name: t.filesMenu });
     expect(await within(menu).findByText(t.filesRunnerOutdated)).toBeVisible();
     fireEvent.keyDown(composerInput(), { key: "Enter" });
-    await waitFor(() => expect(sends).toEqual([{ text: "@notes" }]));
+    await waitFor(() => expect(sends).toEqual([sentAs("@notes")]));
     expect(reads).toEqual([DIR]);
   });
 

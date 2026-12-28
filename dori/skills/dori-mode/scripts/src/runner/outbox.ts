@@ -25,6 +25,9 @@ import { sha256 } from "../hash.ts";
  * replays under its seq and the rows after it are not held. A row whose body JSON does not parse is not skipped: the
  * supervisor commits only the next seq, so a skipped row would hold every later row just the same, and no event can
  * be rebuilt from it. Reading it throws, and the replay ends with `RUNNER_REPLAY_FAILED seq=<n>` on every attempt.
+ *
+ * A lane sends its report again when the runner died before answering, so a report may carry a `requestId`. It is kept
+ * in its own unique column, never in the body: appending a known one stores nothing and returns the row it made.
  */
 
 export const OUTBOX_FILE = "outbox.sqlite";
@@ -49,6 +52,9 @@ export class OutboxEventTooLarge extends Error {
   }
 }
 
+/** An event body to append, with the id of the lane request it came from when that request may be sent again. */
+export type OutboxBody<T extends RunnerEventType> = RunnerEventBodies[T] & { readonly requestId?: string };
+
 /** A stored event, rehydrated: a moved text is read back from its body file, and `bodyRef` describes it. */
 type OutboxRow<T extends RunnerEventType = RunnerEventType> = {
   readonly seq: number;
@@ -57,6 +63,8 @@ type OutboxRow<T extends RunnerEventType = RunnerEventType> = {
   /** Wall-clock time of the append. */
   readonly at: number;
   readonly ackedAt?: number;
+  /** Set by `append` when the body's `requestId` was already stored: this is the earlier row, and nothing was added. */
+  readonly repeated?: true;
 };
 
 type OutboxStats = { readonly unacked: number; readonly oldestUnackedAt?: number; readonly lastSeq: number };
@@ -169,6 +177,9 @@ export class Outbox {
     this.db.run(`CREATE TABLE IF NOT EXISTS events (
       seq INTEGER PRIMARY KEY, type TEXT NOT NULL, body TEXT NOT NULL, at INTEGER NOT NULL, acked_at INTEGER,
       body_path TEXT, body_sha TEXT, body_bytes INTEGER, body_cut INTEGER)`);
+    const columns = this.db.query("PRAGMA table_info(events)").all() as { name: string }[];
+    if (!columns.some((c) => c.name === "request_id")) this.db.run("ALTER TABLE events ADD COLUMN request_id TEXT");
+    this.db.run("CREATE UNIQUE INDEX IF NOT EXISTS events_request ON events (request_id)");
     this.db.run("CREATE INDEX IF NOT EXISTS events_acked ON events (acked_at)");
     this.db.run("CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v INTEGER NOT NULL)");
     this.db.run("INSERT OR IGNORE INTO meta (k, v) VALUES ('next_seq', 1)");
@@ -177,9 +188,16 @@ export class Outbox {
 
   /**
    * Durably appends one event and returns its row; `seq` is one more than the highest ever appended. Throws
-   * `OutboxEventTooLarge`, appending nothing, when the body cannot be cut to fit a frame.
+   * `OutboxEventTooLarge`, appending nothing, when the body cannot be cut to fit a frame. A `requestId` appended before
+   * returns that row, marked `repeated`.
    */
-  append<T extends RunnerEventType>(type: T, body: RunnerEventBodies[T]): OutboxRow<T> {
+  append<T extends RunnerEventType>(type: T, event: OutboxBody<T>): OutboxRow<T> {
+    const { requestId, ...rest } = event;
+    const body = rest as unknown as RunnerEventBodies[T];
+    if (requestId !== undefined) {
+      const known = this.db.query("SELECT * FROM events WHERE request_id = ?").get(requestId) as Row | null;
+      if (known) return { ...this.hydrate(known), repeated: true } as OutboxRow<T>;
+    }
     const managed = type === "lane.report" && (body as RunnerEventBodies["lane.report"]).files !== undefined;
     if (managed) {
       const report = body as RunnerEventBodies["lane.report"];
@@ -216,8 +234,12 @@ export class Outbox {
         stored = { ...input, [field]: "" };
       }
       this.db.query(
-        "INSERT INTO events (seq, type, body, at, body_path, body_sha, body_bytes, body_cut) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-      ).run(seq, type, JSON.stringify(stored), at, bodyPath, ref?.sha256 ?? null, ref?.bytes ?? null, ref ? (ref.truncated ? 1 : 0) : null);
+        `INSERT INTO events (seq, type, body, at, body_path, body_sha, body_bytes, body_cut, request_id)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ).run(
+        seq, type, JSON.stringify(stored), at, bodyPath, ref?.sha256 ?? null, ref?.bytes ?? null,
+        ref ? (ref.truncated ? 1 : 0) : null, requestId ?? null,
+      );
       this.db.query("UPDATE meta SET v = ? WHERE k = 'next_seq'").run(seq + 1);
     }).immediate();
     this.lockDown();

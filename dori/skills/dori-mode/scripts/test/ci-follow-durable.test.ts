@@ -1,16 +1,22 @@
 import { afterEach, expect, test } from "bun:test";
 
-import { deliverLaneMessages } from "../src/ci-follow.ts";
+import { ATTEMPT_IN_FLIGHT_MS, CiFollowUp, type CiReview, deliverLaneMessages, MERGE_VERIFY } from "../src/ci-follow.ts";
 import type { FlowDeps } from "../src/done-flow.ts";
+import type { OpenPull } from "../src/github-events.ts";
+import type { GitHubPull } from "../src/github-types.ts";
 import { laneOps } from "../src/lane-ops.ts";
-import { openLaneMessages, queueLaneMessage } from "../src/lane-messages.ts";
-import { openOperations } from "../src/operations.ts";
+import { ackLaneMessage, openLaneMessages, queueLaneMessage } from "../src/lane-messages.ts";
+import { openOperations, plan, settleOperation } from "../src/operations.ts";
 import type { Lane } from "../src/registry.ts";
-import { RunnerCalls, type RunnerCall } from "../src/runner/call.ts";
+import type { ReviewReceipt } from "../src/review-receipt.ts";
+import { RunnerCalls, type RunnerCall, RunnerUnavailable } from "../src/runner/call.ts";
+import { COMMAND_RETENTION_MS, resolveInterrupted } from "../src/runner/durability.ts";
+import { omoSendKey, sendMessageId } from "../src/runner/omo-send.ts";
 import { DEFAULT_POLICY } from "../src/runner/policy.ts";
-import type { RunnerEventBodies } from "../src/runner/protocol.ts";
+import { runnerEvent, type RunnerEventBodies } from "../src/runner/protocol.ts";
 import { commandDispatcher } from "../src/runner/serve.ts";
-import type { CommandRecord, RunnerState } from "../src/runner/state.ts";
+import { type CommandRecord, RunnerState } from "../src/runner/state.ts";
+import { fakeGitHubApi } from "./fake-github.ts";
 import { depsFor, fakeClock, newWorld, withState } from "./fakes.ts";
 
 // B6: deliverLaneMessages through the REAL commandDispatcher. The runner stores a failed cmdId and replays it, so a
@@ -161,3 +167,335 @@ for (const refuse of ["throw", "verdict"] as const) {
     expect(t.effectCmdIds).toHaveLength(2);
   });
 }
+
+const MESSAGE = "ci-acme-app-7-abcdef1";
+const OPERATION = `demo-lane/lane-message/${MESSAGE}`;
+const CMD = `op:${OPERATION}:1`;
+
+for (const both of [false, true]) for (const [cut, fenced] of [
+  ["before intent", false], ["before omo", false], ["after omo", false], ["before omo", true], ["after omo", true],
+] as const) {
+  const when = `${both ? "both processes" : "runner"} restart ${cut}${fenced ? " with the retry fenced off" : ""}`;
+  test(`${when}: one RPC delivery and no stale alert`, async () => {
+    const s = withState();
+    cleanups.push(s.done);
+    const clock = fakeClock(T0);
+    const world = newWorld();
+    world.panes = [{ ...idle }];
+    const base = depsFor(world, clock, s.dir, {});
+    await base.registry.update(lane.key, () => lane);
+    const events: string[] = [];
+    const sent: string[] = [];
+    const taken = new Map<string, string>();
+    const reached = Promise.withResolvers<void>();
+    const never = new Promise<never>(() => {});
+    const resumed = Promise.withResolvers<void>();
+    let rebooted = false;
+    let state = new RunnerState(s.dir, clock);
+    cleanups.push(() => state.close());
+    const head = { runner: "local", gen: 1, epoch: 1 };
+    let calls: RunnerCalls;
+    const publish = (body: RunnerEventBodies["cmd.result"]) =>
+      calls.onEvent("local", runnerEvent(head, 1, "cmd.result", body));
+    const dispatcher = () => commandDispatcher({
+      rpcSend: () => true,
+      state, policy: DEFAULT_POLICY, realpath: (p) => p, log: () => {}, publish,
+      effects: {
+        "lane.send": async ({ body }) => {
+          if (!rebooted && cut === "before omo") return never;
+          if (rebooted) await resumed.promise;
+          const key = omoSendKey(body.key, body.text, sendMessageId(body.cmdId));
+          if (!taken.has(key)) taken.set(key, body.text);
+          if (!rebooted) return never;
+          return { detail: "sent rpc", result: { delivery: "delivered" } };
+        },
+      },
+    });
+    let dispatch = dispatcher();
+    const boot = () => {
+      let timeout: () => void;
+      calls = new RunnerCalls({
+        now: clock.now, log: () => {}, proto: () => undefined,
+        timers: { set: (fn) => { timeout = fn; }, clear: () => {} },
+        accept: {
+          connected: () => true, control: () => true,
+          command: (_, type, body) => {
+            if (!("cmdId" in body) || typeof body.cmdId !== "string") throw new Error("missing command id");
+            sent.push(body.cmdId);
+            if (rebooted || cut !== "before intent") {
+              dispatch({ v: 1, ...head, cmdSeq: sent.length, type, body });
+            }
+            if (!rebooted) reached.resolve();
+            if (sent.length > 2) resumed.resolve();
+            else if (rebooted || !both) timeout();
+            return sent.length;
+          },
+        },
+      });
+      const deps = { ...base, ops: { ...base.ops, send: laneOps(calls, clock).send } };
+      const ops = openOperations(deps.config);
+      const messages = openLaneMessages(deps.config);
+      cleanups.push(() => { ops.close(); messages.close(); });
+      return { ops, messages, pass: () => deliverLaneMessages(deps, ops, messages, (_, line) => events.push(line)) };
+    };
+    const first = boot();
+    queueLaneMessage(first.messages, T0, { id: MESSAGE, lane: lane.key, subject: "checks", text: "CI failed" });
+    const attempt = first.pass();
+    await (both ? reached.promise : attempt);
+    expect(first.ops.get(OPERATION)?.state).toBe("attempted");
+    expect(first.messages.get(MESSAGE)?.state).toBe("queued");
+    state.close();
+    rebooted = true;
+    state = new RunnerState(s.dir, clock);
+    dispatch = dispatcher();
+    const next = both ? boot() : first;
+    // The new supervisor's first command can reach the runner before the retry runs.
+    if (fenced) state.observeEpoch(head.epoch = 2);
+    await resolveInterrupted({
+      state, now: clock.now, retry: dispatch.retry, publish, sendReady: () => "ready", waiting: new Set(),
+      recorded: () => undefined, started: () => {}, observeLane: async () => ({ seen: "unknown" }),
+    });
+    if (!fenced) {
+      clock.at += ATTEMPT_IN_FLIGHT_MS;
+      await next.pass();
+      expect(next.ops.get(OPERATION)?.state).toBe("attempted");
+      expect(next.messages.get(MESSAGE)?.state).toBe("queued");
+    }
+    clock.at += ATTEMPT_IN_FLIGHT_MS;
+    await next.pass();
+    expect(sent).toEqual([CMD, CMD, fenced ? `op:${OPERATION}:2` : CMD]);
+    expect([...taken.values()]).toEqual(["CI failed"]);
+    expect(next.ops.get(OPERATION)?.state).toBe("verified");
+    const message = next.messages.get(MESSAGE)!;
+    expect(message.state).toBe("delivered");
+    expect(message.unconfirmed).toBeUndefined();
+    ackLaneMessage(next.messages, lane.key, MESSAGE, clock.at);
+    clock.at += 30 * 60_000;
+    await next.pass();
+    expect(events).toEqual([]);
+  });
+}
+
+/** Where the restart cuts the first send: before the runner has it, while it types, or once its verdict is recorded. */
+type Cut = "unsent" | "typing" | "refused" | "typed";
+
+/**
+ * A supervisor killed inside the message's first send, over the real commandDispatcher, whose records outlive it.
+ * `pass` runs the restarted supervisor's delivery pass on the same state dir; `runner.down` has no runner connected.
+ */
+const interruptedSend = async (cut: Cut) => {
+  const s = withState();
+  cleanups.push(s.done);
+  const world = newWorld();
+  world.panes = [{ ...idle }];
+  const clock = fakeClock(T0);
+  const base = depsFor(world, clock, s.dir, {});
+  await base.registry.update(lane.key, () => lane);
+  const runner = { killed: false, down: false };
+  const sent: string[] = [];
+  const typed: string[] = [];
+  const events: string[] = [];
+  const waiting = new Map<string, (body: RunnerEventBodies["cmd.result"]) => void>();
+  const reached = Promise.withResolvers<void>();
+  const never = new Promise<never>(() => {});
+  const state = memoryState();
+  const dispatch = commandDispatcher({
+    state, policy: DEFAULT_POLICY, realpath: (p) => p, log: () => {},
+    publish: (body) => { waiting.get(body.cmdId)?.(body); },
+    effects: {
+      "lane.send": async (command) => {
+        if (cut === "refused" && !runner.killed) throw new Error("input line busy");
+        typed.push(command.body.cmdId);
+        if (cut === "typing") { reached.resolve(); return never; }
+        return { detail: "typed", result: { delivery: "delivered" } };
+      },
+    },
+  });
+  let cmdSeq = 0;
+  const call: RunnerCall = {
+    connected: () => !runner.down,
+    query: async () => { throw new Error("no query in this test"); },
+    call: async (label, type, body, opts) => {
+      if (runner.down) throw new RunnerUnavailable(label, "disconnected", `no admitted connection for ${type}`);
+      const cmdId = opts?.cmdId ?? "no cmdId";
+      sent.push(cmdId);
+      if (cut === "unsent" && !runner.killed) { reached.resolve(); return never; }
+      const answered = new Promise<RunnerEventBodies["cmd.result"]>((resolve) => { waiting.set(cmdId, resolve); });
+      dispatch({ v: 1, runner: "local", gen: 1, epoch: 1, cmdSeq: ++cmdSeq, type, body: { cmdId, ...body } });
+      const r = await answered;
+      if (!runner.killed) { reached.resolve(); return never; }
+      return (r.state === "verified" ? r : { cmdId, state: r.state, detail: r.detail }) as never;
+    },
+  };
+  const boot = () => {
+    const deps: FlowDeps = { ...base, ops: { ...base.ops, send: laneOps(call, { now: clock.now }).send } };
+    const ops = openOperations(deps.config);
+    const messages = openLaneMessages(deps.config);
+    cleanups.push(() => { ops.close(); messages.close(); });
+    return { ops, messages, pass: () => deliverLaneMessages(deps, ops, messages, (_id, line) => { events.push(line); }) };
+  };
+  const first = boot();
+  queueLaneMessage(first.messages, T0, { id: MESSAGE, lane: lane.key, subject: "acme/app#7@abcdef1", text: "[system] CI is failing" });
+  void first.pass();
+  await reached.promise;
+  runner.killed = true;
+  // The runner's own boot settles a send its restart cut short (durability.ts resolveInterrupted).
+  if (cut === "typing") state.recordResult(CMD, "ambiguous", "interrupted lane.send; nothing to observe");
+  clock.at += ATTEMPT_IN_FLIGHT_MS;
+  return { ...boot(), clock, runner, sent, typed, events };
+};
+
+for (const [cut, sent, typed] of [
+  ["unsent", [CMD, CMD], [CMD]],
+  ["typed", [CMD, CMD], [CMD]],
+  ["refused", [CMD, CMD, `op:${OPERATION}:2`], [`op:${OPERATION}:2`]],
+] as const) {
+  test(`a lane message whose send a restart interrupted (${cut}) is sent again under its cmdId and typed once`, async () => {
+    const t = await interruptedSend(cut);
+    await t.pass();
+    expect(t.messages.get(MESSAGE)).toMatchObject({ state: "delivered" });
+    expect(t.ops.get(OPERATION)?.state).toBe("verified");
+    await t.pass();
+    expect({ sent: t.sent, typed: t.typed }).toEqual({ sent: [...sent], typed: [...typed] });
+  });
+}
+
+test("a send the runner's own restart cut short is never typed again and reaches the lead", async () => {
+  const t = await interruptedSend("typing");
+  await t.pass();
+  expect(t.ops.get(OPERATION)?.state).toBe("ambiguous");
+  t.clock.at += 30 * 60_000;
+  await t.pass();
+  await t.pass();
+  expect({ sent: t.sent, typed: t.typed }).toEqual({ sent: [CMD, CMD], typed: [CMD] });
+  expect(t.messages.get(MESSAGE)?.state).toBe("queued");
+  expect(t.events).toEqual([expect.stringContaining(`LANE_MESSAGE_UNCONFIRMED demo-lane ${MESSAGE} not delivered: an interrupted delivery`)]);
+});
+
+test("an interrupted send waits for its runner to connect again: an unreachable runner proves nothing about it", async () => {
+  const t = await interruptedSend("typed");
+  t.runner.down = true;
+  await t.pass();
+  await t.pass();
+  expect(t.ops.get(OPERATION)).toMatchObject({ state: "attempted", attempts: 1 });
+  expect(t.messages.get(MESSAGE)).toMatchObject({ state: "queued", blocked: expect.stringContaining("RUNNER_UNAVAILABLE") });
+  t.runner.down = false;
+  await t.pass();
+  expect(t.messages.get(MESSAGE)?.state).toBe("delivered");
+  expect({ sent: t.sent, typed: t.typed }).toEqual({ sent: [CMD, CMD], typed: [CMD] });
+});
+
+test("an interrupted send older than the runner's command records is not sent again", async () => {
+  const t = await interruptedSend("typed");
+  t.clock.at = T0 + COMMAND_RETENTION_MS;
+  await t.pass();
+  expect(t.ops.get(OPERATION)?.state).toBe("ambiguous");
+  expect(t.sent).toEqual([CMD]);
+});
+
+const SHA = "abcdef1234567890abcdef1234567890abcdef12";
+const BASE = "b".repeat(40);
+const TARGET = `acme/app#7@${SHA}`;
+const openPull: OpenPull = {
+  repo: "acme/app", number: 7, sha: SHA, branch: "feat", headRepo: "acme/app", url: "https://github.com/acme/app/pull/7",
+  conflicting: false, checks: "green",
+};
+
+/** A claimed lane's green PR in a reviewed repo; `kill` leaves the merge call unanswered after GitHub merged. */
+const mergeSetup = async (kill: boolean) => {
+  const s = withState();
+  cleanups.push(s.done);
+  const clock = fakeClock(T0);
+  const base = depsFor(newWorld(), clock, s.dir, {});
+  const at = new Date(T0).toISOString();
+  const pulls = [{ repo: "acme/app", number: 7, sha: SHA }];
+  await base.registry.update(lane.key, () => ({
+    ...lane, done: "merged acme/app#7", status: "done-claimed", claim: { at, evidence: "green", emitted: true, pulls },
+  }));
+  const gh = { down: false, merges: 0 };
+  let view: GitHubPull = {
+    number: 7, url: openPull.url, title: "", body: "", createdAt: "", headRefName: "feat", headRefOid: SHA, baseRefName: "dev",
+    state: "OPEN", isCrossRepository: false, isDraft: false, mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", mergeCommit: null,
+  };
+  const statusCheckRollup = [{
+    __typename: "CheckRun", name: "ci", workflowName: "ci", startedAt: "", completedAt: "", status: "COMPLETED", conclusion: "SUCCESS",
+  }] as const;
+  const setView = (patch: Partial<GitHubPull>): void => { view = { ...view, ...patch }; };
+  const calledMerge = Promise.withResolvers<void>();
+  const github = fakeGitHubApi({
+    pull: async () => (gh.down ? { ok: false, code: 1, status: 502, error: "Bad Gateway" } : { ok: true, value: { ...view, statusCheckRollup } }),
+    mergePull: async () => {
+      gh.merges++;
+      setView({ state: "MERGED", mergeCommit: { oid: "m3rge5ha" } });
+      calledMerge.resolve();
+      return kill ? new Promise<never>(() => {}) : { ok: true, value: { merged: true, sha: "m3rge5ha", message: "" } };
+    },
+  });
+  /** Everything a merge leaves behind, in order: event lines, hook calls and review records. */
+  const followed: unknown[] = [];
+  const review: CiReview = {
+    observeSnapshot: async (p) => ({
+      snapshot: {
+        repo: p.repo, prNumber: p.number, headSha: SHA, baseRef: "dev", baseSha: BASE, mergeBaseSha: BASE, policyVersion: "t4-1", criteriaSha256: "c",
+      },
+      criteria: "", title: "", body: "", url: "",
+    }),
+    approval: async () => ({ approved: true, jobId: "rv-stub", receipt: { baseSha: BASE, mergeBaseSha: BASE } as ReviewReceipt }),
+    ensureJob: async () => ({ kind: "refused", why: "stub" }),
+    recordMerge: (l, p, sha) => { followed.push(["review", l.key, p.repo, p.number, p.sha, sha]); },
+    recordBaseRace: async (l, p, sha) => { followed.push(["base-race", l.key, p.sha, sha]); return { raced: false, why: "stub" }; },
+  };
+  const deps: FlowDeps = { ...base, github, config: { ...base.config, review: { repos: ["acme/app"] } } };
+  const boot = (): CiFollowUp => {
+    const ci = new CiFollowUp(deps, review, {
+      launch: async () => ({ ok: false, detail: "" }),
+      merged: async (p, into) => { followed.push(["hook", p.repo, p.number, into]); },
+    });
+    cleanups.push(() => ci.close());
+    return ci;
+  };
+  const emit = (id: string, line: string): void => { followed.push([id, line]); };
+  return { deps, gh, setView, calledMerge, followed, boot, emit };
+};
+
+for (const closed of [false, true]) {
+  const when = closed ? "its lane closed meanwhile" : "its lane still open";
+  test(`a merge GitHub made while the supervisor was killed is followed up as any other merge, once, ${when}`, async () => {
+    const normal = await mergeSetup(false);
+    await normal.boot().tick([openPull], normal.emit);
+    expect(normal.followed.map((f) => (f as string[])[0])).toEqual([`ci-merged:${TARGET}`, "hook", "review", "base-race"]);
+
+    const t = await mergeSetup(true);
+    void t.boot().tick([openPull], t.emit);
+    await t.calledMerge.promise;
+    if (closed) await t.deps.registry.patch(lane.key, { status: "closed" });
+    // The startup sync no longer lists the PR as open. A read that fails is tried again, and tells nobody anything.
+    const restarted = t.boot();
+    t.gh.down = true;
+    await restarted.tick([], t.emit, [openPull]);
+    expect(t.followed).toEqual([]);
+    t.gh.down = false;
+    await restarted.tick([], t.emit, [openPull]);
+    await restarted.tick([], t.emit, [openPull]);
+    await t.boot().tick([], t.emit, [openPull]);
+    expect(t.followed).toEqual(normal.followed);
+    expect(t.gh.merges).toBe(1);
+    expect(restarted.ops.get(`demo-lane/merge/${TARGET}`)?.state).toBe("verified");
+  });
+}
+
+test("an attempted merge is not claimed when the PR merged at another head or was already told to the lead", async () => {
+  const t = await mergeSetup(false);
+  t.setView({ state: "MERGED", mergeCommit: { oid: "0ther" }, headRefOid: "c".repeat(40) });
+  const ci = t.boot();
+  const row = plan(ci.ops, T0, { lane: lane.key, action: "merge", target: TARGET });
+  settleOperation(ci.ops, T0, row.id, "attempted", "attempted");
+  await ci.tick([], t.emit, [openPull]);
+  expect(t.followed).toEqual([["merge-verified:acme/app#7", expect.stringContaining("MERGE_VERIFIED acme/app#7 into dev")]]);
+  expect(ci.ops.get(`demo-lane/${MERGE_VERIFY}/acme/app#7`)?.state).toBe("verified");
+
+  t.setView({ headRefOid: SHA });
+  settleOperation(ci.ops, T0, row.id, "attempted", "attempted");
+  await ci.tick([], t.emit, [openPull]);
+  expect(t.followed).toHaveLength(1);
+});

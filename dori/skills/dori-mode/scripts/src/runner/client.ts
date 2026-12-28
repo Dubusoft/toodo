@@ -3,7 +3,8 @@ import { SECRET_COMMAND_MAX_TIMEOUT_SEC } from "../config.ts";
 import type { Clock } from "../run.ts";
 import { BadMacTally, isRejectCode, type PendingRunnerHello, type RunnerAuth, type Session } from "./auth.ts";
 import { GITHUB_OP_CODES, type GitHubOpRequest } from "./github-op.ts";
-import { OutboxEventTooLarge, type Outbox } from "./outbox.ts";
+import { LANE_CALL_BUDGET_MS, RUNNER_STOPPING } from "./lane-socket.ts";
+import { OutboxEventTooLarge, type Outbox, type OutboxBody } from "./outbox.ts";
 import {
   CLOSED_LANES_PROTO, MAX_FRAME_BYTES, PROTO, RUNNER_FEATURES, SECRET_PROTO, TOODO_READ_PROTO, decodeFrame, secretsSupported, encodeFrame, isQueryType, runnerControl, runnerEvent, ProtocolError,
   type AnyRunnerControl, type AnyRunnerEvent, type ClosedLaneBody, type AnySupervisorCommand, type AnySupervisorControl, type InventoryLane, type RejectCode, type RunnerControlBodies, type WorkspaceEntry,
@@ -82,7 +83,10 @@ type PendingClosed = { readonly transport: Transport; readonly done: (error: Err
 /** How long `closedLanes` waits for the supervisor's `lanes.closed.result`. */
 const CLOSED_LANES_TIMEOUT_MS = 60_000;
 
-type PendingSecret = { readonly answer: string; readonly transport: Transport; readonly settle: (reply: SecretReply) => void };
+/** `lost` settles a request whose connection closed before the answer: the supervisor may or may not have run it. */
+type PendingSecret = {
+  readonly answer: string; readonly transport: Transport; readonly settle: (reply: SecretReply | "lost") => void;
+};
 
 /**
  * Waits one turn of the event loop. The reconnect loops await it after every attempt, so a sleep that resolves at
@@ -130,8 +134,8 @@ type ClientDeps = {
   /** Receives `RUNNER_AUTH_FAILED ...` and `RUNNER_KEY_ROTATED ...` lines. */
   readonly log?: (line: string) => void;
   /**
-   * Arms the handshake, `secretRequest` and `closedLanes` timeouts: calls `fire` after `ms` unless the returned cancel
-   * runs first. Default setTimeout.
+   * Arms the handshake, link wait, `secretRequest` and `closedLanes` timeouts: calls `fire` after `ms` unless
+   * the returned cancel runs first. Default setTimeout.
    */
   readonly timer?: (ms: number, fire: () => void) => () => void;
 };
@@ -144,6 +148,11 @@ const defaultTimer = (ms: number, fire: () => void): (() => void) => {
 type ConnectOutcome =
   | { readonly ok: true; readonly eventAck: number; readonly replayed: number }
   | { readonly ok: false; readonly code: RejectCode | "RUNNER_UNREACHABLE" | "RUNNER_CLOSED"; readonly detail: string };
+
+/** Builds the body of one ask for the connection it goes out on. */
+type BuildAsk<T extends AskType> = (
+  rid: string, session: Session, head: Pick<AnyRunnerControl, "runner" | "gen" | "epoch">,
+) => RunnerControlBodies[T];
 
 export class RunnerClient {
   private transport: Transport | undefined;
@@ -182,6 +191,10 @@ export class RunnerClient {
   }
   /** Open `secretRequest`s by rid, each bound to the connection it went out on. */
   private readonly secrets = new Map<string, PendingSecret>();
+  /** Wakes each `secretAsk` waiting for the supervisor link. */
+  private readonly linkWaiters = new Set<() => void>();
+  /** Set when `run` is aborted: no link comes any more, so nothing may wait for one. */
+  private stopping = false;
   /** Open `closedLanes` requests by rid, each bound to the connection it went out on. */
   private readonly closedAsks = new Map<string, PendingClosed>();
 
@@ -259,7 +272,7 @@ export class RunnerClient {
       for (const [rid, pending] of [...this.secrets]) {
         if (pending.transport !== transport) continue;
         this.secrets.delete(rid);
-        pending.settle({ ok: false, code: "RUNNER_SECRET_FAILED", detail: "connection lost" });
+        pending.settle("lost");
       }
       for (const pending of [...this.closedAsks.values()]) if (pending.transport === transport) pending.done(new Error("connection lost"));
       markClosed();
@@ -299,8 +312,13 @@ export class RunnerClient {
   /** Connects, and reconnects with `backoffMs` after every failure or close, until `signal` aborts. */
   async run(signal: AbortSignal): Promise<void> {
     const aborted = new Promise<void>((resolve) => {
-      if (signal.aborted) resolve();
-      else signal.addEventListener("abort", () => resolve(), { once: true });
+      const stop = (): void => {
+        this.stopping = true;
+        this.wakeLinkWaiters();
+        resolve();
+      };
+      if (signal.aborted) stop();
+      else signal.addEventListener("abort", stop, { once: true });
     });
     let attempt = 0;
     while (!signal.aborted) {
@@ -322,19 +340,20 @@ export class RunnerClient {
   /**
    * Appends an event to the outbox and sends the stored row at once when connected; returns its seq. An event the
    * outbox refuses as too large is logged `RUNNER_EVENT_DROPPED` and returns undefined. A failed live send leaves the
-   * row for the replay after the next hello.
+   * row for the replay after the next hello. A repeated `requestId` returns the seq of the row it made before and sends
+   * nothing: that row went out live or goes out with the replay, and an older seq must not follow a newer one.
    */
-  publish<T extends RunnerEventType>(type: T, body: RunnerEventBodies[T]): number | undefined {
+  publish<T extends RunnerEventType>(type: T, body: OutboxBody<T>): number | undefined {
     let row;
     try {
       row = this.deps.outbox.append(type, body);
     } catch (error) {
-      if (type === "lane.report" && (body as RunnerEventBodies["lane.report"]).files !== undefined) throw error;
+      if (type === "lane.report" && (body as { files?: unknown }).files !== undefined) throw error;
       if (!(error instanceof OutboxEventTooLarge)) throw error;
       this.log(`RUNNER_EVENT_DROPPED type=${type} ${error.message}`);
       return undefined;
     }
-    if (this.ready && this.transport?.open) {
+    if (!row.repeated && this.ready && this.transport?.open) {
       try {
         this.sendFrame(runnerEvent(this.head(), row.seq, row.type, row.body) as AnyRunnerEvent);
       } catch (error) {
@@ -357,7 +376,8 @@ export class RunnerClient {
   /**
    * Asks the supervisor over the authenticated link (`secret.get`, `secret.run` or, since proto 10, `toodo.read`: a control frame with a fresh
    * 32-hex rid) and resolves with the opened `s2r` box of the matching answer, or a refusal: `RUNNER_SECRET_FAILED`
-   * when not connected, on a lost connection or a box that does not open; `RUNNER_SECRET_UNSUPPORTED` without an auth
+   * without a link for `LANE_CALL_BUDGET_MS`, on a connection lost under a `secret.run` or a box that does not open;
+   * `RUNNER_STOPPING` when the runner stops first (secretAsk); `RUNNER_SECRET_UNSUPPORTED` without an auth
    * session; `RUNNER_SECRET_OUTDATED` when the supervisor's `hello.ok` proto is below `SECRET_PROTO`;
    * `RUNNER_SECRET_TIMEOUT` after `SECRET_TIMEOUT_MS` (`SECRET_RUN_TIMEOUT_MS` for `secret.run`); the supervisor's own code otherwise. Never rejects and never
    * logs a body.
@@ -396,32 +416,78 @@ export class RunnerClient {
    * the supervisor's `hello.ok` did not say `githubOps`; otherwise refusals as `secretRequest` gives them. Never logs.
    */
   githubOp(request: GitHubOpRequest): Promise<SecretReply> {
-    if (this.connected && this.session && !this.githubOps) {
-      return Promise.resolve({
-        ok: false, code: GITHUB_OP_CODES.outdated,
-        detail: "the supervisor is too old for dori pr and dori git (no github.op support); update it with dori update",
-      });
-    }
     return this.secretAsk("github.op", (rid, session, head) => ({
       rid, sealed: session.sealSecret("r2s", { ...head, type: "github.op", rid }, JSON.stringify(request)),
     }));
   }
 
-  private secretAsk<T extends AskType>(
-    type: T, build: (rid: string, session: Session, head: ReturnType<RunnerClient["head"]>) => RunnerControlBodies[T], needProto = SECRET_PROTO,
+  /**
+   * Asks once the link is up, waiting for it up to `LANE_CALL_BUDGET_MS` from the call: an update restarts the
+   * supervisor too. A request whose connection closed before the answer is asked again on the next one within the same
+   * bound, since repeating it is safe: grants and Toodo reads change nothing, and for `github.op` the supervisor
+   * returns the open PR instead of a second one (lane-pr.ts) and only grants a push or fetch. `secret.run` is never
+   * asked again: the op may have run. A runner that stops meanwhile answers `RUNNER_STOPPING`, so the lane sends the
+   * request again.
+   */
+  private async secretAsk<T extends AskType>(
+    type: T, build: BuildAsk<T>, needProto = SECRET_PROTO,
   ): Promise<SecretReply> {
-    const transport = this.transport;
-    if (!this.connected || !transport) return Promise.resolve({ ok: false, code: "RUNNER_SECRET_FAILED", detail: "not connected" });
+    const deadline = this.deps.clock.now() + LANE_CALL_BUDGET_MS;
+    for (;;) {
+      while (this.stopping || !this.connected) {
+        if (this.stopping) {
+          return { ok: false, code: RUNNER_STOPPING, detail: "the runner is stopping; send the request again" };
+        }
+        if (!await this.linkWithin(deadline - this.deps.clock.now())) {
+          const detail = `not connected to the supervisor for ${LANE_CALL_BUDGET_MS / 1000}s`;
+          return { ok: false, code: "RUNNER_SECRET_FAILED", detail };
+        }
+      }
+      const reply = await this.askOnce(type, build, needProto);
+      if (reply !== "lost") return reply;
+      if (type === "secret.run" || this.deps.clock.now() >= deadline) {
+        return { ok: false, code: "RUNNER_SECRET_FAILED", detail: "connection lost" };
+      }
+    }
+  }
+
+  /** Waits until the link is ready or the client stops (true), or `ms` pass (false). */
+  private linkWithin(ms: number): Promise<boolean> {
+    return new Promise((resolve) => {
+      const settle = (woken: boolean): void => {
+        this.linkWaiters.delete(wake);
+        cancel();
+        resolve(woken);
+      };
+      const wake = (): void => { settle(true); };
+      const cancel = (this.deps.timer ?? defaultTimer)(Math.max(0, ms), () => { settle(false); });
+      this.linkWaiters.add(wake);
+    });
+  }
+
+  private wakeLinkWaiters(): void {
+    for (const wake of [...this.linkWaiters]) wake();
+  }
+
+  /** Sends one request on the live connection and waits for its answer; `lost` when that connection closes first. */
+  private askOnce<T extends AskType>(type: T, build: BuildAsk<T>, needProto: number): Promise<SecretReply | "lost"> {
+    const transport = this.transport as Transport;
     const session = this.session;
     if (!session) return Promise.resolve({ ok: false, code: "RUNNER_SECRET_UNSUPPORTED", detail: "unauthenticated link" });
+    if (type === "github.op" && !this.githubOps) {
+      return Promise.resolve({
+        ok: false, code: GITHUB_OP_CODES.outdated,
+        detail: "the supervisor is too old for dori pr and dori git (no github.op support); update it with dori update",
+      });
+    }
     if (!secretsSupported(this.helloProto) || (this.helloProto as number) < needProto) {
       return Promise.resolve({ ok: false, code: "RUNNER_SECRET_OUTDATED", detail: `supervisor speaks proto ${this.helloProto}; ${type} needs proto ${needProto}` });
     }
     const rid = randomBytes(16).toString("hex");
     const timeoutMs = type === "secret.run" ? SECRET_RUN_TIMEOUT_MS : type === "github.op" ? GITHUB_OP_TIMEOUT_MS : SECRET_TIMEOUT_MS;
-    return new Promise<SecretReply>((resolve) => {
+    return new Promise<SecretReply | "lost">((resolve) => {
       let cancel: () => void = () => {};
-      const settle = (reply: SecretReply): void => { cancel(); resolve(reply); };
+      const settle: PendingSecret["settle"] = (reply) => { cancel(); resolve(reply); };
       this.secrets.set(rid, { answer: SECRET_ANSWER[type], transport, settle });
       cancel = (this.deps.timer ?? defaultTimer)(timeoutMs, () => {
         if (this.secrets.get(rid)?.settle !== settle) return;
@@ -603,6 +669,7 @@ export class RunnerClient {
     }
     this.helloProto = proto;
     this.ready = true;
+    this.wakeLinkWaiters();
     this.finish({ ok: true, eventAck: this.cursor, replayed: this.replayed });
   }
 

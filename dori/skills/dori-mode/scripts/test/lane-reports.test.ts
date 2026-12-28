@@ -12,11 +12,11 @@ import { setPublicStatus } from "../src/lane-toodo.ts";
 import { type LaneReportStore, putReportRows, readReportRows, SqliteLaneReports } from "../src/lane-report-store.ts";
 import { laneBriefPath, launchLane } from "../src/launch.ts";
 import { footer } from "../src/launch-footer.ts";
-import { type FlowDeps, watchTick } from "../src/done-flow.ts";
+import { claimDone, type FlowDeps, watchTick } from "../src/done-flow.ts";
 import { type Lane, statusOf } from "../src/registry.ts";
 import { addKnownSecrets, replaceKnownSecrets } from "../src/redact.ts";
 import { SQLITE_FILE, SqliteStore } from "../src/store.ts";
-import { depsFor, fakeClock, newWorld, withState, storePath, taskInput } from "./fakes.ts";
+import { depsFor, fakeClock, fakeLaneTaskWriter, fakePull, newWorld, withState, storePath, taskInput } from "./fakes.ts";
 import { fakeLaneSocket } from "./fake-lane-socket.ts";
 import { BUILT_IN } from "../src/tunables.ts";
 import { laneOwnerWait, type OwnerDecision, readDecisions, updateDecisions } from "../src/decision-store.ts";
@@ -26,7 +26,7 @@ import { decisionDeliveryTick } from "../src/decision-delivery.ts";
 import {
   LANE_QUESTION_TOOL_DOC, parseDecisionText, serializeDecisionText, serializeQuestionsText, serializeRequestText, toolQuestionItems,
 } from "../src/runner/decision-text.ts";
-import { ackLaneMessage, queueLaneMessage, SqliteLaneMessages } from "../src/lane-messages.ts";
+import { ackLaneMessage, openLaneMessages, queueLaneMessage, SqliteLaneMessages } from "../src/lane-messages.ts";
 import { OwnerQuestions, questionServer } from "../src/owner-questions.ts";
 
 // The CLI cases spawn `bun src/cli.ts`; a loaded full run on a small host needs more than bun's default 5 s per test.
@@ -234,6 +234,93 @@ test("routing: a milestone written after the lane's done claim withdraws it, eve
   expect(claimed?.claim?.evidence).toBe("pr acme/app#3 again");
 });
 
+/** A claiming lane on a task, with a pane and an open PR; `run` is one supervisor life over the same state dir. */
+const restartable = async () => {
+  const dir = stateDir();
+  const clock = fakeClock(T0);
+  const run = () => {
+    const world = newWorld();
+    world.prList = [fakePull({ number: 3, state: "OPEN", headRefOid: "a".repeat(40) })];
+    const toodo = fakeLaneTaskWriter();
+    const deps = { ...depsFor(world, clock, dir), laneTaskWriter: toodo.writer };
+    const store = new SqliteLaneReports(storePath(dir));
+    cleanups.push(() => store.close());
+    const events: string[] = [];
+    const route = () => routeReports(deps, store, (id) => { events.push(id); });
+    const notices = () => {
+      const messages = openLaneMessages(deps.config);
+      try { return messages.list().map((m) => m.id); } finally { messages.close(); }
+    };
+    const notified = () => world.ops.filter((o) => o.op === "notify").length;
+    return { deps, store, toodo, events, route, notices, notified };
+  };
+  const first = run();
+  await first.deps.registry.write(lane(dir, { task: 42, done: "merged acme/app#3" }));
+  first.store.append({ lane: "local-lane", generation: 0, kind: "done", text: "done", evidence: "sha", at: T0 });
+  return { clock, run, first };
+};
+
+/** A call that never answers: the supervisor is killed inside it, so nothing after it runs. */
+const killedIn = () => {
+  let entered = () => {};
+  const reached = new Promise<void>((resolve) => { entered = resolve; });
+  return { reached, call: (): Promise<never> => { entered(); return new Promise<never>(() => {}); } };
+};
+
+const REVIEW = ["review", 42, ["pr:https://github.com/acme/app/pull/3", "lane:local-lane"]];
+
+test.each(["no crash", "killed before its side effects"])("done claim, %s: task in review, runner and lane told once", async (crash) => {
+  const t = await restartable();
+  let life = t.first;
+  if (crash === "no crash") await life.route();
+  else {
+    const kill = killedIn();
+    void routeReports({ ...life.deps, laneTaskWriter: { ...life.toodo.writer, review: kill.call } }, life.store, () => {});
+    await kill.reached;
+    expect(life.notices()).toEqual([]);
+    life = t.run();
+    await life.route();
+  }
+  expect(life.toodo.calls).toEqual([REVIEW]);
+  expect(life.notified()).toBe(1);
+  expect(life.notices()).toEqual([`claim-local-lane-${T0}`]);
+  // The claim itself is announced by the watcher: routing adds no event for the lead.
+  expect(life.events).toEqual([]);
+  t.clock.at += 60_000;
+  expect(await claimDone(life.deps, lane("unused", { task: 42 }), "sha")).toStartWith("LANE_DONE_ALREADY_CLAIMED local-lane ");
+  expect(life.notices()).toEqual([`claim-local-lane-${T0}`]);
+});
+
+test.each(["no crash", "killed before its side effects"])("claim withdrawal, %s: one LANE_NOT_DONE and the task back", async (crash) => {
+  const t = await restartable();
+  let life = t.first;
+  await life.route();
+  t.clock.at = T0 + 60_000;
+  const rework = life.store.append({ lane: "local-lane", generation: 0, kind: "progress", text: "back at work", at: t.clock.at });
+  if (crash === "no crash") {
+    life = t.run();
+    await life.route();
+  } else {
+    const kill = killedIn();
+    void routeReports({ ...life.deps, laneTaskWriter: { ...life.toodo.writer, backToInProgress: kill.call } }, life.store, () => {});
+    await kill.reached;
+    life = t.run();
+    await life.route();
+  }
+  expect(life.events).toEqual([`claim-withdrawn:${rework.id}`, `lane-report:${rework.id}`]);
+  expect(life.toodo.calls.map((c) => c[0])).toEqual(["backToInProgress"]);
+  expect(life.notified()).toBe(1);
+
+  // Later reports of the lane, the same words included, are not that withdrawal again.
+  t.clock.at += 60_000;
+  const later = ["back at work", "tests green"].map((text) =>
+    life.store.append({ lane: "local-lane", generation: 0, kind: "progress", text, at: t.clock.at }));
+  await life.route();
+  expect(life.events.slice(2)).toEqual(later.map((r) => `lane-report:${r.id}`));
+  expect(life.toodo.calls).toHaveLength(1);
+  expect(life.notified()).toBe(1);
+});
+
 test("routing: a done report refused for a blocking owner decision records no claim, no claim event and no done status; the lane hears why", async () => {
   const dir = stateDir();
   const world = newWorld();
@@ -332,7 +419,9 @@ test("dori report: a lane sends a report for its own key only, through its runne
 
   const ok = await cli(dir, ["local-lane", "blocked", "--text", "which base\nbranch?", "--evidence", "PR #4"], inLane);
   expect(ok).toMatchObject({ code: 0, out: "LANE_REPORTED local-lane blocked (through the runner)\n" });
-  expect(sock.requests).toEqual([{ kind: "blocked", text: "which base\nbranch?", evidence: "PR #4", key: "local-lane", token: "tok" }]);
+  expect(sock.requests).toEqual([{
+    kind: "blocked", text: "which base\nbranch?", evidence: "PR #4", key: "local-lane", token: "tok", requestId: expect.any(String),
+  }]);
 
   const denied = await cli(dir, ["other-lane", "blocked", "--text", "x"], inLane);
   expect(denied.code).toBe(1);

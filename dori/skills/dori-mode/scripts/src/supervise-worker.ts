@@ -105,12 +105,12 @@ const handleLaneRequest = async (message: LaneHostToWorker): Promise<void> => {
     case "lane-send": {
       // The owner's message from the lane panel, delivered as `dori lane send` delivers the lead's, but typed as the
       // owner wrote it, with no marker and no ack line. Only an open lane gets it; a refusal says why, any other
-      // failure is unavailable with its line.
-      const { laneKey, text } = message.request;
+      // failure is unavailable with its line. The app's id of the text keeps a retry from typing it twice.
+      const { laneKey, text, clientId } = message.request;
       try {
         const lane = (await deps.registry.open()).find((l) => l.key === laneKey);
         if (!lane) { post({ type, id, reply: { ok: false, code: "not-found", error: `No open lane ${laneKey}` } }); return; }
-        const sent = await sendToLane(deps, lane, text, "owner");
+        const sent = await sendToLane(deps, lane, text, "owner", clientId);
         post({
           type, id,
           reply: sent.ok ? { ok: true, delivery: sent.delivery ?? "delivered" } : { ok: false, code: sent.refusal ?? "unavailable", error: sent.line },

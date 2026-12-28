@@ -1,7 +1,7 @@
 import { deliverLaneMessage, queueSteering } from "./ci-follow.ts";
 import type { FlowDeps } from "./done-flow.ts";
 import { openLaneMessages, updateLaneMessage } from "./lane-messages.ts";
-import { openOperations } from "./operations.ts";
+import { openOperations, operationId } from "./operations.ts";
 import type { Lane } from "./registry.ts";
 
 /*
@@ -14,7 +14,9 @@ import type { Lane } from "./registry.ts";
  *
  * The owner's message from the web app's lane panel (the supervisor Worker's `lane-send`) takes the same way, but is
  * typed as the owner wrote it: no marker and no ack line. Its delivery closes it, so it is never escalated as
- * unconfirmed; the lane answers it in the conversation.
+ * unconfirmed; the lane answers it in the conversation. The app names each text with a client id and repeats it on a
+ * retry: a known text is never a second message. One the lane took is answered as such, a refused one is queued again,
+ * and one whose attempt a restart interrupted stays queued for the pass that finishes it (ci-follow.ts deliver).
  */
 
 /**
@@ -32,7 +34,8 @@ export type LaneSendResult = {
 /** Who wrote the text: the lead (`dori lane send`) or the owner (the web app's lane panel). */
 type LaneSendFrom = "lead" | "owner";
 
-export const laneSendId = (key: string, now: number): string => `lane-send-${key}-${now}`;
+/** The message id of a text to lane `key`: `name` is the app's client id of it, or the time it was sent. */
+export const laneSendId = (key: string, name: string | number): string => `lane-send-${key}-${name}`;
 
 /** The lead's text as written (line breaks kept, only the ends trimmed), marked `[LEAD]` unless it already is. */
 export const laneSendText = (text: string): string => {
@@ -40,21 +43,48 @@ export const laneSendText = (text: string): string => {
   return body.startsWith("[LEAD]") ? body : `[LEAD] ${body}`;
 };
 
-export const sendToLane = async (deps: FlowDeps, lane: Lane, text: string, from: LaneSendFrom = "lead"): Promise<LaneSendResult> => {
+export const sendToLane = async (
+  deps: FlowDeps, lane: Lane, text: string, from: LaneSendFrom = "lead", clientId?: string,
+): Promise<LaneSendResult> => {
   const messages = openLaneMessages(deps.config);
   const ops = deps.operations ?? openOperations(deps.config);
   try {
     const now = deps.clock.now();
-    const id = laneSendId(lane.key, now);
-    if ((await deps.registry.read(lane.key) ?? lane).ownerTakeover) {
+    const id = laneSendId(lane.key, clientId ?? now);
+    const current = await deps.registry.read(lane.key) ?? lane;
+    const known = messages.get(id);
+    const settled = known?.state === "delivered" || known?.state === "acked";
+    const attempt = () => ops.get(operationId({ lane: lane.key, action: "lane-message", target: id }))?.state;
+    if (current.ownerTakeover && !settled && attempt() !== "attempted") {
+      // A copy a killed process left queued would be typed after the release, though the bubble says it did not go.
+      if (known?.state === "queued") {
+        updateLaneMessage(messages, known, { state: "superseded", blocked: "owner took over the lane" }, now);
+      }
       return { ok: false, refusal: "takeover", line: `LANE_SEND_REFUSED ${lane.key} ${id}: the owner took over this lane in the web terminal; nothing was typed; send again after the owner releases it (dori status shows takeover)` };
     }
     const owner = from === "owner";
     const typed = owner ? text.replace(/\r\n?/g, "\n").trim() : laneSendText(text);
-    const queued = queueSteering(messages, now, lane, { id, subject: id, text: typed, refuseWhileAsking: true, confirm: !owner });
-    let sent = await deliverLaneMessage(deps, ops, messages, lane, queued);
-    if (owner && sent.state === "delivered") {
-      sent = updateLaneMessage(messages, sent, { state: "acked", ackedAt: deps.clock.now() }, deps.clock.now());
+    let queued = queueSteering(messages, now, lane, {
+      // A later delivery pass must also know that the owner's words ask for no ack.
+      id, subject: owner ? `owner:${id}` : id, text: typed, refuseWhileAsking: true, confirm: !owner,
+    });
+    // Sent again after a refusal: its delivery operation then tries it under a new attempt.
+    if (queued.state === "superseded") queued = updateLaneMessage(messages, queued, { state: "queued" }, now);
+    let sent = await deliverLaneMessage(deps, ops, messages, current, queued);
+    if (sent.state === "queued" && attempt() === "attempted") {
+      return {
+        ok: true, delivery: "unconfirmed",
+        line: `LANE_SEND_UNCONFIRMED ${lane.key} ${id}: an attempt has no result yet; the supervisor finishes it`,
+      };
+    }
+    // An interrupted attempt nobody can settle may have been typed, so it is closed as an unconfirmed one.
+    const ambiguous = sent.state === "queued" && attempt() === "ambiguous";
+    if (owner && (sent.state === "delivered" || sent.state === "acked" || ambiguous)) {
+      if (sent.state !== "acked") {
+        const at = deps.clock.now();
+        const unconfirmed = ambiguous ? { unconfirmed: true } : {};
+        sent = updateLaneMessage(messages, sent, { state: "acked", ackedAt: at, ...unconfirmed }, at);
+      }
       return {
         ok: true,
         delivery: sent.unconfirmed ? "unconfirmed" : "delivered",

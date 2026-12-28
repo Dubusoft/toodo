@@ -262,6 +262,22 @@ describe("lane message", () => {
     ]);
   });
 
+  test("relays the app's client id of the text, and refuses one that is no client id with 400 invalid", async () => {
+    const seen: LaneSendRequest[] = [];
+    const server = await start(undefined, async (request) => {
+      seen.push(request);
+      return { ok: true, delivery: "delivered" };
+    });
+    const clientId = "0190a1b2-c3d4-4e5f-8a9b-0c1d2e3f4a5b";
+    expect((await post(server, WEB, JSON.stringify({ text: "hi", clientId }))).status).toBe(200);
+    for (const bad of ["", "x".repeat(49), "a b", "../a", "a\n", 7, null]) {
+      const answer = await post(server, WEB, JSON.stringify({ text: "hi", clientId: bad }));
+      expect(answer.status).toBe(400);
+      expect(await answer.json()).toMatchObject({ ok: false, code: "invalid" });
+    }
+    expect(seen).toEqual([{ laneKey: "ap-2730-1", text: "hi", clientId }]);
+  });
+
   test("refuses a read-only device and a caller without a token without asking the supervisor", async () => {
     let asked = 0;
     const server = await start(undefined, async () => { asked++; return { ok: true, delivery: "delivered" }; });

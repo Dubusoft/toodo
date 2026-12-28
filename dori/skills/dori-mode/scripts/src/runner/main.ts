@@ -321,6 +321,7 @@ const serveMain = async (values: { label?: string; enroll?: boolean; "enroll-onl
     const omoConfig = new RunnerOmoConfig({ env: process.env, home: homedir(), now: realClock.now });
     const dispatch = commandDispatcher({
       state, policy, realpath: realpathSync, runnerDir, log,
+      rpcSend: (key) => runnerLanes.sendReady(key) !== "unsafe",
       publish: (body) => { client?.publish("cmd.result", body); },
       effects: runnerEffects({
         lanes: runnerLanes, guard, run, publish, toolJobs, omoConfig, worktreeRoot: () => effectiveWorktreeRoot(policy),
@@ -386,7 +387,8 @@ const serveMain = async (values: { label?: string; enroll?: boolean; "enroll-onl
       { label: identity.label, hostId: identity.hostId, ...(version ? { version } : {}) },
       { connect: tracked.connect, outbox, state, clock: realClock, inventory: currentInventory, workspaces, auth, log, onCommand: dispatch, onInvalidCommand: dispatch, onQuery },
     );
-    // A command a crash left between its intent and its result is settled by looking at the host's panes, never run again.
+    // Reconcile launch lines before observation or hello. Safe retries use the client outbox in the background.
+    await runnerLanes.reconcileLaunches(state.pendingIntents());
     // The host is observed as the inventory observes it, with this runner's own lane records: on Windows a lane's
     // process carries no DORI_LANE_KEY, so only its record attributes its pane.
     const observeLane = async (key: string): Promise<LaneSighting> => {
@@ -395,11 +397,14 @@ const serveMain = async (values: { label?: string; enroll?: boolean; "enroll-onl
         return lane ? { seen: "present", pane: lane.pane, tab: lane.tab } : { seen: "absent" };
       } catch { return { seen: "unknown" }; }
     };
-    const recorded = (key: string) => {
-      const record = runnerLanes.records()[key];
-      return record ? { pane: record.pane, tab: record.tab } : undefined;
-    };
-    for (const line of await resolveInterrupted({ state, observeLane, recorded, publish: (body) => { client?.publish("cmd.result", body); } })) log(line);
+    const waiting = new Set<() => boolean>();
+    for (const line of await resolveInterrupted({
+      state, observeLane, now: realClock.now, retry: dispatch.retry,
+      sendReady: (key, questions) => runnerLanes.sendReady(key, questions), waiting,
+      recorded: (key) => runnerLanes.records()[key],
+      started: (key) => runnerLanes.publishStarted(key),
+      publish: (body) => publish("cmd.result", body),
+    })) log(line);
     const pruneCommands = (): void => {
       const pruned = pruneCommandRecords(state, realClock.now());
       if (pruned > 0) log(`RUNNER_CMD_PRUNED ${pruned} command records past retention`);
@@ -555,7 +560,9 @@ const serveMain = async (values: { label?: string; enroll?: boolean; "enroll-onl
       watch: omoWatch, client, lanes: runnerLanes, publish, now: realClock.now, signal: controller.signal,
     });
     const stopActivity = realEvery(2_000, () => {
-      void activity().catch((e: unknown) => { log(`RUNNER_ACTIVITY_FAILED ${e instanceof Error ? e.message : String(e)}`); });
+      void activity().finally(() => {
+        if (!controller.signal.aborted) for (const resume of waiting) if (resume()) waiting.delete(resume);
+      }).catch((e: unknown) => { log(`RUNNER_ACTIVITY_FAILED ${e instanceof Error ? e.message : String(e)}`); });
     });
     try {
       await serveRunner({

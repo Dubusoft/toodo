@@ -8,7 +8,6 @@ import { autopilotLaneKey, DEFAULT_AUTOPILOT, ledgerRows, ledgerState, type Tood
 import {
   type ExecutorDeps, type ExecutorResult, LAUNCH_READBACK_GRACE_MS, liveExecutorDeps, reconcileExecutions, runExecutor, SANDBOX_RETRY_DELAY_MS, SANDBOX_START_ATTEMPTS,
 } from "../src/autopilot-executor.ts";
-import { holdAutopilot } from "../src/autopilot-cli.ts";
 import { REPO_MISMATCH_FIX } from "../src/autopilot-plan.ts";
 import { AutopilotTick } from "../src/autopilot-tick.ts";
 import { type LaunchInput, launchBrief, SandboxRefusal } from "../src/launch.ts";
@@ -18,7 +17,9 @@ import type { Lane } from "../src/registry.ts";
 import { type RepoFacts, repoBase } from "../src/repo-facts.ts";
 import { dequeueLaunch, enqueueLaunch, launchQueue } from "../src/routing.ts";
 import { ToodoClient, type ToodoFetch, type ToodoGuideline, type ToodoTaskRecord, ToodoUnreadable } from "../src/toodo-client.ts";
-import { HUB_FILE } from "../src/runner/hub.ts";
+import { HUB_FILE, RunnerHub } from "../src/runner/hub.ts";
+import { PROTO } from "../src/runner/protocol.ts";
+import { RUNNER_JOURNAL_RETENTION_MS } from "../src/runner/serve.ts";
 import { depsFor, fakeClock, newWorld, storePath, taskInput } from "./fakes.ts";
 
 const T0 = Date.parse("2026-01-01T12:00:00.000Z");
@@ -40,6 +41,7 @@ const harness = (initial = task(), attempt = 1) => {
   let held = false;
   let remote = false;
   let observed: Observed = "unknown";
+  let neverSent = false;
   let startup = "STARTUP_OK";
   let admissionError: Error | undefined;
   let validationError: Error | undefined;
@@ -102,6 +104,12 @@ const harness = (initial = task(), attempt = 1) => {
     },
     readLane: async (key) => { checkpoint(); return lanes.get(key); },
     observeLaunch: async () => { checkpoint(); return observed; },
+    launchNeverSent: async () => { checkpoint(); return neverSent; },
+    releaseReservation: async (key, token) => {
+      checkpoint();
+      expect(lanes.get(key)?.launchReservation).toBe(token);
+      lanes.delete(key);
+    },
     place: async () => {
       checkpoint();
       const target = remote ? "remote" : "local";
@@ -152,6 +160,7 @@ const harness = (initial = task(), attempt = 1) => {
     connected: (value: boolean) => { connected = value; },
     task: (patch: Partial<ToodoTask>) => { current = { ...current, ...patch }; },
     held: (value: boolean) => { held = value; }, remote: () => { remote = true; },
+    neverSent: () => { neverSent = true; },
     observe: (value: Observed) => { observed = value; }, startup: (value: string) => { startup = value; },
     failAdmission: (error: Error | undefined) => { admissionError = error; }, failValidation: () => { validationError = new Error("checkout is shared"); },
     crashAfter: (step: string) => { crashAfter = step; }, crashed: () => crashed,
@@ -440,14 +449,6 @@ test("pause stops new executions and prevents a held launch from draining", asyn
   expect(launchQueue(dir)[0]?.key).toBe(KEY);
 });
 
-test("a hold stops new executions like a pause, and starts nothing", async () => {
-  const h = harness();
-  holdAutopilot(dir, "runner upgrade", T0 + 60_000, T0);
-  expect((await runExecutor(h.fresh(), [12]))[0]?.kind).toBe("paused");
-  expect(store.list()).toEqual([]);
-  expect(h.calls).toEqual({ start: 0, admit: 0, launch: 0, blocker: 0, pause: 0, notify: 0, reserve: 0 });
-});
-
 test("a pause that lands while the launch is placed stops before admission, and the same key launches after resume", async () => {
   const h = harness();
   const deps = h.fresh();
@@ -665,6 +666,144 @@ test("an interrupted launch whose registered lane never confirms is settled ambi
   const h = await interruptedWithLane(T0 - LAUNCH_READBACK_GRACE_MS);
   expect((await reconcileExecutions(h.fresh(freshStore())))[0]?.kind).toBe("ambiguous");
   expect([h.calls.admit, h.calls.launch, h.calls.notify]).toEqual([1, 0, 1]);
+});
+
+/** A restart that interrupted the admit step of a first pass, before the lane was reserved. */
+const interruptedAdmission = async (updatedAt = T0) => {
+  const h = harness();
+  const deps = h.fresh();
+  const killed = Promise.withResolvers<never>();
+  const admitting = Promise.withResolvers<void>();
+  // The process dies inside admit: nothing after it runs, so the row stays attempted.
+  void runExecutor({ ...deps, admit: () => { admitting.resolve(); return killed.promise; } }, [12]);
+  await admitting.promise;
+  store.put({ ...row("admit"), updatedAt });
+  expect(row("admit").state).toBe("attempted");
+  return h;
+};
+const RESERVED = {
+  key: KEY, title: "t", brief: "b", thread: "none", openedAt: new Date(T0).toISOString(), runner: "local",
+  status: "paused", launchReservation: "tok",
+} as Lane;
+
+test("a launch interrupted before its reservation is launched once under the same key", async () => {
+  const h = await interruptedAdmission(); h.neverSent();
+  expect(await reconcileExecutions(h.fresh(freshStore()))).toEqual([{ taskId: 12, laneKey: KEY, kind: "launched" }]);
+  await reconcileExecutions(h.fresh(freshStore()));
+  expect(h.calls).toEqual({ start: 1, admit: 1, launch: 1, blocker: 0, pause: 0, notify: 1, reserve: 1 });
+  expect(h.inputs.map((input) => input.key)).toEqual([KEY]);
+  expect(h.logs.filter((line) => line.startsWith(`AUTOPILOT_LAUNCH_AGAIN ${KEY}:`))).toHaveLength(1);
+  expect(ledgerRows(store).map((op) => [op.target, op.state])).toEqual([["1", "verified"]]);
+});
+
+test("an interrupted launch that was never sent waits out a pause, then launches", async () => {
+  const h = await interruptedAdmission(); h.neverSent();
+  writeFileSync(join(dir, "pause.json"), "{}");
+  expect((await reconcileExecutions(h.fresh(freshStore())))[0]?.kind).toBe("paused");
+  expect(h.calls.launch).toBe(0);
+  rmSync(join(dir, "pause.json"));
+  expect((await reconcileExecutions(h.fresh(freshStore())))[0]?.kind).toBe("launched");
+  expect(h.calls.launch).toBe(1);
+});
+
+test("a refusal recorded by the interrupted admission does not fail the launch that replaces it", async () => {
+  const h = await interruptedAdmission(); h.neverSent();
+  store.put({ ...row("execute"), data: JSON.stringify({ ...JSON.parse(row("execute").data!), notStarted: true }) });
+  expect((await reconcileExecutions(h.fresh(freshStore())))[0]?.kind).toBe("launched");
+  expect(h.calls.launch).toBe(1);
+});
+
+/** The live launch evidence of a restarted supervisor over a real hub database that knows the local runner. */
+const liveEvidence = (h: ReturnType<typeof harness>) => {
+  const hub = new RunnerHub({ stateDir: dir, commit: () => true, now: () => T0, monotonic: () => T0, epoch: 1 });
+  const hello = hub.hello({
+    v: 1, runner: "local", gen: 1, epoch: 0, type: "hello",
+    body: { proto: PROTO, label: "local", hostId: "host-a", gen: 1, cmdAck: 0 },
+  } as Parameters<RunnerHub["hello"]>[0]);
+  expect(hello.ok).toBe(true);
+  const flow = depsFor(newWorld(), fakeClock(T0), dir);
+  const deps = (): ExecutorDeps => {
+    const base = h.fresh(freshStore());
+    const { launchNeverSent, observeLaunch, releaseReservation } = liveExecutorDeps(flow, store, () => {}, () => {});
+    return {
+      ...base, launchNeverSent, releaseReservation,
+      readLane: async (key) => (await flow.registry.read(key)) ?? base.readLane(key),
+      // The harness launches into its own lanes; before that, the live journal answers.
+      observeLaunch: async (input) => (h.calls.launch > 0 ? base.observeLaunch(input) : observeLaunch(input)),
+    };
+  };
+  return { hub, flow, deps, reserve: (over: Partial<Lane> = {}) => flow.registry.write({ ...RESERVED, ...over }) };
+};
+
+test("live evidence: a launch interrupted before its reservation is launched once under the same key", async () => {
+  const h = await interruptedAdmission();
+  const { hub, deps } = liveEvidence(h);
+  expect(await reconcileExecutions(deps())).toEqual([{ taskId: 12, laneKey: KEY, kind: "launched" }]);
+  expect(h.calls.launch).toBe(1);
+  hub.close();
+});
+
+test("live evidence: a dead reservation is released and its lane launched once under the same key", async () => {
+  const h = await interruptedAdmission();
+  const { hub, flow, deps, reserve } = liveEvidence(h);
+  await reserve();
+  expect(await reconcileExecutions(deps())).toEqual([{ taskId: 12, laneKey: KEY, kind: "launched" }]);
+  expect(await flow.registry.read(KEY)).toBeNull();
+  await reconcileExecutions(deps());
+  expect([h.calls.admit, h.calls.launch, h.calls.notify]).toEqual([1, 1, 1]);
+  hub.close();
+});
+
+test("live evidence: a recorded lane.start with no answer keeps the launch pending and reserved", async () => {
+  const h = await interruptedAdmission();
+  const { hub, flow, deps, reserve } = liveEvidence(h);
+  await reserve();
+  hub.recordAttempt("local", "lane.start", `lane-start:${KEY}:${T0}`, KEY, {});
+  expect((await reconcileExecutions(deps()))[0]).toMatchObject({ laneKey: KEY, kind: "interrupted" });
+  expect(row("admit").state).toBe("attempted");
+  expect(await flow.registry.read(KEY)).toMatchObject({ launchReservation: "tok" });
+  expect(h.calls.admit).toBe(0);
+  hub.close();
+});
+
+test("live evidence: a lane marked launchUnconfirmed is not launched again", async () => {
+  const h = await interruptedAdmission();
+  const { hub, flow, deps, reserve } = liveEvidence(h);
+  await reserve({ launchUnconfirmed: true });
+  expect((await reconcileExecutions(deps()))[0]).toMatchObject({ laneKey: KEY, kind: "interrupted" });
+  expect(await flow.registry.read(KEY)).toMatchObject({ launchReservation: "tok", launchUnconfirmed: true });
+  expect(h.calls.admit).toBe(0);
+  hub.close();
+});
+
+test("live evidence: a closed or started lane, a journaled start, and lost records refuse a relaunch", async () => {
+  const { hub, flow, reserve } = liveEvidence(harness());
+  const { launchNeverSent } = liveExecutorDeps(flow, store, () => {}, () => {});
+  const input = taskInput({ key: KEY, done: "closed owner/repo#12" });
+  expect(await launchNeverSent(input, T0)).toBe(true);
+  expect(await launchNeverSent(input, T0 - RUNNER_JOURNAL_RETENTION_MS)).toBe(false);
+  expect(await launchNeverSent({ ...input, machine: "removed" }, T0)).toBe(false);
+  await reserve({ pane: "hc:t45" });
+  expect(await launchNeverSent(input, T0)).toBe(false);
+  await flow.registry.releaseReservation(KEY, "tok");
+  const db = new Database(join(dir, HUB_FILE));
+  db.run(`CREATE TABLE runner_events (
+    position INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, line TEXT NOT NULL, at INTEGER NOT NULL
+  )`);
+  for (const [type, body] of [
+    ["lane.started", { key: KEY, pane: "hc:t45", tab: "hc:t45", session: "s1" }],
+    ["cmd.result", { cmdId: `lane-start:${KEY}:${T0}`, state: "failed", detail: "refused" }],
+  ] as const) {
+    const line = `RUNNER_EVENT runner=local seq=1 type=${type} ${JSON.stringify(body)}`;
+    db.query("INSERT INTO runner_events (id, line, at) VALUES (?, ?, ?)").run(type, line, T0);
+    expect(await launchNeverSent(input, T0)).toBe(false);
+    db.run("DELETE FROM runner_events");
+  }
+  db.close();
+  expect(await launchNeverSent(input, T0)).toBe(true);
+  await reserve({ status: "closed", closedAt: new Date(T0).toISOString() });
+  expect(await launchNeverSent(input, T0)).toBe(false);
+  hub.close();
 });
 
 /** start_task commits, then its confirmation and every Toodo read time out until `readable` is set. */

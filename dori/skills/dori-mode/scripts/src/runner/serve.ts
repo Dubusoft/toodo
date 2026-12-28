@@ -922,6 +922,8 @@ export type EffectOutput<T extends SupervisorCommandType = SupervisorCommandType
   | { readonly detail: string; readonly result?: T extends keyof CommandResults ? CommandResults[T] : JsonValue };
 
 export type DispatchDeps = {
+  /** A send typed before a restart must not become replayable if the runner later enables RPC. */
+  readonly rpcSend?: (key: string) => boolean;
   readonly state: RunnerState;
   readonly policy: RunnerPolicy;
   /** `fs.realpathSync` in production: resolves symlinks and throws for a missing path. */
@@ -943,16 +945,22 @@ export type DispatchDeps = {
  * The runner's command dispatcher. For every command the supervisor sends (`runner.rotate` is handled by the client):
  * 1. policy.ts `checkCommand` (schema and the runner's own allow lists); a refusal is recorded final and answered
  *    `cmd.result failed "RUNNER_CMD_REJECTED <rule>"`.
- * 2. The intent row is committed in the state; a cmdId already recorded is not run again. A cmdId whose record is
+ * 2. The intent row is committed in the state; duplicate deliveries never start effects. A cmdId whose record is
  *    final is answered again with that record's `cmd.result` (state, detail, stored result), so a resent operation
  *    gets its answer; one still at `intent` is left alone (its effect is running, or a restart settles it).
  * 3. Right before the effect, fencing.ts `checkEffectEpoch` against a fresh read of `maxEpoch`; a stale command is
  *    recorded and answered `failed` with the `RUNNER_CMD_REJECTED stale-epoch ...` detail.
  * 4. The effect from `effects`: its detail (and structured result) is recorded `verified`, a throw `failed`. A type without one is answered
  *    `failed "RUNNER_CMD_UNSUPPORTED <type>"`.
+ * Boot alone uses `retry` for an interrupted launch or RPC send, skipping only the intent insert.
  * A frame without a usable cmdId and cmdSeq cannot be answered and is only logged.
  */
-export const commandDispatcher = (deps: DispatchDeps) => (raw: unknown): void => {
+export const commandDispatcher = (deps: DispatchDeps) => Object.assign(
+  (raw: unknown) => dispatchCommand(deps, raw, false),
+  { retry: (frame: unknown) => dispatchCommand(deps, frame, true) },
+);
+
+const dispatchCommand = (deps: DispatchDeps, raw: unknown, retry: boolean): void => {
   const body = isRecord(raw) && isRecord(raw.body) ? raw.body : undefined;
   const cmdId = body?.cmdId;
   const cmdSeq = isRecord(raw) ? raw.cmdSeq : undefined;
@@ -971,8 +979,10 @@ export const commandDispatcher = (deps: DispatchDeps) => (raw: unknown): void =>
   };
   const intent = { cmdId, cmdSeq: seq, type: type as SupervisorCommandType, epoch, ...(key !== undefined ? { key } : {}) };
   const checked = checkCommand(deps.policy, raw, deps.realpath, deps.runnerDir);
-  const recorded = deps.state.recordIntent(intent);
-  if (!recorded.fresh) {
+  const replayable = checked.ok && checked.command.type === "lane.send" && deps.rpcSend?.(checked.command.body.key);
+  const frame = checked.ok && (type === "lane.start" || type === "lane.recover" || replayable) ? raw : undefined;
+  const recorded = retry ? undefined : deps.state.recordIntent({ ...intent, frame });
+  if (recorded && !recorded.fresh) {
     const record = recorded.existing;
     if (record.state === "intent") return;
     const detail = record.result ?? "";

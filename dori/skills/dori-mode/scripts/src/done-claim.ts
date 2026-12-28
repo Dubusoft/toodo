@@ -3,7 +3,9 @@ import { randomUUID } from "node:crypto";
 
 import { GitHubAuthError, type GitHubApi, type GitHubPull, type GitHubResult } from "./github-types.ts";
 import { githubTargets } from "./github-events.ts";
-import { type Claim, type ClaimedPull, claimVersion, type Lane, statusOf, withStatus } from "./registry.ts";
+import {
+  type Claim, type ClaimedPull, claimVersion, type Lane, statusOf, withStatus, type Objection,
+} from "./registry.ts";
 import { parseSignal, splitDone } from "./signals.ts";
 import { iso } from "./run.ts";
 import { openOperations } from "./operations.ts";
@@ -99,12 +101,14 @@ export const claimDone = async (deps: FlowDeps, lane: Lane, evidence: string, fi
   }
   const admit = async (): Promise<string> => {
   // A repeated claim with the same evidence is the claim already recorded: it keeps that claim (and its single
-  // LANE_DONE_CLAIMED, its window and its PR bindings) instead of re-issuing it and waking the lead again.
+  // LANE_DONE_CLAIMED, its window and its PR bindings) instead of re-issuing it and waking the lead again. While it
+  // is still pending, its side effects are repeated: a supervisor killed after saving it may have run none of them.
   const recorded = await deps.registry.read(lane.key);
   if (fileReceipt && (!recorded || recorded.closedAt || recorded.fileRun?.id !== fileReceipt.run.id))
     throw stale();
   const status = recorded ? statusOf(recorded) : undefined;
   if (recorded?.claim && (status === "done-claimed" || status === "verified-done") && recorded.claim.evidence === evidence) {
+    if (status === "done-claimed") await announceClaim(deps, recorded, recorded.claim);
     return `LANE_DONE_ALREADY_CLAIMED ${lane.key} ${recorded.claim.at} ${eventText(evidence)}`;
   }
   const notClaimed = `LANE_DONE_NOT_CLAIMED ${lane.key} is closed`;
@@ -136,16 +140,7 @@ export const claimDone = async (deps: FlowDeps, lane: Lane, evidence: string, fi
     return withStatus(current ?? lane, "done-claimed", evidence, at, { claim: { at, id: randomUUID(), evidence, emitted: false, pulls, ...(text ? { text } : {}) } });
   });
   if (closed) return notClaimed;
-  await recordLaneTransition(deps, claimed ?? lane, { kind: "done-claimed", pulls });
-  // `dori lane status` inside the lane answers from what its runner was told (D16).
-  await deps.ops.notify(lane, { status: "done-claimed", claim: { at, evidence } });
-  if (lane.pane) {
-    // Sent before the supervisor knows whether it reports the claim itself, so a lead-woken claim names both outcomes.
-    const when = claimWaitsForLead(deps, lane)
-      ? `as soon as its Done signals read back live when the supervisor settles this claim itself, or as soon as, with no PR, every Done signal reads back live and none is a pr signal, or its report.md or not-adopted.md is confirmed, else ${deps.tunables.closeAfterMin} minutes after the lead receives it,`
-      : "as soon as its Done signals read back live";
-    await steerLane(deps, lane, "claim", `[system] done claim recorded for ${lane.key}: this lane closes automatically ${when} unless the lead objects with reasons; a PR the claim recorded is merged by the supervisor first. Stop here and stay idle: do not watch or wait for the merge. An objection arrives here as [system] not done. If you go back to work instead (the scope changed, the claim was premature), send a progress or milestone report saying so: it withdraws this claim, so the lane is not closed on it; claim done again when finished.`);
-  }
+  await announceClaim(deps, claimed ?? lane, { at, evidence, pulls });
   return `LANE_DONE_CLAIMED ${lane.key} ${lane.pane ?? "-"} ${eventText(evidence)}`;
   };
   if (!fileReceipt) return admit();
@@ -154,6 +149,25 @@ export const claimDone = async (deps: FlowDeps, lane: Lane, evidence: string, fi
     ...options,
   }, async () => { result = await admit(); });
   return result;
+};
+
+/**
+ * What follows saving a claim: the task moves to in review with its PR refs, the runner hears the claim and the lane is
+ * told to stop. Each is safe to repeat; the notice's ID is the claim's time, so the lane gets it once.
+ */
+const announceClaim = async (
+  deps: FlowDeps, lane: Lane, claim: Pick<Claim, "at" | "evidence" | "pulls">,
+): Promise<void> => {
+  const { at, evidence, pulls = [] } = claim;
+  await recordLaneTransition(deps, lane, { kind: "done-claimed", pulls });
+  // `dori lane status` inside the lane answers from what its runner was told (D16).
+  await deps.ops.notify(lane, { status: "done-claimed", claim: { at, evidence } });
+  if (!lane.pane) return;
+  // Sent before the supervisor knows whether it reports the claim itself, so a lead-woken claim names both outcomes.
+  const when = claimWaitsForLead(deps, lane)
+    ? `as soon as its Done signals read back live when the supervisor settles this claim itself, or as soon as, with no PR, every Done signal reads back live and none is a pr signal, or its report.md or not-adopted.md is confirmed, else ${deps.tunables.closeAfterMin} minutes after the lead receives it,`
+    : "as soon as its Done signals read back live";
+  await steerLane(deps, lane, "claim", `[system] done claim recorded for ${lane.key}: this lane closes automatically ${when} unless the lead objects with reasons; a PR the claim recorded is merged by the supervisor first. Stop here and stay idle: do not watch or wait for the merge. An objection arrives here as [system] not done. If you go back to work instead (the scope changed, the claim was premature), send a progress or milestone report saying so: it withdraws this claim, so the lane is not closed on it; claim done again when finished.`, Date.parse(at));
 };
 
 /** The ids of the lane's blocking owner decisions still waiting on an answer (decision-store.ts), space-separated; undefined when none. */
@@ -166,14 +180,19 @@ export const blockingWait = (deps: FlowDeps, lane: Lane): string | undefined => 
  * The lead's word on a done claim (its notice, an objection) as a lane message: queued durably with an ID the lane acks,
  * replacing the lane's earlier one still open, then typed once now. A pane that does not take it now (other text in
  * its input line, no prompt, runner away) keeps it queued for the supervisor's delivery pass and, unconfirmed after
- * ciConfirmMin, one LANE_MESSAGE_UNCONFIRMED.
+ * ciConfirmMin, one LANE_MESSAGE_UNCONFIRMED. `stamp` is part of the ID: a message already queued under it is not
+ * queued again and replaces nothing.
  */
-const steerLane = async (deps: FlowDeps, lane: Lane, kind: "claim" | "not-done", text: string): Promise<void> => {
+const steerLane = async (
+  deps: FlowDeps, lane: Lane, kind: "claim" | "not-done", text: string, stamp?: number,
+): Promise<void> => {
   const messages = openLaneMessages(deps.config);
   const ops = deps.operations ?? openOperations(deps.config);
   try {
     const now = deps.clock.now();
-    const message = queueSteering(messages, now, lane, { id: `${kind}-${lane.key}-${now}`, subject: `${lane.key} done status`, text });
+    const id = `${kind}-${lane.key}-${stamp ?? now}`;
+    const subject = `${lane.key} done status`;
+    const message = messages.get(id) ?? queueSteering(messages, now, lane, { id, subject, text });
     await deliverLaneMessage(deps, ops, messages, lane, message);
   } finally {
     if (!deps.operations) ops.close();
@@ -197,9 +216,14 @@ const recordObjection = async (
     return withStatus(current ?? lane, "not-done", reasons.join("; "), at, { objection: { at, reasons } });
   });
   if (skipped) return undefined;
-  await recordLaneTransition(deps, objected ?? lane, { kind: "not-done", reasons });
-  await deps.ops.notify(lane, { status: "not-done", objection: { at, reasons } });
+  await announceObjection(deps, objected ?? lane, { at, reasons });
   return objected ?? lane;
+};
+
+/** What follows saving an objection, each safe to repeat: the task is back in progress and the runner hears why. */
+const announceObjection = async (deps: FlowDeps, lane: Lane, objection: Objection): Promise<void> => {
+  await recordLaneTransition(deps, lane, { kind: "not-done", reasons: objection.reasons });
+  await deps.ops.notify(lane, { status: "not-done", objection });
 };
 
 /**
@@ -209,13 +233,17 @@ const recordObjection = async (
  * the watcher never settles it, its report obligation is dropped (lane-outcomes.ts) and its task is back in progress;
  * the lane is not steered, as it withdrew the claim itself. Returns the urgent LANE_NOT_DONE line for the lead, or
  * undefined when `claim` is no longer the lane's pending claim (settled, closed, objected to or claimed again).
+ * A `lane` already not done for this very reason is a withdrawal saved by a supervisor killed before finishing it:
+ * its side effects are repeated and the line is returned again.
  */
 export const withdrawClaim = async (deps: FlowDeps, lane: Lane, claim: Claim, why: string): Promise<string | undefined> => {
   const reason = `the lane withdrew its done claim of ${claim.at}: ${why}; it claims done again when finished`;
   const version = claimVersion(claim);
-  const withdrawn = await recordObjection(deps, lane, [reason],
-    (current) => statusOf(current) === "done-claimed" && claimVersion(current.claim) === version);
-  return withdrawn ? `LANE_NOT_DONE ${lane.key} ${eventText(reason)}` : undefined;
+  const saved = statusOf(lane) === "not-done" && lane.objection?.reasons.join() === reason ? lane.objection : undefined;
+  if (saved) await announceObjection(deps, lane, saved);
+  else if (!(await recordObjection(deps, lane, [reason],
+    (current) => statusOf(current) === "done-claimed" && claimVersion(current.claim) === version))) return undefined;
+  return `LANE_NOT_DONE ${lane.key} ${eventText(reason)}`;
 };
 
 export const objectDone = async (deps: FlowDeps, lane: Lane, reasons: readonly string[]): Promise<string> => {

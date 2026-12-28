@@ -172,12 +172,12 @@ const system = async (serveGitHub: boolean, bare?: string) => {
 
   const lanePath = laneSocketPath(runnerDir);
   const laneListener = listenUnix(lanePath);
+  const githubOp = runnerGitHubOp({
+    authorize: supervisorGitHubOp(() => client), policy: { ...DEFAULT_POLICY, allowedRoots: [join(tmp.dir, "work")] },
+    git: { run: plainGit, dir: join(runnerDir, "git") }, realpath: realpathSync, log, urlOf: () => bare,
+  });
   const stopLane = serveLaneSocket(laneListener, {
-    tokenFor: (key, token) => key === "lane-a" && token === "tok-a",
-    githubOp: runnerGitHubOp({
-      authorize: supervisorGitHubOp(() => client), policy: { ...DEFAULT_POLICY, allowedRoots: [join(tmp.dir, "work")] },
-      git: { run: plainGit, dir: join(runnerDir, "git") }, realpath: realpathSync, log, urlOf: () => bare,
-    }),
+    tokenFor: (key, token) => key === "lane-a" && token === "tok-a", githubOp,
   }, () => { throw new Error("nothing is published in this test"); }, log);
   cleanups.push(() => { stopLane(); laneListener.close(); });
 
@@ -190,7 +190,7 @@ const system = async (serveGitHub: boolean, bare?: string) => {
     });
     return { code, out, err };
   };
-  return { client, lane, wire, logs, created };
+  return { client, lane, wire, logs, created, githubOp };
 };
 
 describe("routing through the runner and the supervisor", () => {
@@ -232,6 +232,10 @@ describe("routing through the runner and the supervisor", () => {
     expect((await lane("push", "--force-with-lease")).code).toBe(0);
     expect(await git("-C", bare, "rev-parse", "refs/heads/feat/x")).toBe(rewritten);
 
+    // A repeat of a forced push whose answer was lost: the branch is at the commit already, past the stale lease.
+    const push = { op: "push", key: "lane-a", repo: "acme/app", head: "feat/x", dir, sha: rewritten, lease: first } as const;
+    expect(await s.githubOp(push)).toEqual({ ok: true, result: { repo: "acme/app", head: "feat/x", sha: rewritten } });
+
     await git("-C", bare, "update-ref", "refs/heads/dev", rewritten);
     expect(await lane("fetch")).toEqual({ code: 0, out: [JSON.stringify({ repo: "acme/app" })], err: [] });
     expect(await local("rev-parse", "refs/remotes/origin/dev")).toBe(rewritten);
@@ -243,7 +247,8 @@ describe("routing through the runner and the supervisor", () => {
     }
     expect(s.logs.filter((l) => l.startsWith("LANE_GIT_OP "))).toEqual([
       "LANE_GIT_OP lane=lane-a op=push repo=acme/app outcome=ok", "LANE_GIT_OP lane=lane-a op=push repo=acme/app outcome=GITHUB_OP_FAILED",
-      "LANE_GIT_OP lane=lane-a op=push repo=acme/app outcome=ok", "LANE_GIT_OP lane=lane-a op=fetch repo=acme/app outcome=ok",
+      "LANE_GIT_OP lane=lane-a op=push repo=acme/app outcome=ok", "LANE_GIT_OP lane=lane-a op=push repo=acme/app outcome=ok",
+      "LANE_GIT_OP lane=lane-a op=fetch repo=acme/app outcome=ok",
       "LANE_GIT_OP lane=lane-a op=push repo=acme/other outcome=GITHUB_OP_DENIED", "LANE_GIT_OP lane=lane-a op=push repo=acme/app outcome=GITHUB_OP_DENIED",
       "LANE_GIT_OP lane=lane-a op=fetch repo=acme/other outcome=GITHUB_OP_DENIED",
     ]);
@@ -258,8 +263,12 @@ describe("routing through the runner and the supervisor", () => {
 
   test("an older supervisor never gets the frame: the lane CLI says the supervisor is too old", async () => {
     const s = await system(false);
-    const reply = await s.client.githubOp({ op: "pr-status", key: "lane-a", repo: "acme/app", head: "feat/x" });
-    expect(reply).toMatchObject({ ok: false, code: "RUNNER_GITHUB_OP_OUTDATED" });
+    // Asked without a link, the request waits for it and only then learns what this supervisor serves.
+    s.client.rehello();
+    expect(s.client.connected).toBe(false);
+    const waiting = s.client.githubOp({ op: "pr-status", key: "lane-a", repo: "acme/app", head: "feat/x" });
+    expect(await s.client.connectOnce()).toMatchObject({ ok: true });
+    expect(await waiting).toMatchObject({ ok: false, code: "RUNNER_GITHUB_OP_OUTDATED" });
     const status = await s.lane(["pr", "status", "--repo", "acme/app", "--head", "feat/x"]);
     expect(status.code).toBe(1);
     expect(status.err[0]).toStartWith("RUNNER_GITHUB_OP_OUTDATED the supervisor is too old for dori pr");

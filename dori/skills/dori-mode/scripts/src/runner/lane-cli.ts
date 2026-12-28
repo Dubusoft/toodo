@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
@@ -8,6 +9,7 @@ import { watchSimulators } from "../heavy-simulators.ts";
 import { sampleLoad1 } from "../host-guard.ts";
 import { applyInterviewAnswer, interviewForm, interviewSummary, parseDecisionDoc, parseInterviewAnswer } from "./decision-doc.ts";
 import { inputRequestProblem, serializeRequestText } from "./decision-text.ts";
+import { LANE_CALL_BUDGET_MS, RUNNER_STOPPING } from "./lane-socket.ts";
 import { isReportKind } from "./report-kinds.ts";
 import { bannedTermsIn } from "../owner-post.ts";
 import { isGitHubTokenName, laneSecretExec, SECRET_NAMES_ENV, type ExecGrant } from "./lane-secret-exec.ts";
@@ -58,8 +60,7 @@ const LANE_GIT_OPTIONS = {
  */
 export const SECRET_ENV_LOAD = "DORI_SECRET_ENV_LOAD";
 
-/** How long a request keeps retrying a missing or refusing lane socket (a supervisor/runner restart), and how often. */
-const LANE_SOCKET_RETRY_MS = 60_000;
+/** How often a request tries the lane socket again, for up to `LANE_CALL_BUDGET_MS`. */
 const LANE_SOCKET_RETRY_STEP_MS = 1_000;
 
 type LaneCliDeps = {
@@ -121,34 +122,63 @@ export const retryable = (error: unknown): boolean => {
   return /ENOENT|ECONNREFUSED|EPIPE|ECONNRESET/.test(text);
 };
 
-/** Connects, retrying a missing or refusing socket every second for up to 60 s on the injected clock. */
-const connectWithRetry = async (connect: Connector, clock: Clock): Promise<Transport> => {
-  const started = clock.now();
-  for (;;) {
-    try {
-      return await connect();
-    } catch (error) {
-      if (!retryable(error)) throw error;
-      if (clock.now() - started >= LANE_SOCKET_RETRY_MS) {
-        throw new Error(`RUNNER_LANE_SOCKET_UNAVAILABLE the lane socket did not accept a connection for ${LANE_SOCKET_RETRY_MS / 1000} s`);
-      }
-      await clock.sleep(LANE_SOCKET_RETRY_STEP_MS);
-    }
+const CLOSED = "RUNNER_LANE_SOCKET_CLOSED the runner closed the lane socket without an answer";
+
+/** Sends one request line and returns the reply line, or undefined when the runner closed the socket without one. */
+const exchange = async (link: Transport, body: object): Promise<string | undefined> => {
+  try {
+    return await new Promise<string | undefined>((resolve) => {
+      link.onLine(resolve);
+      link.onClose(() => { resolve(undefined); });
+      // A send throws only on a link that closed already. The socket carries newline-ended lines; without the newline
+      // the runner never sees the request.
+      try { link.send(`${JSON.stringify(body)}\n`); } catch { resolve(undefined); }
+    });
+  } finally {
+    link.close("done");
   }
 };
 
-const request = async (connect: Connector, body: object, clock: Clock = realClock): Promise<Reply> => {
-  const link = await connectWithRetry(connect, clock);
-  try {
-    const reply = new Promise<string>((resolve, reject) => {
-      link.onLine(resolve);
-      link.onClose(() => reject(new Error("RUNNER_LANE_SOCKET_CLOSED the runner closed the lane socket without an answer")));
-    });
-    // The socket carries newline-ended lines; without the newline the runner never sees the request.
-    link.send(`${JSON.stringify(body)}\n`);
-    return JSON.parse(await reply) as Reply;
-  } finally {
-    link.close("done");
+/**
+ * Asks the runner, through its restart: a missing or refusing socket, a socket closed without an answer and a
+ * `RUNNER_STOPPING` refusal are tried again every second for up to `LANE_CALL_BUDGET_MS` in all, with one line on
+ * stderr when the wait starts. Without `repeatable` a request that went out unanswered is not sent again, because the
+ * runner may have carried it out.
+ */
+const request = async (
+  deps: Pick<LaneCliDeps, "connect" | "clock" | "err">, body: object, repeatable = true,
+): Promise<Reply> => {
+  const clock = deps.clock ?? realClock;
+  const deadline = clock.now() + LANE_CALL_BUDGET_MS;
+  let told = false;
+  const pause = async (failure: string): Promise<void> => {
+    if (clock.now() >= deadline) throw new Error(failure);
+    if (!told) {
+      told = true;
+      deps.err("dori: the runner is not answering, probably restarting for an update; "
+        + `waiting up to ${LANE_CALL_BUDGET_MS / 60_000} minutes for it, let this command run`);
+    }
+    await clock.sleep(LANE_SOCKET_RETRY_STEP_MS);
+  };
+  for (;;) {
+    let link: Transport;
+    try {
+      link = await deps.connect();
+    } catch (error) {
+      if (!retryable(error)) throw error;
+      const seconds = LANE_CALL_BUDGET_MS / 1000;
+      await pause(`RUNNER_LANE_SOCKET_UNAVAILABLE the lane socket did not accept a connection for ${seconds} s`);
+      continue;
+    }
+    const line = await exchange(link, body);
+    if (line !== undefined) {
+      const reply = JSON.parse(line) as Reply;
+      if (reply?.code !== RUNNER_STOPPING) return reply;
+    } else if (!repeatable) {
+      throw new Error(`${CLOSED}; the command may have run, so it was not sent again: `
+        + "check its effect before running it again");
+    }
+    await pause(CLOSED);
   }
 };
 
@@ -161,7 +191,9 @@ const checkedGrant = async (deps: LaneCliDeps, key: string, exec: boolean, comma
   const token = laneToken(deps, key);
   if (!token) return refused("RUNNER_LANE_AUTH_FAILED no lane token: DORI_LANE_TOKEN_FILE unreadable or empty, no DORI_LANE_TOKEN, and no briefs/<key>.token");
   try {
-    const reply = await request(deps.connect, { kind: "secret", key, token, ...(exec ? { exec: true, ...(command ? { command } : {}) } : {}) }, deps.clock);
+    const reply = await request(deps, {
+      kind: "secret", key, token, ...(exec ? { exec: true, ...(command ? { command } : {}) } : {}),
+    });
     if (reply?.ok === false) {
       const message = `${reply.code ?? "RUNNER_LANE_REFUSED"} ${reply.detail ?? ""}`.trim();
       return reply.code === "RUNNER_SECRET_EXEC_FAILED" ? failed(message) : refused(message);
@@ -337,14 +369,13 @@ export const laneCliMain = async (args: readonly string[], deps: LaneCliDeps): P
     return 0;
   }
   const own = deps.env.DORI_LANE_KEY?.trim() ?? "";
-  const clock = deps.clock ?? realClock;
   const withoutOk = ({ ok: _ok, ...others }: Reply): object => others;
-  /** One authenticated request for the lane's own key; `done` prints on success. */
-  const send = async (verb: object, done: (reply: Reply) => void): Promise<number> => {
+  /** One authenticated request for the lane's own key; `done` prints on success. See `request` for `repeatable`. */
+  const send = async (verb: object, done: (reply: Reply) => void, repeatable = true): Promise<number> => {
     const token = laneToken(deps, own);
     if (!token) { deps.err("RUNNER_LANE_AUTH_FAILED no lane token: DORI_LANE_TOKEN_FILE unreadable or empty, no DORI_LANE_TOKEN, and no briefs/<key>.token"); return 1; }
     let reply: Reply;
-    try { reply = await request(deps.connect, { ...verb, key: own, token }, clock); } catch (error) {
+    try { reply = await request(deps, { ...verb, key: own, token }, repeatable); } catch (error) {
       const detail = error instanceof Error ? error.message : String(error);
       deps.err(detail);
       return 1;
@@ -353,11 +384,14 @@ export const laneCliMain = async (args: readonly string[], deps: LaneCliDeps): P
     done(reply);
     return 0;
   };
+  /** Sends a report under an id of this invocation, so the runner stores it once however often it is sent. */
+  const sendReport = (report: object, done: () => void): Promise<number> =>
+    send({ ...report, requestId: randomUUID() }, done);
   if ((sub === "secret" && rest[0] === "run") || sub === "host") {
     const [op, ...extra] = sub === "host" ? rest : rest.slice(1);
     if (!op || extra.length || !/^[a-z][a-z0-9-]{0,63}$/.test(op)) { deps.err(sub === "host" ? "usage: dori host <op>" : "usage: dori secret run <op>"); return 2; }
     let result: Reply = { ok: true };
-    const code = await send({ kind: "secret-run", op }, (reply) => { result = reply; });
+    const code = await send({ kind: "secret-run", op }, (reply) => { result = reply; }, false);
     if (code !== 0) return code;
     const write = deps.write ?? ((stream, text) => { (stream === "stdout" ? process.stdout : process.stderr).write(text); });
     if (typeof result.stdout === "string" && result.stdout) write("stdout", result.stdout);
@@ -474,10 +508,10 @@ export const laneCliMain = async (args: readonly string[], deps: LaneCliDeps): P
     const platform = deps.platform ?? process.platform;
     const slot = await acquireSlot({
       dir, slots: Number.isSafeInteger(slots) && slots > 0 ? slots : 1, maxLoad: heavyMaxLoad(deps.env.DORI_HEAVY_MAX_LOAD),
-      clock, load: heavyLoad(deps.platform ?? process.platform, deps.run ?? realRun, deps.runnerDir), alive: pidAlive, pid: process.pid,
+      clock: deps.clock ?? realClock, load: heavyLoad(deps.platform ?? process.platform, deps.run ?? realRun, deps.runnerDir), alive: pidAlive, pid: process.pid,
       ...(deps.platform ? { platform: deps.platform } : {}),
     }, `${own}:${label}`);
-    const finish = await watchSimulators({ run: deps.run ?? realRun, dir, platform, alive: (pid) => pidAlive(pid), now: clock.now, pid: process.pid, err: deps.err }, slot);
+    const finish = await watchSimulators({ run: deps.run ?? realRun, dir, platform, alive: (pid) => pidAlive(pid), now: (deps.clock ?? realClock).now, pid: process.pid, err: deps.err }, slot);
     try {
       return await (deps.spawn ?? (async (argv) => Bun.spawn([...argv], { stdout: "inherit", stderr: "inherit", stdin: "inherit" }).exited))(cmd);
     } finally {
@@ -552,7 +586,7 @@ export const laneCliMain = async (args: readonly string[], deps: LaneCliDeps): P
       return 0;
     }
     const summary = interviewSummary(items, name) ?? "";
-    return send({ kind: "milestone", text: summary }, () => {
+    return sendReport({ kind: "milestone", text: summary }, () => {
       deps.out(`LANE_REPORTED ${key} milestone (through the runner)`);
       deps.out(`INTERVIEW_DONE ${key} ${name} ${items.items.length} items: the summary goes to the task thread; apply the decisions to the plan`);
     });
@@ -599,5 +633,5 @@ export const laneCliMain = async (args: readonly string[], deps: LaneCliDeps): P
       return 2;
     }
   }
-  return send({ kind, text: sentText, ...(parsed.values.evidence ? { evidence: parsed.values.evidence } : {}), ...answering }, () => { deps.out(`LANE_REPORTED ${key} ${label} (through the runner)`); });
+  return sendReport({ kind, text: sentText, ...(parsed.values.evidence ? { evidence: parsed.values.evidence } : {}), ...answering }, () => { deps.out(`LANE_REPORTED ${key} ${label} (through the runner)`); });
 };

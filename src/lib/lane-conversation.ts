@@ -179,10 +179,12 @@ export type LaneConversationReply =
   | { readonly ok: true; readonly conversation: LaneConversation }
   | { readonly ok: false; readonly code: "not-found" | "unsupported" | "slow" | "unavailable"; readonly error: string };
 
-// The owner's message to a lane: `POST /api/supervisor/lanes/<key>/messages` with the JSON body `{ text }`. The core
-// hands it to the host, the host to the supervisor Worker, which delivers it as `dori lane send` does (`sendToLane`):
-// typed once through the lane's runner, marked as the owner's, refused while the owner holds the lane's web terminal
-// or the lane shows a question prompt. A text the lane does not take now is dropped, never typed later.
+// The owner's message to a lane: `POST /api/supervisor/lanes/<key>/messages` with the JSON body `{ text, clientId }`.
+// The core hands it to the host, the host to the supervisor Worker, which delivers it as `dori lane send` does
+// (`sendToLane`): typed once through the lane's runner, marked as the owner's, refused while the owner
+// holds the lane's web terminal or the lane shows a question prompt. A text the lane refuses is dropped, never typed
+// later unless it is sent again.
+// `clientId` names the text: sent again under it, after a lost answer or a restart, the text is never typed twice.
 
 /** The route of the owner's messages to lane `key`. */
 export const laneMessagesPath = (key: string): string => `/api/supervisor/lanes/${encodeURIComponent(key)}/messages`;
@@ -190,10 +192,12 @@ export const laneMessagesPath = (key: string): string => `/api/supervisor/lanes/
 /** The longest text the owner may send a lane, in characters (UTF-16 code units), after trimming its ends. */
 export const LANE_SEND_TEXT_MAX = 8_000;
 
-export type LaneSendRequest = { readonly laneKey: string; readonly text: string };
+/** `clientId` is the app's own id of the text, the same on every retry; an older app sends none. */
+export type LaneSendRequest = { readonly laneKey: string; readonly text: string; readonly clientId?: string };
 
 /**
- * The Worker's answer. `delivered`: the lane took the text; `unconfirmed`: it was typed, but the pane did not confirm.
+ * The Worker's answer. `delivered`: the lane took the text; `unconfirmed`: it was typed, but the pane did not confirm,
+ * or an attempt that a restart interrupted has no result yet and is finished by the supervisor.
  * `asking`: the lane shows a question or approval prompt, so nothing was typed. `takeover`: the owner holds the lane's
  * web terminal. `not-found`: no open lane has the key. `unavailable`: the delivery failed (the runner is away, the pane did
  * not take the text) or the supervisor cannot answer. `invalid`: the request was not a text to send.

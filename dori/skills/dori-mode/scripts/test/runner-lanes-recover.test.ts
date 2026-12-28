@@ -175,9 +175,40 @@ test("definite initial failures remove all private files; ambiguous pane run pre
     expect(existsSync(t.lanes.briefPath("lane-a"))).toBe(ambiguous);
     expect(existsSync(join(t.runnerDir, "briefs/lane-a.1.token"))).toBe(ambiguous);
     expect(existsSync(paths.stage)).toBe(false);
-    expect(t.lanes.records()).toEqual({});
+    if (ambiguous) {
+      expect(t.lanes.records()["lane-a"]).toMatchObject({ launching: {}, pane: "hc:t1", gen: 1 });
+      expect(t.lanes.tokenFor("lane-a", "tok-1")).toBe(true);
+    } else expect(t.lanes.records()).toEqual({});
   }
 });
+
+test("a refused relaunch restores the previous record and retires only the rejected token", async () => {
+  const t = setup();
+  await t.lanes.start(START);
+  const previous = t.lanes.records();
+  t.world.sendCode = 1;
+  await expect(t.lanes.recover(START.key, undefined, "fresh", FILES)).rejects.toThrow("hc send failed");
+  expect(t.make().records()).toEqual(previous);
+  expect(t.lanes.tokenFor(START.key, readFileSync(t.lanes.tokenPath(START.key), "utf8"))).toBe(true);
+  expect(existsSync(join(t.runnerDir, "briefs/lane-a.2.token"))).toBe(false);
+  expect(closes(t.calls)).toEqual(["hc:t2"]);
+});
+
+for (const failure of ["hc unavailable", "pane remains"]) {
+  test(`a launch stays managed when absence cannot be confirmed: ${failure}`, async () => {
+    const t = setup();
+    t.control.runThrows = true;
+    await expect(t.lanes.start(START)).rejects.toThrow("lost run reply");
+    t.world.panes = [{ pane_id: "hc:t1" }];
+    if (failure === "hc unavailable") t.world.instance = undefined;
+    const lanes = t.make();
+    await lanes.reconcileLaunches([{ type: "lane.start", key: START.key }]);
+    expect(lanes.records()[START.key]?.launching).toBeUndefined();
+    expect(lanes.tokenFor(START.key, "tok-1")).toBe(true);
+    expect(closes(t.calls)).toEqual(failure === "hc unavailable" ? [] : ["hc:t1"]);
+    expect(opens(t.calls)).toBe(1);
+  });
+}
 
 test("recovery relaunches a lane whose old pane id now belongs to another live agent without closing that agent", async () => {
   const t = setup({ policy: { agents: { omo: ["omo", "{prompt}"] }, allowedRoots: ["/repo"], sandbox: "optional", jobs: "allow", sandboxCheck: ["lane-sandbox", "--check"] } });
