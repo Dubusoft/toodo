@@ -850,6 +850,11 @@ use[href="#icon-github"] { fill: currentColor; stroke: none; }
 .store-badges img { width: auto; height: var(--badge-height); max-width: none; }
 .store-badges .store-badge-google { height: calc(var(--badge-height) * 250 / 168); margin: calc(var(--badge-height) * -41 / 168); }
 
+/* In the hero the badges are as tall as the buttons beside them. On a phone or tablet they come before the buttons. */
+.hero-stores { --badge-height: 2.75rem; justify-content: center; margin-top: var(--space-5); }
+[data-mobile] .hero-stores { margin-top: var(--space-7); }
+.hero-stores + .hero-cta { margin-top: var(--space-5); }
+
 .closing-cta { margin-top: var(--space-8); }
 
 .closing-license { max-width: 52ch; margin: var(--space-6) 0 0; font-size: var(--text-sm); color: var(--ink-soft); }
