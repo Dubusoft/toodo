@@ -39,6 +39,18 @@ const closedVia = () => world.ops.filter((e) => e.op === "close").map((e) => e.k
 const prunes = () => world.ops.filter((e) => e.op === "git" && (e.args as { op: string }).op === "worktree-prune").map((e) => (e.args as { root: string }).root);
 const removals = () => world.ops.filter((e) => e.op === "git" && (e.args as { op: string }).op === "worktree-remove").map((e) => e.args as { op: string; root: string; path: string; opts?: { cmdId?: string } });
 
+const HELD_URL = "https://github.com/acme/app/pull/9";
+/**
+ * Makes `lane`'s next claim wait out the lead's window: its Done also names a `pr` signal that reads live on a PR the
+ * claim bound nothing for. Returns that PR, for a test that replaces the world's PR list.
+ */
+const holdForWindow = async (): Promise<GitHubPull> => {
+  const pr = fakePull({ number: 9, state: "MERGED", headRefName: "feat/held", headRefOid: "d".repeat(40), baseRefName: "dev", url: HELD_URL });
+  world.prList = [pr];
+  await at(T0).registry.patch(lane.key, { done: `${lane.done}; pr acme/app feat/held` });
+  return pr;
+};
+
 beforeEach(async () => {
   state = withState();
   withSqliteStore(state.dir);
@@ -147,6 +159,7 @@ test("an interrupted close cannot use a different verified claim from the same i
 
 test("an objection between verification and close skips settlement without another objection or a replay", async () => {
   livePane();
+  await holdForWindow();
   await claimDone(at(T0), lane, "ready");
   await watchTick(at(T0));
   const d = at(T0 + 6 * MIN);
@@ -245,8 +258,7 @@ test("a lane in the directory its runner made closes with only its worktrees que
   await at(T0).registry.write({ ...lane, cwd: own, cwdOrigin: "runner" });
   livePane();
   await claimDone(at(T0), { ...lane, cwd: own, cwdOrigin: "runner" }, "merged acme/app#1 abc123");
-  await watchTick(at(T0));
-  expect((await watchTick(at(T0 + 5 * MIN + 1)))[0]).toBe("LANE_CLOSED demo-lane closed seen-claim");
+  expect((await watchTick(at(T0)))[1]).toBe("LANE_CLOSED demo-lane closed seen-claim");
   const after = await at(T0).registry.read("demo-lane");
   expect(after?.receipt).toMatchObject({ queue: { worktrees: [{ path: WT, root: "/repo" }] } });
   expect(JSON.stringify(after?.receipt)).not.toContain(own);
@@ -254,12 +266,13 @@ test("a lane in the directory its runner made closes with only its worktrees que
 
 test("five quiet minutes after a claim is handed over the lane is closed, and the next pass removes its queued worktree", async () => {
   livePane();
+  await holdForWindow();
   await claimDone(at(T0), lane, "merged acme/app#1 abc123");
   expect(await watchTick(at(T0))).toEqual(["LANE_DONE_CLAIMED demo-lane w:p1 merged acme/app#1 abc123 | verified: pr=none sig=ok"]);
   expect(await watchTick(at(T0 + 4 * MIN))).toEqual([]);
   expect(closedVia()).toHaveLength(0);
   const lines = await watchTick(at(T0 + 5 * MIN + 1));
-  expect(lines[0]).toBe("LANE_CLOSED demo-lane closed seen-claim");
+  expect(lines[0]).toBe(`LANE_CLOSED demo-lane closed seen-claim ${HELD_URL}`);
   expect(closedVia()).toEqual(["demo-lane"]);
   expect(removals()).toEqual([]);
   const after = await at(T0).registry.read("demo-lane");
@@ -277,6 +290,7 @@ const TAKEOVER = { since: new Date(T0).toISOString(), lease: "lease-1" };
 
 test("a claim made while the owner took the lane over is kept unannounced and unsettled; after the release it is announced and closes on its window", async () => {
   livePane();
+  await holdForWindow();
   await at(T0).registry.patch(lane.key, { ownerTakeover: TAKEOVER });
   await claimDone(at(T0), lane, "merged acme/app#1 abc123");
   for (const min of [0, 10]) expect(await watchTick(at(T0 + min * MIN))).toEqual([]);
@@ -287,23 +301,25 @@ test("a claim made while the owner took the lane over is kept unannounced and un
   await at(T0).registry.patch(lane.key, (current) => takeoverReleased(current, T0 + 11 * MIN));
   expect(await watchTick(at(T0 + 11 * MIN))).toEqual(["LANE_DONE_CLAIMED demo-lane w:p1 merged acme/app#1 abc123 | verified: pr=none sig=ok"]);
   expect(await watchTick(at(T0 + 15 * MIN))).toEqual([]);
-  expect((await watchTick(at(T0 + 16 * MIN + 1)))[0]).toBe("LANE_CLOSED demo-lane closed seen-claim");
+  expect((await watchTick(at(T0 + 16 * MIN + 1)))[0]).toBe(`LANE_CLOSED demo-lane closed seen-claim ${HELD_URL}`);
 });
 
 test("an announced claim is not settled while the owner has the lane taken over, even past its window; the first pass after the release closes it", async () => {
   livePane();
+  await holdForWindow();
   await claimDone(at(T0), lane, "merged acme/app#1 abc123");
   expect(await watchTick(at(T0))).toHaveLength(1);
   await at(T0).registry.patch(lane.key, { ownerTakeover: TAKEOVER });
   expect(await watchTick(at(T0 + 10 * MIN))).toEqual([]);
   expect(closedVia()).toEqual([]);
   await at(T0).registry.patch(lane.key, (current) => takeoverReleased(current, T0 + 11 * MIN));
-  expect((await watchTick(at(T0 + 11 * MIN)))[0]).toBe("LANE_CLOSED demo-lane closed seen-claim");
+  expect((await watchTick(at(T0 + 11 * MIN)))[0]).toBe(`LANE_CLOSED demo-lane closed seen-claim ${HELD_URL}`);
   expect(closedVia()).toEqual(["demo-lane"]);
 });
 
 test("a second done with the same evidence keeps the first claim: one LANE_DONE_CLAIMED, one notice, the window unmoved", async () => {
   livePane();
+  await holdForWindow();
   await claimDone(at(T0), lane, "merged acme/app#1 abc123");
   expect(await watchTick(at(T0))).toEqual(["LANE_DONE_CLAIMED demo-lane w:p1 merged acme/app#1 abc123 | verified: pr=none sig=ok"]);
   const notices = sent(world).length;
@@ -359,6 +375,7 @@ test("once the blocking decision closes, or a direct answer to it is queued, the
 
 test("a blocking decision the lane opens after its claim withdraws the claim at the settle; once it closes the next claim closes the lane", async () => {
   livePane();
+  await holdForWindow();
   await claimDone(at(T0), lane, "merged acme/app#1 abc123");
   expect(await watchTick(at(T0))).toEqual(["LANE_DONE_CLAIMED demo-lane w:p1 merged acme/app#1 abc123 | verified: pr=none sig=ok"]);
   seedDecision({ id: "d1", openedAt: T0 + MIN });
@@ -369,7 +386,7 @@ test("a blocking decision the lane opens after its claim withdraws the claim at 
   seedDecision({ id: "d1", openedAt: T0 + MIN, state: "closed", closedAt: T0 + 6 * MIN });
   expect(await claimDone(at(T0 + 6 * MIN), lane, "merged acme/app#1 abc123")).toStartWith("LANE_DONE_CLAIMED demo-lane");
   expect(await watchTick(at(T0 + 6 * MIN))).toEqual(["LANE_DONE_CLAIMED demo-lane w:p1 merged acme/app#1 abc123 | verified: pr=none sig=ok"]);
-  expect((await watchTick(at(T0 + 11 * MIN + 1)))[0]).toBe("LANE_CLOSED demo-lane closed seen-claim");
+  expect((await watchTick(at(T0 + 11 * MIN + 1)))[0]).toBe(`LANE_CLOSED demo-lane closed seen-claim ${HELD_URL}`);
   expect(closedVia()).toEqual(["demo-lane"]);
 });
 
@@ -424,7 +441,7 @@ test("claim evidence and objection reasons are capped at 300 chars in event line
 test("the watcher's claim announcement is capped too, shortening the evidence so its snapshot stays inside one outcome line", async () => {
   await claimDone(at(T0), lane, "w".repeat(400));
   const lines = await watchTick(at(T0));
-  expect(lines).toEqual([`LANE_DONE_CLAIMED demo-lane w:p1 ${"w".repeat(238)}… | verified: pr=none sig=ok`]);
+  expect(lines[0]).toBe(`LANE_DONE_CLAIMED demo-lane w:p1 ${"w".repeat(238)}… | verified: pr=none sig=ok`);
   expect(lines[0]!.length).toBeLessThanOrEqual(OUTCOME_LINE_MAX);
 });
 
@@ -441,22 +458,22 @@ test("LANE_CLOSED keeps the PR URL the claim names", async () => {
   livePane();
   const url = "https://github.com/acme/app/pull/1";
   await claimDone(at(T0), lane, `merged ${url} abc123`);
-  await watchTick(at(T0));
-  const lines = await watchTick(at(T0 + 5 * MIN + 1));
-  expect(lines[0]).toBe(`LANE_CLOSED demo-lane closed seen-claim ${url}`);
+  const lines = await watchTick(at(T0));
+  expect(lines[1]).toBe(`LANE_CLOSED demo-lane closed seen-claim ${url}`);
 });
 
 test("settling a claim reads each Done signal once on the host and reuses the checks in the close", async () => {
   livePane();
+  await holdForWindow();
   await claimDone(at(T0), lane, "merged acme/app#1");
   await watchTick(at(T0));
   const start = world.githubReads.length;
   const opsStart = world.ops.length;
-  expect((await watchTick(at(T0 + 5 * MIN + 1)))[0]).toBe("LANE_CLOSED demo-lane closed seen-claim");
+  expect((await watchTick(at(T0 + 5 * MIN + 1)))[0]).toBe(`LANE_CLOSED demo-lane closed seen-claim ${HELD_URL}`);
   const doneReads = world.ops.slice(opsStart).filter((e) => e.op === "inspect" && (e.args as { want: { done?: string } }).want.done !== undefined);
   expect(doneReads).toEqual([]);
   // One PR signal read and one cleanup binding; the issue has no cleanup read.
-  expect(world.githubReads.slice(start).sort()).toEqual(["issue acme/app 2", "pull acme/app 1", "pull acme/app 1"]);
+  expect(world.githubReads.slice(start).sort()).toEqual(["head acme/app feat/held all", "issue acme/app 2", "pull acme/app 1", "pull acme/app 1"]);
 });
 
 test("a close runs through the lane's runner: inspect, then lane.close, with its worktree queued instead of removed", async () => {
@@ -806,6 +823,7 @@ test("a claimed PR that conflicts with its base by the settle is objected to, ne
 
 test("a watcher restarted inside the window keeps the original deadline and announces the claim once", async () => {
   livePane();
+  await holdForWindow();
   await claimDone(at(T0), lane, "merged acme/app#1");
   // Handed over at T0+2: the window ends at T0+7, not five minutes after the restart.
   const first = await watchTick(at(T0 + 2 * MIN));
@@ -1014,7 +1032,7 @@ test("LANE_DONE_CLAIMED is handed over before the claim is marked announced, and
   expect((await at(T0).registry.read("demo-lane"))?.claim?.emitted).toBe(false);
   const got: string[] = [];
   await watchTick(at(T0 + 2 * MIN), async (line) => { got.push(line); });
-  expect(got).toEqual(["LANE_DONE_CLAIMED demo-lane w:p1 merged acme/app#1 abc123 | verified: pr=none sig=ok"]);
+  expect(got[0]).toBe("LANE_DONE_CLAIMED demo-lane w:p1 merged acme/app#1 abc123 | verified: pr=none sig=ok");
   expect((await at(T0).registry.read("demo-lane"))?.claim?.emitted).toBe(true);
 });
 
@@ -1026,7 +1044,7 @@ test("one lane's failure is a LANE_WATCH_WARN line and the other lanes are still
     update: async (key: string, mutate: Parameters<typeof base.registry.update>[1]) => { if (key === "a-broken") throw new Error("registry write failed"); return base.registry.update(key, mutate); },
   });
   const lines = await watchTick({ ...base, registry });
-  expect([...lines].sort()).toEqual(["LANE_DONE_CLAIMED demo-lane w:p1 merged acme/app#1 abc123 | verified: pr=none sig=ok", "LANE_WATCH_WARN a-broken registry write failed"]);
+  expect(lines.filter((l) => !l.startsWith("LANE_CLOSED ")).sort()).toEqual(["LANE_DONE_CLAIMED demo-lane w:p1 merged acme/app#1 abc123 | verified: pr=none sig=ok", "LANE_WATCH_WARN a-broken registry write failed"]);
 });
 
 /** `received` is the supervisor's answer for journaled ids (absent: `dori watch`, no supervisor). */
@@ -1050,13 +1068,14 @@ test("with claims made digest, a claim is the supervisor's to settle: it closes 
 
 test("by default a claim the lead receives 40 minutes late still gets the full window from that delivery, and its close wakes the lead", async () => {
   livePane();
+  await holdForWindow();
   let received = false;
   await claimDone(onDelivery(T0), lane, "merged acme/app#1 abc123");
   const claim = (await at(T0).registry.read("demo-lane"))!.claim!;
   // The claim's event id is its version: the id the claim got when it was made.
   expect(claim.id).toBeString();
   const lead = (id: string) => received && id === claimEventId("demo-lane", claim);
-  expect(sent(world).at(-1)).toContain("closes automatically as soon as its Done signals read back live when the supervisor settles this claim itself, or as soon as its report.md or not-adopted.md is confirmed when it closes on that file, else 5 minutes after the lead receives it, unless");
+  expect(sent(world).at(-1)).toContain("closes automatically as soon as its Done signals read back live when the supervisor settles this claim itself, or as soon as, with no PR, every Done signal reads back live and none is a pr signal, or its report.md or not-adopted.md is confirmed, else 5 minutes after the lead receives it, unless");
   const ids: (string | undefined)[] = [];
   expect(await watchTick(onDelivery(T0 + MIN, lead), async (_line, id) => { ids.push(id); })).toEqual(["LANE_DONE_CLAIMED demo-lane w:p1 merged acme/app#1 abc123 | verified: pr=none sig=ok"]);
   expect(ids).toEqual([`done-claim:demo-lane:${claim.id}`]);
@@ -1068,12 +1087,13 @@ test("by default a claim the lead receives 40 minutes late still gets the full w
   expect(await watchTick(onDelivery(T0 + 44 * MIN, lead))).toEqual([]);
   expect(closedVia()).toHaveLength(0);
   const lines = await watchTick(onDelivery(T0 + 45 * MIN + 1, lead));
-  expect(lines[0]).toBe("LANE_CLOSED demo-lane closed seen-claim");
+  expect(lines[0]).toBe(`LANE_CLOSED demo-lane closed seen-claim ${HELD_URL}`);
   expect(eventClass(lines[0] ?? "")).toBe("lead-urgent");
   expect(closedVia()).toEqual(["demo-lane"]);
 });
 
 test("with no supervisor (dori watch) the window starts when the claim is handed over", async () => {
+  await holdForWindow();
   await claimDone(onDelivery(T0), lane, "merged acme/app#1");
   expect(await watchTick(onDelivery(T0 + 20 * MIN))).toEqual(["LANE_DONE_CLAIMED demo-lane w:p1 merged acme/app#1 | verified: pr=none sig=ok"]);
   expect(await watchTick(onDelivery(T0 + 24 * MIN))).toEqual([]);
@@ -1082,6 +1102,7 @@ test("with no supervisor (dori watch) the window starts when the claim is handed
 
 test("a close whose claim the lead already received is marked seen-claim and wakes the lead; so does a merge that closes the lane before the lead received its claim", async () => {
   livePane();
+  await holdForWindow();
   await claimDone(onDelivery(T0), lane, "merged acme/app#1");
   await watchTick(onDelivery(T0, () => true));
   const seen = (await watchTick(onDelivery(T0 + 5 * MIN + 1, () => true)))[0] ?? "";
@@ -1090,6 +1111,7 @@ test("a close whose claim the lead already received is marked seen-claim and wak
 
   await at(T0).registry.write(lane);
   livePane();
+  const held = await holdForWindow();
   await claimDone(onDelivery(T0), lane, "merged acme/app#1");
   // The lead never receives the claim: its window never starts, so the lane stays open however long it waits.
   expect(await watchTick(onDelivery(T0, () => false))).toEqual(["LANE_DONE_CLAIMED demo-lane w:p1 merged acme/app#1 | verified: pr=none sig=ok"]);
@@ -1097,7 +1119,7 @@ test("a close whose claim the lead already received is marked seen-claim and wak
   expect(statusOf((await at(T0).registry.read("demo-lane")) ?? lane)).toBe("done-claimed");
   // Its PR then reads merged: the lane closes at once, before the lead got the claim, so this close wakes the lead.
   const base = onDelivery(T0 + 61 * MIN, () => false);
-  world.prList = [fakePull({ number: 1, state: "MERGED", headRefName: "demo-lane", headRefOid: "a".repeat(40),
+  world.prList = [held, fakePull({ number: 1, state: "MERGED", headRefName: "demo-lane", headRefOid: "a".repeat(40),
     baseRefName: "dev", mergeCommit: { oid: "abc1234567890" } })];
   const unseen = (await watchTick(base))[0] ?? "";
   expect(unseen).toStartWith("LANE_CLOSED demo-lane closed");
@@ -1107,6 +1129,7 @@ test("a close whose claim the lead already received is marked seen-claim and wak
 
 test("a claim announced by an older dori (no event id) keeps its window from the claim", async () => {
   await at(T0).registry.write({ ...lane, status: "done-claimed", claim: { at: new Date(T0).toISOString(), evidence: "merged acme/app#1", emitted: true } });
+  await holdForWindow();
   expect((await watchTick(onDelivery(T0 + 5 * MIN + 1, () => false)))[0]).toStartWith("LANE_CLOSED demo-lane");
 });
 
@@ -1127,19 +1150,20 @@ test("an autoClose: machine lane claims and closes as LANE_AUTO_* lines on the p
 
 test("a claim that wakes the lead does not close before its window, though every Done signal reads back live", async () => {
   livePane();
+  await holdForWindow();
   await claimDone(onDelivery(T0), lane, "merged acme/app#1");
   expect(await watchTick(onDelivery(T0, () => true))).toEqual(["LANE_DONE_CLAIMED demo-lane w:p1 merged acme/app#1 | verified: pr=none sig=ok"]);
   expect(await watchTick(onDelivery(T0 + 5 * MIN - 1, () => true))).toEqual([]);
   expect(statusOf((await at(T0).registry.read("demo-lane")) ?? lane)).toBe("done-claimed");
   expect(closedVia()).toHaveLength(0);
-  expect((await watchTick(onDelivery(T0 + 5 * MIN, () => true)))[0]).toBe("LANE_CLOSED demo-lane closed seen-claim");
+  expect((await watchTick(onDelivery(T0 + 5 * MIN, () => true)))[0]).toBe(`LANE_CLOSED demo-lane closed seen-claim ${HELD_URL}`);
 });
 
 test("events about a lane carry its meta: the claim announcement gets lane, thread and cwd", async () => {
   await claimDone(at(T0), lane, "merged acme/app#1 abc123");
   const got: [string, unknown][] = [];
   await watchTick(at(T0 + MIN), async (line, _id, meta) => { got.push([line, meta]); });
-  expect(got).toEqual([["LANE_DONE_CLAIMED demo-lane w:p1 merged acme/app#1 abc123 | verified: pr=none sig=ok", { lane: "demo-lane", thread: "chat:team/123", cwd: "/repo" }]]);
+  expect(got[0]).toEqual(["LANE_DONE_CLAIMED demo-lane w:p1 merged acme/app#1 abc123 | verified: pr=none sig=ok", { lane: "demo-lane", thread: "chat:team/123", cwd: "/repo" }]);
 });
 
 /** The supervisor's auto report (config autoReport): autopilot lane ap-12-1, whose claim carries a Korean done text. */
@@ -1291,6 +1315,76 @@ test("a no-PR claim with its report.md but unpushed work is objected to, never c
   expect(closedVia()).toEqual([]);
 });
 
+/** Lane demo-lane with no PR whose Done is one file in the state dir, written unless `written` is false. */
+const fileLane = (written = true): Lane => {
+  const path = join(state.dir, "report.md");
+  if (written) writeFileSync(path, "# Report\n");
+  return { ...lane, done: `file ${JSON.stringify(path)}` };
+};
+
+test("a no-PR claim whose Done signals all read back live wakes the lead and closes on the pass that announces it", async () => {
+  livePane();
+  const { post } = recordingPost();
+  const subject = fileLane();
+  await at(T0).registry.write(subject);
+  await claimDone(reporting(at(T0), post), subject, "report written", undefined, KO_TEXT);
+  const lines = await watchTick(reporting(at(T0), post, {}, () => true));
+  expect(lines[0]).toBe("LANE_DONE_CLAIMED demo-lane w:p1 report written | verified: pr=none sig=ok");
+  expect(eventClass(lines[0] ?? "")).toBe("lead-urgent");
+  expect(lines.find((l) => l.startsWith("LANE_CLOSED "))).toStartWith("LANE_CLOSED demo-lane closed");
+  expect(closedVia()).toEqual(["demo-lane"]);
+  const closed = await at(T0).registry.read("demo-lane");
+  expect((closed?.receipt as { note?: string } | undefined)?.note).toContain("(closed at once: every Done signal holds)");
+});
+
+/** Claims `subject` done at T0 (bindings read with `claiming`) and passes the watcher at T0 and at the window's last instant: it must stay claimed. */
+const expectHeldInWindow = async (subject: Lane, deps: (ms: number) => FlowDeps = at, claiming: FlowDeps = deps(T0)): Promise<void> => {
+  livePane();
+  await deps(T0).registry.write(subject);
+  await claimDone(claiming, subject, "finished");
+  expect((await watchTick(deps(T0))).map((l) => l.split(" ")[0])).toEqual(["LANE_DONE_CLAIMED"]);
+  expect(await watchTick(deps(T0 + 5 * MIN - 1))).toEqual([]);
+  expect(statusOf((await at(T0).registry.read(subject.key)) ?? subject)).toBe("done-claimed");
+  expect(closedVia()).toEqual([]);
+};
+
+test("a no-PR claim with no Done signal waits out the lead's window", async () => {
+  await expectHeldInWindow({ ...lane, done: "" });
+});
+
+test("a no-PR claim with a Done signal that does not hold waits out the lead's window", async () => {
+  await expectHeldInWindow(fileLane(false));
+});
+
+test("an all-live no-PR claim with work left uncommitted after its announcement is not closed inside the window", async () => {
+  livePane();
+  const subject: Lane = { ...fileLane(), worktrees: [WT] };
+  await at(T0).registry.write(subject);
+  await claimDone(at(T0), subject, "finished");
+  await at(T0).registry.patch("demo-lane", (current) => ({ claim: { ...current.claim!, emitted: true, event: claimEventId("demo-lane", current.claim!), deliveredAt: new Date(T0).toISOString() } }));
+  world.dirty = " M src/a.ts";
+  expect(await watchTick(at(T0))).toEqual([]);
+  expect(statusOf((await at(T0).registry.read("demo-lane")) ?? subject)).toBe("done-claimed");
+  expect(closedVia()).toEqual([]);
+});
+
+test("a claim whose live pr signal has an open PR it bound waits out the lead's window", async () => {
+  const green = greenPrLane({ state: "OPEN", base: "main" });
+  await expectHeldInWindow(green.bound, green.deps);
+  expect((await at(T0).registry.read("demo-lane"))?.claim?.pulls).toHaveLength(1);
+});
+
+test("a claim whose live pr signal has an open PR the claim could not read waits out the lead's window", async () => {
+  const green = greenPrLane({ state: "OPEN", base: "main" });
+  const base = green.deps(T0);
+  const unread: FlowDeps = { ...base, github: { ...base.github!, pullsByHead: async () => ({ ok: false, code: 1, error: "unavailable" }) } };
+  const logged = spyOn(console, "error").mockImplementation(() => {});
+  try {
+    await expectHeldInWindow(green.bound, green.deps, unread);
+  } finally { logged.mockRestore(); }
+  expect((await at(T0).registry.read("demo-lane"))?.claim?.pulls).toEqual([]);
+});
+
 test("an auto-reported claim whose bound PR is open and green is kept, neither closed nor objected to, until the supervisor merges it", async () => {
   livePane();
   const { post } = recordingPost();
@@ -1343,7 +1437,7 @@ const URGENT_CLAIM = "LANE_DONE_CLAIMED ap-12-1 w:p1 merged acme/app#1 abc123 | 
 const URGENT_PR_CLAIM = `LANE_DONE_CLAIMED ap-12-1 w:p1 ${PR7_EVIDENCE} | ${PR7_SNAPSHOT}`;
 // Each case but the first carries a clean PR claim, so the one condition it names is what keeps it from the auto report.
 const notReported: [string, (post: AutoReportPost) => Promise<string[]>, string][] = [
-  ["a claim with no PR", (post) => claimAp(post, KO_TEXT), URGENT_CLAIM],
+  ["a claim with no PR", async (post) => (await claimAp(post, KO_TEXT)).slice(0, 1), URGENT_CLAIM],
   ["under autoReport autopilot, a lane no autopilot attempt names", (post) => claimApPr(post, { autoReport: "autopilot" }, { autopilot: false }), URGENT_PR_CLAIM],
   ["autoReport off", (post) => claimApPr(post, { autoReport: "off" }), URGENT_PR_CLAIM],
   ["a lane with an objection on record", (post) => claimApPr(post, {}, { lane: { objection: { at: new Date(T0 - MIN).toISOString(), reasons: ["tests red"] } } }), URGENT_PR_CLAIM],
@@ -1367,7 +1461,8 @@ test("a lane an old reportQuietLanes setting names is handled like any other: it
   const stale: Partial<DoriConfig> = Object.assign({ autoReport: "all" as const }, { reportQuietLanes: ["blog-topics-*", "blog-draft-*"] });
   const never = () => false;
   const blog: Lane = { ...lane, key: "blog-draft-20261120" };
-  await at(T0).registry.write(blog);
+  await holdForWindow();
+  await at(T0).registry.write({ ...blog, done: (await at(T0).registry.read(lane.key))!.done });
   await claimDone(reporting(at(T0), post, stale), blog, "merged acme/app#1 abc123", undefined, "draft preview posted");
   const lines = await watchTick(reporting(at(T0), post, stale, never));
   expect(lines).toEqual(["LANE_DONE_CLAIMED blog-draft-20261120 w:p1 merged acme/app#1 abc123 | verified: pr=none sig=ok"]);
@@ -1639,7 +1734,7 @@ test("a conversation lane's clean claim with a PR is auto-reported whatever its 
 
 test("a conversation lane's clean claim with no PR is never auto-reported: it wakes the lead", async () => {
   const { posts, post } = recordingPost();
-  expect(await claimAp(post, KO_TEXT, { ap: { ...reportedAp, conversation: "c" } })).toEqual([URGENT_CLAIM]);
+  expect((await claimAp(post, KO_TEXT, { ap: { ...reportedAp, conversation: "c" } }))[0]).toBe(URGENT_CLAIM);
   expect(posts).toEqual([]);
 });
 

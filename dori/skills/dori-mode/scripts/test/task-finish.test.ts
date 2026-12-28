@@ -535,7 +535,7 @@ test("a repo-less lane whose installed review file says VERDICT: PASS is complet
 /**
  * Autopilot lane `ap-951-1` (Done = a PR from autopilot/951) claims done with no PR, with or without the `not-adopted.md`
  * and `report.md` its claim installs, and the claim settles with the supervisor's finisher: on the pass that announces
- * it when one of those files confirms it, else five minutes later. `announced` is the claim's announcement, `lines` the
+ * it when its Done signals or one of those files confirm it, else five minutes later. `announced` is the claim's announcement, `lines` the
  * settle's lines.
  */
 const settleNoPr = async (task: Task, conclusion?: string, report?: string, manual?: Lane, attachReport?: TaskFinisherDeps["attachReport"]) => {
@@ -621,6 +621,19 @@ test("a not-adopted lane has its outputs attached to its task, and a failed atta
   const failing = inProgress([manual(1)]);
   await settleNoPr(failing, "# Not adopted\nnothing to change\n", undefined, { ...taskLane, key: "man-951-2" }, async () => { throw new Error("toodo down"); });
   expect(failing.resolution).toBe("not_adopted");
+});
+
+test("a repo-less lane whose file Done signal holds is completed on its report on the pass that announces its claim", async () => {
+  reserveAutopilot();
+  const report = laneReportFile(at(T0).config.stateDir, "ap-951-1");
+  const task = inProgress([manual(1)]);
+  const subject: Lane = { ...apLane, task: 951, done: `file ${JSON.stringify(report)}` };
+  const { announced, lines, lane: closed } = await settleNoPr(task, undefined, "# Report\n1. criterion 1 holds: done.\n", subject);
+  expect(announced[0]).toEndWith("| verified: pr=none sig=ok");
+  expect(closed?.closedAt).toBe(new Date(T0).toISOString());
+  expect(lines[0]).toBe("LANE_CLOSED ap-951-1 closed seen-claim toodo=done");
+  expect(task.status).toBe("done");
+  expect(task.criteria.map((c) => c.state)).toEqual(["met"]);
 });
 
 test("a lane that installed both not-adopted.md and report.md is concluded not_adopted", async () => {

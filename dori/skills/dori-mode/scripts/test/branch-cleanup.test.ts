@@ -472,7 +472,8 @@ for (const [name, hold] of [
 }
 
 test("a done-claimed lane with no merged PR waits out its claim window", async () => {
-  await deps().registry.write(claimed());
+  // With no Done signal and no PR, nothing confirms the claim before its window ends.
+  await deps().registry.write({ ...claimed(), done: "" });
   expect(await watchTick(deps())).toEqual([]);
   expect(statusOf((await deps().registry.read("plain-lane")) ?? lane())).toBe("done-claimed");
   expect(existsSync(wt)).toBe(true);

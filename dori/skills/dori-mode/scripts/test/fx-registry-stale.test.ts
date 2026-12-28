@@ -7,7 +7,7 @@ import { passthroughView } from "../src/sweep-view.ts";
 import { pauseLane, resumeLane } from "../src/pause.ts";
 import { type Lane, Registry, statusOf } from "../src/registry.ts";
 import type { Ran, Runner } from "../src/run.ts";
-import { depsFor, fakeClock, fakeRunner, newWorld, withState, type World, withSqliteStore } from "./fakes.ts";
+import { depsFor, fakeClock, fakePull, fakeRunner, newWorld, withState, type World, withSqliteStore } from "./fakes.ts";
 
 // D4: every load-modify-save goes through the lane lock onto the fresh lane, so a field another process wrote between
 // the caller's load and its save (an objection, a pause, a claim, a progress post) survives, and no stale write happens.
@@ -90,6 +90,9 @@ test("done-flow: claim, objection and close from a stale lane keep the fields wr
 
 test("done-flow: an objection written while the claim is being settled stands and the lane is not closed", async () => {
   await deps(T0).registry.write(lane);
+  // Its `pr` signal reads live on a PR the claim bound nothing for, so the claim waits out the lead's window.
+  world.prList = [fakePull({ state: "MERGED", headRefName: "feat/held" })];
+  await deps(T0).registry.patch(lane.key, { done: "merged acme/app#1; pr acme/app feat/held" });
   await claimDone(deps(T0), lane, "merged acme/app#1");
   await watchTick(deps(T0 + MIN));
   // The objection lands while the settle reads the lane back (GitHub Done signals are checked on the host, so the
