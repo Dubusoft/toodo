@@ -594,7 +594,7 @@ the background from Toodo's own endpoint (`https://app.toodo.dev/mobile-updates/
 Capgo's cloud; see `app/README.md`). The web app calls `platform.appReady()`
 (`CapacitorUpdater.notifyAppReady()`) once its UI has rendered; a new bundle that does not
 within `appReadyTimeout` is rolled back to the previous one and marked failed. The store builds use the
-`production` channel, published from main. The test app (the Android workflow dispatched from dev with
+`production` channel, published from main. The test app (the Android workflow run on dev with
 channel `dev`, `versionName` with a `-dev` suffix, Google Play internal testing only) uses the `dev` channel,
 published on every merge to dev. A store app never matches a dev bundle: both the channel and the native
 version differ. In `mobile/`,
@@ -622,7 +622,12 @@ file the Android build skips the google-services plugin.
 
 The `Android` workflow (`.github/workflows/android.yml`) builds `bundleRelease` and signs the AAB with the
 upload key. It runs on a push to `main` or a manual dispatch, and builds without uploading on a pull request to
-`dev`; a push to `dev` neither builds nor uploads, because each dev merge hit Play's daily save quota.
+`dev`. A push to `dev` does not start it, because an AAB per dev merge exceeds Play's daily save quota. The
+`Android dev app` workflow (`.github/workflows/android-dev.yml`) compares `mobile/package.json`'s `version` before
+and after each push to `dev` that touches the file and, when it changed, dispatches the `Android` workflow on `dev`
+with channel `dev`: live-update bundles reach only an app of their exact version, so a new version needs a new test
+app. That build goes to the internal testing track only and must never be promoted to production. An upload from
+`main` replaces it for testers until the next dispatch with channel `dev`, which can also be started by hand.
 Secrets: `ANDROID_UPLOAD_KEYSTORE_B64` (the base64 PKCS12 keystore), `ANDROID_UPLOAD_KEYSTORE_PASSWORD`,
 `ANDROID_UPLOAD_KEY_ALIAS`, `ANDROID_UPLOAD_KEY_PASSWORD`, `PLAY_SERVICE_ACCOUNT_JSON`, and
 `GOOGLE_SERVICES_JSON` (the Firebase `google-services.json` contents). The `versionCode`

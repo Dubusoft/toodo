@@ -5,14 +5,14 @@ name: Android
 # the AAB never goes to Play.
 # A push to main or a manual dispatch also uploads the AAB to the Google Play internal testing track, once the
 # repository variable PLAY_UPLOAD is 'true' (the owner sets it after the first AAB was uploaded by hand in Play
-# Console). A push to dev no longer builds or uploads: each dev merge used to upload an AAB and hit Play's "Daily
-# save quota exceeded", so the mobile apps are released only from main. The signed AAB is always kept as a workflow
-# artifact. Nothing here reaches production.
-# Store releases still come from main. The one exception is a manual dispatch from dev with channel dev: it builds the
-# test app that takes the dev live-update channel's bundles (scripts/mobile-bundle.mjs) and uploads it to the internal
-# testing track only. Such a build carries the versionName "<version>-dev" and must never be promoted to production.
-# A later upload from main to the internal track replaces the test app for testers until the dev-channel build is
-# dispatched again.
+# Console). A push to dev does not start this workflow: an AAB per dev merge exceeds Play's daily save quota. The
+# signed AAB is always kept as a workflow artifact. Nothing here reaches production.
+# Store releases come from main. A dispatch from dev with channel dev builds the test app that takes the dev
+# live-update channel's bundles (scripts/mobile-bundle.mjs) and uploads it to the internal testing track only.
+# android-dev.yml starts that dispatch when a push to dev changes the app version, and it can be started by hand. Such
+# a build carries the versionName "<version>-dev" and must never be promoted to production.
+# A later upload from main to the internal track replaces the test app for testers until the next dispatch with
+# channel dev.
 # Every run first checks mobile/native-version.json (scripts/mobile-version.mjs): a native change without a new mobile
 # version fails the build, since live-update bundles are matched to that version.
 on:

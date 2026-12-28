@@ -337,8 +337,10 @@ Run from the repository root unless noted. Package manager is npm.
   environment. The `Android` workflow (`.github/workflows/android.yml`) builds the signed AAB from the
   `ANDROID_UPLOAD_*` secrets and, on a push to `main` (not `dev`) once the `PLAY_UPLOAD` variable is `true`,
   uploads it to Play's internal testing track (`PLAY_RELEASE_STATUS`, default `completed`); the first AAB is
-  uploaded by hand in Play Console. iOS push needs APNs signing for the app and its `NotificationService`
-  extension, which share a keychain group (`docs/push-gateway.md`, The iOS App); Android push
+  uploaded by hand in Play Console. A push to `dev` that changes `mobile/package.json`'s version runs it with
+  channel `dev` (`.github/workflows/android-dev.yml`), which uploads the dev test app to the same track.
+  iOS push needs APNs signing for the app and its `NotificationService` extension, which share a keychain
+  group (`docs/push-gateway.md`, The iOS App); Android push
   opens envelopes in `ToodoMessagingService` with the key `ToodoPushKey` creates (`docs/push-gateway.md`,
   The Android App) and needs `google-services.json`, supplied later. See `docs/architecture.md`, Native shells.
 - Dev / build (desktop shell, in `desktop/`): `npm run tauri dev`, `npm run tauri build`
