@@ -103,7 +103,7 @@ test("a Windows runner types a nested Windows PowerShell command with the lane e
   const tokenFile = t.lanes.tokenPath("lane-a").replace(/'/g, "''");
   const script = decode(typed(t.calls));
   expect(script).toStartWith(`$env:DO_NOT_TRACK='1'; $env:DORI_LANE_KEY='lane-a'; $env:DORI_LANE_DAG='${laneDagFile("lane-a")}'; $env:DORI_LANE_TOKEN_FILE='${tokenFile}'; $env:DORI_LANE_OUT='`);
-  expect(script).toContain(`; $env:DORI_HEAVY_SLOTS='2'; $env:PSExecutionPolicyPreference='Bypass'; Set-Location -LiteralPath '/repo'; & 'omo' '--extension' '${t.bridge}' '--model' 'm1' 'x''y' '`);
+  expect(script).toContain(`; $env:DORI_HEAVY_SLOTS='2'; $env:OMO_PROFILE='dori-lane'; $env:PSExecutionPolicyPreference='Bypass'; Set-Location -LiteralPath '/repo'; & 'omo' '--extension' '${t.bridge}' '--model' 'm1' 'x''y' '`);
   expect(script).toEndWith("'; exit $LASTEXITCODE");
   expect(script).not.toContain("secret env");
   expect(t.lanes.records()["lane-a"]?.pane).toBe("hc:t1");

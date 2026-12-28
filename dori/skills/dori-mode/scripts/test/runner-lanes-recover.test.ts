@@ -603,7 +603,7 @@ test("the lane token is never on the hc command line; the lane CLI authenticates
   const t = setup();
   await t.lanes.start(START);
   const file = t.lanes.tokenPath("lane-a");
-  expect(launchLines(t.calls)[0]).toStartWith(`export DO_NOT_TRACK=1 DORI_LANE_KEY=lane-a DORI_LANE_DAG=${laneDagFile("lane-a")} DORI_LANE_TOKEN_FILE=${file} DORI_LANE_OUT=${join(t.runnerDir, "briefs", "lane-a.out")}; eval "$(DORI_SECRET_ENV_LOAD=1 dori secret env)"; omo --extension ${bridgeOf(t.runnerDir)} --model m1 `);
+  expect(launchLines(t.calls)[0]).toStartWith(`export DO_NOT_TRACK=1 DORI_LANE_KEY=lane-a DORI_LANE_DAG=${laneDagFile("lane-a")} DORI_LANE_TOKEN_FILE=${file} DORI_LANE_OUT=${join(t.runnerDir, "briefs", "lane-a.out")} OMO_PROFILE="\${OMO_PROFILE:-dori-lane}"; eval "$(DORI_SECRET_ENV_LOAD=1 dori secret env)"; omo --extension ${bridgeOf(t.runnerDir)} --model m1 `);
   expect(t.calls.flat().join("\n")).not.toContain("tok-1");
   expect(readFileSync(file, "utf8")).toBe("tok-1");
   expect(statSync(file).mode & 0o777).toBe(0o600);
@@ -689,13 +689,13 @@ test("lane.start carries keywords and heavy env into the launch line, and a reco
   expect(started.detail).toBe("started pane=hc:t1");
   expect(started.result.startup.verdict).toBe("unconfirmed");
   const first = launchLines(t.calls)[0] ?? "";
-  expect(first).toStartWith(`export DO_NOT_TRACK=1 DORI_LANE_KEY=lane-a DORI_LANE_DAG=${laneDagFile("lane-a")} DORI_LANE_TOKEN_FILE=${t.lanes.tokenPath("lane-a")} DORI_LANE_OUT=${join(t.runnerDir, "briefs", "lane-a.out")} DORI_HEAVY_SLOTS=2 DORI_HEAVY_MAX_LOAD=40; eval "$(DORI_SECRET_ENV_LOAD=1 dori secret env)"; omo --extension ${bridgeOf(t.runnerDir)} --model m1 --permission-preset full-access --tui-mode fullscreen 'ulw set goal and work. Read and execute`);
+  expect(first).toStartWith(`export DO_NOT_TRACK=1 DORI_LANE_KEY=lane-a DORI_LANE_DAG=${laneDagFile("lane-a")} DORI_LANE_TOKEN_FILE=${t.lanes.tokenPath("lane-a")} DORI_LANE_OUT=${join(t.runnerDir, "briefs", "lane-a.out")} DORI_HEAVY_SLOTS=2 DORI_HEAVY_MAX_LOAD=40 OMO_PROFILE="\${OMO_PROFILE:-dori-lane}"; eval "$(DORI_SECRET_ENV_LOAD=1 dori secret env)"; omo --extension ${bridgeOf(t.runnerDir)} --model m1 --permission-preset full-access --tui-mode fullscreen 'ulw set goal and work. Read and execute`);
   t.world.panes = [];
   writeSession(t.sessionsDir, "/repo", SESSION_A);
   const recovered = await t.lanes.recover("lane-a", SESSION_A, "# fresh brief\n", FILES);
   expect(recovered.result).toMatchObject({ pane: "hc:t2", tab: "", relaunched: true, resumed: true });
   const second = launchLines(t.calls).at(-1) ?? "";
-  expect(second).toContain(`DORI_HEAVY_SLOTS=2 DORI_HEAVY_MAX_LOAD=40; eval "$(DORI_SECRET_ENV_LOAD=1 dori secret env)"; omo --extension ${bridgeOf(t.runnerDir)} --model m1 --permission-preset full-access --tui-mode fullscreen --session ${SESSION_A} 'ulw set goal and work.`);
+  expect(second).toContain(`DORI_HEAVY_SLOTS=2 DORI_HEAVY_MAX_LOAD=40 OMO_PROFILE="\${OMO_PROFILE:-dori-lane}"; eval "$(DORI_SECRET_ENV_LOAD=1 dori secret env)"; omo --extension ${bridgeOf(t.runnerDir)} --model m1 --permission-preset full-access --tui-mode fullscreen --session ${SESSION_A} 'ulw set goal and work.`);
 });
 
 test("a recover resumes a session of the lane's cwd, forks one of another cwd, and starts fresh without a session file", async () => {
