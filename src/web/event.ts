@@ -16,24 +16,23 @@
  * skipped: the stream stays open and the other listeners and events are still delivered.
  * The other streams of the app (the Dori status, machine jobs, lane terminals) read their
  * events with `readServerSentEvents`, open with `openSignedStream` and retry with `followWithRetry`.
+ * On a page served over plain HTTP the tabs of a browser share the connections of the event, status and job streams
+ * (see `shared-streams.ts`); each tab still reads, resumes and retries a stream of its own.
  */
 import { platform } from "@/platform";
 import { onReachable, recoveryCount, serverFetch } from "@/web/connection";
+import { IDLE_TIMEOUT_MS, parseServerSentEvents, type ServerSentEvent } from "@/web/server-sent-events";
 import { credentials, forgetRejected, rejectedByServer, subscribeToken } from "@/web/session";
 
 export type Event<T> = { event: string; id: number; payload: T };
 export type EventCallback<T> = (event: Event<T>) => void;
 export type UnlistenFn = () => void;
 
-export type ServerSentEvent = { event: string; data: string; id?: string };
-
 /** Tells the client it missed events and has to refetch everything. */
 const RESYNC = "resync";
 
 const FIRST_RETRY_MS = 1000;
 const MAX_RETRY_MS = 30_000;
-/** The server sends a keep-alive every 15 s; a stream quiet for three of them has stalled. */
-const IDLE_TIMEOUT_MS = 45_000;
 
 const handlers = new Map<string, Set<EventCallback<unknown>>>();
 const reconnectListeners = new Set<() => void>();
@@ -47,37 +46,6 @@ let streaming: AbortController | null = null;
 let recovered = false;
 /** Subscribers were told as the open stream started, so a resync it starts with tells nothing new. */
 let toldAtOpen = false;
-
-
-/**
- * Splits server-sent events off the front of `buffer`: complete events and the incomplete
- * rest. Comments (keep-alives) and events without a name are dropped; `id` is set only
- * on events that carry one.
- */
-export function parseServerSentEvents(buffer: string): { events: ServerSentEvent[]; rest: string } {
-  const normalized = buffer.replace(/\r\n?/g, "\n");
-  const blocks = normalized.split("\n\n");
-  const rest = blocks.pop() ?? "";
-  const events: ServerSentEvent[] = [];
-  for (const block of blocks) {
-    let event = "";
-    let id: string | undefined;
-    const data: string[] = [];
-    for (const line of block.split("\n")) {
-      if (line.startsWith("event:")) {
-        event = line.slice(6).trim();
-      } else if (line.startsWith("data:")) {
-        data.push(line.slice(5).replace(/^ /, ""));
-      } else if (line.startsWith("id:")) {
-        id = line.slice(3).trim();
-      }
-    }
-    if (event) {
-      events.push(id === undefined ? { event, data: data.join("\n") } : { event, data: data.join("\n"), id });
-    }
-  }
-  return { events, rest };
-}
 
 /**
  * Reads the server-sent events of `body` and calls `on` with each in order; resolves when the stream ends, or at once

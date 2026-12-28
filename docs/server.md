@@ -1175,6 +1175,11 @@ drops, or sends nothing for 45 seconds (a connection a network change left half 
 web app reconnects with the id of the last event it got and the server replays
 what it missed; when those events are no longer kept, the web app refetches everything.
 
+Browsers open at most six HTTP/1.1 connections to a server for all their tabs, so on a page
+served over plain HTTP the tabs of a browser share one connection for each of the long-lived
+streams (`/api/events`, `/api/supervisor/status`, `/api/machines/jobs`), held by a SharedWorker
+(`src/web/stream-hub.ts`). A browser without SharedWorker opens them in each tab.
+
 ### Task Events for Other Clients
 
 A program on the server's machine, such as an executor's supervisor, can follow task
@@ -1332,8 +1337,9 @@ Settings > Account & devices shows them under GitHub, with the button that insta
   with `?watch=0`, which is not counted as an
   open panel; a lane opened from the navigation (the Lane tab of its task's details, or the lane
   alone without a task) follows it without, as a panel, while it is shown. Every view on a page
-  shares one stream, because browsers open at most six HTTP/1.1 connections to a server and
-  long-lived streams use them up; it opens with `?watch=0` unless some view follows it as a panel.
+  shares one stream, and over plain HTTP so do all tabs of a browser, because browsers open at most
+  six HTTP/1.1 connections to a server and long-lived streams use them up; it opens with
+  `?watch=0` unless some view follows it as a panel.
   The server keeps only the latest snapshot, in memory. The supervisor pushes it with
   `PUT /mcp/supervisor-status` and asks how many panels are open with `GET /mcp/supervisor-status` (`{ "watchers": n }`): both take the
   MCP token from loopback only, even in public mode, and a push is refused with `400`

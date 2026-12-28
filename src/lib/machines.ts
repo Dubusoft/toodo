@@ -335,6 +335,9 @@ export const MACHINE_JOB_LOG_LIMIT = 32 * 1024;
 /** The event the job stream sends with each job's latest state. */
 export const MACHINE_JOB_EVENT = "job";
 
+/** The job updates a new stream replays, so it catches up on the jobs that ran last. */
+export const MACHINE_JOB_KEPT_UPDATES = 64;
+
 /** The requests the web app makes (`POST /api/machines`). */
 export const MACHINE_OPS = [
   "list", "config", "config-set", "omo-models", "omo-model-set", "install", "login", "login-answer", "account-remove", "cancel", "precheck", "add-ssh", "enroll-code", "revoke", "rename",

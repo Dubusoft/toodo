@@ -11,6 +11,7 @@ import { isIPv4 } from "node:net";
 import { networkInterfaces } from "node:os";
 import {
   MACHINE_JOB_EVENT,
+  MACHINE_JOB_KEPT_UPDATES,
   MACHINE_NAME_LIMIT,
   MACHINE_OPS,
   MACHINE_TOOLS,
@@ -35,9 +36,6 @@ export type MachineBridge = (request: MachineRequest) => Promise<MachineReply>;
 
 /** The largest request body, in bytes: a runner-config value is short. */
 export const REQUEST_LIMIT = 16 * 1024;
-
-/** The job updates a new stream replays, so it catches up on the jobs that ran last. */
-const KEPT_UPDATES = 64;
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
@@ -212,7 +210,7 @@ export async function change(
 
 /** The jobs' latest states as the supervisor sends them, and the streams that follow them. */
 export class MachineJobFeed {
-  readonly #log = new EventLog(undefined, KEPT_UPDATES);
+  readonly #log = new EventLog(undefined, MACHINE_JOB_KEPT_UPDATES);
 
   push(job: MachineJob): void {
     this.#log.send(MACHINE_JOB_EVENT, JSON.stringify(job));
@@ -221,7 +219,7 @@ export class MachineJobFeed {
   /** `GET /api/machines/jobs`: the kept updates, then each new one. */
   stream(): Response {
     const last = this.#log.last;
-    const oldest = Math.max(1, last - KEPT_UPDATES + 1);
+    const oldest = Math.max(1, last - MACHINE_JOB_KEPT_UPDATES + 1);
     const stream = this.#log.stream(last === 0 ? null : this.#log.id(oldest - 1));
     return new Response(stream.body(), {
       headers: { "content-type": "text/event-stream", "cache-control": "no-cache" },
