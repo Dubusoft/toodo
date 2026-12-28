@@ -87,7 +87,7 @@ export type PushConfig = {
   readonly ackSec: number;
   /** Pushes after the first before LEAD_PUSH_UNTAKEN; later pushes back off, doubling up to 10 min. */
   readonly retries: number;
-  /** Idle lead: minutes untaken before a cold restart. Working lead: the one-tool-call restart clock. */
+  /** Minutes an idle lead leaves events untaken, or its model calls keep failing, before a restart. */
   readonly escalateMin: number;
   /** Longest pointer line typed into the lead pane. */
   readonly maxChars: number;
@@ -214,12 +214,16 @@ export type DoriConfig = {
   readonly hooks: Hooks;
   /** Default limit in ms for every external call (hc, git, df, ...) that sets none itself; 0 turns it off. */
   readonly runTimeoutMs: number;
-  /** Minutes a working/blocked lead may leave owner messages unread before it is cold-restarted with them; 0 turns it off. */
+  /**
+   * Minutes the lead may stay stuck without an error (a model call that never returns, a dialog nobody answers, pushes
+   * that start no turn) before it is restarted, or the owner is told why not. Must be positive. A healthy model call
+   * ends within about 5 min, omo's own limit for a silent one.
+   */
   readonly leadStuckRestartMin: number;
   /**
    * Minutes an idle lead whose omo session still waits on its own children (subagents, child tasks, background cells)
    * keeps a lead-restart request or a cold/context-cap restart deferred, counted from when it began waiting. Must be positive.
-   * 60 is kept: a deferred lead still gets its events in place, and push-ladder and stuck restarts never wait for it.
+   * 60 is kept: a deferred lead still gets its events in place, and push-ladder restarts never wait for it.
    */
   readonly leadChildWaitMaxMin: number;
   /** The only base branch the supervisor merges lane PRs into; `main` is refused whatever this says. */
@@ -326,7 +330,7 @@ export const defaultConfig = (home = homedir(), root: Pick<ToodoRoot, "state" | 
   memoryLimits: DEFAULT_MEMORY_LIMITS,
   hooks: {},
   runTimeoutMs: 60_000,
-  leadStuckRestartMin: 30,
+  leadStuckRestartMin: 15,
   leadChildWaitMaxMin: 60,
   ciMergeBase: "dev",
   displayTimeZone: DEFAULT_DISPLAY_TIME_ZONE,

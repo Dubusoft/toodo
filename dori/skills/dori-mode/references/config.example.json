@@ -10,7 +10,7 @@
   ],
   "defaultModel": "anthropic-subscription/claude-opus-5-5",
   "leadArgs": [],
-  "leadStuckRestartMin": 30,
+  "leadStuckRestartMin": 15,
   "leadChildWaitMaxMin": 60,
   "githubIssueAuthors": [
     "your-github-login"

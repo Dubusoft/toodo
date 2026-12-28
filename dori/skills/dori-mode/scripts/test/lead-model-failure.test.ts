@@ -32,7 +32,7 @@ const setup = (extra: Record<string, unknown> = {}) => {
   const run = (minutes = 0): Promise<string[]> => quiet(async () => {
     for (let i = 0; i <= minutes; i++) {
       if (i) f.clock.at += MIN;
-      await supervisor.modelFailureTick();
+      await supervisor.leadCheckTick();
       await supervisor.flush();
     }
     await supervisor.announcementsSettled();
@@ -88,11 +88,22 @@ test("a working lead is restarted only when its recorded failures span escalateM
   const { f, call, run } = setup();
   call(BROKEN);
   f.pane.agent_status = "working";
-  await run(20);
+  await run(6);
   expect(f.calls.filter((argv) => argv[0] === "kill")).toEqual([]);
   call(BROKEN);
   await run(1);
   expect(launchedSessions(f)).toHaveLength(1);
+});
+
+test("a call after an old failure that has not returned for leadStuckRestartMin counts as failing", async () => {
+  const { f, announced, call, run } = setup();
+  call(BROKEN);
+  f.pane.agent_status = "working";
+  await run(14);
+  expect(f.calls.filter((argv) => argv[0] === "kill")).toEqual([]);
+  await run(6);
+  expect(launchedSessions(f)).toHaveLength(1);
+  expect(announced).toEqual([expect.stringContaining("모델 호출이 15분째 실패해")]);
 });
 
 test("newestCalls reads the failed calls since the last success, and failureCause tells what a restart cannot fix", () => {

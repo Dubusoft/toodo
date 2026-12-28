@@ -113,7 +113,8 @@ export type Journal = {
 /**
  * `takenOffset`: lead-events.log is taken (`dori inbox take` receipts) up to this byte, always a line end. `mode` is the
  * delivery mode the cursor was kept under, `sessionSince` the last LEAD_RESTARTED, `capNotice` the hour of the last
- * restart-cap notice, `modelFailure` the lead's failing model calls until one succeeds.
+ * restart-cap notice, `modelFailure` the lead's failing model calls until one succeeds, `stuck` a lead stuck without an
+ * error until it finishes a turn.
  */
 export type Inbox = {
   readonly takenOffset: number;
@@ -121,6 +122,7 @@ export type Inbox = {
   readonly sessionSince?: number;
   readonly capNotice?: number;
   readonly modelFailure?: ModelFailure;
+  readonly stuck?: StuckLead;
   readonly push?: InboxPush;
 };
 /**
@@ -133,6 +135,11 @@ export type InboxPush = { readonly at: number; readonly upto: number; readonly a
  * for it, `told` once the owner heard that no (further) restart follows.
  */
 export type ModelFailure = { readonly since: number; readonly restarted?: true; readonly told?: true };
+/**
+ * The lead was found stuck at `since`: `restarted` once the supervisor restarted it for that, `told` what the owner last
+ * heard instead of a restart (one long tool call, a restart that waits on its children, one that did not help).
+ */
+export type StuckLead = { readonly since: number; readonly restarted?: true; readonly told?: "tool" | "wait" | "repeat" };
 export type ForcedRestart = { readonly at: number; readonly cause: string };
 export type OutboxItem = { readonly id: string; readonly text: string; readonly attempts?: number; readonly retryAt?: number };
 
