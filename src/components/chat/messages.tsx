@@ -553,8 +553,11 @@ function UserMessage({
  * agent's text, under a line in the attention tone that names it a decision, or with a form or no choices a request,
  * as the prompt a lane waits on is headed. A form shows its content inline (`FormContent`), Dori's decision the
  * decision dialog's question (`DecisionPanel`), which takes the answer in `place` while it is `open`, and Dori's
- * request its text, which the composer answers. In a lane's conversation (`inLane`) every message of the agent is such
- * a card of the task's thread among the lane's quiet rows, one with other choices too.
+ * request its text, which the composer answers. A form's photos, such as the captures a lane asks the person to
+ * approve, show above the form, under the line that names the card, in view on every tab, the review's and a closed
+ * form's too, so the person sees them before answering; its other files stay under the form. Every other message shows
+ * its photos in a bubble of their own after its content (`Bubbles`). In a lane's conversation (`inLane`) every message
+ * of the agent is such a card of the task's thread among the lane's quiet rows, one with other choices too.
  */
 function AgentMessage({
   message,
@@ -599,6 +602,8 @@ function AgentMessage({
       text
     );
   const timestamp = <ChatMessageMetadata timestamp={<Time at={message.at} />} />;
+  // A form's photos show in its card above the form rather than in a bubble of their own under its buttons.
+  const formPhotos = message.form === null ? [] : message.attachments.filter(isImage);
   return (
     <Message
       sender="assistant"
@@ -617,13 +622,18 @@ function AgentMessage({
                 {/* A card with neither buttons nor a form is Dori's request, which takes only words. */}
                 {message.form !== null || message.actions.length === 0 ? m.chat.laneRequest : m.chat.laneDecision}
               </p>
+              {formPhotos.length > 0 && (
+                <div className="my-2">
+                  <Photos photos={formPhotos} />
+                </div>
+              )}
               {content}
             </>
           ) : (
             content
           )
         }
-        attachments={message.attachments}
+        attachments={message.attachments.filter((attachment) => !formPhotos.includes(attachment))}
         metadata={
           card ? (
             timestamp

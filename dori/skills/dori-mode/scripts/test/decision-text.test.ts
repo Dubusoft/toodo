@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import {
-  DECISION_OPTION_DESCRIPTION_MAX, LANE_QUESTION_TOOL_DOC, OWNER_DECISION_KINDS, ownerDecisionKindProblem, parseDecisionText,
-  parseInterviewText, parseQuestionsText, questionFormItem, serializeDecisionText, serializeQuestionsText, toolQuestionChoices,
-  toolQuestionItems,
+  asksOwnerToApprove, DECISION_OPTION_DESCRIPTION_MAX, LANE_QUESTION_TOOL_DOC, OWNER_DECISION_KINDS,
+  ownerDecisionKindProblem, parseDecisionText, parseInterviewText, parseQuestionsText, parseRequestText, questionFormItem,
+  serializeDecisionText, serializeQuestionsText, serializeRequestText, toolQuestionChoices, toolQuestionItems,
 } from "../src/runner/decision-text.ts";
 import { encodeFormValue } from "../src/runner/interview-form.ts";
 
@@ -64,6 +64,27 @@ describe("ownerDecisionKindProblem", () => {
     expect(ownerDecisionKindProblem({ kind: "product", question: "Should we change the permission model for shared workspaces?" })).toBeUndefined();
     expect(ownerDecisionKindProblem({ kind: "product", question: "앱 설정 화면에 권한 관리 기능을 추가할까요?" })).toBeUndefined();
     expect(ownerDecisionKindProblem({ kind: "product", question: "새 사용자의 기본 설정을 어둡게 바꿀까요?" })).toBeUndefined();
+  });
+});
+
+describe("asksOwnerToApprove", () => {
+  test.each([
+    "화면을 보고 공개를 승인해 주세요", "승인 부탁드립니다", "승인 여부를 알려 주세요", "승인 또는 거절",
+    "please approve the release", "approve or reject",
+  ])("is an approval: %s", (text) => {
+    expect(asksOwnerToApprove(text)).toBe(true);
+  });
+
+  test.each([
+    "폰에 뜬 새 기기 로그인을 승인해 주세요", "approve the sign-in prompt on your phone", "send the 2FA code",
+    "기기 승인 코드를 보내 주세요",
+  ])("is a step or a code only the owner has: %s", (text) => {
+    expect(asksOwnerToApprove(text)).toBe(false);
+  });
+
+  test("an approval request an older runner already sent still parses", () => {
+    const request = { need: "please approve the release", reason: "r", waiting: "w", blocking: true };
+    expect(parseRequestText(serializeRequestText(request))).toEqual(request);
   });
 });
 

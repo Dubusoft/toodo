@@ -1,19 +1,24 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
+import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { MARKER } from "../src/lane-file-contract.ts";
+import { MARKER, treeDigest } from "../src/lane-file-contract.ts";
 import { LANE_SUMMARY_NAME, laneOutputDir } from "../src/lane-files.ts";
 import type { ToodoTask } from "../src/autopilot.ts";
 import {
-  appendOwnerPost, laneFollowUps, laneOutputFiles, laneTaskFiles, OwnerPostRefused, ownerPostKey, publishOwnerPost, pullRequestRef, recordLaneMilestone, recordLaneTransition,
+  appendOwnerPost, laneFollowUps, laneOutputFiles, laneQuestionCaptures, laneTaskFiles, OwnerPostRefused, ownerPostKey, publishOwnerPost, pullRequestRef, recordLaneMilestone, recordLaneTransition,
   resumeWaitingLaneTasks, setPublicStatus,
 } from "../src/lane-toodo.ts";
 import { pendingReported } from "../src/lane-outcomes.ts";
+import { toodoChat } from "../src/messenger/toodo-chat.ts";
+import { openLaneDecision } from "../src/owner-decisions.ts";
 import type { OwnerPost } from "../src/owner-post.ts";
 import { readOwnerPost } from "../src/owner-post-store.ts";
 import { addKnownSecrets, replaceKnownSecrets } from "../src/redact.ts";
 import type { Lane } from "../src/registry.ts";
+import { serializeDecisionText } from "../src/runner/decision-text.ts";
+import type { LaneOutputFiles } from "../src/runner/protocol.ts";
 import { resetToodoCapabilities, type ToodoTaskMoves, ToodoWriteFailed } from "../src/toodo-client.ts";
 import { depsFor, fakeClock, fakeLaneTaskWriter, newWorld, testTunables } from "./fakes.ts";
 
@@ -174,21 +179,30 @@ const RESULT: OwnerPost = {
 /**
  * A fake toodo-server MCP: task 12's thread is 7, `reply_in_chat` keeps one message per effect key (the same body is
  * answered as a replay, another body is refused as the server's conflict), `update_thread` records status lines.
- * `effectKey: false` advertises a server without effect keys. `onReply` runs before a post is stored.
+ * `effectKey: false` advertises a server without effect keys. `onReply` runs before a post is stored. `uploads` holds the
+ * names of the uploaded files, whose ids count from 41; `failUpload` names one the server refuses.
  */
-const fakeToodo = (opts: { readonly effectKey?: boolean; readonly onReply?: () => Promise<void> } = {}) => {
+const fakeToodo = (opts: { readonly effectKey?: boolean; readonly onReply?: () => Promise<void>; readonly failUpload?: string } = {}) => {
   const root = mkdtempSync(join(tmpdir(), "lane-toodo-mcp-"));
   dirs.push(root);
   const tokenFile = join(root, "mcp-token");
   writeFileSync(tokenFile, "tok\n");
   const replies: Record<string, unknown>[] = [];
   const statusLines: Record<string, unknown>[] = [];
+  const uploads: string[] = [];
   const keyed = new Map<string, { id: number; body: unknown }>();
   let nextId = 7;
   const tool = (name: string, ...args: string[]) => ({ name, inputSchema: { type: "object", properties: Object.fromEntries(args.map((a) => [a, {}])) } });
   const answer = (id: unknown, result: unknown, isError = false) =>
     Response.json({ jsonrpc: "2.0", id, result: { content: [{ type: "text", text: typeof result === "string" ? result : JSON.stringify(result) }], ...(isError ? { isError } : {}) } });
   const server = Bun.serve({ port: 0, hostname: "127.0.0.1", async fetch(req) {
+    const { pathname, searchParams } = new URL(req.url);
+    if (pathname === "/mcp/attachments") {
+      const name = searchParams.get("name") ?? "";
+      if (name === opts.failUpload) return new Response(null, { status: 500 });
+      const size = (await req.arrayBuffer()).byteLength;
+      return Response.json({ id: 40 + uploads.push(name), name, contentType: req.headers.get("content-type"), size }, { status: 201 });
+    }
     const rpc = await req.json() as { id: number; method: string; params: { name?: string; arguments?: Record<string, unknown> } };
     if (rpc.method === "tools/list") {
       const reply = opts.effectKey === false ? tool("reply_in_chat", "body", "thread_id") : tool("reply_in_chat", "body", "thread_id", "effect_key");
@@ -213,7 +227,7 @@ const fakeToodo = (opts: { readonly effectKey?: boolean; readonly onReply?: () =
     }
   } });
   servers.push(server);
-  return { toodoWriter: { url: server.url.href, tokenFile }, replies, statusLines };
+  return { toodoWriter: { url: server.url.href, tokenFile }, replies, statusLines, uploads };
 };
 
 /** FlowDeps over a fresh state dir that holds `lane`, talking to `toodo`. */
@@ -366,6 +380,91 @@ test("a lane's output attaches its images, GIFs and videos to the thread and its
     ["demo.mp4", "video/mp4"], ["not-adopted.md", "text/markdown"], ["report.md", "text/markdown"], ["a.png", "image/png"],
     ["b.gif", "image/gif"],
   ]);
+});
+
+const FILE_RUN = { id: "00000000-0000-4000-8000-000000000001", requiredReport: false };
+/** The DORI_LANE_OUT snapshot of a lane that wrote `paths`, in tree order. */
+const snapshotOf = (paths: readonly string[]): LaneOutputFiles => {
+  const files = [...paths].sort().map((path) => {
+    const data = Buffer.from(`bytes of ${path}`);
+    return { path, bytes: data.length, base64: data.toString("base64"), sha256: createHash("sha256").update(data).digest("hex") };
+  });
+  const tree = { directories: [...new Set(paths.filter((p) => p.includes("/")).map((p) => p.slice(0, p.lastIndexOf("/"))))].sort(), files };
+  return { run: FILE_RUN, revision: 1, tree, sha256: treeDigest(tree) };
+};
+
+/** A running lane whose runner answers `files`, over a fake server; `ask` opens its question as the supervisor does. */
+const captureWorld = async (files: LaneOutputFiles | undefined, opts: Parameters<typeof fakeToodo>[0] = {}) => {
+  const toodo = fakeToodo(opts);
+  const stateDir = mkdtempSync(join(tmpdir(), "lane-toodo-state-"));
+  dirs.push(stateDir);
+  const world = newWorld();
+  if (files) world.files = files;
+  const deps = depsFor(world, fakeClock(T0), stateDir, { toodoWriter: toodo.toodoWriter });
+  const lane: Lane = { ...taskLane, fileRun: FILE_RUN };
+  await deps.registry.write(lane);
+  const ask = (question: string, options = ["Approve", "Reject"], optionDescriptions?: (string | null)[]) => openLaneDecision({
+    config: deps.config, now: deps.clock.now, home: "/home/test", toodo: () => toodoChat(deps.tunables.toodoWriter),
+    captures: (d) => laneQuestionCaptures(deps, d),
+  }, lane, { id: "row-1", text: serializeDecisionText({
+    question, options, ...(optionDescriptions ? { optionDescriptions } : {}), recommend: 1, reason: "r", waiting: "w", blocking: true,
+  }) });
+  const queries = () => world.ops.filter((op) => op.op === "files").length;
+  const details = () => (toodo.replies[0]?.form as { items: { details: { label: string }[] }[] }).items[0]?.details.map((d) => d.label);
+  return { toodo, world, ask, queries, details };
+};
+
+/** Runs `work` with the supervisor's stderr lines collected instead of printed. */
+const logsOf = async (work: () => Promise<unknown>): Promise<string[]> => {
+  const logged = spyOn(console, "error").mockImplementation(() => {});
+  try {
+    await work();
+    return logged.mock.calls.map((c) => String(c[0]));
+  } finally { logged.mockRestore(); }
+};
+
+test("a lane question's form carries the captures it names, each once and in the order named", async () => {
+  const w = await captureWorld(snapshotOf(["home.png", "shots/home.png", "shots/menu.JPG", "wide.webp", "unnamed.png", "report.md"]));
+  const lines = await logsOf(() => w.ask(
+    "Ship /run/out/shots/menu.JPG and home.png\uC785\uB2C8\uB2E4? See https://example.test/unnamed.png and report.md",
+    ["Approve home.png", "Reject"], [null, "Keep C:\\out\\shots\\home.png/wide.webp"],
+  ));
+  expect(lines).toEqual([]);
+  expect(w.toodo.uploads).toEqual(["menu.JPG", "home.png", "home.png", "wide.webp"]);
+  expect(w.toodo.replies.map((r) => r.attachments)).toEqual([[41, 42, 43, 44]]);
+  expect(w.details()).toEqual(["근거", "대기"]);
+});
+
+test("a lane question naming no image never queries the runner", async () => {
+  const w = await captureWorld(snapshotOf(["home.png"]));
+  expect(await logsOf(() => w.ask("Use https://example.test/home.png or home.png.bak?"))).toEqual([]);
+  expect(w.queries()).toBe(0);
+  expect(w.toodo.replies).toHaveLength(1);
+  expect(w.toodo.replies[0]).not.toHaveProperty("attachments");
+});
+
+test("a named image that is not in the lane's output is logged only", async () => {
+  const w = await captureWorld(snapshotOf(["home.png"]));
+  expect(await logsOf(() => w.ask("Rename logo.png?"))).toEqual(["LANE_CAPTURE_NOT_FOUND ap-12-1 logo.png: not in DORI_LANE_OUT; not attached"]);
+  expect(w.toodo.replies[0]).not.toHaveProperty("attachments");
+  expect(w.details()).toEqual(["근거", "대기"]);
+});
+
+test("a failed or invalid snapshot, or a failed upload, still posts the form and tells the owner", async () => {
+  const down = await captureWorld(undefined);
+  down.world.runnerDown = true;
+  expect(await logsOf(() => down.ask("Ship home.png?"))).toEqual([expect.stringMatching(/^LANE_CAPTURES_FAILED ap-12-1: /)]);
+  expect(down.toodo.replies).toHaveLength(1);
+  expect(down.details()).toEqual(["근거", "대기", "캡처"]);
+
+  const invalid = await captureWorld({ ...snapshotOf(["home.png"]), sha256: "0".repeat(64) });
+  expect(await logsOf(() => invalid.ask("Ship home.png?"))).toEqual([expect.stringMatching(/^LANE_CAPTURES_FAILED ap-12-1: .*digest/)]);
+  expect(invalid.details()).toEqual(["근거", "대기", "캡처"]);
+
+  const refused = await captureWorld(snapshotOf(["home.png", "menu.png"]), { failUpload: "home.png" });
+  expect(await logsOf(() => refused.ask("Ship home.png and menu.png?"))).toEqual([expect.stringMatching(/^TOODO_CHAT_UPLOAD_FAILED ap-12-1 home\.png: /)]);
+  expect(refused.toodo.replies[0]?.attachments).toEqual([41]);
+  expect(refused.details()).toEqual(["근거", "대기", "캡처"]);
 });
 
 test("laneFollowUps reads the follow-up lines of a lane's summary.md, gives none for a missing file, and logs each line it drops", () => {

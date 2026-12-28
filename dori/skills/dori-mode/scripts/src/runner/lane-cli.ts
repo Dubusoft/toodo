@@ -1,21 +1,21 @@
 import { randomUUID } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { type ParseArgsOptionsConfig, parseArgs } from "node:util";
 import { resolveToodoHome } from "../../../../../../server/src/home/root.ts";
 import { acquireSlot, pidAlive } from "../heavy-slot.ts";
 import { watchSimulators } from "../heavy-simulators.ts";
 import { sampleLoad1 } from "../host-guard.ts";
 import { applyInterviewAnswer, interviewForm, interviewSummary, parseDecisionDoc, parseInterviewAnswer } from "./decision-doc.ts";
-import { inputRequestProblem, serializeRequestText } from "./decision-text.ts";
+import { asksOwnerToApprove, inputRequestProblem, serializeRequestText } from "./decision-text.ts";
 import { LANE_CALL_BUDGET_MS, RUNNER_STOPPING } from "./lane-socket.ts";
 import { isReportKind } from "./report-kinds.ts";
 import { bannedTermsIn } from "../owner-post.ts";
 import { laneSecretExec, SECRET_NAMES_ENV, type ExecGrant } from "./lane-secret-exec.ts";
 import { realClock, run as realRun, type Clock, type Runner } from "../run.ts";
 import { SECRET_NAME } from "../secret-name.ts";
-import { realUnicode } from "../line-text.ts";
+import { oneLine, realUnicode } from "../line-text.ts";
 import type { Connector, Transport } from "./transport.ts";
 
 /**
@@ -248,6 +248,30 @@ const secretRemoved = (key: string): string =>
   "when the one you need is not stored, report it to the lead with: dori report " + key +
   ' blocked --text "secret <NAME> is not stored"';
 
+/**
+ * Why a request used for an approval is refused, and how to ask instead. Checked here only: the supervisor still reads
+ * the requests older runners send.
+ */
+const approvalNotRequested = (why: string): string =>
+  `REPORT_REFUSED ${why}; not sent. Ask with omo's question tool ask_user_question, with options to approve and to reject, `
+  + "save the captures in DORI_LANE_OUT and name each file in the question";
+
+/** Whether `file` (`~/` read from `home`) is the directory `dir` or lies inside it. */
+const isWithin = (dir: string, file: string, home: string | undefined): boolean => {
+  const path = relative(resolve(dir), resolve(home && file.startsWith("~/") ? join(home, file.slice(2)) : file));
+  return path !== ".." && !path.startsWith(`..${sep}`) && !isAbsolute(path);
+};
+
+/** Why `request` is an approval in disguise (one line), or undefined when it asks for a code or a file. */
+const approvalRequestProblem = (
+  { need, file }: { readonly need: string; readonly file?: string }, env: Readonly<Record<string, string | undefined>>,
+): string | undefined => {
+  if (file !== undefined && env.DORI_LANE_OUT && isWithin(env.DORI_LANE_OUT, oneLine(file), env.HOME)) {
+    return approvalNotRequested("--file is where the owner puts a file, never a capture to show from DORI_LANE_OUT");
+  }
+  return asksOwnerToApprove(need) ? approvalNotRequested("a request is for a code or a file, not an approval") : undefined;
+};
+
 /** What `--help` (or `-h`) prints for each lane command. */
 const LANE_HELP: Record<(typeof LANE_CLI_COMMANDS)[number], string> = {
   report: [
@@ -257,7 +281,9 @@ const LANE_HELP: Record<(typeof LANE_CLI_COMMANDS)[number], string> = {
     "  request asks the owner for input only they can give (a one-time code such as 2FA, login or device codes, a file or a value)",
     "  in its own thread; the owner replies there. A long-lived secret (password, API key, token) is never requested: use",
     "  the stored ones (dori secret names) through dori secret exec -- <command>, and when the one you need is not stored,",
-    "  report blocked naming it; a request naming one is refused. --file <path> is only for a non-secret file the owner gives",
+    "  report blocked naming it; a request naming one is refused. --file <path> is where the owner puts a non-secret file,",
+    "  never a capture to show. An approval is not a request: ask with ask_user_question (options to approve and to reject),",
+    "  save the captures in DORI_LANE_OUT and name each file in the question",
     "usage: dori report ack <id>",
   ].join("\n"),
   "claim-done": CLAIM_DONE_USAGE,
@@ -507,6 +533,8 @@ export const laneCliMain = async (args: readonly string[], deps: LaneCliDeps): P
       deps.err(`REPORT_REFUSED request needs --text (what is needed) and --reason; not sent (${problem})`);
       return 2;
     }
+    const approval = approvalRequestProblem(asked, deps.env);
+    if (approval) { deps.err(approval); return 2; }
     sentText = serializeRequestText({ ...asked, reason: reason as string, blocking: !nonblocking });
   } else if (reason !== undefined || waiting !== undefined || nonblocking !== undefined) {
     deps.err("usage: --reason, --waiting and --nonblocking go only with the request kind");

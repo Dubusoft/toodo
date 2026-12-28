@@ -1,5 +1,6 @@
 import { directAnswer, type OwnerDecision, patchOne } from "./decision-store.ts";
 import { scrubForThread } from "./freshness.ts";
+import type { LaneCaptures } from "./lane-toodo.ts";
 import { errLine } from "./line-text.ts";
 import { TOODO_DEFAULT_ROOM_REF } from "./config.ts";
 import {
@@ -97,18 +98,31 @@ export const toodoPointerText = (d: Pick<OwnerDecision, "kind" | "task" | "quest
 const formTitle = (d: OwnerDecision, title?: string): string =>
   Array.from(title?.replace(/\s+/g, " ").trim() || (d.task !== undefined ? `Toodo #${d.task}` : d.id)).slice(0, 190).join("");
 
-/** Post a decision form or a plain input request. */
+/** The most details toodo-server takes on one form item (server/src/commands/chat-types.ts FORM_DETAIL_LIMIT). */
+const FORM_DETAILS_MAX = 6;
+
+/** What the owner reads on a form some of whose captures could not be attached. */
+const CAPTURES_MISSED = { label: "캡처", text: "일부 캡처를 첨부하지 못했습니다. 필요하시면 레인에 캡처를 다시 요청해 주세요." };
+
+/**
+ * Post a decision form or a plain input request. A form's message carries the `captures` of the lane's question; when
+ * some could not be attached, the first form item with room for one more detail says so, on the card only.
+ */
 export const postToodoCard = (
   chat: Pick<ToodoChat, "reply">, place: ToodoPlace, d: OwnerDecision, home: string, title?: string,
+  captures?: LaneCaptures,
 ): Promise<ToodoChatMessage> => {
   if (d.kind === "request") return chat.reply(place, toodoCardText(d, home, title));
   if (!d.form) throw new Error(`Missing decision form for ${d.id}`);
-  return chat.reply(place, toodoCardText(d, home, title), [], [], [], false, {
+  const noted = captures?.missed ? d.form.items.findIndex((i) => i.details.length < FORM_DETAILS_MAX) : -1;
+  return chat.reply(place, toodoCardText(d, home, title), [], captures?.attachments, [], false, {
     title: scrubForThread(`[${d.options.length ? "결정" : "인터뷰"}] ${formTitle(d, title)}`, home),
-    items: d.form.items.map((i) => ({ ...i, question: scrubForThread(i.question, home),
+    items: d.form.items.map((i, at) => ({ ...i, question: scrubForThread(i.question, home),
       options: i.options.map((o) => scrubForThread(o, home)),
       ...(i.optionDescriptions ? { optionDescriptions: i.optionDescriptions.map((d) => (d === null ? null : scrubForThread(d, home))) } : {}),
-      details: i.details.map((detail) => ({ ...detail, text: scrubForThread(detail.text, home) })),
+      details: [
+        ...i.details.map((detail) => ({ ...detail, text: scrubForThread(detail.text, home) })), ...(at === noted ? [CAPTURES_MISSED] : []),
+      ],
     })),
     // The server keeps effect keys forever, and a fresh state dir numbers decisions from d1 again.
   }, d.form.path || d.options.length ? undefined : `lane-form:${d.id}:${d.openedAt}`);

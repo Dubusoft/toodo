@@ -517,6 +517,45 @@ test("a request takes --nonblocking", async () => {
   expect(parseRequestText(String(sock.requests[0]?.text))?.blocking).toBe(false);
 });
 
+test.each([
+  ["a capture under DORI_LANE_OUT", "a code", "/runner/lane-a.out/shot.png", "--file is where the owner puts a file"],
+  ["DORI_LANE_OUT itself", "a code", "/runner/lane-a.out", "--file is where the owner puts a file"],
+  ["a ~/ path into DORI_LANE_OUT", "a code", "~/lane-a.out/shot.png", "--file is where the owner puts a file"],
+  ["an approval in Korean", "화면을 보고 공개를 승인해 주세요", undefined, "not an approval"],
+  ["an approval in English", "please approve the release", undefined, "not an approval"],
+] as const)("a request with %s is refused and points to the question tool", async (_name, text, file, why) => {
+  const sock = laneSocket();
+  const refused = io();
+  const home = file?.startsWith("~/") ? "/runner" : "/home/lane";
+  const args = ["report", "lane-a", "request", "--text", text, "--reason", "release", ...(file ? ["--file", file] : [])];
+  const laneEnv = { ...env, HOME: home, DORI_LANE_OUT: "/runner/lane-a.out" };
+  expect(await laneCliMain(args, { env: laneEnv, connect: sock.connect, ...refused.deps })).toBe(2);
+  expect(refused.err).toHaveLength(1);
+  expect(refused.err[0]).toStartWith("REPORT_REFUSED ");
+  for (const part of [why, "ask_user_question", "approve", "reject", "DORI_LANE_OUT"]) {
+    expect(refused.err[0]).toContain(part);
+  }
+  expect(refused.err[0]).not.toContain("\n");
+  expect(sock.requests).toEqual([]);
+});
+
+test.each([
+  ["폰에 뜬 새 기기 로그인을 승인해 주세요", undefined],
+  ["approve the sign-in prompt on your phone", undefined],
+  ["send the 2FA code", undefined],
+  ["기기 승인 코드를 보내 주세요", undefined],
+  ["the signing certificate", "/runner/lane-a.out-owner/cert.p12"],
+  ["the signing certificate", "~/cert.p12"],
+])("a request for an owner step or file is still sent: %s %s", async (text, file) => {
+  const sock = laneSocket();
+  const sent = io();
+  const args = ["report", "lane-a", "request", "--text", text, "--reason", "release", ...(file ? ["--file", file] : [])];
+  const laneEnv = { ...env, HOME: "/home/lane", DORI_LANE_OUT: "/runner/lane-a.out" };
+  expect(await laneCliMain(args, { env: laneEnv, connect: sock.connect, ...sent.deps })).toBe(0);
+  expect(sent.out).toEqual(["LANE_REPORTED lane-a request (through the runner)"]);
+  expect(parseRequestText(String(sock.requests[0]?.text))).toMatchObject({ need: text, ...(file ? { file } : {}) });
+});
+
 test("--doc goes only with an open interview's --answer", async () => {
   const sock = laneSocket();
   for (const kind of ["blocked", "request"]) {

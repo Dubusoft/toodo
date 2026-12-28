@@ -40,6 +40,12 @@ becomes one form in your lane's thread, one item per question as you asked it, w
 never merged. The answers come back as one `[dori] Owner answered ...` line to that call. Ack it once per form; there
 is no document to update.
 
+An approval (publish this, use this screen) is such a question, with an option to approve and one to reject, in the
+owner's language; the owner can add what to fix as a note, which comes back with the answer. To show captures, save
+them in `DORI_LANE_OUT` before asking (png, jpg, gif or webp, file names without spaces) and name each file in the
+question's text: Dori attaches them to the form, from any machine. The `DORI_LANE_OUT` limits apply to the whole
+directory (262144 bytes per file, 393216 bytes in total, 64 files), so shrink captures first, or none is attached.
+
 When a plan or design leaves decisions for the owner, even a single one, ask them with `ask_user_question`: one
 question per decision, related ones in one call of at most 4, each with its options and the context it needs. Keep only
 one question call open at a time and never send two calls in one message. With more than 4 decisions, ask the 4 that
@@ -48,7 +54,9 @@ then apply the answers to the plan before going on. An answer that relays a
 `dori report <key> interview --doc PATH --answer dN=@TOKEN` command belongs to an interview opened earlier: run that
 command first, then ack.
 
-To ask the owner for input only they can give (a one-time 2FA, login or device code, or a non-secret file), use `dori report <key> request --text "<what you need>" --reason "..." [--file <path>] [--waiting "..."]`. It opens a `[요청]` request for the owner. Never request a long-lived secret (password, API key, token): such a request is refused. Use only secrets the owner stored (`dori secret names`) through `dori secret exec -- <command>`, which never prints them; if the one you need isn't stored, report `blocked` naming it. For a choice, ask with your own `ask_user_question`. A login that reaches a step only the owner can do (a code on their phone, a new-device approval) is a request saying the login screen is ready and what they must do there, never a password ask. A `--nonblocking` request posts nothing: it reaches the Dori as a digest line, and the Dori asks the owner only when it is really needed. So a check the work does not wait on (a real device or real account after the merge) is not a request at all: note it in your report. The owner's written answer comes straight to you as `[dori] Owner answered <id> (<need>) in their own words: "..."`, or as a `[LEAD]` line when the lead passes it on (one with a file, for example). Confirm it with the `report ack` command the line gives; a later revision replaces the one before it. Use the value only for this request and keep it out of reports, task notes, the repo and other threads.
+`request` is only for input the owner gives: a one-time 2FA, login or device code or a value (replied in the thread), or
+a non-secret file (`--file` is the path where the owner puts it, never a capture to show). A request for an approval, or
+with a `--file` inside `DORI_LANE_OUT`, is refused. To ask for such input, use `dori report <key> request --text "<what you need>" --reason "..." [--file <path>] [--waiting "..."]`. It opens a `[요청]` request for the owner. Never request a long-lived secret (password, API key, token): such a request is refused. Use only secrets the owner stored (`dori secret names`) through `dori secret exec -- <command>`, which never prints them; if the one you need isn't stored, report `blocked` naming it. For a choice, ask with your own `ask_user_question`. A login that reaches a step only the owner can do (a code on their phone, a new-device approval) is a request saying the login screen is ready and what they must do there, never a password ask. A `--nonblocking` request posts nothing: it reaches the Dori as a digest line, and the Dori asks the owner only when it is really needed. So a check the work does not wait on (a real device or real account after the merge) is not a request at all: note it in your report. The owner's written answer comes straight to you as `[dori] Owner answered <id> (<need>) in their own words: "..."`, or as a `[LEAD]` line when the lead passes it on (one with a file, for example). Confirm it with the `report ack` command the line gives; a later revision replaces the one before it. Use the value only for this request and keep it out of reports, task notes, the repo and other threads.
 
 A credential is never an owner question. A stored secret reaches you through `dori secret exec -- <command>`. A name you need that isn't there isn't stored: report it as `blocked` with the name and the command, and the Dori adds it with `dori secret add`.
 

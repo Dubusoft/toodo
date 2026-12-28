@@ -217,9 +217,14 @@ export const interviewChoices = (
   form: InterviewForm, context: Pick<DecisionChoices, "question" | "waiting">,
 ): InterviewChoices => ({ ...context, form, doc: basename(form.path), options: [], recommend: 0, reason: "", blocking: true });
 
+/** The reason and waiting text every question of the lane's question tool carries, since the DECISION text form needs both. */
+const TOOL_QUESTION_REASON = "Asked in the lane's question tool; the lane gave no recommendation.";
+const TOOL_QUESTION_WAITING = "The lane's question tool waits for this answer.";
+
 /**
  * The form item that asks `choices` under `id`, its reason, waiting text, source and background as details in the
- * owner's card. `recommend` is the option the form marks as recommended, or null to mark none.
+ * owner's card. The fixed texts of a question tool's question are left out: they tell the owner nothing, and push its
+ * captures and options apart. `recommend` is the option the form marks as recommended, or null to mark none.
  */
 export const questionFormItem = (
   { question, options, optionDescriptions, reason, waiting, doc, interview }: Omit<DecisionChoices, "recommend" | "blocking">, id: string,
@@ -229,8 +234,9 @@ export const questionFormItem = (
   ...(optionDescriptions?.some((d) => d !== null) ? { optionDescriptions: [...optionDescriptions] } : {}),
   recommend, allowText: true,
   details: [
-    { label: "근거", text: reason }, { label: "대기", text: waiting },
-    ...(doc ? [{ label: "출처", text: doc }] : []),
+    ...(reason === TOOL_QUESTION_REASON ? [] : [{ label: "근거", text: reason }]),
+    ...(waiting === TOOL_QUESTION_WAITING ? [] : [{ label: "대기", text: waiting }]),
+    ...(doc && doc !== LANE_QUESTION_TOOL_DOC ? [{ label: "출처", text: doc }] : []),
     ...(interview?.context ? [{ label: "배경", text: interview.context }] : []),
   ],
 });
@@ -249,9 +255,8 @@ type ToolQuestion = {
  */
 export const toolQuestionChoices = ({ question, options, truncated, optionDescriptions }: ToolQuestion): DecisionChoices => ({
   question, options, ...(optionDescriptions ? { optionDescriptions } : {}), recommend: 1, blocking: true, doc: LANE_QUESTION_TOOL_DOC,
-  reason: "Asked in the lane's question tool; the lane gave no recommendation."
-    + (truncated ? ` Only the first ${options.length} options are shown.` : ""),
-  waiting: "The lane's question tool waits for this answer.",
+  reason: TOOL_QUESTION_REASON + (truncated ? ` Only the first ${options.length} options are shown.` : ""),
+  waiting: TOOL_QUESTION_WAITING,
 });
 
 /** The number a question starts with, after any brackets, quotes or markdown, as `Q<n>`; undefined when it has none. */
@@ -411,6 +416,24 @@ const AGENT_WORK_ASKS: readonly { readonly work: string; readonly pattern: RegEx
     ].join("|"), "i"),
   },
 ];
+
+/**
+ * Wording that asks the owner to approve what the lane made or will do, and wording of an approval that is instead a step
+ * only the owner can take on a device or account. An approval is a choice the owner answers in the question tool's form,
+ * where the lane's captures are attached and a note comes back; a request card only takes a code or a file.
+ */
+const APPROVAL_ASK = new RegExp([
+  String.raw`(?:^|[.!?:]\s+|\bplease\s+|\b(?:could|can|would)\s+you\s+)approve\b`,
+  String.raw`\bapprove\s+or\s+(?:reject|deny|decline)\b|\byour\s+approval\b`,
+  String.raw`승인(?:을|를)?\s*(?:해\s*(?:주|줘)|부탁|요청|바랍니다|여부|(?:또는|이나|\/)\s*(?:거절|반려))`,
+].join("|"), "i");
+const DEVICE_STEP = /\b(?:log[\s-]?in|sign[\s-]?in|device|2FA|MFA|passkey|authenticator|verification)\b|로그인|기기|인증|2단계/i;
+
+/** Whether request text asks for an approval rather than for a code, a file or a step on the owner's device or account. */
+export const asksOwnerToApprove = (text: string): boolean => {
+  const line = oneLine(text);
+  return APPROVAL_ASK.test(line) && !DEVICE_STEP.test(line);
+};
 
 /**
  * Why an owner card (decision or request) cannot be opened (one line), or undefined when it can: a `kind` from

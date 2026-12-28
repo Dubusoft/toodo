@@ -2,10 +2,12 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
 
 import { depSatisfied } from "./autopilot.ts";
+import type { OwnerDecision } from "./decision-store.ts";
 import { fileSecretKind } from "./redact.ts";
 import type { FlowDeps } from "./done-flow.ts";
 import { isRecord } from "./guards.ts";
-import { installedLaneFile, installedLaneFiles, LANE_SUMMARY_NAME, laneOutputDir } from "./lane-files.ts";
+import { installedLaneFile, installedLaneFiles, LANE_SUMMARY_NAME, laneOutputDir, validateLaneOutput } from "./lane-files.ts";
+import type { LaneFile } from "./runner/protocol.ts";
 import { interviewRestNotes } from "./runner/decision-doc.ts";
 import { TOODO_FILES_MAX, toodoChat, toodoErrorText, toodoRef } from "./messenger/toodo-chat.ts";
 import { type ClaimedPull, claimVersion, type Lane, type LaneStatus, statusOf } from "./registry.ts";
@@ -224,8 +226,14 @@ export const ownerPostKey = (thread: number, lane: string, state: PostState, anc
   return key.length <= KEY_MAX ? key : `${key.slice(0, KEY_MAX - 33)}:${digestOf(key).slice(0, 32)}`;
 };
 
-/** The server's answer to a keyed post with other content (server/src/storage/errors.ts chat_effect_conflict). */
-const CONFLICT = /already posted chat message (\d+) with other content/;
+/**
+ * The message already posted under a keyed post's effect key with other content, when `e` is the server's refusal for
+ * it (server/src/storage/errors.ts chat_effect_conflict); undefined for any other failure.
+ */
+export const conflictingPost = (e: unknown): number | undefined => {
+  const conflict = /already posted chat message (\d+) with other content/.exec(toodoErrorText(e));
+  return conflict ? Number(conflict[1]) : undefined;
+};
 
 const upload = async (chat: ReturnType<typeof toodoChat>, lane: Lane, files: readonly ToodoFile[]): Promise<number[]> => {
   const ids: number[] = [];
@@ -320,11 +328,11 @@ export const publishOwnerPost = async (
       const receipt = await settleReceipt(deps, record, opts.note);
       return posted(`toodo:${sent.id}`, target, sent.replayed === true, receipt);
     } catch (e) {
-      const conflict = CONFLICT.exec(toodoErrorText(e));
-      if (!conflict) throw e;
-      record = { ...record, pending: undefined, rejected: [...record.rejected, pending.digest], existing: Number(conflict[1]) };
+      const existing = conflictingPost(e);
+      if (existing === undefined) throw e;
+      record = { ...record, pending: undefined, rejected: [...record.rejected, pending.digest], existing };
       writeOwnerPost(stateDir, record);
-      return { kind: "duplicate", existing: record.existing };
+      return { kind: "duplicate", existing };
     }
   };
   if (record.posted) {
@@ -375,6 +383,89 @@ const outputFiles = (stateDir: string, key: string, keep: (path: string, content
  */
 export const laneOutputFiles = (stateDir: string, key: string): ToodoFile[] =>
   outputFiles(stateDir, key, (_, contentType) => isReviewMedia(contentType));
+
+/** The captures of a lane's question: the uploaded files' ids, and whether some capture could not be attached. */
+export type LaneCaptures = { readonly attachments: readonly number[]; readonly missed: boolean };
+
+const IMAGE_EXTENSION = "\\.(?:png|jpe?g|gif|webp)";
+const IMAGE_FILE = new RegExp(`${IMAGE_EXTENSION}$`, "i");
+const HTTP_URL = /https?:\/\/\S+/gi;
+/**
+ * An image name or path in prose: it ends at its extension, which a Korean particle may follow with no space between
+ * but no further name part (`home.png.bak`). A name with a space in it is read from its last space on.
+ */
+const IMAGE_NAME = new RegExp(
+  `[^\\s\`"'“”‘’<>()\\[\\]{}「」『』《》,;:*|=·、]+?${IMAGE_EXTENSION}(?![A-Za-z0-9_]|[.-][A-Za-z0-9])`, "gi",
+);
+
+/** The components of `path` with / or \ between them, compared without case (a lane's output has no two such paths). */
+const pathParts = (path: string): string[] =>
+  path.normalize("NFC").toLowerCase().split(/[\\/]/).filter((part) => part && part !== ".");
+
+/** The images the items of `form` name in a question, an option or its description, in the order the owner reads them. */
+const namedImages = (form: OwnerDecision["form"]): string[] =>
+  (form?.items ?? [])
+    .flatMap((item) => [item.question, ...item.options.flatMap((option, i) => [option, item.optionDescriptions?.[i] ?? ""])])
+    .flatMap((text) => text.replace(HTTP_URL, " ").match(IMAGE_NAME) ?? []);
+
+/**
+ * The files of `images` that `name` names: those sharing the most trailing path components with it (at least the base
+ * name), and of these the ones nearest the top of DORI_LANE_OUT, so `home.png` is that file before `shots/home.png`.
+ * Files that still tie are all taken: the owner sees every candidate instead of one that may be the wrong one.
+ */
+const imagesNamed = (name: string, images: readonly LaneFile[]): LaneFile[] => {
+  const wanted = pathParts(name).reverse();
+  const ranked = images.map((file) => {
+    const parts = pathParts(file.path).reverse();
+    const differs = parts.findIndex((part, i) => part !== wanted[i]);
+    return { file, shared: differs < 0 ? parts.length : differs, depth: parts.length };
+  }).filter((r) => r.shared > 0);
+  const shared = Math.max(...ranked.map((r) => r.shared));
+  const closest = ranked.filter((r) => r.shared === shared);
+  const depth = Math.min(...closest.map((r) => r.depth));
+  return closest.filter((r) => r.depth === depth).map((r) => r.file);
+};
+
+/**
+ * Uploads the images the form of lane decision `d` names from the running lane's DORI_LANE_OUT, for the form's message.
+ * The runner is asked only when an image is named, and nothing is installed on the lead: that is a done claim's
+ * (done-claim.ts). `missed` says a capture that should be there was not attached; a named image that is not in
+ * DORI_LANE_OUT may be just a file the question is about, so it is only logged. Never throws: a capture problem must
+ * not hold back the question.
+ */
+export const laneQuestionCaptures = async (
+  deps: Pick<FlowDeps, "tunables" | "registry" | "ops">, d: Pick<OwnerDecision, "lane" | "form">,
+): Promise<LaneCaptures> => {
+  const names = namedImages(d.form);
+  if (d.lane === undefined || !names.length) return { attachments: [], missed: false };
+  try {
+    const lane = await deps.registry.read(d.lane);
+    // Only a lane with a file run has a DORI_LANE_OUT.
+    if (!lane?.fileRun) {
+      console.error(`LANE_CAPTURE_NOT_FOUND ${d.lane} ${names.join(", ")}: the lane has no DORI_LANE_OUT; not attached`);
+      return { attachments: [], missed: false };
+    }
+    const snapshot = await deps.ops.files(lane);
+    if (!snapshot) throw new Error("the runner has no output snapshot of this lane");
+    validateLaneOutput(lane.key, snapshot, lane.fileRun);
+    const images = snapshot.tree.files.filter(({ path }) => IMAGE_FILE.test(path) && !path.split("/").some((part) => part.startsWith(".")));
+    const picked = new Set<LaneFile>();
+    for (const name of names) {
+      const found = imagesNamed(name, images);
+      if (!found.length) console.error(`LANE_CAPTURE_NOT_FOUND ${lane.key} ${name}: not in DORI_LANE_OUT; not attached`);
+      for (const file of found) picked.add(file);
+    }
+    if (!picked.size) return { attachments: [], missed: false };
+    if (picked.size > TOODO_FILES_MAX) console.error(`LANE_CAPTURES_OVER_LIMIT ${lane.key}: ${picked.size} captures named; only the first ${TOODO_FILES_MAX} are attached`);
+    const attachments = await upload(toodoChat(deps.tunables.toodoWriter), lane, [...picked].map((file) => ({
+      name: basename(file.path), data: new Uint8Array(Buffer.from(file.base64, "base64")), contentType: Bun.file(file.path.toLowerCase()).type,
+    })));
+    return { attachments, missed: attachments.length < picked.size };
+  } catch (e) {
+    console.error(`LANE_CAPTURES_FAILED ${d.lane}: ${toodoErrorText(e)}`);
+    return { attachments: [], missed: true };
+  }
+};
 
 /**
  * The summary lane `key` wrote in DORI_LANE_OUT (summary.md, owner-post.ts parseLaneSummary), checked with the lane's

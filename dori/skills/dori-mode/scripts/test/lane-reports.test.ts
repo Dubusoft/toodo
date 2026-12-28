@@ -565,8 +565,7 @@ test("each question report opens its own decision on the pass that routes it, ne
   // A lane question tool's question marks no option as recommended.
   expect(w.decisions().map((d) => d.form?.items)).toEqual([1, 2, 3].map((i) => [{
     id: "D1", question: `Question ${i}?`, options: ["Keep", "Replace"], recommend: null, allowText: true,
-    details: [expect.objectContaining({ text: `Reason ${i}` }), expect.objectContaining({ text: "Implementation" }),
-      { label: "출처", text: LANE_QUESTION_TOOL_DOC }],
+    details: [{ label: "근거", text: `Reason ${i}` }, { label: "대기", text: "Implementation" }],
   }]));
 });
 
@@ -584,8 +583,8 @@ test("a question tool call with several questions opens one decision with an ite
   expect(w.decisions()[0]?.form?.path).toBeUndefined();
   expect(w.decisions()[0]?.form?.items).toEqual([1, 2, 3].map((i) => ({
     id: `Q${i}`, question: `Question ${i}?`, options: ["Keep", "Replace"], recommend: null, allowText: true,
-    details: [expect.objectContaining({ label: "근거" }), expect.objectContaining({ label: "대기" }),
-      { label: "출처", text: LANE_QUESTION_TOOL_DOC }],
+    // The question tool's own fixed texts are not shown to the owner.
+    details: [],
   })));
 });
 

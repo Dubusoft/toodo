@@ -26,7 +26,7 @@ import { isToodoRef, parseToodoRef, supervisorToodoChat, TOODO_CHAT_POLL_MS, TOO
 import { supervisorToodoSticky, TOODO_STICKY_WAKE_EVENTS } from "./messenger/toodo-sticky.ts";
 import { autoReportPoster } from "./auto-report.ts";
 import { handOverLegacyOwnerMessages } from "./lane-thread-inbound.ts";
-import { appendOwnerPost, attachLaneOutput, laneFollowUps, laneSummary, resumeWaitingLaneTasks, settleOwnerPostReceipts } from "./lane-toodo.ts";
+import { appendOwnerPost, attachLaneOutput, laneFollowUps, laneQuestionCaptures, laneSummary, resumeWaitingLaneTasks, settleOwnerPostReceipts } from "./lane-toodo.ts";
 import { remindOwnerDecisions, routeToodoOwnerMessage, toodoDecisionTick } from "./decision-toodo-cards.ts";
 import type { LaneThreadRouting } from "./lane-thread-inbound.ts";
 import { OwnerQuestions, questionServer } from "./owner-questions.ts";
@@ -804,6 +804,7 @@ export const supervise = async (
     const decisionCtx = {
       config: deps.config, toodo: chat, now: deps.clock.now, home, taskNotes: new ToodoWriter(deps.tunables.toodoWriter),
       taskInfo: (task) => new ToodoClient(deps.tunables.toodoEvents).task(task),
+      captures: (d) => laneQuestionCaptures(deps, d),
     } satisfies DecisionContext;
     const notices = ownerNotices({
       deps, supervisor, decisions: decisionCtx, laneMessages: laneMessageStore,

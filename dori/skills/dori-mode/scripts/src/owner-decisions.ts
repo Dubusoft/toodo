@@ -12,6 +12,7 @@ import {
 } from "./decision-store.ts";
 import type { ToodoWriter } from "./toodo-client.ts";
 import { recordResolved } from "./decision-obligations.ts";
+import { conflictingPost, type LaneCaptures } from "./lane-toodo.ts";
 import { type Lane, statusOf } from "./registry.ts";
 import { errLine } from "./line-text.ts";
 import { parseToodoRef, TOODO_DEFAULT_ROOM, TOODO_THREAD_REF, type ToodoChat, toodoRef } from "./messenger/toodo-chat.ts";
@@ -40,6 +41,11 @@ export type DecisionContext = {
    * on a task that has not started. Absent, neither is read and nothing is refused.
    */
   readonly taskInfo?: (task: number) => Promise<Pick<ToodoTask, "title" | "status"> | undefined>;
+  /**
+   * Uploads the captures a lane's form names (lane-toodo.ts laneQuestionCaptures), called as its card is posted; it
+   * never throws. Absent, a form is posted without captures.
+   */
+  readonly captures?: (d: OwnerDecision) => Promise<LaneCaptures>;
   readonly toodo: () => Pick<ToodoChat, "taskThread" | "ensureOpen" | "awaiting" | "reply">;
 };
 
@@ -148,7 +154,14 @@ export const openOwnerDecision = async (ctx: DecisionContext, spec: DecisionSpec
     const title = (leadRead ?? await readTask(ctx, d.task))?.info?.title;
     const place = d.thread ? parseToodoRef(d.thread) : await toodoDecisionPlace(chat, d, title);
     if (d.thread && place.kind === "thread") await chat.ensureOpen(place.id);
-    const card = await postToodoCard(chat, place, d, ctx.home, title);
+    const captures = d.source === "lane" && d.kind !== "request" && d.form ? await ctx.captures?.(d) : undefined;
+    const card = await postToodoCard(chat, place, d, ctx.home, title, captures).catch((e: unknown) => {
+      // The effect key is this decision's alone: a card posted before a crash, whose captures were uploaded under other
+      // ids then, is this decision's card.
+      const id = conflictingPost(e);
+      if (id === undefined) throw e;
+      return { id };
+    });
     const thread = toodoRef(place);
     // A card in a thread marks it waiting on its question at once; a failed mark (an older server refuses the question)
     // leaves awaiting unset and the tick retries it as that server takes it.
