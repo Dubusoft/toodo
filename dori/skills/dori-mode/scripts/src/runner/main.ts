@@ -141,7 +141,9 @@ export const runnerEffects = (deps: {
   "lane.resume": async (command) => deps.lanes.resume(command.body.key, command.body.cmdId),
   "lane.notify": async (command) => deps.lanes.notify(command.body),
   "lane.attach": async (command) => deps.lanes.attach(command.body),
-  "lane.git": async (command) => laneGitEffect(deps.run, command.body, deps.worktreeRoot?.()),
+  "lane.git": async (command) => laneGitEffect(
+    { run: deps.run, dir: join(defaultRunnerDir(), RUNNER_PATHS.git) }, command.body, deps.worktreeRoot?.(),
+  ),
   "lane.recover": async (command) => {
     if (command.body.files) checkLaneFilesBody(command.body.key, command.body);
     return deps.lanes.recover(command.body.key, command.body.session, command.body.briefText, command.body.files, command.body.conversation);

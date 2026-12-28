@@ -541,6 +541,7 @@ Everything lives under `~/.toodo/runner`:
 | `health` | `{pid, gen, monotonicMs, wallAt}`, rewritten every 15 s |
 | `bin/dori.js` | the runner bundle, on workers installed by `dori runner install` |
 | `sock/control` | the unix socket the supervisor listens on and the runner connects to |
+| `git/call-<pid>-*` | the private git directory of one git call on a lane's checkout, removed when the call ends |
 
 The hub's table is `<stateDir>/runners.sqlite` on the supervisor side.
 
@@ -549,7 +550,15 @@ bun, any mode without group or other write, such as a release's 0755 bun), owned
 anywhere. `dori runner serve` checks this with lstat before opening anything; on the first bad entry it prints
 `RUNNER_DIR_UNSAFE <path> <reason>` and a `To fix: <command>` line to stderr and exits 1 (11 under `--enroll-only`, so
 an installer reports an unsafe directory rather than a refused enrollment). It repairs no permissions except a lane's own roots: it tightens `briefs/<key>.out` and `lanes/<key>` back to 0700 at start instead of refusing. The supervisor creates `~/.toodo/runner` and `sock/` as 0700
-when they're missing, and the socket itself is 0600.
+when they're missing, and the socket itself is 0600. The check does not look inside `git/call-<pid>-*`, and removes one
+whose process is gone.
+
+A lane can write its repository's config, attributes and hooks, and the runner's git runs outside the lane's sandbox. A
+git call that can run a filter or reach a remote (status, worktree add and remove, checkout, fetch, ls-remote, push)
+therefore uses a private git directory under `git/` that borrows the checkout's index and objects and never loads its
+config (`src/runner/clean-git.ts`). Filters from the host's global or system config, such as Git LFS, apply. A filter
+only the repository's config defines does not: its files are checked out and compared as raw bytes, so install such a
+filter globally on the machine.
 
 There's no peer credential check on the socket. Bun's unix sockets don't expose the peer's uid (no `SO_PEERCRED`).
 The 0700 `sock/` directory keeps other users out, and the signed handshake keeps another process of the same user

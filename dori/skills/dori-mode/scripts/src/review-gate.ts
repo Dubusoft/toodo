@@ -13,7 +13,8 @@ import { GitHubAuthError, type GitHubResult } from "./github-types.ts";
 import { briefBody, installedLaneFile } from "./lane-files.ts";
 import { FILE_LIMITS } from "./lane-file-contract.ts";
 import { machineRunner } from "./lane-ops.ts";
-import { networkGit } from "./runner/git-transport.ts";
+import { fetchRefs, type GitPort } from "./runner/clean-git.ts";
+import { defaultRunnerDir, RUNNER_PATHS } from "./runner/fs-safety.ts";
 import { type Lane, LANE_KEY, statusOf } from "./registry.ts";
 import {
   annotate, capHoldReason, complete, dismissalOf, enqueue, escalate, fail, markRunning, markStale, openCap, recoverAfterRestart, requeue,
@@ -165,6 +166,9 @@ const readTextFile = (path: string): string | undefined => {
   try { return readFileSync(path, "utf8"); } catch { return undefined; }
 };
 
+/** The author lane can write the repository a snapshot is taken from, so its git runs through clean-git.ts. */
+const gitPort = (deps: FlowDeps): GitPort => ({ run: deps.run, dir: join(defaultRunnerDir(), RUNNER_PATHS.git) });
+
 export const defaultReviewGateIo = (deps: FlowDeps): ReviewGateIo => ({
   prInfo: async (repo, n) => {
     const p = await githubValue(`pr view ${n}`, deps.github.pull(repo, n, { checks: true }));
@@ -181,12 +185,12 @@ export const defaultReviewGateIo = (deps: FlowDeps): ReviewGateIo => ({
   mergeParent: async (repo, mergeSha) =>
     (await githubValue(`commit ${short(mergeSha)}`, deps.github.commitParent(repo, mergeSha))).trim(),
   fetchHead: async (repoDir, sha) => {
-    const r = await networkGit(deps.run, ["git", "-C", repoDir, "fetch", "--quiet", "origin", sha], 120_000);
+    const r = await fetchRefs(gitPort(deps), repoDir, "origin", [sha]);
     if (r.code !== 0) throw new Error(`git fetch origin ${short(sha)} exit ${r.code}: ${oneLine(r.err || r.out, 160)}`);
   },
-  prepareSnapshot: (input) => prepareReviewSnapshot(deps.run, input),
-  checkScope: (input) => checkReviewScope(deps.run, input),
-  releaseSnapshot: (input) => releaseReviewSnapshot(deps.run, input),
+  prepareSnapshot: (input) => prepareReviewSnapshot(gitPort(deps), input),
+  checkScope: (input) => checkReviewScope(gitPort(deps), input),
+  releaseSnapshot: (input) => releaseReviewSnapshot(gitPort(deps), input),
   launch: (request) => launchReviewLane(deps, request),
   closeLane: (lane, note, ok) => closeLane(deps, lane, note, ok ? { force: true } : { force: true, cancelled: { reason: note } }),
   readText: readTextFile,
