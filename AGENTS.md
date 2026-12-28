@@ -151,9 +151,9 @@ Layout:
     (workspaces, guidelines, tasks and their dependencies, status history, waits, notes,
     criteria, search, and related links), each module beside its tests.
     Failures are a `StorageError` (`errors.ts`).
-  - `server/src/storage/` chat, device, push, OAuth, review, backup, and import modules:
-    functions over a connection that take the time they act at. Staging a backup migrates
-    it to `SCHEMA_VERSION` first.
+  - `server/src/storage/` chat, device, push, decision notification (`decision-alerts.ts`), OAuth, review,
+    backup, and import modules: functions over a connection that take the time they act at. Staging a
+    backup migrates it to `SCHEMA_VERSION` first.
   - `server/src/storage/schema.sql`: the baseline schema (version 56), never edited;
     `server/src/storage/testing.ts` creates the storage tests' databases from it.
   - `server/src/commands/`: the commands over `Storage`: workspaces, guidelines, tasks,
@@ -176,8 +176,9 @@ Layout:
     app's `src/web/activity.ts`), and sending with retries and the per-device deadline
     (`push.ts`, posting and send errors in `transport.ts`), delivery to every device and the
     test notification (`deliver.ts`), the change worker that holds chat notifications for the
-    other devices meanwhile (`worker.ts`), and checking a browser's subscription
-    (`subscription.ts`), the same for both kinds of device. `registrations.ts` registers
+    other devices meanwhile and clears those of finished decisions (`worker.ts`, `docs/push-gateway.md`),
+    and checking a browser's subscription (`subscription.ts`), the same for both kinds of device.
+    `registrations.ts` registers
     apps at the gateway and deletes revoked or replaced device handles there, with retries.
     Its HTTP routes are in `server/src/http/push.ts`, `PUT`/`DELETE /api/push/native` among
     them.

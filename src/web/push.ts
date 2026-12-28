@@ -14,7 +14,7 @@ import { en, type Messages } from "@/locales/en";
 import type { ChatChannelId, ChatMessageId, ChatThreadId, TaskId } from "@/lib/bindings";
 import { platform, type PushRegistration } from "@/platform";
 import { isAppleMobile, runsInstalled } from "@/web/install";
-import { apiRequest } from "@/web/session";
+import { apiRequest, isSignedIn } from "@/web/session";
 
 /** Which notifications this device gets (see `PushKind` in `server/src/domain/push.ts`). */
 export interface PushSettings {
@@ -51,6 +51,8 @@ export interface ServerSubscription extends DeviceSubscription {
 /** The mobile app's registration as the server shows it; never its token. */
 export interface NativeSubscription extends DeviceSubscription {
   readonly platform: "apns" | "fcm";
+  /** Whether the server sends this app the silent clear signal; absent from servers older than it. */
+  readonly clears?: boolean;
   /** Unix seconds. */
   readonly createdAt: number;
 }
@@ -244,6 +246,7 @@ function isNative(value: unknown): value is NativeSubscription {
     isDeviceSubscription(value) &&
     isRecord(value) &&
     (value.platform === "apns" || value.platform === "fcm") &&
+    (value.clears === undefined || typeof value.clears === "boolean") &&
     typeof value.createdAt === "number"
   );
 }
@@ -348,11 +351,11 @@ async function registerNative(
   registration: Extract<PushRegistration, { kind: "native" }>,
   t: PushMessages,
 ): Promise<NativeSubscription> {
-  const { platform: pushPlatform, token, environment, publicKey } = registration;
+  const { platform: pushPlatform, token, environment, publicKey, clears } = registration;
   const response = await apiRequest("/api/push/native", {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ platform: pushPlatform, token, environment, publicKey }),
+    body: JSON.stringify({ platform: pushPlatform, token, environment, publicKey, clears }),
   });
   const isRegistered = (value: unknown): value is ServerPush & { native: NativeSubscription } =>
     isServerPush(value) && isNative(value.native);
@@ -439,30 +442,86 @@ export async function enablePush(
   }
 }
 
-/** The prompt after sign-in that is running, so a second sign-in or mount waits for it instead of asking again. */
-let prompting: Promise<void> | null = null;
+/** The setup after sign-in that is running, so a second sign-in or mount waits for it instead of asking again. */
+let settingUp: Promise<void> | null = null;
 
 /**
- * In the mobile app, asks the OS for notification permission right after sign-in and, once allowed, registers this
- * device, the way Enable in Settings > Notifications does. It asks only while the person has not decided, so nobody is
- * asked twice, and only a device that does not get pushes yet. Browsers prompt only during a click, so there it does
- * nothing. Never rejects: a refusal or failure is logged and the Notifications settings show what came of it.
+ * In the mobile app, sets this device's notifications up right after sign-in. While the person has not decided, it asks
+ * the OS for permission and, once allowed, registers the device, the way Enable in Settings > Notifications does, so
+ * nobody is asked twice. A device that gets pushes already registers with the OS again, which iOS needs before it lets
+ * the app read the tray, and tells the server when the app has learned to handle the silent clear signal. A device
+ * whose notifications are off stays off. Browsers prompt only during a click, so there it does nothing. Never rejects:
+ * a refusal or failure is logged and the Notifications settings show what came of it.
  */
 export function promptPushAfterSignIn(t: PushMessages = en.settings.pushPanel): Promise<void> {
   if (!nativePush()) return Promise.resolve();
-  prompting ??= promptIfUndecided(t)
+  settingUp ??= setUpNativePush(t)
     .catch((error: unknown) => console.warn("toodo: could not turn on notifications after sign-in", error))
     .finally(() => {
-      prompting = null;
+      settingUp = null;
     });
-  return prompting;
+  return settingUp;
 }
 
-async function promptIfUndecided(t: PushMessages): Promise<void> {
-  if ((await platform.pushPermission()) !== "prompt") return;
+async function setUpNativePush(t: PushMessages): Promise<void> {
+  const permission = await platform.pushPermission();
+  if (permission === "denied") return;
   const state = await getPushState(t);
-  if (!state.device || state.subscription !== null) return;
-  await enablePush(askPermission(), state.publicKey, t);
+  if (!state.device) return;
+  if (permission === "prompt") {
+    if (state.subscription === null) await enablePush(askPermission(), state.publicKey, t);
+    return;
+  }
+  const server = state.subscription;
+  if (!isNative(server)) return;
+  const registration = await platform.pushRegister();
+  if (registration.kind === "native" && registration.clears && server.clears === false) {
+    await registerNative(registration, t);
+  }
+}
+
+function isSettled(value: unknown): value is { tags: string[] } {
+  return isRecord(value) && Array.isArray(value.tags) && value.tags.every((tag) => typeof tag === "string");
+}
+
+/** Which of `tags` belong to decisions that are over, as the server says. */
+async function settledTags(tags: readonly string[]): Promise<string[]> {
+  const response = await apiRequest("/api/push/settled", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ tags }),
+  });
+  return (await answer("POST /api/push/settled", response, isSettled, en.settings.pushPanel)).tags;
+}
+
+/** The clearing of the tray that is running, and whether another call came while it ran. */
+let clearing: Promise<void> | null = null;
+let clearAgain = false;
+
+async function clearUntilCurrent(): Promise<void> {
+  try {
+    do {
+      clearAgain = false;
+      await platform.clearSettledNotifications(settledTags);
+    } while (clearAgain);
+  } finally {
+    clearing = null;
+  }
+}
+
+/**
+ * Takes the notifications of decisions that are over out of this device's tray, while signed in. Calls that come while
+ * one runs are folded into one more run after it, so a burst of server events makes no burst of requests. Never
+ * rejects: an older server or a lost connection leaves the tray as it is.
+ */
+export function clearSettledNotifications(): Promise<void> {
+  if (!isSignedIn()) return Promise.resolve();
+  if (clearing === null) {
+    clearing = clearUntilCurrent();
+  } else {
+    clearAgain = true;
+  }
+  return clearing;
 }
 
 /**

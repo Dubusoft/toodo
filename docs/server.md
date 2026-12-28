@@ -612,7 +612,7 @@ belong to the device, beside its subscription, so a phone and a laptop each choo
 
 | Section | Setting | Notifications | New devices |
 | --- | --- | --- | --- |
-| Chat | Important messages | The agent posted a message that waits on you: one with choices to pick from, or one in a thread waiting for your answer; or a thread started waiting for your answer, such as a request without choices | On |
+| Chat | Important messages | The agent posted a message that waits on you: one with choices to pick from or a form, or one in a thread waiting for your answer; or a thread started waiting for your answer, such as a request without choices | On |
 | Chat | All chat messages | The agent posted any message, important ones included | On |
 | Tasks | Task started | A task moved to `in_progress` | Off |
 | Tasks | Task awaiting completion | A task moved to `in_review`, so its work awaits review and completion | On |
@@ -640,6 +640,11 @@ seconds), however long that takes, unless you read the message in the meantime. 
 notifications never wait. A browser signed in without a device of its own counts as another device for every
 device. The server keeps this in memory: after a restart every device gets its
 notifications until the apps report again, and stopping the server sends what still waits.
+
+A notification of a question waiting on you leaves your devices once it is answered on any of them, cancelled, or
+closed by the agent. The Android app removes it on a silent signal. The iOS app and browsers remove it while the app is
+open, when it starts, comes back, or sees the change (`POST /api/push/settled`). The desktop app's notifications stay.
+See [Clearing Finished Decisions](push-gateway.md#clearing-finished-decisions).
 
 Subscriptions belong to devices. A browser still using the shared `web-token` must sign
 out and sign in again by command before enabling notifications. Revoking a device ends its subscription, a device
@@ -1509,6 +1514,8 @@ Settings > Account & devices shows them under GitHub, with the button that insta
   state, settings, and test notification of the device (see [Notifications](#notifications)).
   `GET /api/push` also tells whether the caller is a device (`device`); the shared token
   gets `403` from the routes that change a subscription.
+- `POST /api/push/settled`: of the notification tags sent in `{ "tags": [...] }`, those whose decision is over (see
+  [Notifications](#notifications)). Any signed-in caller may ask.
 
 Reports are downloaded in the browser, and backups go over the endpoints above and the
 `restore_backup { name }` command.

@@ -150,12 +150,14 @@ export class Services implements Notifier {
 
   chatChanged(): void {
     this.emit(EVENT_NAMES.chatChanged, null satisfies B.ChatChanged);
+    this.pushWorker?.decisionsChanged();
   }
 
   /** A sticky note was posted, changed, or closed; the board and the lead's supervisor read
    * them again. `change` names a question or an answer. */
   stickyNotesChanged(change?: B.StickyNoteEventChange): void {
     this.emit(EVENT_NAMES.stickyNotesChanged, (change === undefined ? null : { change }) satisfies B.StickyNotesChanged);
+    this.pushWorker?.decisionsChanged();
     this.scheduleStickyRelease();
   }
 
@@ -184,7 +186,7 @@ export class Services implements Notifier {
     this.agentTyping(message.threadId !== null ? { thread: message.threadId } : { channel: message.channelId }, false);
     this.chatChanged();
     if (notice !== null) {
-      const important = message.actions.length > 0 || notice.awaiting;
+      const important = message.actions.length > 0 || message.form !== null || notice.awaiting;
       this.pushWorker?.alert(agentMessageAlert(this.chat.agent.name, notice, message.id, message.body, important));
     }
   }

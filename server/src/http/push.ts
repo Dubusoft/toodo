@@ -1,12 +1,13 @@
 // The Web Push routes of a signed-in device.
 //
 // - `GET /api/push`: the server's public key, whether the caller is a device, and the asking
-//   device's subscription and app registration (`native`: its platform, settings, and last
-//   failure, never its token or gateway handle).
+//   device's subscription and app registration (`native`: its platform, settings, last
+//   failure, and whether it `clears` notifications, never its token or gateway handle).
 // - `PUT /api/push/subscription` with a browser's `PushSubscription` subscribes the device;
 //   `DELETE` unsubscribes it.
-// - `PUT /api/push/native` with `{ platform: "apns" | "fcm", token, environment?, publicKey }`
-//   registers the iOS or Android app's token at the push gateway and answers as `GET` does;
+// - `PUT /api/push/native` with `{ platform: "apns" | "fcm", token, environment?, publicKey,
+//   clears? }` registers the iOS or Android app's token at the push gateway and answers as `GET`
+//   does; `clears` says that the app handles the signal that clears a notification (left out: no);
 //   `DELETE` forgets it. Both answer `404` while native notifications are off
 //   (`TOODO_PUSH_GATEWAY=off`). A device has a subscription or an app registration: saving one
 //   replaces the other. Gateway handles given up are deleted there in the background
@@ -19,6 +20,9 @@
 //   meanwhile, and the chat it shows, `place: { channel, thread }` (`thread` `null` for the
 //   channel itself; left out or `null` when it shows none), whose notifications its own device
 //   then does not get. Any signed-in browser may report, with or without a device of its own.
+// - `POST /api/push/settled` with `{ tags }`, the tags of notifications a device shows, answers
+//   `{ tags }` with those raised for a decision that is over, for the device to take away. Tags
+//   never raised for a decision are left out. Any signed-in caller may ask.
 //
 // Notifications are per device: a browser signed in with the shared token gets `403` for the
 // routes that need a device. It must sign in again, which makes it a device, before subscribing.
@@ -39,6 +43,7 @@ import { GatewayRefusal } from "../push/gateway.ts";
 import type { ChatTarget } from "../push/alerts.ts";
 import { PushTestError, sendTest } from "../push/deliver.ts";
 import { parseSubscription, PushInputError, type SubscriptionInput } from "../push/subscription.ts";
+import { settledAmong } from "../storage/decision-alerts.ts";
 import {
   deleteNativePushDevice,
   deletePushSubscription,
@@ -74,6 +79,7 @@ function subscriptionView(subscription: PushSubscription) {
 function nativeView(native: NativePushDevice) {
   return {
     platform: native.platform,
+    clears: native.clears,
     createdAt: native.createdAt,
     settings: {
       completion: native.settings.completion,
@@ -173,12 +179,13 @@ type NativeInput = {
   readonly token: string;
   readonly environment?: ApnsEnvironment;
   readonly publicKey: Uint8Array;
+  readonly clears: boolean;
 };
 
 /** The longest device token accepted; APNs tokens are 64 hex digits, FCM ones a few hundred characters. */
 const MAX_TOKEN_LEN = 4096;
 
-/** `{ platform, token, environment?, publicKey }`, or the message of its rejection. */
+/** `{ platform, token, environment?, publicKey, clears? }`, or the message of its rejection. */
 function nativeInput(body: string): NativeInput | string {
   let value: unknown;
   try {
@@ -187,7 +194,7 @@ function nativeInput(body: string): NativeInput | string {
     return error instanceof Error ? error.message : String(error);
   }
   if (value === null || typeof value !== "object" || Array.isArray(value)) return "invalid type, expected struct NativeInput";
-  const { platform, token, environment, publicKey } = value as Record<string, unknown>;
+  const { platform, token, environment, publicKey, clears = false } = value as Record<string, unknown>;
   if (platform === undefined) return "missing field `platform`";
   if (platform !== "apns" && platform !== "fcm") return "field `platform` must be `apns` or `fcm`";
   if (token === undefined) return "missing field `token`";
@@ -205,7 +212,8 @@ function nativeInput(body: string): NativeInput | string {
   if (key?.byteLength !== NATIVE_KEY_LEN) {
     return `field \`publicKey\` must be a base64url X25519 public key of ${NATIVE_KEY_LEN} bytes`;
   }
-  return { platform, token, ...(environment === undefined ? {} : { environment }), publicKey: key };
+  if (typeof clears !== "boolean") return "invalid type, expected a boolean";
+  return { platform, token, ...(environment === undefined ? {} : { environment }), publicKey: key, clears };
 }
 
 /** The `404` of the native routes while native notifications are off. */
@@ -243,7 +251,8 @@ export async function registerNative(services: Services, caller: Caller, body: s
         const message = error instanceof Error ? error.message : String(error);
         throw new CommandError("external", error instanceof GatewayRefusal ? message : `cannot reach the push gateway: ${message}`);
       }
-      saveNativePushDevice(services.storage.db, id, { platform: input.platform, handle, publicKey: input.publicKey }, services.storage.now());
+      const { platform, publicKey, clears } = input;
+      saveNativePushDevice(services.storage.db, id, { platform, handle, publicKey, clears }, services.storage.now());
     });
   } catch (error) {
     return failed(commandError(error));
@@ -355,6 +364,37 @@ export function activity(services: Services, caller: Caller, body: string): Resp
   if (typeof input === "string") return badArguments(input);
   services.pushWorker?.activity(input.client, caller.kind === "device" ? caller.id : null, input.active, input.place);
   return json(200, null);
+}
+
+/** The most tags one request may ask about, and the longest, in characters. */
+const MAX_SETTLED_TAGS = 200;
+const MAX_TAG_LEN = 64;
+
+/** The tags of `{ tags }`, or the message of its rejection. */
+function settledInput(body: string): readonly string[] | string {
+  let value: unknown;
+  try {
+    value = JSON.parse(body);
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error);
+  }
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return "invalid type, expected struct SettledInput";
+  const { tags } = value as Record<string, unknown>;
+  if (tags === undefined) return "missing field `tags`";
+  if (
+    !Array.isArray(tags) ||
+    tags.length > MAX_SETTLED_TAGS ||
+    !tags.every((tag): tag is string => typeof tag === "string" && tag.length <= MAX_TAG_LEN)
+  ) {
+    return `field \`tags\` must be at most ${MAX_SETTLED_TAGS} strings of at most ${MAX_TAG_LEN} characters`;
+  }
+  return tags;
+}
+
+export function settled(services: Services, body: string): Response {
+  const tags = settledInput(body);
+  if (typeof tags === "string") return badArguments(tags);
+  return answer(() => ({ tags: settledAmong(services.storage.db, tags) }));
 }
 
 export async function test(services: Services, caller: Caller): Promise<Response> {

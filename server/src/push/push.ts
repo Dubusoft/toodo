@@ -27,6 +27,12 @@
 // a chat notification while in use gets none of it: the owner is reading that chat there
 // already.
 //
+// A notification about a decision (an agent's question waiting on the person) leaves the
+// other devices once the decision is over (`server/src/storage/decision-alerts.ts`): an app
+// registered with `clears` gets a silent signal under the notification's tag, sealed and sent
+// like a notification. Web Push subscriptions never get it, since Safari ends those whose
+// pushes show nothing; they and the other apps ask `POST /api/push/settled` when they are open.
+//
 // This module holds the push identity and sending (`Push`); posting and send errors are in
 // `transport.ts`, delivery to every device and the test notification in `deliver.ts`, the
 // change worker and its holds in `worker.ts`, and checking a browser's subscription in
@@ -38,7 +44,7 @@ import { sealEnvelope } from "../../../src/lib/push-gateway/envelope.ts";
 import { MAX_ENVELOPE_BYTES, type PushMessage, toBase64Url } from "../../../src/lib/push-gateway/wire.ts";
 import type { NativePushDevice, PushEndpoint, PushTarget } from "../domain/push.ts";
 import { literalIp } from "../net.ts";
-import { type Alert, alertPayload } from "./alerts.ts";
+import { type Signal, signalPayload } from "./alerts.ts";
 import { VapidKey, base64url, encrypt } from "./crypto.ts";
 import { GATEWAY_KEY_FILE, Gateway, GatewayKey } from "./gateway.ts";
 import {
@@ -143,17 +149,17 @@ export class Push {
     }
   }
 
-  /** Encrypts `alert` for `target` and posts it: to its push service, unless its endpoint is
+  /** Encrypts `sent` for `target` and posts it: to its push service, unless its endpoint is
    * not one the server posts to, or to the gateway for a native device. `null` when the push
    * service or gateway took it. */
-  async send(target: PushTarget, alert: Alert, signal: AbortSignal = NEVER): Promise<SendError | null> {
-    if (target.kind === "native") return this.#sendNative(target, alert, signal);
+  async send(target: PushTarget, sent: Signal, signal: AbortSignal = NEVER): Promise<SendError | null> {
+    if (target.kind === "native") return this.#sendNative(target, sent, signal);
     const subscription = target;
     const url = publicUrl(subscription.endpoint);
     if (typeof url === "string") return { kind: "failed", message: url };
     let body: Uint8Array;
     try {
-      const payload = new TextEncoder().encode(JSON.stringify(alertPayload(alert)));
+      const payload = new TextEncoder().encode(JSON.stringify(signalPayload(sent)));
       body = await encrypt(subscription.keys.p256dh, subscription.keys.auth, payload);
     } catch {
       return { kind: "failed", message: "cannot encrypt for this subscription's key" };
@@ -165,7 +171,7 @@ export class Push {
         this.#subject,
         this.now() + TOKEN_LIFETIME,
       ),
-      urgency: alert.urgent ? "high" : "normal",
+      urgency: sent.urgent ? "high" : "normal",
       ttl: TIME_TO_LIVE,
       body,
     };
@@ -180,12 +186,12 @@ export class Push {
     return { kind: "refused", response };
   }
 
-  /** Seals `alert` to the native device's key and posts it to the gateway for its handle. */
-  async #sendNative(device: NativePushDevice, alert: Alert, signal: AbortSignal): Promise<SendError | null> {
+  /** Seals `sent` to the native device's key and posts it to the gateway for its handle. */
+  async #sendNative(device: NativePushDevice, sent: Signal, signal: AbortSignal): Promise<SendError | null> {
     if (this.gateway === null) return { kind: "failed", message: "native notifications are off on this server" };
     let envelope: Uint8Array;
     try {
-      envelope = await sealEnvelope(device.publicKey, new TextEncoder().encode(JSON.stringify(alertPayload(alert))));
+      envelope = await sealEnvelope(device.publicKey, new TextEncoder().encode(JSON.stringify(signalPayload(sent))));
     } catch {
       return { kind: "failed", message: "cannot seal for this device's key" };
     }
@@ -195,9 +201,9 @@ export class Push {
     const message: PushMessage = {
       handle: device.handle,
       id: toBase64Url(crypto.getRandomValues(new Uint8Array(16))),
-      urgency: alert.urgent ? "high" : "normal",
+      urgency: sent.urgent ? "high" : "normal",
       ttl: TIME_TO_LIVE,
-      collapse: await this.gateway.key.collapse(alert.tag),
+      collapse: await this.gateway.key.collapse(sent.tag),
       envelope: toBase64Url(envelope),
     };
     let response: PushResponse;
@@ -214,11 +220,11 @@ export class Push {
   /** Sends like `send`, trying a transient failure again after each retry delay. */
   async sendWithRetry(
     target: PushTarget,
-    alert: Alert,
+    sent: Signal,
     signal: AbortSignal = NEVER,
   ): Promise<SendError | null> {
     for (let attempt = 0; ; attempt += 1) {
-      const error = await this.send(target, alert, signal);
+      const error = await this.send(target, sent, signal);
       const delay = this.retryDelaysMs[attempt];
       if (error === null || !isTransient(error) || delay === undefined || signal.aborted) return error;
       await sleep(delay, signal);

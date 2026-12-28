@@ -438,6 +438,17 @@ export const MIGRATIONS: readonly string[] = [
     handle TEXT PRIMARY KEY,
     queued_at INTEGER NOT NULL
   )`,
+  // 87: whether an app handles the signal that clears a notification (clears), which apps from before it never get;
+  // and the notifications raised about decisions, by tag: the message, thread, or sticky note each waits on, and
+  // when its decision was over (settled_at), unset while it waits.
+  `ALTER TABLE native_push_devices ADD COLUMN clears INTEGER NOT NULL DEFAULT 0;
+  CREATE TABLE decision_alerts (
+    tag TEXT PRIMARY KEY,
+    waits_on TEXT NOT NULL CHECK (waits_on IN ('message', 'thread', 'sticky_note')),
+    waits_id INTEGER NOT NULL,
+    raised_at INTEGER NOT NULL,
+    settled_at INTEGER
+  );`,
 ];
 
 /** The schema version this server reads and writes. */

@@ -151,6 +151,7 @@ describe("native push devices", () => {
     platform: "apns" as const,
     handle: handle.padEnd(22, "0"),
     publicKey: new Uint8Array(32).fill(key),
+    clears: false,
   });
 
   test("a device has a subscription or an app registration, and keeps its settings across them", () => {
@@ -166,12 +167,16 @@ describe("native push devices", () => {
       platform: "apns",
       handle: "a".padEnd(22, "0"),
       publicKey: new Uint8Array(32).fill(1),
+      clears: false,
       settings: quiet,
       createdAt: NOW,
       lastFailure: null,
     });
     expect(pushSubscription(db, phone)).toBeNull();
     expect(pushTarget(db, phone)).toEqual(registered);
+
+    // An updated app registers again and says that it handles the clear signal.
+    expect(saveNativePushDevice(db, phone, { ...app("a", 1), clears: true }, NOW)).toEqual({ ...registered, clears: true });
 
     const changed = { ...quiet, messages: true };
     expect(setPushSettings(db, phone, changed).settings).toEqual(changed);

@@ -119,13 +119,14 @@ function found(db: Database, device: DeviceId): PushSubscription {
 }
 
 const NATIVE_COLUMNS =
-  "device_id, platform, handle, public_key, created_at, last_failure, last_failure_at, completion, messages, important, started, finished";
+  "device_id, platform, handle, public_key, clears, created_at, last_failure, last_failure_at, completion, messages, important, started, finished";
 
 interface NativeRow extends TargetRow {
   device_id: number;
   platform: string;
   handle: string;
   public_key: Uint8Array;
+  clears: number;
   created_at: number;
 }
 
@@ -142,6 +143,7 @@ function nativeDevice(row: NativeRow): NativePushDevice {
     platform: row.platform,
     handle: row.handle,
     publicKey: Uint8Array.from(row.public_key),
+    clears: row.clears !== 0,
     settings: settingsOf(row),
     createdAt: row.created_at,
     lastFailure: lastFailureOf(row),
@@ -198,11 +200,13 @@ export function pushSubscription(db: Database, device: DeviceId): PushSubscripti
   return find(db, device);
 }
 
-/** What the app registers with: its platform, the gateway's handle of its token, and its key. */
+/** What the app registers with: its platform, the gateway's handle of its token, its key, and whether it
+ * handles the signal that clears a notification. */
 export interface NewNativePushDevice {
   platform: NativePlatform;
   handle: string;
   publicKey: Uint8Array;
+  clears: boolean;
 }
 
 /**
@@ -230,14 +234,22 @@ export function saveNativePushDevice(
     if (previous !== undefined && previous !== created.handle) queueNativeRemoval(db, previous, at);
     finishNativeRemoval(db, created.handle);
     db.run(
-      `INSERT INTO native_push_devices (device_id, platform, handle, public_key, created_at,
+      `INSERT INTO native_push_devices (device_id, platform, handle, public_key, clears, created_at,
            completion, messages, important, started, finished)
-       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
        ON CONFLICT (device_id) DO UPDATE SET platform = excluded.platform,
            handle = excluded.handle, public_key = excluded.public_key,
-           created_at = excluded.created_at,
+           clears = excluded.clears, created_at = excluded.created_at,
            last_failure = NULL, last_failure_at = NULL`,
-      [device, created.platform, created.handle, created.publicKey, at, ...settingsValues(settings)],
+      [
+        device,
+        created.platform,
+        created.handle,
+        created.publicKey,
+        created.clears ? 1 : 0,
+        at,
+        ...settingsValues(settings),
+      ],
     );
     db.run("DELETE FROM push_subscriptions WHERE device_id = ?1", [device]);
     const saved = findNative(db, device);

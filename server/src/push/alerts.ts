@@ -61,6 +61,27 @@ export function alertPayload(alert: Alert): Record<string, unknown> {
   return payload;
 }
 
+/** Takes the notification shown under `tag` off the device, silently: the decision it told of is over. Only
+ * apps registered with `clears` get it. It is never urgent: Android lowers the priority of an app whose
+ * high-priority pushes show nothing. */
+export type ClearSignal = {
+  readonly kind: "clear";
+  readonly urgent: false;
+  readonly tag: string;
+};
+
+/** What `Push` sends to a device: a notification, or the signal that clears one. */
+export type Signal = Alert | ClearSignal;
+
+export function clearSignal(tag: string): ClearSignal {
+  return { kind: "clear", urgent: false, tag };
+}
+
+/** The signal as the device receives it. */
+export function signalPayload(signal: Signal): Record<string, unknown> {
+  return signal.kind === "clear" ? { clear: true, tag: signal.tag } : alertPayload(signal);
+}
+
 export function testAlert(): Alert {
   return {
     kind: null,
@@ -82,7 +103,7 @@ function placeName(notice: ChatNotice): string {
 
 /** The agent, named `agent`, posted chat message `id` where `notice` names; each message
  * is its own notification, and clicking it opens that channel or thread. An `important`
- * message waits on the people: it offers choices, or its thread waits on their answer. */
+ * message waits on the people: it offers choices or a form, or its thread waits on their answer. */
 export function agentMessageAlert(
   agent: string,
   notice: ChatNotice,
