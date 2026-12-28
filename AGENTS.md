@@ -17,7 +17,7 @@ Rules:
 
 - Everything written into the repository is English. No Korean text in tracked files,
   except for user-facing localization resources: the web app's Korean catalog in
-  `src/locales/ko/`.
+  `src/locales/ko/` and the `ko` texts of the stores' release notes in `mobile/release-notes/`.
 - Exception for `dori/`: text Dori writes for its owner stays in that owner's language and
   counts as a localization resource. This covers the Korean report and message templates
   and the strings Dori sends to the owner, plus the translated READMEs
@@ -334,11 +334,14 @@ Run from the repository root unless noted. Package manager is npm.
   (`app/.well-known/assetlinks.json`) and provides `ToodoSecureStorage`, `ToodoPushKey`, `ToodoFiles`, and `BarcodeScanner`
   as local plugins; a release build is signed from the `TOODO_ANDROID_KEYSTORE_FILE`,
   `TOODO_ANDROID_KEYSTORE_PASSWORD`, `TOODO_ANDROID_KEY_ALIAS`, and `TOODO_ANDROID_KEY_PASSWORD`
-  environment. The `Android` workflow (`.github/workflows/android.yml`) builds the signed AAB from the
-  `ANDROID_UPLOAD_*` secrets and, on a push to `main` (not `dev`) once the `PLAY_UPLOAD` variable is `true`,
-  uploads it to Play's internal testing track (`PLAY_RELEASE_STATUS`, default `completed`); the first AAB is
-  uploaded by hand in Play Console. A push to `dev` that changes `mobile/package.json`'s version runs it with
-  channel `dev` (`.github/workflows/android-dev.yml`), which uploads the dev test app to the same track.
+  environment. The version in `mobile/package.json` decides store releases (`.github/workflows/mobile-release.yml`): a
+  push to `main` that raises it runs the `iOS` and `Android` workflows with `submit`, which submit the apps to App
+  Review and to Play's production track, released on approval; a push to `dev` that changes it uploads the dev test app
+  (channel `dev`) to Play's internal testing track. Any other push starts no store build, and a run started by hand
+  without `submit` stops at TestFlight or internal testing. The "What's new" text is in `mobile/release-notes/`
+  (`<version>.json`, else `default.json`). Uploads to Play need the `PLAY_UPLOAD` variable to be `true`
+  (`PLAY_RELEASE_STATUS`, default `completed`, applies to internal testing); the first AAB is uploaded by hand in Play
+  Console. See `docs/architecture.md`, Mobile releases.
   iOS push needs APNs signing for the app and its `NotificationService` extension, which share a keychain
   group (`docs/push-gateway.md`, The iOS App); Android push
   opens envelopes in `ToodoMessagingService` with the key `ToodoPushKey` creates (`docs/push-gateway.md`,

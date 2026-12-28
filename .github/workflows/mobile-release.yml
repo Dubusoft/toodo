@@ -1,0 +1,61 @@
+name: Mobile release
+
+# Releases the mobile apps when a push changes the app version (mobile/package.json's version):
+# - main: when the version went up, runs the iOS and Android workflows with submit, which build the store apps and
+#   submit them to App Review and to Google Play's production track. Both stores release the version once it is
+#   approved.
+# - dev: runs the Android workflow with channel dev, which uploads the dev test app to Google Play's internal testing
+#   track. Live-update bundles are offered only to an app of exactly their version, so the installed test app takes no
+#   dev bundle until this new one is out.
+# A push that leaves the version as it is starts nothing: the apps get it as a live update (mobile-bundle.yml).
+# The version before the push is compared with the version after it, so a bump counts wherever it sits among the
+# pushed commits. There is no paths filter: it reads only the first 300 changed files, and a release merge has more.
+on:
+  push:
+    branches:
+      - main
+      - dev
+
+permissions:
+  contents: read
+
+jobs:
+  dispatch:
+    name: Release the apps on a new version
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - uses: actions/checkout@v4
+
+      # Dispatched, not called with "uses:", because the build numbers come from each workflow's own run number.
+      - name: Dispatch the store workflows when the version changed
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          git fetch --no-tags --depth=1 origin "$BEFORE"
+          old=$(git show "$BEFORE:mobile/package.json" | jq -er .version)
+          new=$(jq -er .version mobile/package.json)
+          if [ "$old" = "$new" ]; then
+            echo "::notice::The app version is still $new: no store build is needed."
+            exit 0
+          fi
+          echo "::notice::The app version changed from $old to $new on $GITHUB_REF_NAME."
+          case "$GITHUB_REF" in
+            refs/heads/main)
+              if [ "$(printf '%s\n' "$old" "$new" | sort -V | tail -n 1)" = "$old" ]; then
+                echo "::warning::The stores take only a higher version than $old: nothing is submitted."
+                exit 0
+              fi
+              gh workflow run ios.yml --ref main -f submit=true
+              gh workflow run android.yml --ref main -f submit=true
+              ;;
+            refs/heads/dev)
+              gh workflow run android.yml --ref dev -f channel=dev
+              ;;
+          esac

@@ -3,32 +3,20 @@ name: Android
 # Builds the Capacitor Android app (mobile/) as an AAB signed with the upload key (docs/architecture.md, Android
 # release). Pull requests to dev only build: signing and Firebase config are used when secrets reach the run, and
 # the AAB never goes to Play.
-# A push to main or a manual dispatch also uploads the AAB to the Google Play internal testing track, once the
-# repository variable PLAY_UPLOAD is 'true' (the owner sets it after the first AAB was uploaded by hand in Play
-# Console). A push to dev does not start this workflow: an AAB per dev merge exceeds Play's daily save quota. The
-# signed AAB is always kept as a workflow artifact. Nothing here reaches production.
-# Store releases come from main. A dispatch from dev with channel dev builds the test app that takes the dev
-# live-update channel's bundles (scripts/mobile-bundle.mjs) and uploads it to the internal testing track only.
-# android-dev.yml starts that dispatch when a push to dev changes the app version, and it can be started by hand. Such
-# a build carries the versionName "<version>-dev" and must never be promoted to production.
-# A later upload from main to the internal track replaces the test app for testers until the next dispatch with
-# channel dev.
+# With submit, the AAB goes to Google Play's production track for review (scripts/play-submit.mjs), and Play releases
+# it as soon as it is approved. mobile-release.yml starts such a run when a push to main raises the app version. No
+# push starts this workflow by itself. A run started by hand without submit uploads the AAB to the internal testing
+# track, as mobile-release.yml's dev runs do. Every upload needs the repository variable PLAY_UPLOAD to be 'true' (the
+# owner sets it after the first AAB was uploaded by hand in Play Console). The signed AAB is always kept as a workflow
+# artifact. Re-running a submit run is safe: a version that is already submitted is left alone.
+# A dispatch from dev with channel dev builds the test app that takes the dev live-update channel's bundles
+# (scripts/mobile-bundle.mjs) and uploads it to the internal testing track only. mobile-release.yml starts that
+# dispatch when a push to dev changes the app version, and it can be started by hand. Such a build carries the
+# versionName "<version>-dev" and must never be promoted to production: submit refuses it.
+# A later release from main replaces the test app for testers until the next dispatch with channel dev.
 # Every run first checks mobile/native-version.json (scripts/mobile-version.mjs): a native change without a new mobile
 # version fails the build, since live-update bundles are matched to that version.
 on:
-  push:
-    branches:
-      - main
-    paths:
-      - "mobile/**"
-      - "src/**"
-      - "public/**"
-      - "index.html"
-      - "vite.config.ts"
-      - "vite-pwa.ts"
-      - "package.json"
-      - "package-lock.json"
-      - ".github/workflows/android.yml"
   pull_request:
     branches:
       - dev
@@ -53,6 +41,10 @@ on:
           - production
           - dev
         default: production
+      submit:
+        description: Submit the AAB to Google Play's production track for review (main and channel production only).
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -78,6 +70,18 @@ jobs:
         if: env.CHANNEL == 'dev' && github.ref != 'refs/heads/dev'
         run: |
           echo "::error::The dev channel app must be built from the dev branch, not $GITHUB_REF."
+          exit 1
+
+      - name: Require main and the production channel to submit
+        if: inputs.submit && (github.ref != 'refs/heads/main' || env.CHANNEL != 'production')
+        run: |
+          echo "::error::Only main's production channel is submitted, not $GITHUB_REF with channel $CHANNEL."
+          exit 1
+
+      - name: Require Play uploads to submit
+        if: inputs.submit && vars.PLAY_UPLOAD != 'true'
+        run: |
+          echo "::error::The repository variable PLAY_UPLOAD is not 'true', so nothing can be submitted to Google Play."
           exit 1
 
       - uses: actions/setup-node@v4
@@ -173,7 +177,7 @@ jobs:
           if-no-files-found: error
 
       - name: Upload to Google Play internal testing
-        if: github.event_name != 'pull_request' && vars.PLAY_UPLOAD == 'true'
+        if: github.event_name != 'pull_request' && !inputs.submit && vars.PLAY_UPLOAD == 'true'
         uses: r0adkll/upload-google-play@v1
         with:
           serviceAccountJsonPlainText: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
@@ -181,6 +185,12 @@ jobs:
           releaseFiles: mobile/android/app/build/outputs/bundle/release/app-release.aab
           track: internal
           status: ${{ vars.PLAY_RELEASE_STATUS || 'completed' }}
+
+      - name: Submit to Google Play production
+        if: inputs.submit
+        env:
+          PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+        run: node scripts/play-submit.mjs mobile/android/app/build/outputs/bundle/release/app-release.aab
 
       - name: Note the skipped Play upload
         if: github.event_name != 'pull_request' && vars.PLAY_UPLOAD != 'true'

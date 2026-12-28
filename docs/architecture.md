@@ -618,38 +618,57 @@ or in Quick Look (iOS), whose share button saves it. A release build is signed w
 `aps-environment`) and `android/app/google-services.json`, supplied later; without that
 file the Android build skips the google-services plugin.
 
-##### Android release (Play internal testing)
+##### Mobile releases
+
+The `Mobile release` workflow (`.github/workflows/mobile-release.yml`) runs on every push to `main` and `dev` and
+compares `mobile/package.json`'s `version` before and after the push. When it is the same, nothing is built for the
+stores: the apps get the change as a live update. When it went up on `main`, the workflow dispatches the `iOS` and
+`Android` workflows with `submit`, which build the store apps and submit them to App Review and to Google Play's
+production track; both stores release the version as soon as it is approved. When it changed on `dev`, it dispatches
+the `Android` workflow with channel `dev`: live-update bundles reach only an app of their exact version, so a new
+version needs a new test app. The `iOS` and `Android` workflows never start on a push themselves, and a run started by
+hand without `submit` stops at TestFlight or Play's internal testing track.
+
+`submit` is refused for any branch but `main` and for channel `dev`. The "What's new" text comes from
+`mobile/release-notes/<version>.json`, or from `mobile/release-notes/default.json` when the version has no file of its
+own; both map a language (`en`, `ko`) to at most 500 characters. A failed submission fails the workflow run. Re-run it
+(or its failed jobs) once the cause is fixed: a version that is already in review or released is left alone, and a
+half-done submission is completed. An older version still in review is replaced by the new one, which starts its
+review over.
+
+##### Android release (Google Play)
 
 The `Android` workflow (`.github/workflows/android.yml`) builds `bundleRelease` and signs the AAB with the
-upload key. It runs on a push to `main` or a manual dispatch, and builds without uploading on a pull request to
-`dev`. A push to `dev` does not start it, because an AAB per dev merge exceeds Play's daily save quota. The
-`Android dev app` workflow (`.github/workflows/android-dev.yml`) compares `mobile/package.json`'s `version` before
-and after each push to `dev` that touches the file and, when it changed, dispatches the `Android` workflow on `dev`
-with channel `dev`: live-update bundles reach only an app of their exact version, so a new version needs a new test
-app. That build goes to the internal testing track only and must never be promoted to production. An upload from
-`main` replaces it for testers until the next dispatch with channel `dev`, which can also be started by hand.
+upload key. It runs when dispatched, and builds without uploading on a pull request to `dev`. With `submit`,
+`scripts/play-submit.mjs` uploads the AAB and releases it to all users on the production track; it refuses an AAB whose
+`versionName` has a `-dev` suffix. Without `submit` the AAB goes to the internal testing track, which is the only
+track the channel `dev` build may reach. A later release from `main` replaces that build for testers until the next
+dispatch with channel `dev`. `node scripts/play-submit.mjs <file.aab> --validate-only` has Play check a production
+release without submitting it.
 Secrets: `ANDROID_UPLOAD_KEYSTORE_B64` (the base64 PKCS12 keystore), `ANDROID_UPLOAD_KEYSTORE_PASSWORD`,
 `ANDROID_UPLOAD_KEY_ALIAS`, `ANDROID_UPLOAD_KEY_PASSWORD`, `PLAY_SERVICE_ACCOUNT_JSON`, and
 `GOOGLE_SERVICES_JSON` (the Firebase `google-services.json` contents). The `versionCode`
 (`TOODO_ANDROID_VERSION_CODE`) is the workflow's run number plus 100, so it only increases; the `versionName` is
 the app version, `mobile/package.json`'s `version`, which `app/build.gradle` reads and the iOS app shares (the root
-`package.json` version is the server's). Raise it once a version has shipped to the stores, with
+`package.json` version is the server's). Raise it to release a new version to the stores, with
 `npm run bump:mobile <major|minor|patch|X.Y.Z>`, which also records the native side in
 `mobile/native-version.json`. Live-update bundles are matched to this version, so the workflow first runs the check
 of `npm run check-mobile-version` and fails when the native side (`mobile/android`, `mobile/ios`, the Capacitor
 config, or the app's dependencies) changed without a new version. The signed AAB is
 always kept as the `toodo-android-aab-<versionCode>` artifact. A new Play app takes its first AAB only by hand in Play Console, so the
-upload to the internal testing track runs only when the repository variable `PLAY_UPLOAD` is `true`, which the
-owner sets after that first upload; `PLAY_RELEASE_STATUS` (default `completed`; a draft app needs `draft`) sets the
-release status. CI never publishes to production. Play re-signs what it delivers with the app signing key, so
+workflow uploads to Play only when the repository variable `PLAY_UPLOAD` is `true`, which the owner sets after that
+first upload; `submit` fails without it. `PLAY_RELEASE_STATUS` (default `completed`; a draft app needs `draft`) sets the
+release status on the internal testing track. Play re-signs what it delivers with the app signing key, so
 `assetlinks.json` lists that key's fingerprint (Play Console > App integrity > App signing) next to the upload key's.
 
-##### iOS release (TestFlight)
+##### iOS release (TestFlight and App Review)
 
-The iOS workflow (`.github/workflows/ios.yml`) uploads the app to TestFlight, where a CI build can
-be tested and attached to an App Store version for review. The workflow itself never submits a
-build for review or releases it. On each push to `main` that touches the app (not on a push to `dev`), and
-when dispatched by hand, it builds the web bundle, runs `cap sync ios`, and runs
+The iOS workflow (`.github/workflows/ios.yml`) uploads the app to TestFlight when dispatched. With `submit`,
+`scripts/app-store-submit.mjs` first checks what App Store Connect already has of the version, so a re-run uploads
+nothing twice, and after the upload it waits until Apple has processed the build, creates the App Store version (released
+automatically on approval) with its "What's new" text, attaches the build, and submits it for review. The rest of the
+listing carries over from the version before. `node scripts/app-store-submit.mjs plan --build <number>` only reads that
+state. To build, the workflow builds the web bundle, runs `cap sync ios`, and runs
 `mobile/ios/scripts/testflight.sh`. That script imports the Apple Distribution certificate into a
 temporary keychain and runs `mobile/ios/scripts/asc-profiles.mjs`, which uses the App Store
 Connect API key to enable Push Notifications and Associated Domains on `com.dubusoft.toodo`,
