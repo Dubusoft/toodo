@@ -51,8 +51,8 @@ import { parseSignal, splitDone } from "./signals.ts";
  *   MERGE_STALLED once per head. Pending CI is no stall: the claim's own merge wait (done-flow.ts mergeWait) bounds it.
  * - an open lane PR whose follow-up throws (GitHub access failed, a non-JSON answer, an unreadable store)
  *   repeatedly or stays unresolved for two issue intervals: urgent CI_FOLLOW_STUCK once per head.
- * Each merge and launch is an operation (operations.ts), keyed by PR and head SHA, so a restart never repeats it. The
- * lanes keep waiting on their own CI; nothing here replaces that wait.
+ * Each merge and launch is an operation (operations.ts), keyed by PR and head SHA, so a restart never repeats it. No
+ * lane waits on its CI: it claims done once its PR is open, and a failed check or a conflict wakes it.
  */
 
 type CiEmit = (id: string, line: string) => void;
@@ -105,7 +105,7 @@ export const mergeLaneKey = (pull: Pick<OpenPull, "repo" | "number">): string =>
 export const rebaseMessageId = (pull: OpenPull): string => `rebase-${repoName(pull.repo)}-${pull.number}-${short(pull.sha)}`;
 
 const rebaseText = (pull: OpenPull, base: string, id: string): string =>
-  `[system] ${pull.repo}#${pull.number} conflicts with ${base} at ${short(pull.sha)} (${pull.url}). Your lane is live, so no merge lane is started: rebase your branch onto origin/${base} yourself, resolve every conflict keeping the intent of both sides, run the tests, push (--force-with-lease, your own branch only) and keep your own CI wait. Confirm you got this message: dori report ack ${id}`;
+  `[system] ${pull.repo}#${pull.number} conflicts with ${base} at ${short(pull.sha)} (${pull.url}). Your lane is live, so no merge lane is started: rebase your branch onto origin/${base} yourself, resolve every conflict keeping the intent of both sides, run the tests, push (--force-with-lease, your own branch only) and claim done again at the new head right away, without waiting for CI. Confirm you got this message: dori report ack ${id}`;
 
 /** A merged PR from the last pass (GitHubEvents.mergedPulls), for closing the issue its lane was bound to. */
 type MergedPull = Pick<OpenPull, "repo" | "number" | "url" | "headRepo"> & { readonly branch?: string };
@@ -119,7 +119,7 @@ const parseIssueRef = (ref: string): { readonly repo: string; readonly number: n
 };
 
 const ciFailingText = (pull: OpenPull, id: string): string =>
-  `[system] CI is failing on ${pull.repo}#${pull.number} at ${short(pull.sha)} (${pull.url}). Keep your own CI wait: read the failing check, fix it, push and wait for green again. Confirm you got this message: dori report ack ${id}`;
+  `[system] CI is failing on ${pull.repo}#${pull.number} at ${short(pull.sha)} (${pull.url}). Read the failing check, fix it, run the repo's own checks locally, push and claim done again at the new head right away; do not wait for CI, the supervisor follows it. Confirm you got this message: dori report ack ${id}`;
 
 /** Why a pane may not receive an autonomous message now; undefined when it may (exists, runs an agent, idle). */
 const paneRefusal = (lane: Lane, panes: readonly Pane[] | Error): string | undefined => {
@@ -901,7 +901,10 @@ export class CiFollowUp {
   }
 }
 
-/** The merge lane's brief: resolve, push to the PR branch, wait for green itself, claim done; the supervisor reviews and merges. */
+/**
+ * The merge lane's brief: resolve, push to the PR branch and claim done right away; the supervisor follows the CI,
+ * reviews and merges, and wakes the lane on a failed check.
+ */
 export const mergeLaneBrief = (request: MergeLaneRequest, worktree: string): string => {
   const { pull, base, source } = request;
   return [
@@ -911,12 +914,12 @@ export const mergeLaneBrief = (request: MergeLaneRequest, worktree: string): str
     `The supervisor started this merge lane because the PR conflicts with ${base}. Lane ${source.key} owns the change; you only make it mergeable.`,
     `1. Your worktree ${worktree} is a detached checkout of origin/${pull.branch}. Run git fetch origin, merge origin/${base} into it and resolve every conflict, keeping the intent of both sides. Run the repo's tests.`,
     `2. Push to the PR branch: git push origin HEAD:${pull.branch}. Never force-push, never push to ${base} or main.`,
-    "3. Wait for CI yourself with your own monitor; fix failures and push again.",
-    `4. When every check is green (at least one passed; all skipped or neutral is not green) and the PR is mergeable, claim done at the head you pushed: dori claim-done with that head SHA. Never merge the PR yourself: the supervisor has it reviewed at that head and merges it. Push nothing after your claim.`,
+    "3. Right after the push, claim done at the head you pushed: dori claim-done with that head SHA. Do not wait for CI: the supervisor follows it.",
+    "4. If a check fails later, the supervisor wakes you: fix it, push and claim done again at the new head. Never merge the PR yourself: the supervisor has it reviewed at the claimed head and merges it once its checks are green. Push nothing after your claim without claiming again.",
     "5. If a conflict needs a product decision, ask the owner with omo's question tool ask_user_question (without that tool, report blocked to the lead) instead of guessing.",
     "",
     "## Done",
-    `PR #${pull.number} green and mergeable into ${base} at the head you pushed, and dori claim-done made at that head. The supervisor reviews and merges it.`,
+    `PR #${pull.number} pushed for merging into ${base}, and dori claim-done made at that head. The supervisor reviews and merges it once its checks are green.`,
     "",
   ].join("\n");
 };

@@ -503,8 +503,8 @@ test("every lane carries the login order, and its Browser line names the machine
   expect(browserLine(footer(lane))).toContain("(machines with a browser: none reported)");
 });
 
-test("only a lane whose Done names a merged PR is told to claim while its CI is still running", () => {
-  const line = "claim done once the PR is pushed and its CI is running or green";
+test("only a lane whose Done names a merged PR is told to claim without waiting for its CI", () => {
+  const line = "claim done once the PR is pushed and open, without waiting for its CI";
   expect(footerDoneRules(footerLane({ done: "merged acme/app#1; closed acme/app#3" }))).toContain(line);
   expect(footerDoneRules(footerLane())).not.toContain(line);
 });

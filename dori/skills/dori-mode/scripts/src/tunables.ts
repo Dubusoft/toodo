@@ -42,7 +42,8 @@ export type Tunables = {
   readonly closeAfterMin: number;
   /**
    * Minutes after a claim's window starts that the claim keeps waiting for the supervisor's merge, when its only failing
-   * Done signals are `merged` PRs it bound at their still-current head with no failed check and no conflict.
+   * Done signals are `merged` PRs it bound, or `pr` branches of PRs it bound, at their still-current head with no
+   * failed check and no conflict.
    */
   readonly mergeWaitMaxMin: number;
   /**

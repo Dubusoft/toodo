@@ -35,7 +35,7 @@ type WaitView = {
 const failedChecks = (view: WaitView) =>
   latestChecks(view.statusCheckRollup ?? []).filter((c) => c.__typename === "StatusContext" ? c.state === "FAILURE" || c.state === "ERROR" : c.status === "COMPLETED" && CHECK_FAILED.has(c.conclusion ?? ""));
 type PullView = WaitView & {
-  readonly baseRefName?: string; readonly url?: string; readonly mergeCommit?: { readonly oid?: string } | null;
+  readonly baseRefName?: string; readonly headRefName?: string; readonly url?: string; readonly mergeCommit?: { readonly oid?: string } | null;
 };
 
 export const viewPull = async (github: FlowDeps["github"], repo: string, n: number, checks: boolean): Promise<GitHubResult<PullView>> =>
@@ -164,45 +164,61 @@ const claimLine = (kind: string, lane: Lane, evidence: string, snapshot?: string
 };
 
 /**
+ * Why the supervisor cannot merge the PR a claim bound at `sha` as it reads now, else undefined: it must be OPEN at
+ * exactly that head, not a draft, not conflicting, with no failed check (running or missing checks are fine).
+ */
+const mergeBlocker = (ref: string, sha: string, view: WaitView): string | undefined => {
+  if (view.state !== "OPEN") return `${ref} is ${view.state ?? "unknown"}`;
+  if (view.headRefOid !== sha) return `${ref} head moved to ${(view.headRefOid ?? "unknown").slice(0, 10)} after the claim at ${sha.slice(0, 10)} (claim again)`;
+  if (view.isDraft) return `${ref} is a draft, which the supervisor never merges`;
+  if (conflicting(view)) return `${ref} conflicts with its base`;
+  const failed = failedChecks(view);
+  return failed.length ? `${ref} has ${failed.length} failed check(s)` : undefined;
+};
+
+/**
  * Whether a settling claim is still waiting for the supervisor's merge instead of failing: every failing Done signal is a
- * `merged` PR the claim bound, still OPEN at exactly the bound head, not a draft, not conflicting, with no failed check
- * (pending is fine), and less than `mergeWaitMaxMin` has passed since the window started. Otherwise `why` says what
- * stops the merge, for the objection. A PR that cannot be read this pass keeps the wait; the bound still ends it.
+ * `merged` PR the claim bound, or a `pr` branch a bound PR comes from, each such PR is one the supervisor can still
+ * merge (mergeBlocker), and less than `mergeWaitMaxMin` has passed since the window started. Otherwise `why` says what
+ * stops the merge, for the objection; a `pr` signal with no bound PR adds nothing to its own detail. A PR that cannot
+ * be read this pass keeps the wait; the bound still ends it.
  */
 const mergeWait = async (deps: FlowDeps, lane: Lane, failing: readonly Check[], start: number): Promise<{ readonly waiting: boolean; readonly why: string[] }> => {
   const signals = failing.map((c) => { try { return parseSignal(c.signal); } catch { return undefined; } });
-  if (!signals.length || signals.some((s) => s?.kind !== "merged")) return { waiting: false, why: [] };
+  if (!signals.length || signals.some((s) => s?.kind !== "merged" && s?.kind !== "pr")) return { waiting: false, why: [] };
   const maxMin = deps.tunables.mergeWaitMaxMin;
   const why: string[] = [];
+  let unopened = false;
   for (const s of signals) {
-    if (s?.kind !== "merged") continue;
-    const ref = `${s.repo}#${s.n}`;
-    const bound = (lane.claim?.pulls ?? []).find((p) => p.repo.toLowerCase() === s.repo.toLowerCase() && String(p.number) === s.n);
-    if (!bound) { why.push(`${ref} was not open at a head the claim recorded, so it is not merged for this claim (push, then claim again)`); continue; }
-    const r = await viewPull(deps.github, s.repo, Number(s.n), true);
-    if (!r.ok) continue;
-    const view = r.value;
-    const failed = failedChecks(view);
-    if (view.state !== "OPEN") why.push(`${ref} is ${view.state ?? "unknown"}`);
-    else if (view.headRefOid !== bound.sha) why.push(`${ref} head moved to ${(view.headRefOid ?? "unknown").slice(0, 10)} after the claim at ${bound.sha.slice(0, 10)} (claim again)`);
-    else if (view.isDraft) why.push(`${ref} is a draft, which the supervisor never merges`);
-    else if (conflicting(view)) why.push(`${ref} conflicts with its base`);
-    else if (failed.length) why.push(`${ref} has ${failed.length} failed check(s)`);
+    if (s?.kind !== "merged" && s?.kind !== "pr") continue;
+    const candidates = (lane.claim?.pulls ?? []).filter((p) => p.repo.toLowerCase() === s.repo.toLowerCase() && (s.kind === "pr" || String(p.number) === s.n));
+    // The claim records no branch, so a `pr` signal's PRs are told apart by their live head branch.
+    let found = false;
+    for (const bound of candidates) {
+      const r = await viewPull(deps.github, bound.repo, bound.number, true);
+      if (r.ok && s.kind === "pr" && r.value.headRefName !== s.branch) continue;
+      found = true;
+      const blocker = r.ok ? mergeBlocker(`${s.repo}#${bound.number}`, bound.sha, r.value) : undefined;
+      if (blocker) why.push(blocker);
+    }
+    if (found) continue;
+    if (s.kind === "pr") unopened = true;
+    else why.push(`${s.repo}#${s.n} was not open at a head the claim recorded, so it is not merged for this claim (push, then claim again)`);
   }
-  if (why.length) return { waiting: false, why };
+  if (why.length || unopened) return { waiting: false, why };
   if (deps.clock.now() - start < maxMin * 60_000) return { waiting: true, why: [] };
   return { waiting: false, why: [`not merged within ${maxMin} min of the claim (mergeWaitMaxMin): the supervisor could not merge it; check its checks, reviews and merge state`] };
 };
 
 /**
  * Whether a claim whose Done signals all read back live still waits for the supervisor to merge a PR it bound: a lane
- * ends at its green PR (a `pr` signal is live while the PR is open), and the supervisor merges only a lane that is
- * still claimed (ci-follow.ts claimGate), so closing first would leave that PR unmerged. It waits while a bound PR into
- * `ciMergeBase` is OPEN at exactly the bound head, not a draft, not conflicting, with no failed check, for less than
- * `mergeWaitMaxMin` since the window started; a PR that cannot be read this pass keeps the wait. A bound PR still open
- * that conflicts with its base is `why` instead, whatever its base or the wait: the lane must resolve it, so closing
- * would leave it unmerged. Anything else the supervisor cannot merge as it stands (MERGE_STALLED tells the lead) closes
- * the lane as before.
+ * ends once its PR is open (a `pr` signal is live once that PR's checks are green; until then mergeWait keeps the
+ * claim), and the supervisor merges only a lane that is still claimed (ci-follow.ts claimGate), so closing first would
+ * leave that PR unmerged. It waits while a bound PR into `ciMergeBase` is OPEN at exactly the bound head, not a draft,
+ * not conflicting, with no failed check, for less than `mergeWaitMaxMin` since the window started; a PR that cannot be
+ * read this pass keeps the wait. A bound PR still open that conflicts with its base is `why` instead, whatever its base
+ * or the wait: the lane must resolve it, so closing would leave it unmerged. Anything else the supervisor cannot merge
+ * as it stands (MERGE_STALLED tells the lead) closes the lane as before.
  */
 const boundMergeWait = async (deps: FlowDeps, lane: Lane, start: number): Promise<{ readonly waiting: boolean; readonly why: string[] }> => {
   const waitOver = deps.clock.now() - start >= deps.tunables.mergeWaitMaxMin * 60_000;

@@ -750,15 +750,17 @@ test("a PR GitHub cannot be read for at the claim is UNREAD in the snapshot, nev
   expect(statusOf((await at(T0).registry.read("demo-lane"))!)).toBe("done-claimed");
 });
 
-/** A lane whose Done is `pr acme/app feat/x`: its green PR #7 (into `base`) reads live while open; the claim binds it at HEAD. */
-const greenPrLane = (pr: { state: GitHubPull["state"]; base: string; mergeable?: GitHubPull["mergeable"] }) => {
+/**
+ * A lane whose Done is `pr acme/app feat/x`: its green PR #7 (into `base`) reads live while open; the claim binds it at
+ * HEAD. `checks` and `head` replace the PR's green check and its head.
+ */
+const greenPrLane = (pr: { state: GitHubPull["state"]; base: string; mergeable?: GitHubPull["mergeable"]; checks?: Parameters<typeof rollup>[0]; head?: string }) => {
   const HEAD = "c".repeat(40);
   const bound: Lane = { ...lane, done: "pr acme/app feat/x" };
-  const green = rollup([{ status: "COMPLETED", conclusion: "SUCCESS" }]);
   const deps = (ms: number): FlowDeps => {
-    world.prList = [fakePull({ state: pr.state, headRefName: "feat/x", headRefOid: HEAD, baseRefName: pr.base,
+    world.prList = [fakePull({ state: pr.state, headRefName: "feat/x", headRefOid: pr.head ?? HEAD, baseRefName: pr.base,
       mergeable: pr.mergeable ?? "MERGEABLE", mergeStateStatus: pr.mergeable === "CONFLICTING" ? "DIRTY" : "CLEAN",
-      statusCheckRollup: green, createdAt: "2026-01-01T11:00:00Z" })];
+      statusCheckRollup: rollup(pr.checks ?? [{ status: "COMPLETED", conclusion: "SUCCESS" }]), createdAt: "2026-01-01T11:00:00Z" })];
     return at(ms);
   };
   return { bound, deps, HEAD };
@@ -781,6 +783,57 @@ test("a lane that stops at its green PR into the merge base stays claimed past t
   pr.state = "MERGED";
   expect((await watchTick(deps(T0 + 31 * MIN)))[0]).toStartWith("LANE_CLOSED demo-lane closed seen-claim");
   expect(closedVia()).toEqual(["demo-lane"]);
+});
+
+test("a Done=pr claim whose CI outlasts the window stays claimed until the supervisor merges its PR, then closes", async () => {
+  livePane();
+  const pr: Parameters<typeof greenPrLane>[0] = { state: "OPEN", base: "dev", checks: [{ status: "IN_PROGRESS" }] };
+  const { bound, deps, HEAD } = greenPrLane(pr);
+  await deps(T0).registry.write(bound);
+  await claimDone(deps(T0), bound, "PR pushed");
+  expect(await watchTick(deps(T0))).toEqual(["LANE_DONE_CLAIMED demo-lane w:p1 PR pushed | verified: pr=#7 head=ccccccc checks=pending conflict=no sig=0/1"]);
+  expect(await watchTick(deps(T0 + 6 * MIN))).toEqual([]);
+  const waiting = (await at(T0).registry.read("demo-lane")) ?? bound;
+  expect(statusOf(waiting)).toBe("done-claimed");
+  expect(claimGate(waiting, { repo: "acme/app", number: 7, sha: HEAD })).toEqual({ ok: true, why: "claimed at this head" });
+  pr.state = "MERGED";
+  expect((await watchTick(deps(T0 + 20 * MIN)))[0]).toStartWith("LANE_CLOSED demo-lane closed seen-claim");
+  expect(closedVia()).toEqual(["demo-lane"]);
+});
+
+test("a Done=pr claim whose running check fails is objected to, and the claim of the fixed head waits again until merged", async () => {
+  livePane();
+  const pr: Parameters<typeof greenPrLane>[0] = { state: "OPEN", base: "dev", checks: [{ status: "IN_PROGRESS" }] };
+  const { bound, deps } = greenPrLane(pr);
+  await deps(T0).registry.write(bound);
+  await claimDone(deps(T0), bound, "PR pushed");
+  await watchTick(deps(T0));
+  pr.checks = [{ status: "COMPLETED", conclusion: "FAILURE" }];
+  expect((await watchTick(deps(T0 + 6 * MIN)))[0]).toStartWith("LANE_NOT_DONE demo-lane");
+  const refused = (await at(T0).registry.read("demo-lane"))!;
+  expect(statusOf(refused)).toBe("not-done");
+  expect(refused.objection?.reasons.at(-1)).toBe("acme/app#7 has 1 failed check(s)");
+
+  const fixed = "e".repeat(40);
+  pr.head = fixed;
+  pr.checks = [{ status: "IN_PROGRESS" }];
+  await claimDone(deps(T0 + 10 * MIN), refused, "fix pushed");
+  expect(await watchTick(deps(T0 + 10 * MIN))).toEqual(["LANE_DONE_CLAIMED demo-lane w:p1 fix pushed | verified: pr=#7 head=eeeeeee checks=pending conflict=no sig=0/1"]);
+  expect(await watchTick(deps(T0 + 16 * MIN))).toEqual([]);
+  const waiting = (await at(T0).registry.read("demo-lane"))!;
+  expect(statusOf(waiting)).toBe("done-claimed");
+  expect(claimGate(waiting, { repo: "acme/app", number: 7, sha: fixed })).toEqual({ ok: true, why: "claimed at this head" });
+  pr.state = "MERGED";
+  expect((await watchTick(deps(T0 + 20 * MIN)))[0]).toStartWith("LANE_CLOSED demo-lane closed seen-claim");
+  expect(closedVia()).toEqual(["demo-lane"]);
+});
+
+test("a Done=pr claim made after a check already failed is objected to at once", async () => {
+  livePane();
+  const { bound, deps } = greenPrLane({ state: "OPEN", base: "dev", checks: [{ status: "COMPLETED", conclusion: "FAILURE" }] });
+  await deps(T0).registry.write(bound);
+  await claimDone(deps(T0), bound, "PR pushed");
+  expect(await watchTick(deps(T0))).toEqual(["LANE_NOT_DONE demo-lane acme/app#7 has 1 failed check(s)"]);
 });
 
 test("a green PR the supervisor never merges (another base) does not hold the close, nor does one past mergeWaitMaxMin", async () => {

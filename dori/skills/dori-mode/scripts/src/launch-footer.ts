@@ -51,7 +51,7 @@ const factLines = (lane: Lane, laneRules: readonly string[], repoFacts: readonly
 const WEB_MANUAL_DONE = "- Done: the owner drives this lane from the web terminal and completes its Toodo task; there is no `Done =` signal and nothing to claim.";
 
 /** What a `merged` signal asks of the claim. */
-const MERGED_NOTE = "A `merged` signal is the supervisor's to make live: claim done once the PR is pushed and its CI is running or green. Push nothing after the claim, or claim again if you must.";
+const MERGED_NOTE = "A `merged` signal is the supervisor's to make live: claim done once the PR is pushed and open, without waiting for its CI. Push nothing after the claim, or claim again if you must.";
 
 /** What a `pr` signal asks of the branch. */
 const PR_NOTE = "A `pr <repo> <branch>` signal counts only a PR from that exact branch: push your work to it and open the PR from it (a worktree that starts detached has no branch, so create it with `git switch -c <branch>`). Never open a second PR for the same work: if you already opened one from another branch, report blocked with its link instead.";
@@ -68,7 +68,7 @@ const claimNotes = (lane: Lane): string[] => [
 /** The goal and claim rules of a lane the supervisor closes on its `Done =` signals. */
 const claimRules = (lane: Lane): string[] => [
   "- Set a goal restating the deliverable and its end condition (the `Done =` signals below decide the close), and work until it holds without asking leave for reversible steps the brief covers.",
-  "- Done: once every `Done =` signal is live and all work is pushed, run the done command below, then stop and stay idle. A lane ends at its green PR: never wait for the merge (no monitor, wait, sleep or polling loop on it). The supervisor merges the PR at the head your claim recorded and the watcher closes the lane after that merge (5 min after the claim when nothing is left to merge) unless the Dori objects; it refuses while a worktree has uncommitted or unpushed changes. On `[system] not done: <reasons>`, fix them and claim again.",
+  "- Done: once all work is pushed, your PR is open (when the work ships one) and every other `Done =` signal is live, run the done command below, then stop and stay idle. A lane ends once its PR is open: never wait for its CI or the merge (no monitor, wait, sleep or polling loop on either). The supervisor follows the CI, merges the PR at the head your claim recorded once its checks are green, and the watcher closes the lane after that merge (5 min after the claim when nothing is left to merge) unless the Dori objects; it refuses while a worktree has uncommitted or unpushed changes or a check has already failed. When a check fails or the PR conflicts after your claim, a `[system]` message wakes you: fix it, push and claim done again at the new head, again without waiting. On `[system] not done: <reasons>`, fix them and claim again.",
   ...(hasMergedSignal(lane.done) ? [`  ${MERGED_NOTE}`] : []),
   ...(hasPrSignal(lane.done) ? [`  ${PR_NOTE}`, `  ${NO_CHANGE_NOTE}`] : []),
   // The owner post contract (owner-post.ts): a lane's words never reach the owner as written.
