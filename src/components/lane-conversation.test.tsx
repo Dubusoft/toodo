@@ -788,6 +788,21 @@ describe("LaneConversation", () => {
     expect((await screen.findByText("bash")).closest("p")).toHaveTextContent(`${t.tool} bash ${t.toolNoResult}`);
   });
 
+  it("keeps a call without a result running after a user's message, until a message of the agent follows it", async () => {
+    // The lane receives the owner's message while its call runs, and its agent reads it once the call ends.
+    const received: LaneConversationEntry = { kind: "user", id: "u2", text: "Check the tests too." };
+    const read: LaneConversationEntry = { kind: "assistant", id: "a2", text: "Checking the tests next." };
+    serve(windowOf(brief, plan, build, received), windowOf(brief, plan, build, received, read));
+    const { queryClient } = renderConversation();
+    const conversation = await screen.findByRole("region", { name: "Conversation of ap-7-1" });
+    expect((await within(conversation).findByText("bash")).closest("p")).toHaveTextContent(`${t.tool} bash ${t.toolRunning}`);
+    expect(within(conversation).queryByText(t.working)).toBeNull();
+
+    await act(() => queryClient.refetchQueries());
+    expect(await within(conversation).findByText(read.text)).toBeVisible();
+    expect(within(conversation).getByText("bash").closest("p")).toHaveTextContent(`${t.tool} bash ${t.toolNoResult}`);
+  });
+
   it("shows a tool call's title on its card between the tool's name and its status, and a call without one by its name alone", async () => {
     const reading: LaneConversationEntry = {
       kind: "tool",

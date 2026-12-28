@@ -385,6 +385,33 @@ test("messages held while the session is stopped show once, where they arrived, 
   }
 });
 
+test("a message queued behind a running tool shows at once, and keeps its id once the tool ends", async () => {
+  const custody = (id: string, state: string, message?: object) => JSON.stringify({
+    type: "custom", customType: "work-custody",
+    data: { id, key: `delivery:${id}`, state, ...(message ? { payload: { message: { role: "custom", ...message } } } : {}) },
+  });
+  const shown = steered("relayed", "d1");
+  const first = { ...shown, details: { ...shown.details, display_text: "From a / b\nqueued one" } };
+  const second = steered("queued two", "d2");
+  const [brief, running, done, reply] = [user("brief"), assistant(text("on it"), call("bash")), tool("ok"), assistant(text("noted"))];
+  const queued = [
+    fileLine(brief), fileLine(running), custody("d1", "queued", first), custody("d2", "queued", second),
+    custody("other", "queued", { customType: "monitor-event", content: "not a delivery", display: true }),
+  ];
+  const ended = [
+    ...queued, fileLine(done), JSON.stringify({ type: "custom_message", ...first }),
+    JSON.stringify({ type: "custom_message", ...second }), custody("d1", "consumed"), custody("d2", "consumed"), fileLine(reply),
+  ];
+  const before = ["user:brief", "assistant:on it", "tool:bash", "user:queued one", "user:queued two"];
+  const live = await readWith([brief, running], file(...queued));
+  expect(said(live)).toEqual(before);
+  expect(sessionWindow(whole(file(...queued)), { cwd: "/repo" }).entries).toEqual(live.entries);
+  const after = await readWith([brief, running, done, reply], file(...ended));
+  expect(said(after)).toEqual([...before, "assistant:noted"]);
+  expect(after.entries.slice(3, 5)).toEqual(live.entries.slice(3));
+  expect(sessionWindow(whole(file(...ended)), { cwd: "/repo" }).entries).toEqual(after.entries);
+});
+
 test("a live read's window, with system items and tool calls lacking the file's runtimeItemKey, is placed too", async () => {
   const system = { role: "system", content: JSON.stringify([text(SECRET_SYSTEM)]) };
   const [brief, a1, done, a2] = [user("brief"), assistant(text("one"), call("bash")), tool("ok"), assistant(text("two"))];
