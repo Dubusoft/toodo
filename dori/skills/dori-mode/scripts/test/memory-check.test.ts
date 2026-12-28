@@ -1,6 +1,6 @@
 import { fakeGitHubApi } from "./fake-github.ts";
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
-import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { DEFAULT_MEMORY_LIMITS, type MemoryLimits } from "../src/config.ts";
@@ -244,6 +244,25 @@ test("a memory repo git cannot read leaves system memory UNCHECKED, not zero", a
   expect(report.unchecked).toHaveLength(1);
   expect(report.unchecked[0]).toStartWith("system memory: git ls-tree HEAD in ");
   expect(renderMemoryReport(report)).toContain("SYSTEM unknown (see UNCHECKED)");
+});
+
+test("system memory sizing does not run a planted promisor remote", async () => {
+  const { deps, memory } = await setup("## Open\n");
+  const marker = join(state.dir, "upload-pack-ran");
+  const uploadPack = join(state.dir, "upload-pack");
+  const blob = (await run(["git", "-C", memory, "rev-parse", "HEAD:system/human.md"])).out.trim();
+  rmSync(join(memory, ".git", "objects", blob.slice(0, 2), blob.slice(2)));
+  await git(memory, "config", "core.repositoryformatversion", "1");
+  await git(memory, "config", "extensions.partialclone", "o");
+  await git(memory, "config", "remote.o.promisor", "true");
+  await git(memory, "config", "remote.o.url", state.dir);
+  writeFileSync(uploadPack, `#!/bin/sh\ntouch '${marker}'\nexit 1\n`, { mode: 0o700 });
+  await git(memory, "config", "remote.o.uploadpack", uploadPack);
+  await git(memory, "ls-tree", "-r", "-l", "HEAD");
+  expect(existsSync(marker)).toBe(true);
+  rmSync(marker);
+  await checkMemory(deps, "/home/test");
+  expect(existsSync(marker)).toBe(false);
 });
 
 test("the daily check names system memory over omo's advisory once, then again only after 1 KB more", async () => {

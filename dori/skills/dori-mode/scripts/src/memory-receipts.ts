@@ -4,7 +4,8 @@ import { join } from "node:path";
 import { isRecord } from "./guards.ts";
 import { readJsonState, replaceFileDurable } from "./durable-write.ts";
 import type { FlowDeps } from "./done-flow.ts";
-import type { Runner } from "./run.ts";
+import { commitFiles, type GitPort, readChanges, readLog, restoreFile, unstageFiles } from "./runner/clean-git.ts";
+import { defaultRunnerDir, RUNNER_PATHS } from "./runner/fs-safety.ts";
 
 /**
  * Keeps omo's agreement-event receipts from growing system/ without bound. omo appends one
@@ -71,8 +72,9 @@ const appendToArchive = (archive: string | undefined, moved: readonly string[]):
  * When each receipt was first added: one `git log -p` over agreements.md's history, oldest commit first, so the first
  * `+` line naming a hash is the commit that added it. omo rewrites the file sorted, so line order says nothing.
  */
-const receiptAges = async (run: Runner, repo: string): Promise<Map<string, number>> => {
-  const r = await run(["git", "-C", repo, "log", "--reverse", "--format=%x00%ct", "-p", "--unified=0", "--no-color", "--no-ext-diff", "--", AGREEMENTS_FILE], { timeoutMs: 60_000 });
+const receiptAges = async (port: GitPort, repo: string): Promise<Map<string, number>> => {
+  const r = await readLog(port, repo, ["--reverse", "--format=%x00%ct", "-p", "--unified=0",
+    "--no-color", "--no-ext-diff", "--", AGREEMENTS_FILE]);
   if (r.code !== 0) throw gitError("log", r);
   const ages = new Map<string, number>();
   for (const chunk of r.out.split("\0")) {
@@ -87,9 +89,8 @@ const receiptAges = async (run: Runner, repo: string): Promise<Map<string, numbe
   return ages;
 };
 
-const T = { timeoutMs: 20_000 };
-const gitError = (what: string, r: { readonly code: number; readonly out: string; readonly err: string }): MemoryReceiptsError =>
-  new MemoryReceiptsError(`git ${what}: ${(r.err || r.out).trim().split("\n")[0]?.slice(0, 120) || `exit ${r.code}`}`);
+const gitError = (what: string, r: { readonly code?: number; readonly out?: string; readonly err: string }): MemoryReceiptsError =>
+  new MemoryReceiptsError(`git ${what}: ${(r.err || r.out || "").trim().split("\n")[0]?.slice(0, 120) || `exit ${r.code}`}`);
 
 const fsStep = <V>(what: string, step: () => V): V => {
   try { return step(); }
@@ -106,23 +107,28 @@ type RepoOutcome =
  * Archives one repo's old receipts and commits both files, only from a clean worktree with no index lock. A failed
  * add or commit restores both paths to HEAD, so the worktree is left as it was found; the error is then thrown.
  */
-const archiveRepoReceipts = async (run: Runner, repo: string): Promise<RepoOutcome> => {
+const archiveRepoReceipts = async (port: GitPort, repo: string): Promise<RepoOutcome> => {
   const agreementsPath = join(repo, AGREEMENTS_FILE);
   const text = fsStep(`read ${AGREEMENTS_FILE}`, () => readFileSync(agreementsPath, "utf8"));
   const total = new Set(receiptsIn(text)).size;
   if (total <= RECEIPTS_ARCHIVE_AT) return { kind: "under", total };
   if (existsSync(join(repo, ".git", "index.lock"))) return { kind: "busy", reason: "index.lock exists" };
-  const status = await run(["git", "-C", repo, "status", "--porcelain"], T);
-  if (status.code !== 0) throw gitError("status", status);
-  if (status.out.trim()) return { kind: "busy", reason: "uncommitted changes" };
-  const split = splitReceipts(text, await receiptAges(run, repo), RECEIPTS_KEEP);
+  const status = await readChanges(port, repo, "normal");
+  if (!status.ok) throw gitError("status", status);
+  if (status.entries.length) return { kind: "busy", reason: "uncommitted changes" };
+  const split = splitReceipts(text, await receiptAges(port, repo), RECEIPTS_KEEP);
+  const files = [AGREEMENTS_FILE, RECEIPTS_ARCHIVE_FILE];
   const archivePath = join(repo, RECEIPTS_ARCHIVE_FILE);
   const archiveExisted = existsSync(archivePath);
   const archive = archiveExisted ? fsStep(`read ${RECEIPTS_ARCHIVE_FILE}`, () => readFileSync(archivePath, "utf8")) : undefined;
   const restore = async (): Promise<void> => {
-    await run(["git", "-C", repo, "reset", "-q", "HEAD", "--", AGREEMENTS_FILE, RECEIPTS_ARCHIVE_FILE], T);
-    await run(["git", "-C", repo, "checkout", "-q", "HEAD", "--", AGREEMENTS_FILE, ...(archiveExisted ? [RECEIPTS_ARCHIVE_FILE] : [])], T);
-    if (!archiveExisted) rmSync(archivePath, { force: true });
+    const reset = await unstageFiles(port, repo, files);
+    if (reset.code !== 0) throw gitError("reset", reset);
+    if (!archiveExisted) fsStep(`remove ${RECEIPTS_ARCHIVE_FILE}`, () => rmSync(archivePath, { force: true }));
+    for (const file of archiveExisted ? files : [AGREEMENTS_FILE]) {
+      const restored = await restoreFile(port, repo, file);
+      if (restored.code !== 0) throw gitError("checkout", restored);
+    }
   };
   try {
     fsStep(`write ${RECEIPTS_ARCHIVE_FILE}`, () => {
@@ -130,11 +136,8 @@ const archiveRepoReceipts = async (run: Runner, repo: string): Promise<RepoOutco
       writeFileSync(archivePath, appendToArchive(archive, split.moved));
     });
     fsStep(`write ${AGREEMENTS_FILE}`, () => writeFileSync(agreementsPath, split.text));
-    const add = await run(["git", "-C", repo, "add", "--", AGREEMENTS_FILE, RECEIPTS_ARCHIVE_FILE], T);
-    if (add.code !== 0) throw gitError("add", add);
-    // Memory repos carry no user config, so the identity is given here; hooks are omo's business, not this commit's.
-    const commit = await run(["git", "-C", repo, "-c", "user.name=Dori", "-c", "user.email=dori@omo.local", "commit", "-q", "--no-verify", "-m", RECEIPTS_COMMIT_MESSAGE], T);
-    if (commit.code !== 0) throw gitError("commit", commit);
+    const commit = await commitFiles(port, repo, files, RECEIPTS_COMMIT_MESSAGE);
+    if (commit.code !== 0) throw gitError(commit.step ?? "commit", commit);
   } catch (e) {
     await restore();
     throw e;
@@ -168,9 +171,10 @@ export const receiptSweep = async (deps: Pick<FlowDeps, "run" | "clock" | "confi
   mkdirSync(deps.config.stateDir, { recursive: true });
   replaceFileDurable(path, JSON.stringify({ at: now }), 0o600, `${path}.${process.pid}.tmp`);
   const warnings: string[] = [];
+  const port = { run: deps.run, dir: join(defaultRunnerDir(home), RUNNER_PATHS.git) };
   for (const [name, repo] of agentRepos(home)) {
     let outcome: RepoOutcome;
-    try { outcome = await archiveRepoReceipts(deps.run, repo); }
+    try { outcome = await archiveRepoReceipts(port, repo); }
     catch (e) {
       if (!(e instanceof MemoryReceiptsError)) throw e;
       warnings.push(`MEMORY_RECEIPTS_WARN ${name}: ${e.message}`);

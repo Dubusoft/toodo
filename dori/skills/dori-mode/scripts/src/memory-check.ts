@@ -6,6 +6,7 @@ import { isRecord } from "./guards.ts";
 import { readJsonState, replaceFileDurable } from "./durable-write.ts";
 import type { DoriConfig } from "./config.ts";
 import type { FlowDeps } from "./done-flow.ts";
+import { localGit } from "./runner/clean-git.ts";
 import { Repos } from "./repos.ts";
 import type { Runner } from "./run.ts";
 
@@ -139,9 +140,10 @@ const T = { timeoutMs: 20_000 };
 /**
  * omo's own estimate (its memory status check): every committed system/**\/*.md blob at HEAD, UTF-8 bytes summed,
  * divided by 4 and floored. Read from git, not the working tree, so the number is the one omo warns with.
+ * A lane can write this repo's config, and sizing a missing blob would run the planted remote's upload-pack.
  */
 const systemMemory = async (run: Runner, repo: string): Promise<SystemMemory> => {
-  const r = await run(["git", "-C", repo, "ls-tree", "-r", "-l", "-z", "HEAD", "--", "system"], T);
+  const r = await localGit(run)(["git", "-C", repo, "ls-tree", "-r", "-l", "-z", "HEAD", "--", "system"], T);
   if (r.code !== 0) throw new MemoryCheckError(`git ls-tree HEAD in ${repo}: ${(r.err || r.out).trim().split("\n")[0]?.slice(0, 120) || `exit ${r.code}`}`);
   let bytes = 0;
   let files = 0;

@@ -1,5 +1,5 @@
 /**
- * Host Git borrows the checkout, index and objects, never the lane's command settings. A private git directory
+ * Host Git borrows the checkout, index and objects, never the repository's command settings. A private git directory
  * keeps even a concurrent config edit out of operations that execute filters or contact a remote. System and
  * global filters (including Git LFS) still apply. Without a repo-only driver Git compares raw bytes: bytes equal
  * to the committed blob are already committed, and a stat change with different bytes reads as modified. A
@@ -79,7 +79,7 @@ const config = async (port: GitPort, root: string, storage?: string): Promise<Ra
   return { ...result, out: `${lines.join("\n")}\n` };
 };
 
-type Checkout = { readonly git: Runner; readonly gitDir: string; readonly refs: string };
+type Checkout = { readonly git: Runner; readonly gitDir: string; readonly refs: string; readonly head: string };
 
 /** Resolve HEAD without dereferencing objects. A missing or unborn HEAD is unreadable, never a clean checkout. */
 const isolated = async <T>(
@@ -120,7 +120,7 @@ const isolated = async <T>(
           GIT_INDEX_FILE: join(gitDir, "index"), GIT_OBJECT_DIRECTORY: join(common, "objects"), GIT_OPTIONAL_LOCKS: "0",
         },
       });
-      return await act({ git, gitDir, refs: refs.out });
+      return await act({ git, gitDir, refs: refs.out, head });
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -156,6 +156,28 @@ export const readChanges = async (port: GitPort, path: string, untracked: "norma
   const result = await inspect(port, path, untracked);
   return "code" in result ? { ok: false, err: result.err || "Git status unreadable" } : { ok: true, entries: result.entries };
 };
+
+export const readLog = (port: GitPort, path: string, args: readonly string[]): Promise<Ran> =>
+  isolated(port, path, ({ git }) => git(["log", ...args], { timeoutMs: 60_000, raw: true }));
+
+/** Commit from a clean index. The private refs omit real reflogs and other worktrees, so never prune shared
+ * objects here. Advance the real branch only if nobody else has committed since we detached HEAD. */
+export const commitFiles = (
+  port: GitPort, path: string, files: readonly string[], message: string,
+): Promise<Ran & { readonly step?: "add" }> =>
+  isolated(port, path, async ({ git, head }) => {
+    const added = await git(["--literal-pathspecs", "add", "--", ...files]);
+    if (added.code !== 0) return { ...added, step: "add" as const };
+    const committed = await git(["-c", "user.name=Dori", "-c", "user.email=dori@omo.local",
+      "-c", "gc.auto=0", "-c", "maintenance.auto=false", "commit", "-q", "--no-verify", "-m", message]);
+    if (committed.code !== 0) return committed;
+    const tip = await git(["rev-parse", "--verify", "HEAD"]);
+    if (tip.code !== 0) return tip;
+    return local(port, path, ["update-ref", "-m", `commit: ${message}`, "HEAD", tip.out.trim(), head]);
+  });
+
+export const unstageFiles = (port: GitPort, path: string, files: readonly string[]): Promise<Ran> =>
+  isolated(port, path, ({ git }) => git(["--literal-pathspecs", "reset", "-q", "HEAD", "--", ...files]));
 
 export const restoreFile = (port: GitPort, path: string, file: string): Promise<Ran> =>
   isolated(port, path, ({ git }) => git(["--literal-pathspecs", "checkout", "--", file]));
