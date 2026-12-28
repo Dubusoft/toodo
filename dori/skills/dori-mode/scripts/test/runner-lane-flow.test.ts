@@ -125,6 +125,23 @@ test("lane.start on the runner, its lane.started, then a done report make exactl
   expect(t.emitted).toEqual([]);
 });
 
+test("a report a lane sent again under its requestId is one report row and one journal event", async () => {
+  const t = await setup();
+  const runnerDir = join(t.s.dir, "runner");
+  mkdirSync(runnerDir, { mode: 0o700 });
+  const outbox = new Outbox(runnerDir, { now: () => T0 });
+  cleanups.push(() => { outbox.close(); });
+  for (let i = 0; i < 2; i++) outbox.append("lane.report", { key: "lane-a", kind: "milestone", text: "PR #5 open", requestId: "req-1" });
+  for (const row of outbox.unacked(0)) {
+    const sent = runnerEvent({ runner: "worker-a", gen: 1, epoch: 1 }, row.seq, row.type, row.body) as AnyRunnerEvent;
+    await acceptLaneEvent(t.hub, "worker-a", decodeFrame(encodeFrame(sent), "runner") as AnyRunnerEvent);
+  }
+  await t.route();
+  const rows = t.store.list({ lane: "lane-a" });
+  expect(rows).toHaveLength(1);
+  expect(t.journal).toEqual([`lane-report:${rows[0]?.id}`]);
+});
+
 test("the same milestone text twice is two report rows and two journal events", async () => {
   const t = await setup();
   for (let i = 0; i < 2; i++) await acceptLaneEvent(t.hub, "worker-a", t.event("lane.report", { key: "lane-a", kind: "milestone", text: "PR #5 open, CI green" }));

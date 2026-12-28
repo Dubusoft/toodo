@@ -4,6 +4,7 @@ import { isRecord } from "../guards.ts";
 import { RUNNER_PATHS } from "./fs-safety.ts";
 import { isReportKind } from "./report-kinds.ts";
 import type { LaneNotice } from "./lanes.ts";
+import type { OutboxBody } from "./outbox.ts";
 import type { RunnerEventBodies, RunnerEventType } from "./protocol.ts";
 import type { Connector, Listener, Transport } from "./transport.ts";
 import { LaneFileError } from "../lane-file-contract.ts";
@@ -16,7 +17,8 @@ import { GITHUB_OP_CODES, parseGitHubOpRequest, type GitHubOpReply, type GitHubO
 /**
  * The lane socket `<runnerDir>/sock/lane.d/lane` (design 2.5): one JSON request line in, one JSON reply line out, many per
  * connection. Verbs:
- * - `{kind: <report kind>, key, token, text, evidence?}`: the report goes to the outbox as `lane.report`; `{ok}`.
+ * - `{kind: <report kind>, key, token, text, evidence?, requestId?}`: the report goes to the outbox as `lane.report`;
+ *   `{ok}`. A lane that got no answer sends the same `requestId` again, and the outbox stores the report once.
  * - `{kind: "status", key, token}`: the lane's status as the supervisor last pushed it with `lane.notify`
  *   (`{ok, status, objection, claim}`; before any notify `working` with no objection and no claim).
  * - `{kind: "ack", key, token, id}`: publishes `lane.ack {key, id}`; `{ok}`.
@@ -30,12 +32,23 @@ import { GITHUB_OP_CODES, parseGitHubOpRequest, type GitHubOpReply, type GitHubO
  *   supervisor decides (github-op.ts, lane-pr.ts). It also runs `pr-create` and `pr-status`; the runner runs `push` and
  *   `fetch` (runner-git-op.ts) in the checkout `dir`, which with `sha` and `lease` stays on this machine.
  *   `{ok, result}` or a refusal; the request is never logged.
- * Every verb needs the key's own token (`RUNNER_LANE_AUTH_FAILED`). A failure is `{ok:false, code, detail}`.
+ * Every verb needs the key's own token (`RUNNER_LANE_AUTH_FAILED`). A failure is `{ok:false, code, detail}`;
+ * `RUNNER_STOPPING` asks the lane to send the request again, once the restarted runner listens.
  * Every well-formed `secret` and `secret-run` request, allowed or refused, leaves one `audit` entry (secret-audit.ts):
  * lane, verb, target, outcome, refusal code and granted names, never a value.
  */
 
 export const LANE_SOCKET = "lane";
+
+/**
+ * How long a lane's call outlasts a restart: the lane CLI keeps trying to reach the runner for this long, and the
+ * runner keeps a request waiting for its supervisor link as long. An update installs tools and dependencies between
+ * stopping the service and starting it again, which takes minutes.
+ */
+export const LANE_CALL_BUDGET_MS = 10 * 60_000;
+
+/** The refusal of a request a stopping runner did not carry out, or whose repeat is safe: the lane sends it again. */
+export const RUNNER_STOPPING = "RUNNER_STOPPING";
 
 /**
  * The lane socket's own 0700 directory under `sock/`. A Linux lane sandbox binds this directory, not the socket file: a
@@ -50,7 +63,7 @@ export const laneSocketPath = (runnerDir: string): string => join(runnerDir, RUN
 /** How a lane's `dori` dials the lane socket: the `lane.d` path. */
 export const connectLaneSocket = (runnerDir: string, connect: (path: string) => Connector): Connector => connect(laneSocketPath(runnerDir));
 
-type Publish = <T extends RunnerEventType>(type: T, body: RunnerEventBodies[T]) => void;
+type Publish = <T extends RunnerEventType>(type: T, body: OutboxBody<T>) => void;
 
 /** The runner's answer to a `secret` request: the values by name, or a refusal. */
 export type SecretGrant =
@@ -83,6 +96,9 @@ export type LaneSocketLanes = {
 
 /** A `secretCommands` op name. */
 const SECRET_OP = /^[a-z][a-z0-9-]{0,63}$/;
+
+/** A report's `requestId`: a random id the lane CLI makes for one invocation. */
+const REQUEST_ID = /^[A-Za-z0-9-]{1,64}$/;
 
 const str = (v: unknown): v is string => typeof v === "string";
 
@@ -205,6 +221,7 @@ export const serveLaneSocket = (listener: Listener, lanes: LaneSocketLanes, publ
           }
           if (!result.ok) {
             if (!exec) answer({ ok: false, code: result.code, detail: result.detail });
+            else if (result.code === RUNNER_STOPPING) answer({ ok: false, code: result.code, detail: result.detail });
             else if (result.code === "RUNNER_SECRET_FAILED") answer({ ok: false, code: "RUNNER_SECRET_EXEC_FAILED" });
             else refuse();
             return;
@@ -232,6 +249,10 @@ export const serveLaneSocket = (listener: Listener, lanes: LaneSocketLanes, publ
         bad("reply needs replyTo and replyToken (both, and only on reply or blocked)"); return;
       }
       if (answering && req.kind !== "reply" && req.kind !== "blocked") { bad("replyTo and replyToken go only with reply and blocked"); return; }
+      const requestId = req.requestId;
+      if (requestId !== undefined && (!str(requestId) || !REQUEST_ID.test(requestId))) {
+        bad("requestId must be 1-64 letters, digits or dashes"); return;
+      }
       if (req.kind === "ack" && (!str(req.id) || !req.id)) { bad("ack needs an id"); return; }
       if (!lanes.tokenFor(req.key, req.token)) {
         log(`RUNNER_LANE_AUTH_FAILED key=${req.key}`);
@@ -251,7 +272,8 @@ export const serveLaneSocket = (listener: Listener, lanes: LaneSocketLanes, publ
       try {
         const files = req.kind === "done" ? lanes.reportFiles?.(req.key) : undefined;
         publish("lane.report", { key: req.key, kind: req.kind as RunnerEventBodies["lane.report"]["kind"], text: req.text as string, ...(str(req.evidence) && req.evidence ? { evidence: req.evidence } : {}), ...(files ? { files } : {}),
-          ...(answering ? { replyTo: req.replyTo as string, token: req.replyToken as string } : {}) });
+          ...(answering ? { replyTo: req.replyTo as string, token: req.replyToken as string } : {}),
+          ...(requestId !== undefined ? { requestId } : {}) });
         reply({ ok: true });
       } catch (error) {
         const failure = error instanceof LaneFileError ? error : new LaneFileError("LANE_REPORT_STORE_FAILED", req.key,

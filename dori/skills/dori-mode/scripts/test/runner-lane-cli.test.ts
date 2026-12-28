@@ -6,9 +6,10 @@ import { join } from "node:path";
 import { heavyDirOf, laneCliMain } from "../src/runner/lane-cli.ts";
 import { serveLaneSocket } from "../src/runner/lanes.ts";
 import type { RunnerEventType } from "../src/runner/protocol.ts";
-import type { Connector, Transport } from "../src/runner/transport.ts";
+import type { Connector, Listener, Transport } from "../src/runner/transport.ts";
+import { Outbox } from "../src/runner/outbox.ts";
 import type { Runner } from "../src/run.ts";
-import { memoryNetwork } from "./support/memory-transport.ts";
+import { memoryNetwork, memoryPair } from "./support/memory-transport.ts";
 import { connectUnix, listenUnix } from "../src/runner/unix-transport.ts";
 import { parseRequestText } from "../src/runner/decision-text.ts";
 import { LaneFileError, treeDigest } from "../src/lane-file-contract.ts";
@@ -26,7 +27,13 @@ const io = () => {
 const laneSocket = (capture?: () => LaneOutputFiles | undefined) => {
   const net = memoryNetwork();
   const published: [RunnerEventType, unknown][] = [];
-  serveLaneSocket(net.listener, { tokenFor: (key, token) => key === "lane-a" && token === "tok-a", ...(capture ? { reportFiles: capture } : {}) }, (type, body) => { published.push([type, body]); }, () => {});
+  // Each invocation's random request id is kept apart, so `published` holds what the supervisor gets.
+  const requestIds: unknown[] = [];
+  serveLaneSocket(net.listener, { tokenFor: (key, token) => key === "lane-a" && token === "tok-a", ...(capture ? { reportFiles: capture } : {}) }, (type, body) => {
+    const { requestId, ...event } = body as { requestId?: string };
+    requestIds.push(requestId);
+    published.push([type, event]);
+  }, () => {});
   const requests: Record<string, unknown>[] = [];
   // The in-memory link delivers on pump(); pumping on each send delivers the request and the socket's reply in order.
   const connect: Connector = async () => {
@@ -38,7 +45,7 @@ const laneSocket = (capture?: () => LaneOutputFiles | undefined) => {
       get open() { return link.open; },
     } satisfies Transport;
   };
-  return { connect, published, requests };
+  return { connect, published, requests, requestIds };
 };
 
 test("claim-done and report done share authenticated capture without extra CLI arguments or client file paths", async () => {
@@ -55,9 +62,11 @@ test("claim-done and report done share authenticated capture without extra CLI a
   expect(captures).toBe(2);
   expect(sock.published[0]).toEqual(sock.published[1]);
   for (const request of sock.requests) {
-    expect(Object.keys(request).sort()).toEqual(["evidence", "key", "kind", "text", "token"]);
-    expect(request).toEqual({ kind: "done", key: "lane-a", token: "tok-a", text: "same", evidence: "same" });
+    expect(Object.keys(request).sort()).toEqual(["evidence", "key", "kind", "requestId", "text", "token"]);
+    expect(request).toEqual({ kind: "done", key: "lane-a", token: "tok-a", text: "same", evidence: "same", requestId: expect.any(String) });
   }
+  // Two invocations are two reports, even with the same words.
+  expect(new Set(sock.requestIds).size).toBe(2);
 });
 
 test("typed capture refusal makes the unchanged CLI exit nonzero with the complete repair message", async () => {
@@ -92,7 +101,7 @@ test("a reply needs --to and --token and carries them; blocked takes them to han
   expect(await laneCliMain(["report", "lane-a", "blocked", "--text", "stuck"], { env, connect: sock.connect, ...ok.deps })).toBe(0);
   expect(ok.out).toEqual(["LANE_REPORTED lane-a reply (through the runner)", "LANE_REPORTED lane-a blocked (through the runner)", "LANE_REPORTED lane-a blocked (through the runner)"]);
   // The lane token stays `token`; the question's token travels as `replyToken` and leaves the runner as `token`.
-  expect(sock.requests[0]).toEqual({ kind: "reply", key: "lane-a", token: "tok-a", text: "Yes, it keeps\nthe old format.", replyTo: "42", replyToken: "abcd" });
+  expect(sock.requests[0]).toEqual({ kind: "reply", key: "lane-a", token: "tok-a", text: "Yes, it keeps\nthe old format.", replyTo: "42", replyToken: "abcd", requestId: expect.any(String) });
   expect(sock.published).toEqual([
     ["lane.report", { key: "lane-a", kind: "reply", text: "Yes, it keeps\nthe old format.", replyTo: "42", token: "abcd" }],
     ["lane.report", { key: "lane-a", kind: "blocked", text: "lead please", replyTo: "43", token: "ef01" }],
@@ -147,7 +156,7 @@ test("over a real unix socket the lane socket answers a report and refuses a for
   try {
     const ok = io();
     expect(await laneCliMain(["report", "lane-a", "milestone", "--text", "PR open"], { env, connect: connectUnix(path), ...ok.deps })).toBe(0);
-    expect(published).toEqual([["lane.report", { key: "lane-a", kind: "milestone", text: "PR open" }]]);
+    expect(published).toEqual([["lane.report", { key: "lane-a", kind: "milestone", text: "PR open", requestId: expect.any(String) }]]);
     const forged = io();
     expect(await laneCliMain(["report", "lane-a", "done", "--text", "x"], { env: { ...env, DORI_LANE_TOKEN: "stolen" }, connect: connectUnix(path), ...forged.deps })).toBe(1);
     expect(forged.err[0]).toStartWith("RUNNER_LANE_AUTH_FAILED");
@@ -275,7 +284,7 @@ test("the token falls back to briefs/<key>.token under the runner dir", async ()
   expect(requests).toEqual([{ kind: "status", key: "lane-a", token: "file-tok" }]);
 });
 
-test("the socket client retries ENOENT/ECONNREFUSED every second for 60 s on the injected clock", async () => {
+test("the socket client retries ENOENT/ECONNREFUSED every second for 10 minutes, saying so once", async () => {
   let now = 0;
   const sleeps: number[] = [];
   const clock = { now: () => now, sleep: async (ms: number) => { sleeps.push(ms); now += ms; } };
@@ -290,19 +299,130 @@ test("the socket client retries ENOENT/ECONNREFUSED every second for 60 s on the
   const ok = io();
   expect(await laneCliMain(["lane", "status"], { env, connect: flaky, clock, ...ok.deps })).toBe(0);
   expect(sleeps).toEqual([1000, 1000, 1000]);
+  expect(ok.err).toEqual([expect.stringMatching(/^dori: the runner is not answering.* waiting up to 10 minutes/)]);
 
   now = 0; sleeps.length = 0;
   const never: Connector = async () => { throw Object.assign(new Error("connect ENOENT /x"), { code: "ENOENT" }); };
   const bad = io();
   expect(await laneCliMain(["lane", "status"], { env, connect: never, clock, ...bad.deps })).toBe(1);
-  expect(bad.err[0]).toStartWith("RUNNER_LANE_SOCKET_UNAVAILABLE");
-  expect(sleeps).toHaveLength(60);
-  expect(now).toBe(60_000);
+  expect(bad.err).toEqual([
+    expect.stringMatching(/^dori: the runner is not answering/),
+    expect.stringMatching(/^RUNNER_LANE_SOCKET_UNAVAILABLE .* 600 s$/),
+  ]);
+  expect(sleeps).toHaveLength(600);
+  expect(now).toBe(600_000);
 
   const other: Connector = async () => { throw Object.assign(new Error("denied"), { code: "EACCES" }); };
   const eacces = io();
   expect(await laneCliMain(["lane", "status"], { env, connect: other, clock, ...eacces.deps })).toBe(1);
-  expect(sleeps).toHaveLength(60);
+  expect(sleeps).toHaveLength(600);
+});
+
+/** A clock whose sleeps pass at once and are counted. */
+const steppingClock = () => {
+  let now = 0;
+  const clock = { sleeps: 0, now: () => now, sleep: async (ms: number) => { clock.sleeps += 1; now += ms; } };
+  return clock;
+};
+
+/**
+ * A runner over a durable outbox whose process dies once, before or after storing the first event: the lane's link
+ * closes unanswered and the next connection reaches a new runner that opened the same outbox directory again.
+ */
+const dyingRunner = (dies: "before-append" | "after-append") => {
+  const dir = mkdtempSync(join(tmpdir(), "runner-lane-restart-"));
+  dirs.push(dir);
+  let outbox = new Outbox(dir, { now: () => 0 });
+  let died = false;
+  const connect: Connector = async () => {
+    const pair = memoryPair();
+    const die = (): void => {
+      died = true;
+      outbox.close();
+      outbox = new Outbox(dir, { now: () => 0 });
+      pair.sever("runner killed");
+    };
+    const listener: Listener = { onConnection: (handler) => { handler(pair.supervisor); return () => {}; }, close: () => {} };
+    serveLaneSocket(listener, { tokenFor: () => true }, (type, body) => {
+      if (!died && dies === "before-append") { die(); return; }
+      outbox.append(type, body);
+      if (!died) die();
+    }, () => {});
+    return { ...pair.runner, send: (line) => { pair.runner.send(line); pair.pump(); } };
+  };
+  return { connect, rows: () => outbox.unacked(0), close: () => { outbox.close(); } };
+};
+
+for (const dies of ["before-append", "after-append"] as const) {
+  test.each([
+    ["report", ["report", "lane-a", "blocked", "--text", "stuck"]],
+    ["claim-done", ["claim-done", "lane-a", "--evidence", "abc123"]],
+  ])(`%s sent to a runner killed ${dies} succeeds after its restart and is stored once`, async (_name, args) => {
+    const runner = dyingRunner(dies);
+    const clock = steppingClock();
+    const o = io();
+    try {
+      expect(await laneCliMain(args, { env, connect: runner.connect, clock, ...o.deps })).toBe(0);
+      expect(runner.rows()).toHaveLength(1);
+      expect(runner.rows()[0]?.body).not.toHaveProperty("requestId");
+      expect(clock.sleeps).toBe(1);
+      expect(o.err).toEqual([expect.stringMatching(/^dori: the runner is not answering/)]);
+    } finally { runner.close(); }
+  });
+}
+
+/** A connector that answers each request with the next scripted reply; `undefined` closes the link unanswered. */
+const answering = (replies: (object | undefined)[], requests: object[]): Connector => async () => {
+  const pair = memoryPair();
+  pair.supervisor.onLine((line) => {
+    requests.push(JSON.parse(line));
+    const reply = replies.shift();
+    if (reply) pair.supervisor.send(JSON.stringify(reply)); else pair.sever("runner killed");
+  });
+  return { ...pair.runner, send: (line) => { pair.runner.send(line); pair.pump(); } };
+};
+
+const STOPPING = { ok: false, code: "RUNNER_STOPPING", detail: "the runner is stopping; send the request again" };
+
+test.each([
+  ["report ack", ["report", "ack", "m-1"], { ok: true }],
+  ["lane status", ["lane", "status"], { ok: true, status: "working" }],
+  ["toodo get", ["toodo", "get"], { ok: true, text: "task" }],
+  ["secret names", ["secret", "names"], { ok: true, values: {} }],
+  ["secret exec", ["secret", "exec", "--", "/usr/bin/true"], { ok: true, values: {}, revoked: [] }],
+  ["pr create", ["pr", "create", "--repo", "a/b", "--head", "x", "--title", "t"], { ok: true, result: {} }],
+])("%s is sent again after an unanswered close and after RUNNER_STOPPING", async (_name, args, reply) => {
+  const requests: object[] = [];
+  const clock = steppingClock();
+  const o = io();
+  expect(await laneCliMain(args, { env, connect: answering([undefined, STOPPING, reply], requests), clock, ...o.deps })).toBe(0);
+  expect(requests).toHaveLength(3);
+  expect(requests[2]).toEqual(requests[0] as object);
+  expect(clock.sleeps).toBe(2);
+  expect(o.err).toHaveLength(1);
+});
+
+test("closes without an answer end after the same 10 minutes", async () => {
+  const clock = steppingClock();
+  const o = io();
+  expect(await laneCliMain(["lane", "status"], { env, connect: answering([], []), clock, ...o.deps })).toBe(1);
+  expect(o.err.at(-1)).toBe("RUNNER_LANE_SOCKET_CLOSED the runner closed the lane socket without an answer");
+  expect(clock.now()).toBe(600_000);
+});
+
+test("secret run is never sent again once it may have run, only when the runner says it did not send it", async () => {
+  const done = { ok: true, exitCode: 0, stdout: "", stderr: "", truncated: false };
+  const lost: object[] = [];
+  const closed = io();
+  const clock = steppingClock();
+  expect(await laneCliMain(["secret", "run", "deploy"], { env, connect: answering([undefined, done], lost), clock, ...closed.deps })).toBe(1);
+  expect(lost).toHaveLength(1);
+  expect(clock.sleeps).toBe(0);
+  expect(closed.err).toEqual([expect.stringMatching(/^RUNNER_LANE_SOCKET_CLOSED .*may have run, so it was not sent again/)]);
+
+  const unsent: object[] = [];
+  expect(await laneCliMain(["secret", "run", "deploy"], { env, connect: answering([STOPPING, done], unsent), clock, ...io().deps })).toBe(0);
+  expect(unsent).toHaveLength(2);
 });
 
 test("dori heavy waits for ~/.dori/heavy/slot.1 that another live footer holds, then takes it", async () => {

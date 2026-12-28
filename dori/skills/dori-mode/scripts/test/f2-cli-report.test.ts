@@ -35,7 +35,7 @@ test("dori report inside a lane sends {kind} over the lane socket and never crea
   const r = await cli(h, ["report", "demo-lane", "blocked", "--text", "which base?"], inLane);
   expect(r.code, r.err).toBe(0);
   expect(r.out).toBe("LANE_REPORTED demo-lane blocked (through the runner)\n");
-  expect(sock.requests).toEqual([{ kind: "blocked", text: "which base?", key: "demo-lane", token: "tok-demo" }]);
+  expect(sock.requests).toEqual([{ kind: "blocked", text: "which base?", key: "demo-lane", token: "tok-demo", requestId: expect.any(String) }]);
   // Nothing but the runner's socket directory exists under HOME (and bun's own ~/.bun): no state dir, no config, no
   // ~/.dori/state.
   expect(existsSync(h.state)).toBe(false);
@@ -57,7 +57,9 @@ test("a supervisor state dir and config nobody may read do not stop a lane's rep
   cleanups.push(sock.close);
   const r = await cli(h, ["report", "demo-lane", "done", "--text", "merged", "--evidence", "sha abc\nPR #4"], inLane);
   expect(r.code, r.err).toBe(0);
-  expect(sock.requests).toEqual([{ kind: "done", text: "merged", evidence: "sha abc\nPR #4", key: "demo-lane", token: "tok-demo" }]);
+  expect(sock.requests).toEqual([{
+    kind: "done", text: "merged", evidence: "sha abc\nPR #4", key: "demo-lane", token: "tok-demo", requestId: expect.any(String),
+  }]);
 });
 
 test("claim-done, report ack and lane status inside a lane are lane socket verbs for the lane's own key", async () => {
