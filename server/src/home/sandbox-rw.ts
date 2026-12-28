@@ -23,5 +23,6 @@ export const HOME_RW_PATHS: readonly string[] = [
 /**
  * Absolute paths. `/var/folders` holds macOS's per-user temp and cache dirs (DARWIN_USER_TEMP_DIR and
  * DARWIN_USER_CACHE_DIR), which the macOS sandbox opens; `$TMPDIR` is added from the environment at resolution.
+ * The macOS sandbox opens `/var/tmp` because macOS `/bin/sh` writes here-documents there.
  */
-export const ABSOLUTE_RW_PATHS: readonly string[] = ["/tmp", "/var/folders"];
+export const ABSOLUTE_RW_PATHS: readonly string[] = ["/tmp", "/var/tmp", "/var/folders"];
