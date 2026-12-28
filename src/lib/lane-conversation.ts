@@ -8,8 +8,8 @@
 // The runner sanitizes on its own host, so nothing else ever crosses the wire: the entries hold the user and
 // assistant text and, for each tool call, the tool's name, a one-line title the runner picks from the call's
 // descriptive arguments (the line a terminal shows for it, such as a step's summary, a file's path, or a command), and
-// its output, and how long the assistant thought; never the rest of a tool call's arguments, such as code or file
-// contents, nor what the assistant thought.
+// its output, and how long the assistant thought and what it thought as far as its model gives that; never the rest of
+// a tool call's arguments, such as code or file contents.
 // `omo thread read` numbers items within the window it returns, so an entry's `id` is a hash of its content instead,
 // and the app merges overlapping windows by it.
 // Types and constants only: the server, the host, the web app, and the supervisor in `dori/` all import this file.
@@ -60,8 +60,11 @@ export const LANE_CONVERSATION_MAX_ENTRIES = 200;
  *   while the call runs sees it, and it sends it only to a supervisor that asked (`toolProgress`); it is gone once the
  *   call's `output` came.
  * - `thinking`: how long one assistant message thought (`ms`, the summed `endedAt - startedAt` of its thinking
- *   blocks), shown before that message's text and tool calls; never what it thought. Only a runner that announced
- *   thinking times sends it, and only to a supervisor that asked (`thinkingTime`).
+ *   blocks), shown before that message's text and tool calls. Only a runner that announced thinking times sends it, and
+ *   only to a supervisor that asked (`thinkingTime`). `text` is what it thought, the text of its thinking blocks
+ *   joined, up to LANE_CONVERSATION_TEXT_MAX characters: in full, as a summary or as a heading, whichever the model
+ *   gives. Only a runner that announced thinking texts sends it, and only to a supervisor that asked (`thinkingText`);
+ *   a thought whose model gives no text has none.
  * `at` is when the session recorded the entry's message, in milliseconds since the epoch, read from the session's file
  * (a tool or thinking entry takes its assistant message's). Only a runner that announced entry times sends it, and only to a
  * supervisor that asked (`entryTime`); an entry the runner could not place in the file has none. The app orders the
@@ -81,7 +84,14 @@ export type LaneConversationEntry =
       readonly truncated?: true;
       readonly failed?: true;
     }
-  | { readonly kind: "thinking"; readonly id: string; readonly at?: number; readonly ms: number };
+  | {
+      readonly kind: "thinking";
+      readonly id: string;
+      readonly at?: number;
+      readonly ms: number;
+      readonly text?: string;
+      readonly truncated?: true;
+    };
 
 /** The newest window of a lane's conversation, as its runner read it. */
 export type LaneConversation = {
@@ -100,6 +110,12 @@ export type LaneConversation = {
    * all along. Only from a runner that watches the session live and was asked for `liveThought`.
    */
   readonly liveThought?: number;
+  /**
+   * What the assistant has thought so far before the message it works on, up to LANE_CONVERSATION_TEXT_MAX characters:
+   * the text of the thought whose time `thinking` or `liveThought` gives, as its thinking deltas come. Only from a
+   * runner that watches the session live and was asked for `thinkingText`; absent while the model gave no text.
+   */
+  readonly thinkingText?: string;
   /**
    * The omo session's status line as its control endpoint last answered `get_state`; only from a runner that watches
    * the session live and was asked for `sessionStatus`.

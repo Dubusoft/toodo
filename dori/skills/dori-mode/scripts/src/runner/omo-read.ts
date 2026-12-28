@@ -13,8 +13,8 @@ import { MAX_FRAME_BYTES } from "./protocol.ts";
 /**
  * Reading a lane's omo session for the web app's Conversation tab (`q.lane.conversation`): the subscribed terminal's
  * messages or `omo thread read`, sanitized here so only the user and assistant text and each tool call's name,
- * output and, when asked, one-line title and how long each assistant message thought ever leave it. The title is read
- * from a few descriptive arguments only (TITLE_KEYS); what the assistant thought, every other tool call argument, and
+ * output and, when asked, one-line title, how long each assistant message thought and what, ever leave it. The title is
+ * read from a few descriptive arguments only (TITLE_KEYS); every other tool call argument, thinking signatures, and
  * system items are dropped before anything is answered. Live reads leave out the messages delivered to the
  * session (`omo thread send`, or a `steer` on Windows: the owner's and the lead's), so they are read from the tail of
  * the session's JSONL file and put back at their place in the window (`withDeliveries`). omo's CLI counts image data
@@ -45,9 +45,11 @@ export const OMO_READ_FALLBACK_TIMEOUT_MS = 2_000;
 export const OMO_READ_MAX_BYTES = 1_048_576;
 /**
  * The most bytes the answer's JSON may take: the `q.result` frame around it must stay under MAX_FRAME_BYTES, so the
- * oldest entries are dropped past this (200 entries of 8000 characters each would not fit).
+ * oldest entries are dropped past this (200 entries of 8000 characters each would not fit). The 96 KiB left are for
+ * the frame and for what a watched read adds on top of the entries: the live text and the live thinking text, each up
+ * to LANE_CONVERSATION_TEXT_MAX characters (queries.ts), and the status line.
  */
-export const CONVERSATION_MAX_BYTES = MAX_FRAME_BYTES - 64 * 1024;
+export const CONVERSATION_MAX_BYTES = MAX_FRAME_BYTES - 96 * 1024;
 
 /**
  * The most bytes read from the end of a session's JSONL file to find the deliveries in the window: several times
@@ -67,15 +69,17 @@ const SESSION_TAIL_MAX_BYTES = 8 * 1_048_576;
  * id (omo-watch.ts), which their entries carry while they wait for their result (`toolProgress`). `times`: whether
  * entries carry the time the session's file recorded their message (`entryTime`); without it they are as they were
  * before entry times. `thinking`: whether an assistant message that thought gives a `thinking` entry with how long
- * (`thinkingTime`); without it the window has none, as before thinking times. `older`: whether the answer says where
- * in the session's file its oldest message starts (`olderPages`); without it the answer has no `older`.
+ * (`thinkingTime`); without it the window has none, as before thinking times. `thinkingText`: whether those entries
+ * also carry what the message thought (`thinkingText`), which does nothing without `thinking`. `older`: whether the
+ * answer says where in the session's file its oldest message starts (`olderPages`); without it the answer has no
+ * `older`.
  */
 type OmoReadInput = {
   readonly session: string; readonly cwd: string; readonly runCwd?: string; readonly failed?: ReadonlySet<string>;
   readonly messages?: () => Promise<unknown[] | undefined>; readonly busy?: boolean;
   readonly titles?: boolean; readonly transcript?: () => Promise<SessionSlice | undefined>;
   readonly progress?: ReadonlyMap<string, string>; readonly times?: boolean; readonly thinking?: boolean;
-  readonly older?: boolean;
+  readonly thinkingText?: boolean; readonly older?: boolean;
 };
 
 /**
@@ -129,8 +133,8 @@ export const textOf = (value: unknown): string => {
 
 /**
  * How long an assistant message thought: the summed `endedAt - startedAt` (milliseconds, never negative) of its
- * thinking blocks that carry both as finite numbers, or undefined when it has none. Only the times are read, never the
- * thinking itself.
+ * thinking blocks that carry both as finite numbers, or undefined when it has none. Only the times are read; what it
+ * thought is `thinkingTextOf`'s.
  */
 const thinkingMsOf = (value: unknown): number | undefined => {
   if (!Array.isArray(value)) return undefined;
@@ -142,6 +146,21 @@ const thinkingMsOf = (value: unknown): number | undefined => {
     ms = (ms ?? 0) + Math.max(0, b.endedAt - b.startedAt);
   }
   return ms;
+};
+
+/**
+ * What an assistant message thought, as its `thinking` entry carries it: the text of its thinking blocks joined and cut
+ * to LANE_CONVERSATION_TEXT_MAX. A block without text (some models give only a signature) or marked `redacted` adds
+ * none, and a message with no text at all gives no key. A block's signature is never read.
+ */
+const thinkingTextOf = (value: unknown): { readonly text?: string; readonly truncated?: true } => {
+  if (!Array.isArray(value)) return {};
+  const { text, truncated } = cut(value.flatMap((block) => {
+    const b = record(block);
+    return b?.type === "thinking" && b.redacted !== true && typeof b.thinking === "string" && b.thinking.trim() !== ""
+      ? [b.thinking] : [];
+  }).join("\n\n"), LANE_CONVERSATION_TEXT_MAX);
+  return text.trim() === "" ? {} : { text, ...(truncated ? { truncated: true as const } : {}) };
 };
 
 /**
@@ -209,8 +228,9 @@ const entryBytes = (entry: LaneConversationEntry): number => Buffer.byteLength(J
  * output null and carries its call's output so far from `progress`, if any. A tool entry whose output came is marked
  * `failed` when its call's id is in `failed`, and never carries progress. With `thinking`, an assistant item whose
  * thinking blocks carry their start and end times first gives one `thinking` entry with how long they took
- * (`thinkingMsOf`), its id hashing the item's id and `thinking`. System items, what the thinking blocks say, and tool
- * call arguments other than the title's are dropped. An entry's id hashes its item's role, raw content, and how many
+ * (`thinkingMsOf`), its id hashing the item's id and `thinking`, and with `thinkingText` what they say as well
+ * (`thinkingTextOf`). System items, what the thinking blocks say otherwise, and tool call arguments other than the
+ * title's are dropped. An entry's id hashes its item's role, raw content, and how many
  * identical items came earlier in the window, so the same item keeps its id in an overlapping window; a tool entry's id
  * hashes its assistant item's id and the call's index. An item with a `timestamp` gives its entries, its tool entries
  * included, that time as `at` (milliseconds since the epoch); an item without one gives none. An item read from the
@@ -231,7 +251,7 @@ const entryBytes = (entry: LaneConversationEntry): number => Buffer.byteLength(J
 export const sanitizeConversation = (
   items: readonly OmoItem[], truncated: boolean, state: string | null, failed: ReadonlySet<string> = new Set(),
   titles?: { readonly cwd: string }, progress: ReadonlyMap<string, string> = new Map(), thinking = false,
-  earlier?: (offset: number) => boolean,
+  earlier?: (offset: number) => boolean, thinkingText = false,
 ): LaneConversation => {
   const seen = new Map<string, number>();
   const entries: LaneConversationEntry[] = [];
@@ -275,7 +295,12 @@ export const sanitizeConversation = (
     const full = textOf(value);
     if (item.role === "user" && isLaneLaunchPrompt(full)) continue;
     const thought = thinking && item.role === "assistant" ? thinkingMsOf(value) : undefined;
-    if (thought !== undefined) add({ kind: "thinking", id: hash(id, "thinking"), ...time, ms: thought }, item.offset);
+    if (thought !== undefined) {
+      add({
+        kind: "thinking", id: hash(id, "thinking"), ...time, ms: thought,
+        ...(thinkingText ? thinkingTextOf(value) : {}),
+      }, item.offset);
+    }
     const text = cut(full, LANE_CONVERSATION_TEXT_MAX);
     if (text.text.trim() !== "") {
       add({ kind: item.role, id, text: text.text, ...(text.truncated ? { truncated: true as const } : {}), ...time }, item.offset);
@@ -547,7 +572,8 @@ const withDeliveries = (items: readonly OmoItem[], lines: readonly SessionLine[]
  * The state is unknown (`null`).
  */
 export const sessionWindow = (
-  slice: SessionSlice, input: Pick<OmoReadInput, "cwd" | "failed" | "titles" | "progress" | "times" | "thinking" | "older">,
+  slice: SessionSlice,
+  input: Pick<OmoReadInput, "cwd" | "failed" | "titles" | "progress" | "times" | "thinking" | "thinkingText" | "older">,
 ): LaneConversation => {
   const lines = sessionLines(slice);
   const items = lines.map((line): OmoItem => ({
@@ -558,6 +584,7 @@ export const sessionWindow = (
   const window = sanitizeConversation(
     items, slice.from > 0, null, input.failed, input.titles === true ? { cwd: input.cwd } : undefined, input.progress,
     input.thinking === true, input.older === true ? earlierIn(lines, slice.from) : undefined,
+    input.thinkingText === true,
   );
   return input.older === true && window.entries.length === 0 && slice.from > 0 ? { ...window, older: slice.from } : window;
 };
@@ -707,8 +734,9 @@ const once = async (run: Runner, input: OmoReadInput, allScope: boolean): Promis
  * (`not_found`) or finds it outside that workspace (`scope_denied`). Both paths put deliveries from `transcript` back
  * into the window (`withDeliveries`; a missing or unreadable transcript only leaves them out), with the times the file
  * recorded when `times` asks, and sanitize it (`sanitizeConversation`, marking the calls in `failed`, giving the
- * running ones their `progress`, and the thinking times when `thinking` asks). With `older`, the answer says where its
- * oldest message starts in the file when the window was placed there and older entries exist. When `older` asks and
+ * running ones their `progress`, and the thinking times when `thinking` asks, with what was thought when `thinkingText`
+ * does too). With `older`, the answer says where its oldest message starts in the file when the window was placed there
+ * and older entries exist. When `older` asks and
  * the window cannot be placed in the file (its newest message is still being written, or a compaction made omo's view
  * differ from the file), the file's own window is answered instead (`sessionWindow`, with the state omo answered)
  * when it holds an entry, so the older entries can still be paged; without `older` the window is answered as it is.
@@ -749,6 +777,7 @@ export const omoThreadRead = async (run: Runner, input: OmoReadInput): Promise<L
     window, truncated, state, input.failed,
     input.titles === true ? { cwd: input.cwd } : undefined, input.progress, input.thinking === true,
     input.older === true && slice !== undefined && lines !== undefined ? earlierIn(lines, slice.from) : undefined,
+    input.thinkingText === true,
   );
   const unplaced = input.older === true && items.length > 0 && window === items;
   const empty = answer.entries.length === 0 && answer.more;

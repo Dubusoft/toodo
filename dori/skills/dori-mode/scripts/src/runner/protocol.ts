@@ -90,8 +90,7 @@ export const LANE_CONVERSATION_ENTRY_TIME_FEATURE = "lane-conversation-entry-tim
 /**
  * A runner that accepts `thinkingTime` and then gives each assistant message that thought a `thinking` entry with how
  * long (runner/omo-read.ts), and a live watched read how long the assistant has been thinking now (`thinking`,
- * runner/omo-watch.ts); never what it thought. A supervisor that does not ask never gets either, which an older one
- * refuses.
+ * runner/omo-watch.ts). A supervisor that does not ask never gets either, which an older one refuses.
  */
 export const LANE_CONVERSATION_THINKING_TIME_FEATURE = "lane-conversation-thinking-time-v1";
 /**
@@ -107,6 +106,13 @@ export const LANE_CONVERSATION_STATUS_FEATURE = "lane-conversation-status-v1";
  * read holds that message. A supervisor that does not ask never gets it, which an older one refuses.
  */
 export const LANE_CONVERSATION_LIVE_THOUGHT_FEATURE = "lane-conversation-live-thought-v1";
+/**
+ * A runner that accepts `thinkingText` and then gives a read that also asked for `thinkingTime` what the assistant
+ * thought: the `text` of each `thinking` entry whose model gave one (runner/omo-read.ts), and in a live watched read
+ * what the message being worked on has thought so far (`thinkingText`, runner/omo-watch.ts). A supervisor that does not
+ * ask never gets either, which an older one refuses.
+ */
+export const LANE_CONVERSATION_THINKING_TEXT_FEATURE = "lane-conversation-thinking-text-v1";
 /**
  * A runner that accepts `olderPages` and then gives a window the byte offset in the session's JSONL file where its
  * oldest message starts while older entries exist there (`older`, runner/omo-read.ts), and accepts `before` and then
@@ -175,7 +181,8 @@ export const RUNNER_FEATURES: readonly string[] = [
   LANE_ANSWER_FEATURE, LANE_CONVERSATION_FEATURE, LANE_CONVERSATION_STREAM_FEATURE, LANE_CONVERSATION_TOOL_STATUS_FEATURE,
   LANE_CONVERSATION_TOOL_TITLE_FEATURE, LANE_CONVERSATION_TOOL_PROGRESS_FEATURE, LANE_CONVERSATION_ENTRY_TIME_FEATURE,
   LANE_CONVERSATION_THINKING_TIME_FEATURE, LANE_CONVERSATION_STATUS_FEATURE, LANE_CONVERSATION_LIVE_THOUGHT_FEATURE,
-  LANE_CONVERSATION_OLDER_FEATURE, LANE_ASKING_FEATURE, LANE_PROMPT_ANSWER_FEATURE, LANE_DIR_FEATURE, LANE_ACTIVITY_FEATURE,
+  LANE_CONVERSATION_THINKING_TEXT_FEATURE, LANE_CONVERSATION_OLDER_FEATURE, LANE_ASKING_FEATURE,
+  LANE_PROMPT_ANSWER_FEATURE, LANE_DIR_FEATURE, LANE_ACTIVITY_FEATURE,
   GITHUB_OP_FEATURE, LANE_QUESTION_RESPONSE_FEATURE, LANE_QUESTION_DISMISS_FEATURE, LANE_QUESTION_CLOSED_FEATURE,
   LANE_SESSION_FEATURE, LANE_SESSION_FORK_FEATURE,
 ];

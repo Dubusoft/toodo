@@ -243,8 +243,10 @@ export const queryLaneConversation = async (
   const titles = body.toolTitle === true ? { titles: true } : {};
   // Entries carry the times their session recorded them only for one that asks (`entryTime`), closed lanes included.
   const times = body.entryTime === true ? { times: true } : {};
-  // Assistant messages give how long they thought only to one that asks (`thinkingTime`), closed lanes included.
-  const thinking = body.thinkingTime === true ? { thinking: true } : {};
+  // Assistant messages give how long they thought only to one that asks (`thinkingTime`), and what they thought only to
+  // one that asks for that as well (`thinkingText`), closed lanes included.
+  const askedText = body.thinkingTime === true && body.thinkingText === true;
+  const thinking = body.thinkingTime === true ? { thinking: true, ...(askedText ? { thinkingText: true } : {}) } : {};
   const older = body.olderPages === true ? { older: true } : {};
   /** Read up to `before`, or to the end of a closed session. */
   const page = async (dir: string, session: string) => {
@@ -271,7 +273,8 @@ export const queryLaneConversation = async (
   // and running calls their output so far only for one that asks (`toolProgress`). How long the assistant has been
   // thinking now, which only the watch knows, goes to one that asks (`thinkingTime`) as well, and so does the session's
   // status line, which only the watch reads (`sessionStatus`), and how long the message being written thought, to
-  // one that asks for both thinking times and that (`liveThought`).
+  // one that asks for both thinking times and that (`liveThought`). What it thought goes only with one of those two
+  // times, to one that asks for thinking texts too (`thinkingText`).
   if (body.before !== undefined) return page(sessionDirOf(hit, sessionsDir, cwd), hit.id);
   const hold = body.after === 0 ? [LANE_CONVERSATION_FIRST_READ_HOLD_MS] : [];
   const snapshot = body.after === undefined ? undefined : await deps.omoWatch?.wait(hit.id, body.after, ...hold).catch(() => undefined);
@@ -292,10 +295,15 @@ export const queryLaneConversation = async (
   const live = ended === undefined ? snapshot.live : held ? undefined : ended.text;
   const liveThought = ended === undefined ? snapshot.liveThought : held ? undefined : ended.thought;
   const thinkingNow = ended === undefined ? snapshot.thinking : undefined;
-  return {
-    ...conversation, version: snapshot.version, ...(live !== undefined ? { live } : {}),
+  const thinkingText = ended === undefined ? snapshot.thinkingText : held ? undefined : ended.thoughtText;
+  const thoughtTimes = {
     ...(body.thinkingTime === true && thinkingNow !== undefined ? { thinking: thinkingNow } : {}),
     ...(body.thinkingTime === true && body.liveThought === true && liveThought !== undefined ? { liveThought } : {}),
+  };
+  const timed = "thinking" in thoughtTimes || "liveThought" in thoughtTimes;
+  return {
+    ...conversation, version: snapshot.version, ...(live !== undefined ? { live } : {}),
+    ...thoughtTimes, ...(askedText && timed && thinkingText !== undefined ? { thinkingText } : {}),
     ...(body.sessionStatus === true && snapshot.status !== undefined ? { status: snapshot.status } : {}),
   };
 };
