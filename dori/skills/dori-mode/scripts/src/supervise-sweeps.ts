@@ -173,8 +173,8 @@ export const supervisorSweeps = (
       await autoUpdate.tick(emit);
       return [];
     }],
-    // Urgent LEAD_HOST_COMMAND when the lead itself ran a forbidden host command (ssh, rm, kill, systemctl, git merge, ...)
-    // instead of handing it to a lane, dori host or dori secret run. Lanes run elsewhere, so their sessions are never read.
+    // Urgent LEAD_HOST_COMMAND when the lead itself ran a command that is not short and easily undone (rm -r, kill, stopping
+    // a unit, a merge, ...) instead of handing it to a lane. Lanes run elsewhere, so their sessions are never read.
     ["lead-commands", async (emit) => {
       for (const hit of scanLeadCommands(sessionDirFor(deps.tunables.sessionsDir, deps.config.leadCwd), leadCommandsSince)) {
         if (leadCommandsWarned.has(hit.id)) continue;
