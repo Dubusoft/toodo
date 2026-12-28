@@ -14,18 +14,15 @@
 //   (or ASC_CERT_SERIAL and ASC_PROFILES_DIR)
 // Environment: ASC_KEY_ID, ASC_ISSUER_ID, ASC_API_KEY_P8 (PEM text of the .p8 key).
 // Node >= 20, no dependencies. The key and the token are never printed.
-import { createPrivateKey, sign } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
+import { AscError, ascCredentials, createClient } from "../../../scripts/asc-client.mjs";
 
-const API = "https://api.appstoreconnect.apple.com";
 const APP_ID = "com.dubusoft.toodo";
 const EXTENSION_ID = "com.dubusoft.toodo.NotificationService";
 const EXTENSION_NAME = "Toodo Notification Service";
 const APP_CAPABILITIES = ["PUSH_NOTIFICATIONS", "ASSOCIATED_DOMAINS"];
-
-class AscError extends Error {}
 
 const fail = (message) => {
   process.stderr.write(`asc-profiles: ${message}\n`);
@@ -40,16 +37,10 @@ function readInputs() {
     options: { serial: { type: "string" }, out: { type: "string" } },
   });
   const inputs = {
-    keyId: process.env.ASC_KEY_ID,
-    issuerId: process.env.ASC_ISSUER_ID,
-    keyPem: process.env.ASC_API_KEY_P8,
     serial: values.serial ?? process.env.ASC_CERT_SERIAL,
     outDir: values.out ?? process.env.ASC_PROFILES_DIR,
   };
   const names = {
-    keyId: "ASC_KEY_ID",
-    issuerId: "ASC_ISSUER_ID",
-    keyPem: "ASC_API_KEY_P8",
     serial: "--serial (or ASC_CERT_SERIAL)",
     outDir: "--out (or ASC_PROFILES_DIR)",
   };
@@ -58,72 +49,6 @@ function readInputs() {
   }
   if (!/^[0-9A-Fa-f]+$/.test(inputs.serial.trim())) fail("the certificate serial must be hex");
   return inputs;
-}
-
-function makeToken({ keyId, issuerId, keyPem }) {
-  let key;
-  try {
-    key = createPrivateKey(keyPem);
-  } catch {
-    fail("ASC_API_KEY_P8 is not a valid PEM private key");
-  }
-  const encode = (value) => Buffer.from(JSON.stringify(value)).toString("base64url");
-  const now = Math.floor(Date.now() / 1000);
-  const header = encode({ alg: "ES256", kid: keyId, typ: "JWT" });
-  // Apple rejects tokens that live longer than 20 minutes.
-  const payload = encode({ iss: issuerId, iat: now, exp: now + 15 * 60, aud: "appstoreconnect-v1" });
-  const signature = sign("sha256", Buffer.from(`${header}.${payload}`), {
-    key,
-    dsaEncoding: "ieee-p1363",
-  }).toString("base64url");
-  return `${header}.${payload}.${signature}`;
-}
-
-function createClient(token) {
-  async function request(method, path, body) {
-    const url = path.startsWith("https://") ? path : `${API}${path}`;
-    const response = await fetch(url, {
-      method,
-      headers: {
-        Authorization: `Bearer ${token}`,
-        ...(body ? { "Content-Type": "application/json" } : {}),
-      },
-      body: body ? JSON.stringify(body) : undefined,
-    });
-    const text = await response.text();
-    if (!response.ok) {
-      const route = new URL(url).pathname;
-      let reason = response.statusText;
-      try {
-        const errors = JSON.parse(text).errors ?? [];
-        if (errors.length > 0) {
-          reason = errors
-            .map((error) => [error.code, error.title, error.detail].filter(Boolean).join(": "))
-            .join("; ");
-        }
-      } catch {
-        // Not a JSON error document; the status text stands.
-      }
-      throw new AscError(`App Store Connect ${method} ${route} failed: ${response.status} ${reason}`);
-    }
-    return text ? JSON.parse(text) : null;
-  }
-
-  // Follows links.next and returns every resource plus every included resource.
-  async function list(path) {
-    const data = [];
-    const included = [];
-    let next = path;
-    while (next) {
-      const page = await request("GET", next);
-      data.push(...page.data);
-      included.push(...(page.included ?? []));
-      next = page.links?.next;
-    }
-    return { data, included };
-  }
-
-  return { request, list };
 }
 
 async function findBundleId(api, identifier) {
@@ -220,7 +145,7 @@ async function ensureProfile(api, bundle, certificate, forceNew) {
 
 async function main() {
   const inputs = readInputs();
-  const api = createClient(makeToken(inputs));
+  const api = createClient(ascCredentials(process.env));
 
   const app = await findBundleId(api, APP_ID);
   if (!app) throw new AscError(`bundle id ${APP_ID} is not registered in the team`);
