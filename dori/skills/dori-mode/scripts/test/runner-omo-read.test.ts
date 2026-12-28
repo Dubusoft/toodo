@@ -121,6 +121,36 @@ test("only when asked, a message that thought gives one thinking entry with its 
   for (const secret of [SECRET_THINKING, SECRET_ARGUMENT, "sig-55e1", "backwards", "startedAt"]) expect(json).not.toContain(secret);
 });
 
+test("only when asked as well, a thinking entry carries its text, less blank and redacted blocks", () => {
+  const block = (t: string, extra: object = {}) =>
+    ({ ...thinking(t), thinkingSignature: "sig-55e1", startedAt: 1_000, endedAt: 1_010, ...extra });
+  const items = [
+    assistant(
+      block("Check the parser."), block(" \n"), block("hidden", { redacted: true }), block("Then the tests."),
+      text("On it."),
+    ),
+    assistant(block(""), block("hidden", { redacted: true }), text("Quiet.")),
+    // The cut falls inside the emoji, which is left out whole.
+    assistant(block(`${"x".repeat(LANE_CONVERSATION_TEXT_MAX - 1)}\u{1F600}`), text("Long.")),
+    // Without times there is no thinking entry to carry it.
+    assistant(thinking("untimed"), text("Done.")),
+  ];
+  const read = (timed: boolean, thinkingText: boolean) =>
+    sanitizeConversation(items, false, null, new Set(), undefined, new Map(), timed, undefined, thinkingText);
+  const asked = read(true, true);
+  expect(asked.entries.flatMap(({ id: _id, ...entry }) => entry.kind === "thinking" ? [entry] : [])).toEqual([
+    { kind: "thinking", ms: 40, text: "Check the parser.\n\nThen the tests." },
+    { kind: "thinking", ms: 20 },
+    { kind: "thinking", ms: 10, text: "x".repeat(LANE_CONVERSATION_TEXT_MAX - 1), truncated: true },
+  ]);
+  for (const secret of ["hidden", "sig-55e1", "untimed"]) expect(JSON.stringify(asked)).not.toContain(secret);
+  // The text changes nothing else about the entries, and does nothing without the thinking times.
+  const timed = read(true, false);
+  expect(timed.entries).toEqual(asked.entries.map((entry) =>
+    entry.kind === "thinking" ? { kind: entry.kind, id: entry.id, ms: entry.ms } : entry));
+  expect(read(false, true)).toEqual(read(false, false));
+});
+
 test("each tool item answers the next call of the assistant message before it, in order; an unanswered call has output null", () => {
   const result = sanitizeConversation([
     // A tool result whose call fell outside the window answers nothing.
@@ -459,9 +489,12 @@ test("a live read placed in the file gives every entry, thinking and tool ones i
   const transcript = file(
     fileLine(brief), inFile(a1), fileLine(done), delivery("From unclassified / toodo\nhello"), fileLine(a2),
   );
-  const fromFile = sessionWindow(whole(transcript), { cwd: "/repo", thinking: true });
+  const fromFile = sessionWindow(whole(transcript), { cwd: "/repo", thinking: true, thinkingText: true });
   expect(fromFile.entries.map((e) => e.kind)).toEqual(["user", "thinking", "assistant", "tool", "user", "assistant"]);
-  const input = { session: SESSION, cwd: "/repo", thinking: true, transcript: async () => whole(transcript) };
+  expect(fromFile.entries[1]).toMatchObject({ text: "plan" });
+  const input = {
+    session: SESSION, cwd: "/repo", thinking: true, thinkingText: true, transcript: async () => whole(transcript),
+  };
   const viaCli = await omoThreadRead(fakeOmo(ok([brief, a1, done, a2])).run, input);
   expect(viaCli.entries).toEqual(fromFile.entries);
   const messages = async () => [brief, a1, done, a2].map((item) => ({
@@ -977,7 +1010,10 @@ test("q.lane.conversation reads the lane's own omo session in its cwd, and says 
   // And only one that asks for thinking times gets a message's thinking entry and how long the lane thinks now.
   items = [assistant({ ...thinking(SECRET_THINKING), startedAt: 10, endedAt: 70 }, text("planned"))];
   const thinkingNow = {
-    wait: async () => ({ version: 5, failed: new Set<string>(), progress: new Map<string, string>(), thinking: 1_200 }),
+    wait: async () => ({
+      version: 5, failed: new Set<string>(), progress: new Map<string, string>(), thinking: 1_200,
+      thinkingText: `now ${SECRET_THINKING}`,
+    }),
   };
   const thought = await queryLaneConversation({ ...deps, omoWatch: thinkingNow }, { key: "lane-a", after: 4, thinkingTime: true });
   expect(thought).toEqual({
@@ -992,6 +1028,15 @@ test("q.lane.conversation reads the lane's own omo session in its cwd, and says 
   expect(plainThought).not.toHaveProperty("thinking");
   expect(JSON.stringify([thought, unthought, plainThought])).not.toContain(SECRET_THINKING);
 
+  // And only one that asks for both thinking times and texts gets what it thought, in the entries and live.
+  const textAsk = { key: "lane-a", after: 4, thinkingTime: true, thinkingText: true };
+  expect(await queryLaneConversation({ ...deps, omoWatch: thinkingNow }, textAsk)).toEqual({
+    ...thought, entries: [{ ...thought.entries[0]!, text: SECRET_THINKING }, thought.entries[1]!],
+    thinkingText: `now ${SECRET_THINKING}`,
+  } as typeof thought);
+  expect(await queryLaneConversation({ ...deps, omoWatch: thinkingNow }, { ...textAsk, thinkingTime: undefined }))
+    .toEqual(unthought);
+
   // And only one that asks for the session's status line gets it from the watch.
   const status = { cwd: "~/repo", cost: 0.5, monitors: { count: 1, names: ["ci"] }, background: { count: 0, names: [] } };
   const watched = { wait: async () => ({ version: 6, failed: new Set<string>(), progress: new Map<string, string>(), status }) };
@@ -1002,26 +1047,40 @@ test("q.lane.conversation reads the lane's own omo session in its cwd, and says 
   // And only one that asks for both thinking times and it gets how long the message being written thought.
   items = [assistant(text("earlier"))];
   const writing = {
-    wait: async () => ({ version: 7, live: "The ans", liveThought: 900, failed: new Set<string>(), progress: new Map<string, string>() }),
+    wait: async () => ({
+      version: 7, live: "The ans", liveThought: 900, thinkingText: "weighing",
+      failed: new Set<string>(), progress: new Map<string, string>(),
+    }),
   };
   const frozen = { key: "lane-a", after: 6, thinkingTime: true, liveThought: true };
   expect(await queryLaneConversation({ ...deps, omoWatch: writing }, frozen)).toMatchObject({ live: "The ans", liveThought: 900 });
   for (const ask of [{ ...frozen, liveThought: undefined }, { ...frozen, thinkingTime: undefined }]) {
     expect(await queryLaneConversation({ ...deps, omoWatch: writing }, ask)).not.toHaveProperty("liveThought");
+    // What it thought never comes without the time it belongs to.
+    expect(await queryLaneConversation({ ...deps, omoWatch: writing }, { ...ask, thinkingText: true }))
+      .not.toHaveProperty("thinkingText");
   }
+  expect(await queryLaneConversation({ ...deps, omoWatch: writing }, frozen)).not.toHaveProperty("thinkingText");
+  expect(await queryLaneConversation({ ...deps, omoWatch: writing }, { ...frozen, thinkingText: true }))
+    .toMatchObject({ liveThought: 900, thinkingText: "weighing" });
 
   // A message that ended before or while the session was read shows as it was written until a read holds it, with
   // nothing of a thinking run the read began with; the read that holds it settles it and shows neither.
   const settled: [string, number][] = [];
-  const handedOff = { seq: 3, text: "The answer", thought: 900 };
+  const handedOff = { seq: 3, text: "The answer", thought: 900, thoughtText: `all of ${SECRET_THINKING}` };
   const ending = {
-    wait: async () => ({ version: 8, live: "The ans", thinking: 50, failed: new Set<string>(), progress: new Map<string, string>() }),
+    wait: async () => ({
+      version: 8, live: "The ans", thinking: 50, thinkingText: "all",
+      failed: new Set<string>(), progress: new Map<string, string>(),
+    }),
     ended: () => handedOff, settle: (session: string, seq: number) => { settled.push([session, seq]); },
   };
   const missing = await queryLaneConversation({ ...deps, omoWatch: ending }, frozen);
   expect(missing).toMatchObject({ version: 8, live: "The answer", liveThought: 900 });
   expect(missing).not.toHaveProperty("thinking");
   expect(missing.entries.map((e) => e.kind)).toEqual(["assistant"]);
+  expect(await queryLaneConversation({ ...deps, omoWatch: ending }, { ...frozen, thinkingText: true }))
+    .toEqual({ ...missing, thinkingText: handedOff.thoughtText });
   expect(settled).toEqual([]);
   items = [assistant(text("earlier")), assistant({ ...thinking(SECRET_THINKING), startedAt: 0, endedAt: 900 }, text("The\n answer"))];
   const holding = await queryLaneConversation({ ...deps, omoWatch: ending }, frozen);
@@ -1029,6 +1088,9 @@ test("q.lane.conversation reads the lane's own omo session in its cwd, and says 
   for (const key of ["live", "liveThought", "thinking"]) expect(holding).not.toHaveProperty(key);
   expect(settled).toEqual([[SESSION, 3]]);
   expect(JSON.stringify([missing, holding])).not.toContain(SECRET_THINKING);
+  const holdingText = await queryLaneConversation({ ...deps, omoWatch: ending }, { ...frozen, thinkingText: true });
+  expect(holdingText.entries[1]).toMatchObject({ kind: "thinking", text: SECRET_THINKING });
+  expect(holdingText).not.toHaveProperty("thinkingText");
 });
 
 test("q.lane.conversation with before answers the page before that offset from the session's file at once", async () => {
@@ -1058,6 +1120,15 @@ test("q.lane.conversation with before answers the page before that offset from t
   expect(sessionReads).toEqual([["/nonexistent-sessions/--repo--", SESSION, 500]]);
   expect(omoCalls).toEqual([]);
   expect(await queryLaneConversation(deps, { key: "lane-a", before: 500 })).not.toHaveProperty("older");
+  const thinker = {
+    ...deps,
+    readSession: async () =>
+      whole(file(fileLine(assistant({ ...thinking("plan"), startedAt: 0, endedAt: 5 }, text("reply"))))),
+  };
+  const thinkingPage = { key: "lane-a", before: 500, thinkingTime: true };
+  expect((await queryLaneConversation(thinker, { ...thinkingPage, thinkingText: true })).entries[0])
+    .toMatchObject({ ms: 5, text: "plan" });
+  expect((await queryLaneConversation(thinker, thinkingPage)).entries[0]).not.toHaveProperty("text");
 
   await expect(queryLaneConversation(deps, { key: "lane-a", before: 500, after: 2 })).rejects.toThrow("RUNNER_LANE_CONVERSATION_INVALID");
   await expect(queryLaneConversation(deps, { key: "lane-a", before: -1 })).rejects.toThrow("RUNNER_LANE_CONVERSATION_INVALID");
@@ -1092,6 +1163,12 @@ test("q.lane.conversation reads a closed lane's newest non-empty session file wi
     expect(closed.version).toBeUndefined();
     expect(closed.state).toBeNull();
     expect(calls).toEqual([]);
+    const thinker = {
+      ...deps,
+      readSession: async () => whole(file(fileLine(assistant({ ...thinking("plan"), startedAt: 0, endedAt: 5 })))),
+    };
+    expect((await queryLaneConversation(thinker, { key: "lane-c", thinkingTime: true, thinkingText: true })).entries)
+      .toEqual([{ kind: "thinking", id: expect.any(String), ms: 5, text: "plan" }]);
     await expect(queryLaneConversation({ ...deps, readSession: async () => undefined }, { key: "lane-c" }))
       .rejects.toThrow("RUNNER_LANE_CONVERSATION lane-c has no session file");
 

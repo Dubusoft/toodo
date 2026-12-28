@@ -946,10 +946,14 @@ after a record that may change it, never from the screen, and
 `lane-conversation-thinking-time-v1` when it accepts `thinkingTime` and then gives each assistant message that thought
 a `thinking` entry before its text and tool calls with how long its thinking blocks took (`ms`, their summed
 `endedAt - startedAt`), and a streaming read, while the omo session thinks now (between the `thinking_start` and
-`thinking_end` of its `message_update` rows), how long it has been thinking (`thinking`); what it thought never leaves
-the runner. The supervisor asks `toolTitle`, `entryTime`, and `thinkingTime` on every read and `toolStatus`,
-`toolProgress`, and `sessionStatus` on a streaming one, and the hub strips each field for a live connection that did not announce its
-feature, as an older runner's schema refuses it. A runner announces `lane-conversation-older-v1` when it accepts
+`thinking_end` of its `message_update` rows), how long it has been thinking (`thinking`), and
+`lane-conversation-thinking-text-v1` when it accepts `thinkingText` and then gives a read that also asked
+`thinkingTime` what the assistant thought: the `text` of each `thinking` entry, its thinking blocks' text joined up to
+`LANE_CONVERSATION_TEXT_MAX` characters (`truncated` when cut), and a live watched read what the message being worked
+on has thought so far (`thinkingText`); a model that gives no text has none. The supervisor asks `toolTitle`,
+`entryTime`, `thinkingTime`, and `thinkingText` on every read and `toolStatus`, `toolProgress`, `sessionStatus`, and
+`liveThought` on a streaming one, and the hub strips each field for a live connection that did not announce its feature,
+as an older runner's schema refuses it. A runner announces `lane-conversation-older-v1` when it accepts
 `olderPages` and then gives a window the byte offset in the session's JSONL file where its oldest message starts while
 older entries exist there (`older`), and accepts `before` (never with `after`) and then answers at once, from that file
 alone, the page of entries before that offset with the next page's `older`; such a runner also answers a session too

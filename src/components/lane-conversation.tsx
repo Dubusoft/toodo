@@ -3,6 +3,7 @@ import {
   memo,
   type ReactNode,
   Suspense,
+  useCallback,
   useContext,
   useEffect,
   useLayoutEffect,
@@ -12,7 +13,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import { type QueryState, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Brain, LoaderCircle, SquareTerminal, type LucideIcon } from "lucide-react";
+import { Brain, ChevronRight, LoaderCircle, SquareTerminal, type LucideIcon } from "lucide-react";
 import {
   ChatMessage,
   ChatMessageBubble,
@@ -307,25 +308,151 @@ export function thinkingDuration(ms: number): string {
   return `${Math.floor(ms / 86_400_000)}d ${Math.floor((ms % 86_400_000) / 3_600_000)}h`;
 }
 
+// The box of what the lane's agent thought, which starts under the line's words, past its icon, as a tool call's output
+// does, in the line's small, muted print, headings and lists too: the Markdown sizes all its text by the body size and
+// leading, which the box sets to those of `text-xs`, and its paragraphs, headings and bold text take the box's muted
+// colour rather than their own.
+const thoughtBox = cn(
+  "ms-5 mt-0.5 rounded-md bg-muted px-2 py-1.5 text-xs text-muted-foreground",
+  "[--text-body-size:var(--text-xs)] [--text-body-leading:var(--text-xs--line-height)]",
+  "[&_:is(p,h4,h5,h6,strong)]:text-inherit",
+);
+
 /**
- * How long the lane's agent thought before a message of its, `ms`, as the terminal says it: a muted line rather than a
- * message, as it holds nothing of what the agent thought, which the runner never sends.
+ * A line that says how long the lane's agent thought or thinks (`children`, after `icon`, laid out as `MutedLine` lays
+ * them out), and what it thought, `text`, as far as the runner sent that: folded under the line, which unfolds and
+ * folds it as a tool call's row does its output (`ToolCall`), as `open` says and `onOpenChange` asks. Unfolded, the
+ * text shows as Markdown (`thoughtBox`), marked when the runner cut it (`truncated`), and grows in the conversation's
+ * own scroll rather than in a scroll of its own; it is no live region of its own as it grows, and `role` holds only
+ * the line's words, so that a timer counts the time alone. Without a text, as from a model that gives none, it is the
+ * muted line alone, with nothing to unfold.
  */
-function Thought({ ms }: { ms: number }) {
+function ThoughtLine({
+  icon: Icon,
+  iconClassName,
+  role,
+  text,
+  truncated = false,
+  open,
+  onOpenChange,
+  children,
+}: {
+  icon: LucideIcon;
+  iconClassName?: string;
+  role?: "timer";
+  text: string | undefined;
+  truncated?: boolean;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  children: ReactNode;
+}) {
   const t = useMessages().details.lane.conversation;
+  if (text === undefined || text === "") {
+    return (
+      <MutedLine icon={Icon} iconClassName={iconClassName} role={role}>
+        {children}
+      </MutedLine>
+    );
+  }
+  const plain = <span className="whitespace-pre-wrap break-words-keep">{breakAtHyphens(text)}</span>;
+  // A ghost bubble the message column wide lines its icon up with those of the calls, as `MutedLine` does.
   return (
-    <MutedLine icon={Brain}>
-      {t.thought(thinkingDuration(ms))}
-    </MutedLine>
+    <ChatMessage sender="assistant">
+      <ChatMessageBubble variant="ghost" width="100%">
+        <details
+          open={open}
+          // The browser unfolds a folded thought itself to show a match of find in page: the owner unfolded it.
+          onToggle={(event) => {
+            if (event.currentTarget.open !== open) onOpenChange(event.currentTarget.open);
+          }}
+          className="group min-w-0"
+        >
+          <summary
+            className={cn(
+              toolHeader,
+              "cursor-pointer list-none hover:bg-muted max-md:min-h-11 [&::-webkit-details-marker]:hidden",
+              "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
+            )}
+            // A click unfolds or folds it through `open` rather than by itself, so that the two never disagree.
+            onClick={(event) => {
+              event.preventDefault();
+              onOpenChange(!open);
+            }}
+          >
+            <Icon aria-hidden className={cn("size-3.5 shrink-0", iconClassName)} />
+            <span role={role}>{children}</span>
+            <ChevronRight
+              aria-hidden
+              className="size-3 shrink-0 text-muted-foreground transition-transform group-open:rotate-90"
+            />
+          </summary>
+          <div className={thoughtBox}>
+            <Suspense fallback={plain}>
+              <Markdown source={text} />
+            </Suspense>
+          </div>
+          {truncated && <p className="ms-5 px-2 py-1 text-xs text-muted-foreground">{t.truncated}</p>}
+        </details>
+      </ChatMessageBubble>
+    </ChatMessage>
   );
 }
+
+/**
+ * How long the lane's agent thought before a message of its, `ms`, as the terminal says it, as a muted line rather
+ * than a message, with what it thought, `text`, folded under it (`ThoughtLine`): entry `id`'s thought, or with `id`
+ * null the live one, which the agent thought before the message it writes now. The conversation keeps which thoughts
+ * are unfolded (`onOpenChange`). It is memoized like `Entry`, so that a read that left the thought as it was neither
+ * renders it nor parses its Markdown again.
+ */
+const Thought = memo(function Thought({
+  id,
+  ms,
+  text,
+  truncated,
+  open,
+  onOpenChange,
+}: {
+  id: string | null;
+  ms: number;
+  text: string | undefined;
+  truncated?: boolean;
+  open: boolean;
+  onOpenChange: (id: string | null, open: boolean) => void;
+}) {
+  const t = useMessages().details.lane.conversation;
+  return (
+    <ThoughtLine
+      icon={Brain}
+      text={text}
+      truncated={truncated}
+      open={open}
+      onOpenChange={(next) => onOpenChange(id, next)}
+    >
+      {t.thought(thinkingDuration(ms))}
+    </ThoughtLine>
+  );
+});
 
 /**
  * The line that says the lane's agent thinks now, in the working line's place, and how long it has thought so far:
  * `ms`, as long as it had thought when the read that said so answered at `since` (milliseconds since the epoch),
  * counted on here each second. A timer rather than a status, so that a screen reader does not read it out each second.
+ * What it has thought so far, `text`, unfolds under it (`ThoughtLine`), and grows there as the reads bring more.
  */
-function ThinkingLine({ ms, since }: { ms: number; since: number }) {
+function ThinkingLine({
+  ms,
+  since,
+  text,
+  open,
+  onOpenChange,
+}: {
+  ms: number;
+  since: number;
+  text: string | undefined;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+}) {
   const t = useMessages().details.lane.conversation;
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -333,9 +460,16 @@ function ThinkingLine({ ms, since }: { ms: number; since: number }) {
     return () => clearInterval(tick);
   }, []);
   return (
-    <MutedLine icon={Brain} iconClassName="motion-safe:animate-pulse" role="timer">
+    <ThoughtLine
+      icon={Brain}
+      iconClassName="motion-safe:animate-pulse"
+      role="timer"
+      text={text}
+      open={open}
+      onOpenChange={onOpenChange}
+    >
       {t.thinking(thinkingDuration(ms + Math.max(0, now - since)))}
-    </MutedLine>
+    </ThoughtLine>
   );
 }
 
@@ -404,9 +538,11 @@ function RequestAnswer({ request, place }: { request: string; place: ChatPlace }
  * says that a call failed: read otherwise, it shows as done. How long its agent thought before a message shows as a
  * muted line before the message's text and calls, as the terminal shows it (`Thought`); while it thinks now, which only
  * a runner that watches the session live says (`thinking`), a line after the entries counts how long it has thought so
- * far (`ThinkingLine`). While the session works and nothing else on screen says so (no call runs, no message is being
- * written, its agent is not said to think, and no prompt waits on the owner), a line after the entries says that it
- * works, as the terminal does.
+ * far (`ThinkingLine`). What it thought, as far as the runner sends that, unfolds under either line, folded until the
+ * owner unfolds it (`ThoughtLine`); unfolded while it thinks, it stays so as the line becomes its thought and as that
+ * thought's entry comes, and the next one starts folded. While the session works and nothing else on screen says so
+ * (no call runs, no message is being written, its agent is not said to think, and no prompt waits on the owner), a
+ * line after the entries says that it works, as the terminal does.
  * Over the entries, the status line of the lane's session shows its working folder, model, context, cost, monitors,
  * background work and goal as a runner that watches the session live reads them from omo (`LaneSessionStatusLine`),
  * renewed with every read, never on a closed lane's conversation.
@@ -507,6 +643,8 @@ export function LaneConversation(props: { laneKey: string; thread?: ChatThread }
   const thinking = closed || read.isError ? undefined : latest?.thinking;
   // How long it thought before the message it writes now, once it no longer thinks, on the same terms.
   const liveThought = closed || read.isError || thinking !== undefined ? undefined : latest?.liveThought;
+  // What it has thought so far before the message it works on, which the line of either unfolds.
+  const thinkingText = latest?.thinkingText;
   // The session's status line as the newest read gave it, on the same terms.
   const status = closed || read.isError ? undefined : latest?.status;
   // The entries shown: every window read merged in, and every page of the entries before them. `more` and `older` say
@@ -540,6 +678,18 @@ export function LaneConversation(props: { laneKey: string; thread?: ChatThread }
   useEffect(() => {
     queryClient.setQueryData(shownKey, shown);
   }, [queryClient, shown]);
+  // The thoughts the owner unfolded (`Thought`): by their entry's id, and `null` for the live one, which its agent
+  // thinks now or thought before the message it writes now (`thinking`, `liveThought`). Unfolded, the live one stays so
+  // as its entry comes and takes it over (below), and the next live one starts folded.
+  const [unfolded, setUnfolded] = useState<ReadonlySet<string | null>>(new Set());
+  const unfold = useCallback((id: string | null, open: boolean) => {
+    setUnfolded((current) => {
+      const next = new Set(current);
+      if (open) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+  }, []);
   if (latest !== null && latest !== shown.from) {
     const overlaps = latest.entries.some((entry) => shown.entries.some((kept) => kept.id === entry.id));
     // A window that shares no entry with those shown, and gives an offset, may lie past entries never shown: it
@@ -560,6 +710,12 @@ export function LaneConversation(props: { laneKey: string; thread?: ChatThread }
       // A newer window holds entries after those shown, never before them, unless it restarts them.
       ...(takesOffset ? { more: latest.more, older: latest.older } : {}),
     });
+    // The live thought's entry takes it over: the first thinking entry of the window that was not shown before. A page
+    // of the entries before those shown (`readEarlier`) takes none.
+    const came = unfolded.has(null)
+      ? latest.entries.find((entry) => entry.kind === "thinking" && !shown.entries.some((kept) => kept.id === entry.id))
+      : undefined;
+    if (came !== undefined) setUnfolded(new Set([...unfolded].filter((id) => id !== null)).add(came.id));
   }
   const { entries } = shown;
   const todos = shown.todos === undefined ? laneTodos(entries) : shown.todos;
@@ -824,7 +980,19 @@ export function LaneConversation(props: { laneKey: string; thread?: ChatThread }
       );
     }
     const { entry, index } = row;
-    if (entry.kind === "thinking") return <Thought key={entry.id} ms={entry.ms} />;
+    if (entry.kind === "thinking") {
+      return (
+        <Thought
+          key={entry.id}
+          id={entry.id}
+          ms={entry.ms}
+          text={entry.text}
+          truncated={entry.truncated === true}
+          open={unfolded.has(entry.id)}
+          onOpenChange={unfold}
+        />
+      );
+    }
     return entry.kind === "tool" ? (
       <ToolCall
         key={entry.id}
@@ -921,9 +1089,23 @@ export function LaneConversation(props: { laneKey: string; thread?: ChatThread }
                 ))}
                 {/* Its thinking shows where its thought will, before the message it writes, from its start on. */}
                 {thinking !== undefined ? (
-                  <ThinkingLine ms={thinking} since={dataUpdatedAt} />
+                  <ThinkingLine
+                    ms={thinking}
+                    since={dataUpdatedAt}
+                    text={thinkingText}
+                    open={unfolded.has(null)}
+                    onOpenChange={(open) => unfold(null, open)}
+                  />
                 ) : (
-                  liveThought !== undefined && <Thought ms={liveThought} />
+                  liveThought !== undefined && (
+                    <Thought
+                      id={null}
+                      ms={liveThought}
+                      text={thinkingText}
+                      open={unfolded.has(null)}
+                      onOpenChange={unfold}
+                    />
+                  )
                 )}
                 {live !== undefined && <LiveMessage text={live} />}
                 {quiet && <WorkingLine />}

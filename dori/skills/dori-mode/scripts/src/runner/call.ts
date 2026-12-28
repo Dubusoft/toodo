@@ -148,8 +148,9 @@ export type RunnerCallsDeps = {
     "status" | "laneAnswerSupported" | "laneConversationSupported" | "laneConversationStreamSupported" | "laneConversationToolStatusSupported"
     | "laneConversationToolTitleSupported" | "laneConversationToolProgressSupported" | "laneConversationEntryTimeSupported"
     | "laneConversationThinkingTimeSupported" | "laneConversationStatusSupported" | "laneConversationLiveThoughtSupported"
-    | "laneConversationOlderSupported" | "lanePromptAnswerSupported" | "laneQuestionResponseSupported" | "laneQuestionDismissSupported"
-    | "laneDirSupported" | "laneSessionForkSupported">>;
+    | "laneConversationThinkingTextSupported" | "laneConversationOlderSupported" | "lanePromptAnswerSupported"
+    | "laneQuestionResponseSupported" | "laneQuestionDismissSupported" | "laneDirSupported"
+    | "laneSessionForkSupported">>;
   readonly attempts?: AttemptLog;
   /** The proto the label said hello with (hub row), undefined when unknown. */
   readonly proto: (label: string) => number | undefined;
@@ -239,6 +240,11 @@ export class RunnerCalls implements RunnerCall {
   /** Whether the label's live connection announced `lane-conversation-live-thought-v1` (`RunnerAccept`'s check). */
   laneConversationLiveThoughtSupported(label: string): boolean {
     return this.deps.accept.laneConversationLiveThoughtSupported?.(label) ?? false;
+  }
+
+  /** Whether the label's live connection announced `lane-conversation-thinking-text-v1` (`RunnerAccept`'s check). */
+  laneConversationThinkingTextSupported(label: string): boolean {
+    return this.deps.accept.laneConversationThinkingTextSupported?.(label) ?? false;
   }
 
   /** Whether the label's live connection announced `lane-conversation-older-v1` (`RunnerAccept`'s check). */
@@ -343,8 +349,9 @@ export class RunnerCalls implements RunnerCall {
     }
     // A conversation cursor goes only to a connection that announced the stream now, and only then waits for a held
     // answer; an older runner reads at once without it. The asks for tool statuses, titles and progress and for entry
-    // and thinking times, for the session's status line, for the time the message being written thought and for older
-    // pages go only to a connection that announced them, as an older runner's schema refuses the fields.
+    // and thinking times, for the session's status line, for the time the message being written thought, for what the
+    // assistant thought and for older pages go only to a connection that announced them, as an older runner's schema
+    // refuses the fields.
     let held = false;
     let sending: object = body;
     if (type === "q.lane.conversation" && "after" in body) {
@@ -380,6 +387,11 @@ export class RunnerCalls implements RunnerCall {
     }
     if (type === "q.lane.conversation" && "liveThought" in sending && !this.laneConversationLiveThoughtSupported(label)) {
       const { liveThought: _liveThought, ...rest } = sending;
+      sending = rest;
+    }
+    if (type === "q.lane.conversation" && "thinkingText" in sending
+      && !this.laneConversationThinkingTextSupported(label)) {
+      const { thinkingText: _thinkingText, ...rest } = sending;
       sending = rest;
     }
     if (type === "q.lane.conversation" && "olderPages" in sending && !this.laneConversationOlderSupported(label)) {

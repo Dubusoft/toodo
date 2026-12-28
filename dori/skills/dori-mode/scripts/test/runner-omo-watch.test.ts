@@ -9,6 +9,7 @@ import { join, win32 } from "node:path";
 import { LANE_CONVERSATION_OUTPUT_MAX, LANE_CONVERSATION_TEXT_MAX } from "../../../../../src/lib/lane-conversation.ts";
 import type { Timers } from "../src/runner/call.ts";
 import { DECISION_OPTION_DESCRIPTION_MAX, DECISION_OPTION_MAX, DECISION_QUESTION_MAX } from "../src/runner/decision-text.ts";
+import { sanitizeConversation } from "../src/runner/omo-read.ts";
 import { OMO_ADMIT_FRAMES_MAX, OMO_MESSAGES_TIMEOUT_MS, OmoWatch, sessionStatusOf } from "../src/runner/omo-watch.ts";
 
 const id = "lane-session";
@@ -91,6 +92,26 @@ const terminal = async (options: {
 const delta = (delta: string, type = "text_delta") => ({ type: "message_update", assistantMessageEvent: { type, delta } });
 const send = (peer: Socket, ...rows: object[]) =>
   peer.write(rows.map((row) => JSON.stringify({ sessionId: id, ...row }) + "\n").join(""));
+
+/** Timers the test fires itself, by their delay. */
+const alarmTimers = () => {
+  const alarms = new Map<unknown, number>();
+  const timers: Timers = { set: (fn, ms) => { alarms.set(fn, ms); return fn; }, clear: (key) => alarms.delete(key) };
+  const fire = (delay: number) => {
+    const alarm = [...alarms].find(([, ms]) => ms === delay)?.[0];
+    if (typeof alarm !== "function") throw new Error(`missing deadline ${delay}`);
+    alarms.delete(alarm);
+    alarm();
+  };
+  /** Yields to the event loop until an alarm of `delay` is set, as one is once the terminal's rows arrived. */
+  const armed = async (delay: number) => {
+    for (let turn = 0; ![...alarms.values()].includes(delay); turn++) {
+      if (turn === 1_000) throw new Error(`no deadline ${delay}`);
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+  };
+  return { alarms, timers, fire, armed };
+};
 
 /** An unconnected socket records the wire bytes and lets the test deliver each reply or fire the deadline. */
 class FakePeer extends Socket {
@@ -871,16 +892,17 @@ test("a mirrored burst wakes both readers together with only text and message_en
   const second = t.watch.wait(id, initial.version);
   send(peer, delta("private", "thinking_delta"), delta("arguments", "toolcall_delta"),
     { ...delta("foreign"), sessionId: "other" }, delta("hel"), delta("lo"));
-  // A thinking run whose start was missed starts at its first delta and wakes readers at once, with none of it.
+  // A thinking run whose start was missed starts at its first delta and wakes readers at once, with its text.
   const thinking = {
-    version: initial.version + 1, thinking: 0, failed: new Set<string>(), progress: new Map(),
+    version: initial.version + 1, thinking: 0, thinkingText: "private", failed: new Set<string>(), progress: new Map(),
     activity: { doing: "thinking" as const, step: null },
   };
   expect(await Promise.all([first, second])).toEqual([thinking, thinking]);
   // Text seen mid-turn says the agent works, though no agent_start was observed, and ends the thinking run; its line
   // is the turn's newest item, as no agent_start says it began earlier.
   const next = {
-    version: initial.version + 3, live: "hello", liveThought: 0, failed: new Set<string>(), progress: new Map(),
+    version: initial.version + 3, live: "hello", liveThought: 0, thinkingText: "private", failed: new Set<string>(),
+    progress: new Map(),
     activity: { doing: "writing" as const, step: null, text: "hello" },
   };
   expect(await t.watch.wait(id, thinking.version)).toEqual(next);
@@ -978,7 +1000,7 @@ test("a running call's output so far is kept per call, replaced by each update, 
   expect((await done)?.progress).toEqual(new Map());
 });
 
-test("a thinking run is timed from its start until it, its message or the agent ends, and its deltas wake no one", async () => {
+test("a thinking run is timed until it, its message or the agent ends, its deltas giving its text", async () => {
   let clock = 50_000;
   const t = await terminal({ now: () => clock });
   const initial = await t.watch.wait(id);
@@ -996,13 +1018,14 @@ test("a thinking run is timed from its start until it, its message or the agent 
   clock += 1_500;
   expect((await t.watch.wait(id))?.thinking).toBe(1_500);
   const ended = t.watch.wait(id, thinking.version);
-  send(peer, delta("secret thoughts", "thinking_delta"), thinkingEvent("thinking_end"));
+  send(peer, delta("plain thoughts", "thinking_delta"), thinkingEvent("thinking_end"));
   const working = { activity: { doing: "working" as const, step: null } };
-  // How long it thought stays with its message once it no longer thinks.
+  // How long it thought and what stay with its message once it no longer thinks; the delta counted a version too.
   expect(await ended).toEqual({
-    version: thinking.version + 1, failed: new Set(), progress: new Map(), liveThought: 1_500, ...working,
+    version: thinking.version + 2, failed: new Set(), progress: new Map(), liveThought: 1_500,
+    thinkingText: "plain thoughts", ...working,
   });
-  let version = thinking.version + 1;
+  let version = thinking.version + 2;
   for (const type of ["message_end", "turn_end", "agent_end"]) {
     const start = t.watch.wait(id, version);
     send(peer, thinkingEvent("thinking_start"));
@@ -1021,22 +1044,73 @@ test("a thinking run is timed from its start until it, its message or the agent 
   expect((await stray)?.version).toBe(version + 1);
 });
 
-test("a message's thought stays with it as it is written, and its text is handed off from its end until a read holds it", async () => {
-  const alarms = new Map<unknown, number>();
-  const timers: Timers = { set: (fn, ms) => { alarms.set(fn, ms); return fn; }, clear: (key) => alarms.delete(key) };
-  const fire = (delay: number) => {
-    const alarm = [...alarms].find(([, ms]) => ms === delay)?.[0];
-    if (typeof alarm !== "function") throw new Error(`missing deadline ${delay}`);
-    alarms.delete(alarm);
-    alarm();
-  };
-  /** Yields to the event loop until an alarm of `delay` is set, as one is once the terminal's rows arrived. */
-  const armed = async (delay: number) => {
-    for (let turn = 0; ![...alarms.values()].includes(delay); turn++) {
-      if (turn === 1_000) throw new Error(`no deadline ${delay}`);
-      await new Promise((resolve) => setImmediate(resolve));
+test("a message's thinking text gathers in batches across its runs as its finished entry gives it", async () => {
+  const { timers, fire, armed } = alarmTimers();
+  const t = await terminal({ timers, now: () => 10_000 });
+  const initial = await t.watch.wait(id);
+  if (!initial) throw new Error("subscription failed");
+  const peer = await t.subscribed;
+  let version = initial.version;
+  /** The snapshot `rows` wake a held read with: at once, or when `batched` once the gathering time passed. */
+  const next = async (batched: boolean, ...rows: object[]) => {
+    const held = t.watch.wait(id, version);
+    send(peer, ...rows);
+    if (batched) {
+      await armed(500);
+      fire(500);
     }
+    const snapshot = await held;
+    if (!snapshot) throw new Error("subscription lost");
+    const counted = snapshot.version - version;
+    version = snapshot.version;
+    return { ...snapshot, counted };
   };
+  const thinkingEvent = (type: string) => ({ type: "message_update", assistantMessageEvent: { type } });
+  const thinks = (text: string) => delta(text, "thinking_delta");
+  /** The thinking entry of the finished message whose thinking blocks hold `blocks`. */
+  const finished = (...blocks: string[]) => sanitizeConversation([{
+    role: "assistant",
+    content: JSON.stringify(blocks.map((thinking) => ({ type: "thinking", thinking, startedAt: 0, endedAt: 1 }))),
+  }], false, null, new Set(), undefined, new Map(), true, undefined, true).entries[0];
+
+  expect(await next(false, thinkingEvent("thinking_start"))).not.toHaveProperty("thinkingText");
+  // A delta that leaves the text blank, or has none, counts nothing; the others wake readers together.
+  const first = await next(true, thinks(" \n"), thinkingEvent("thinking_delta"), thinks("first "), thinks("thought"));
+  expect(first).toMatchObject({ counted: 2, thinking: 0, thinkingText: " \nfirst thought" });
+  expect(await next(false, thinkingEvent("thinking_end")))
+    .toMatchObject({ liveThought: 0, thinkingText: " \nfirst thought" });
+
+  // A blank run adds no gap, and a run whose start was missed starts with its first delta's text.
+  await next(false, thinkingEvent("thinking_start"));
+  const blank = await next(false, thinks("  "), thinkingEvent("thinking_end"));
+  expect(blank).toMatchObject({ counted: 1, thinkingText: " \nfirst thought" });
+  const second = await next(false, thinks("second"));
+  expect(second).toMatchObject({ counted: 1, thinkingText: " \nfirst thought\n\nsecond" });
+  expect(finished(" \nfirst thought", "  ", "second")).toMatchObject({ text: second.thinkingText! });
+
+  // It stops at the cap without half of the emoji there, and what comes after changes nothing.
+  const rest = `${"x".repeat(LANE_CONVERSATION_TEXT_MAX - second.thinkingText!.length - 1)}\u{1F600}`;
+  const full = await next(true, thinks(rest));
+  expect(full.thinkingText).toHaveLength(LANE_CONVERSATION_TEXT_MAX - 1);
+  expect(finished(" \nfirst thought", "  ", `second${rest}`))
+    .toMatchObject({ text: full.thinkingText!, truncated: true });
+  expect(await next(false, thinks("past the cap"), thinkingEvent("thinking_end")))
+    .toMatchObject({ counted: 1, thinkingText: full.thinkingText! });
+
+  // It stays while the message's text is written, goes with its end, and is handed off with that text.
+  expect((await next(true, delta("The answer"))).thinkingText).toBe(full.thinkingText!);
+  expect(await next(false, { type: "message_end" })).not.toHaveProperty("thinkingText");
+  expect(t.watch.ended(id)).toEqual({ seq: 1, text: "The answer", thought: 0, thoughtText: full.thinkingText! });
+
+  // The next message starts with none, as does one after the turn or the agent ended.
+  for (const type of ["turn_end", "agent_end", "message_end"]) {
+    expect((await next(false, thinks("again"))).thinkingText).toBe("again");
+    expect(await next(false, { type })).not.toHaveProperty("thinkingText");
+  }
+});
+
+test("a message's thought stays with it as it is written, and its text is handed off from its end until a read holds it", async () => {
+  const { alarms, timers, fire, armed } = alarmTimers();
   let clock = 10_000;
   const t = await terminal({ timers, now: () => clock });
   const initial = await t.watch.wait(id);

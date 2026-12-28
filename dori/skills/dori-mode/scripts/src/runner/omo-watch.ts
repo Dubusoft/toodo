@@ -28,8 +28,8 @@ import { LineSplitter } from "./protocol.ts";
  * socket file (`endpointAddress`), so only the secret file marks an endpoint there.
  * Only a change counter, the text deltas of the message being written, the ids of the tool calls whose result was an
  * error, the output each running call has written so far (its newest LANE_CONVERSATION_OUTPUT_MAX characters), when
- * the assistant started thinking while it thinks now and how long the message it works on thought so far, and the
- * text deltas of the newest message that ended until a read holds it (`Handoff`), and open questions are kept. A
+ * the assistant started thinking while it thinks now, how long the message it works on thought so far and what, the
+ * text and thought of the newest ended message until a read holds it (`Handoff`), and open questions are kept. A
  * question omo waits on that the watch never saw start, such as one asked before it subscribed, is read once from the
  * session's history (`get_messages`), so a restarted supervisor still offers it. Mirrored records and
  * the secret never leave this module. Raw messages go to omo-read.ts for sanitization; call ids leave the runner
@@ -40,15 +40,16 @@ import { LineSplitter } from "./protocol.ts";
  */
 
 /**
- * The records that change what the tab shows at once; text deltas and tool progress are batched (`TEXT_BATCH_MS`).
+ * The records that change what the tab shows at once; text and thinking deltas and tool progress are batched
+ * (`TEXT_BATCH_MS`).
  * omo sends pending_input_update when it queues a message sent to the session, after writing it to the session's file,
  * and nothing else may change until a running tool ends.
  */
 const changes = ["agent_start", "message_end", "tool_execution_start", "tool_execution_end", "turn_end", "agent_end",
   "pending_input_update"];
 /**
- * How long text deltas and tool progress gather before held readers wake: each wake reads the conversation again,
- * so a message being written or a command's output is re-read about twice a second rather than per update.
+ * How long text and thinking deltas and tool progress gather before held readers wake: each wake reads the conversation
+ * again, so a message being written or a command's output is re-read about twice a second rather than per update.
  */
 const TEXT_BATCH_MS = 500;
 const mirror = ["message_update", "tool_execution_update", ...changes];
@@ -98,21 +99,25 @@ type OmoWatchDeps = {
  * `failed`: the ids of the calls seen ending in an error, the newest LANE_CONVERSATION_FAILED_CALLS_MAX. `progress`:
  * the output each running call has written so far by its id, the newest LANE_CONVERSATION_OUTPUT_MAX characters of it.
  * `thinking`: how long the assistant has thought before the message it works on when the reader woke, in milliseconds,
- * only while it thinks; `liveThought` the same once it no longer thinks, until that message ends.
+ * only while it thinks; `liveThought` the same once it no longer thinks, until that message ends. `thinkingText`: what
+ * it thought in that time, given alongside either, absent while blank.
  */
 type Snapshot = {
   readonly version: number; readonly live?: string; readonly failed: ReadonlySet<string>;
   readonly progress: ReadonlyMap<string, string>; readonly thinking?: number; readonly liveThought?: number;
-  readonly activity?: ChatActivity; readonly status?: LaneSessionStatus;
+  readonly thinkingText?: string; readonly activity?: ChatActivity; readonly status?: LaneSessionStatus;
 };
 
 /**
- * The newest assistant message that ended with text, as it was written live (`text`) and how long it thought before
- * (`thought`), kept from its end until a read holds its entries (`OmoWatch.settle`), the next message starts, the
- * connection ends, or HANDOFF_PULSES reads later: a read that does not hold it yet shows it as it was written, so that
- * it neither goes nor moves before its entries replace it. `seq` tells one message's handoff from the next.
+ * The newest assistant message that ended with text, as it was written live (`text`), how long it thought before
+ * (`thought`) and what (`thoughtText`, absent while blank), kept from its end until a read holds its entries
+ * (`OmoWatch.settle`), the next message starts, the connection ends, or HANDOFF_PULSES reads later: a read that does
+ * not hold it yet shows it as it was written, so that it neither goes nor moves before its entries replace it. `seq`
+ * tells one message's handoff from the next.
  */
-export type Handoff = { readonly seq: number; readonly text: string; readonly thought?: number };
+export type Handoff = {
+  readonly seq: number; readonly text: string; readonly thought?: number; readonly thoughtText?: string;
+};
 
 /**
  * Only the fields a decision can carry leave the observer, never raw arguments: the question, its option labels and
@@ -291,6 +296,12 @@ class Session {
   private thinkingSince?: number;
   /** How long the message being worked on thought in its runs that ended, until it, the agent, or the link ends. */
   private thought?: number;
+  /**
+   * What the message being worked on thought, one string per thinking run, oldest first, each up to
+   * LANE_CONVERSATION_TEXT_MAX characters; gone with `thinkingSince` and `thought`. Runs stay apart so that a blank one
+   * can be left out of the joined text (`thoughtText`), as omo-read.ts leaves out a blank block.
+   */
+  private thoughts: string[] = [];
   private handoff?: Handoff;
   private handoffs = 0;
   private handoffTimer?: unknown;
@@ -457,15 +468,28 @@ class Session {
     this.progress.clear();
     this.thinkingSince = undefined;
     this.thought = undefined;
+    this.thoughts = [];
+  }
+
+  /**
+   * What the message being worked on thought so far, "" while blank: its runs joined and cut as omo-read.ts joins and
+   * cuts the finished message's thinking blocks, so that its entry replaces the live text without a change.
+   */
+  private thoughtText(): string {
+    return this.thoughts.filter((run) => run.trim() !== "").join("\n\n").slice(0, LANE_CONVERSATION_TEXT_MAX)
+      .replace(/[\uD800-\uDBFF]$/, "");
   }
 
   /**
    * Keeps the message that ends now for the reads that do not hold it yet (`Handoff`), and wakes readers every
    * HANDOFF_PULSE_MS meanwhile, as the session's file may take a moment to hold it; past HANDOFF_PULSES it is let go.
    */
-  private handOff(text: string, thought: number | undefined): void {
+  private handOff(text: string, thought: number | undefined, thoughtText: string): void {
     this.letGo();
-    this.handoff = { seq: ++this.handoffs, text, ...(thought !== undefined ? { thought } : {}) };
+    this.handoff = {
+      seq: ++this.handoffs, text, ...(thought !== undefined ? { thought } : {}),
+      ...(thoughtText ? { thoughtText } : {}),
+    };
     let left = HANDOFF_PULSES;
     const pulse = () => {
       this.handoffTimer = undefined;
@@ -724,11 +748,20 @@ class Session {
     if (typeof row.type === "string" && statusChanges.includes(row.type)) this.readStatus();
     if (row.type === "message_update") {
       const event = row.assistantMessageEvent;
-      // A thinking run's start and end wake readers at once; its deltas, what it thinks, are never read. A run whose
+      // A thinking run's start and end wake readers at once; its deltas, what it thinks, are batched as text deltas
+      // are, and one that adds nothing to the text shown (past the cap, or blank so far) wakes no one. A run whose
       // start this observer missed is timed from its first delta, which makes its time a lower bound.
       if (isRecord(event) && (event.type === "thinking_start" || event.type === "thinking_end"
         || event.type === "thinking_delta")) {
-        if (event.type === "thinking_delta" && this.thinkingSince !== undefined) return;
+        const added = event.type === "thinking_delta" && typeof event.delta === "string" ? event.delta : "";
+        if (event.type === "thinking_delta" && this.thinkingSince !== undefined) {
+          const before = this.thoughtText();
+          this.thoughts.push(((this.thoughts.pop() ?? "") + added).slice(0, LANE_CONVERSATION_TEXT_MAX));
+          if (this.thoughtText() === before) return;
+          this.version++;
+          this.batch ??= this.timers.set(() => this.notify(), TEXT_BATCH_MS);
+          return;
+        }
         const now = this.now();
         if (event.type === "thinking_end") {
           if (this.thinkingSince === undefined) return;
@@ -739,6 +772,7 @@ class Session {
           // An observer that joined mid-turn saw no agent_start: any sign of work says the agent works.
           this.busy = true;
           this.thinkingSince = now;
+          this.thoughts.push(added.slice(0, LANE_CONVERSATION_TEXT_MAX));
           this.latest = { doing: "thinking", at: now };
           this.letGo();
         }
@@ -771,7 +805,7 @@ class Session {
       if (row.type === "agent_start" || row.type === "agent_end") {
         this.resetAgent(row.type === "agent_start");
       } else if (row.type === "message_end" || row.type === "turn_end") {
-        if (this.text !== "") this.handOff(this.text.replace(/[\uD800-\uDBFF]$/, ""), this.thought);
+        if (this.text !== "") this.handOff(this.text.replace(/[\uD800-\uDBFF]$/, ""), this.thought, this.thoughtText());
         if (row.type === "message_end" && isRecord(row.message) && row.message.role === "assistant") {
           this.line = "";
           this.reply(textOf(row.message.content));
@@ -781,6 +815,7 @@ class Session {
         this.text = "";
         this.thinkingSince = undefined;
         this.thought = undefined;
+        this.thoughts = [];
       } else if (row.type === "tool_execution_start" && typeof row.toolCallId === "string"
         && typeof row.toolName === "string") {
         this.busy = true;
@@ -862,6 +897,7 @@ class Session {
         const thinking = this.thinkingSince !== undefined
           ? { thinking: (this.thought ?? 0) + Math.max(0, this.now() - this.thinkingSince) }
           : this.thought !== undefined ? { liveThought: this.thought } : {};
+        const thinkingText = this.thoughtText();
         const doing = [...this.running.values()].at(-1) ??
           (this.thinkingSince !== undefined ? "thinking" : this.text ? "writing" : "working");
         // The current turn's newest item, in its own words, says what the lead does; its kind then labels it, so a
@@ -872,7 +908,8 @@ class Session {
           ? { doing: latest.doing, text: latest.text } : { doing };
         resolve(this.socket ? {
           version: this.version, ...(live ? { live } : {}), failed: new Set(this.failed), progress: new Map(this.progress),
-          ...thinking, ...(this.busy ? { activity: { ...said, step: this.step } } : {}),
+          ...thinking, ...(thinkingText ? { thinkingText } : {}),
+          ...(this.busy ? { activity: { ...said, step: this.step } } : {}),
           ...(this.status ? { status: this.status } : {}),
         } : undefined);
       };

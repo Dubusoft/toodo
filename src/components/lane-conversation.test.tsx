@@ -104,6 +104,17 @@ const thinkingWindow = (version: number, thinking: number, ...entries: LaneConve
   conversation: { version, thinking, entries, more: false, state: "running" },
 });
 
+/** A window as `thinkingWindow` reads it, while its agent has thought `thinkingText` so far. */
+const thinkingAbout = (
+  version: number,
+  thinking: number,
+  thinkingText: string,
+  ...entries: LaneConversationEntry[]
+): LaneConversationReply => ({
+  ok: true,
+  conversation: { version, thinking, thinkingText, entries, more: false, state: "running" },
+});
+
 /**
  * Answers the reads of lane ap-7-1's conversation with `answers` in turn (a reply, one once its promise settles, or a
  * response of the server's own); once they ran out, a read is held as the runner holds it until nothing changes, until
@@ -1262,6 +1273,182 @@ describe("LaneConversation", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(t.failed("proxy failed"));
     expect(screen.getByText(brief.text)).toBeVisible();
     expect(screen.queryByRole("timer")).toBeNull();
+  });
+
+  it("folds what the agent thought under its line, and unfolds it as Markdown in the line's muted print", async () => {
+    const heading = "Checking the tab's layout";
+    const pondered: LaneConversationEntry = {
+      kind: "thinking",
+      id: "h1",
+      ms: 1_234,
+      text: `**${heading}**\n\nThe tab should list the calls in order.`,
+    };
+    serve(windowOf(brief, pondered, plan));
+    renderConversation();
+    const conversation = await screen.findByRole("region", { name: "Conversation of ap-7-1" });
+    const header = (await within(conversation).findByText(t.thought("1.2s"))).closest("summary")!;
+    const thought = header.closest("details")!;
+    // Markdown, so the heading the model gave is bold rather than starred.
+    const shown = await within(thought).findByText(heading, { selector: "strong" });
+    expect(thought).not.toHaveAttribute("open");
+    expect(shown).not.toBeVisible();
+
+    fireEvent.click(header);
+    expect(thought).toHaveAttribute("open");
+    expect(shown).toBeVisible();
+    expect(within(thought).getByText("The tab should list the calls in order.")).toBeVisible();
+    expect(within(thought).queryByText(/\*\*/)).toBeNull();
+    // In the line's small, muted print, and whole.
+    expect(shown.closest(".bg-muted")).toHaveClass("text-xs", "text-muted-foreground");
+    expect(within(thought).queryByText(t.truncated)).toBeNull();
+
+    fireEvent.click(header);
+    expect(thought).not.toHaveAttribute("open");
+    expect(shown).not.toBeVisible();
+  });
+
+  it("shows a thought without a text as its muted line alone, with nothing to unfold", async () => {
+    // A model that gives no text of its thinking, or an empty one with only its signature.
+    const glanced: LaneConversationEntry = { kind: "thinking", id: "h1", ms: 20 };
+    const signed: LaneConversationEntry = { kind: "thinking", id: "h2", ms: 1_234, text: "" };
+    serve(windowOf(brief, glanced, plan, signed, search));
+    renderConversation();
+    const conversation = await screen.findByRole("region", { name: "Conversation of ap-7-1" });
+    await within(conversation).findByText(t.thought("20ms"));
+    for (const duration of ["20ms", "1.2s"]) {
+      const line = within(conversation).getByText(t.thought(duration));
+      expect(line.tagName).toBe("P");
+      expect(line.closest("details")).toBeNull();
+    }
+  });
+
+  it("keeps what the agent thinks unfolded as it grows, while its counting line counts the time alone", async () => {
+    // The clock is fake, as is the poll's interval, so that the count goes on only as the test moves the time.
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
+    const sofar = "Reading the brief first.";
+    const more = "Reading the brief first. The tab goes beside the terminal.";
+    let answer: (reply: LaneConversationReply) => void = () => {};
+    serveStream(thinkingAbout(3, 1_200, sofar, brief), new Promise((resolve) => (answer = resolve)));
+    renderConversation();
+    const conversation = await screen.findByRole("region", { name: "Conversation of ap-7-1" });
+    const line = await within(conversation).findByRole("timer");
+    expect(line).toHaveTextContent(/^Thinking… 1\.2s$/);
+    const thought = await within(conversation).findByText(sofar, { selector: "p" });
+    expect(thought).not.toBeVisible();
+    fireEvent.click(line.closest("summary")!);
+    expect(thought).toBeVisible();
+    // It is no live region of its own as it grows.
+    expect(line.closest("details")!.querySelector("[aria-live]")).toBeNull();
+
+    await act(() => vi.advanceTimersByTimeAsync(1_000));
+    await act(async () => answer(thinkingAbout(4, 2_400, more, brief)));
+    expect(await within(conversation).findByText(more, { selector: "p" })).toBeVisible();
+    expect(within(conversation).queryByText(sofar, { selector: "p" })).toBeNull();
+    expect(within(conversation).getByRole("timer")).toHaveTextContent(/^Thinking… 2\.4s$/);
+  });
+
+  it("keeps a thought unfolded from thinking through its line and its entry, and starts the next folded", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
+    const text = "The brief asks for a tab beside the terminal.";
+    const thought: LaneConversationEntry = { kind: "thinking", id: "h1", ms: 3_400, text };
+    const written: LaneConversationEntry = { kind: "assistant", id: "a2", text: "Writing the tab now." };
+    const replies: ((reply: LaneConversationReply) => void)[] = [];
+    const next = () => new Promise<LaneConversationReply>((resolve) => replies.push(resolve));
+    serveStream(thinkingAbout(3, 1_200, text, brief), next(), next(), next());
+    renderConversation();
+    const conversation = await screen.findByRole("region", { name: "Conversation of ap-7-1" });
+    /** Answers read `index` a second on, as each answer starts the next read once it is newer than the last. */
+    const answer = async (index: number, reply: LaneConversationReply) => {
+      await act(() => vi.advanceTimersByTimeAsync(1_000));
+      await act(async () => replies[index](reply));
+    };
+    const unfolded = () => within(conversation).getByText(text, { selector: "p" });
+
+    // The owner unfolds what it thinks.
+    fireEvent.click((await within(conversation).findByRole("timer")).closest("summary")!);
+    expect(await within(conversation).findByText(text, { selector: "p" })).toBeVisible();
+
+    // It no longer thinks: its thought shows in the line's place, still unfolded.
+    await answer(0, {
+      ok: true,
+      conversation: {
+        version: 4,
+        liveThought: 3_400,
+        thinkingText: text,
+        entries: [brief],
+        more: false,
+        state: "running",
+      },
+    });
+    expect(await within(conversation).findByText(t.thought("3.4s"))).toBeVisible();
+    expect(within(conversation).queryByRole("timer")).toBeNull();
+    expect(unfolded()).toBeVisible();
+
+    // Its entry replaces it, still unfolded, before the message it wrote.
+    await answer(1, streamed(5, undefined, brief, thought, written));
+    expect(await within(conversation).findByText(written.text)).toBeVisible();
+    expect(within(conversation).getAllByText(t.thought("3.4s"))).toHaveLength(1);
+    expect(unfolded()).toBeVisible();
+    expect(conversation).toHaveTextContent(/Thought: 3\.4s.*a tab beside the terminal\..*Writing the tab now\./);
+
+    // The next message's thought starts folded, and the one before stays unfolded.
+    await answer(2, thinkingAbout(6, 500, "Checking the tests next.", brief, thought, written));
+    const line = await within(conversation).findByRole("timer");
+    expect(line.closest("details")).not.toHaveAttribute("open");
+    expect(await within(conversation).findByText("Checking the tests next.", { selector: "p" })).not.toBeVisible();
+    expect(unfolded()).toBeVisible();
+  });
+
+  it("unfolds each of two thoughts in a row on its own, each a line of its own in its place", async () => {
+    const before = "The brief asks for a tab.";
+    const after = "The tab goes beside the terminal.";
+    serve(
+      windowOf(
+        brief,
+        { kind: "thinking", id: "h1", ms: 1_000, text: before },
+        { kind: "thinking", id: "h2", ms: 2_000, text: after },
+        plan,
+      ),
+    );
+    renderConversation();
+    const conversation = await screen.findByRole("region", { name: "Conversation of ap-7-1" });
+    const first = await within(conversation).findByText(before, { selector: "p" });
+    const second = await within(conversation).findByText(after, { selector: "p" });
+    const header = (duration: string) => within(conversation).getByText(t.thought(duration)).closest("summary")!;
+    expect(conversation).toHaveTextContent(
+      /Thought: 1\.0s.*The brief asks for a tab\..*Thought: 2\.0s.*The tab goes beside the terminal\..*Reading/,
+    );
+
+    fireEvent.click(header("1.0s"));
+    expect(first).toBeVisible();
+    expect(second).not.toBeVisible();
+    fireEvent.click(header("2.0s"));
+    expect(first).toBeVisible();
+    expect(second).toBeVisible();
+    fireEvent.click(header("1.0s"));
+    expect(first).not.toBeVisible();
+    expect(second).toBeVisible();
+  });
+
+  it("says under an unfolded thought that the runner cut what the agent thought", async () => {
+    const cut: LaneConversationEntry = {
+      kind: "thinking",
+      id: "h1",
+      ms: 1_234,
+      text: "The tab should list",
+      truncated: true,
+    };
+    serve(windowOf(brief, cut, plan));
+    renderConversation();
+    const conversation = await screen.findByRole("region", { name: "Conversation of ap-7-1" });
+    const header = (await within(conversation).findByText(t.thought("1.2s"))).closest("summary")!;
+    const thought = header.closest("details")!;
+    const text = await within(thought).findByText("The tab should list", { selector: "p" });
+    const note = within(thought).getByText(t.truncated);
+    expect(note).not.toBeVisible();
+    fireEvent.click(header);
+    expect(text).toBeVisible();
+    expect(note).toBeVisible();
   });
 
   it("says what an open lane does while its conversation holds nothing: that it opens, works, or has no messages yet", async () => {

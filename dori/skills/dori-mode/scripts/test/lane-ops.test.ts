@@ -160,7 +160,9 @@ describe("laneOps: one runner call per method", () => {
     ["observeMachine", (o) => o.observeMachine("box"), { fn: "query", label: "box", type: "q.machine.observe", body: {} }, OBSERVATION],
     ["files", (o) => o.files(remote), { fn: "query", label: "box", type: "q.lane.files", body: { key: "far" } }, undefined],
     ["dag", (o) => o.dag(remote), { fn: "query", label: "box", type: "q.lane.dag", body: { key: "far" } }, DAG],
-    ["conversation", (o) => o.conversation(remote), { fn: "query", label: "box", type: "q.lane.conversation", body: { key: "far", toolTitle: true, entryTime: true, thinkingTime: true } }, CONVERSATION],
+    ["conversation", (o) => o.conversation(remote), { fn: "query", label: "box", type: "q.lane.conversation", body: {
+      key: "far", toolTitle: true, entryTime: true, thinkingTime: true, thinkingText: true,
+    } }, CONVERSATION],
     ["dir", (o) => o.dir(remote, "src"), { fn: "query", label: "box", type: "q.lane.dir", body: { key: "far", path: "src" } }, DIR],
     ["send", (o) => o.send(remote, "hi", { mode: "guarded", refuseWhileAsking: true, inputCheck: false, cmdId: "op:9" }),
       { fn: "call", label: "box", type: "lane.send", body: { key: "far", text: "hi", verify: false, mode: "guarded", refuseWhileAsking: true }, opts: { cmdId: "op:9" } }, "delivered"],
@@ -448,6 +450,28 @@ describe("laneOps routing", () => {
     }
   });
 
+  test("conversation takes what the lane thought, and refuses over-long or non-string thought texts", async () => {
+    const longest = "x".repeat(LANE_CONVERSATION_TEXT_MAX);
+    const thought = { ...CONVERSATION, version: 5, thinking: 40, thinkingText: longest, entries: [
+      { kind: "thinking", id: "t", ms: 20, text: "**Checking files**" },
+      { kind: "thinking", id: "cut", ms: 30, text: longest, truncated: true },
+      { kind: "thinking", id: "none", ms: 10 },
+    ] };
+    const call = recording({ queries: { "q.lane.conversation": () => thought } });
+    expect<unknown>(await laneOps(call, clock()).conversation(remote)).toEqual(thought);
+    for (const bad of [
+      { ...CONVERSATION, entries: [{ kind: "thinking", id: "t", ms: 20, text: `${longest}x` }] },
+      { ...CONVERSATION, entries: [{ kind: "thinking", id: "t", ms: 20, text: 7 }] },
+      { ...CONVERSATION, entries: [{ kind: "thinking", id: "t", ms: 20, text: null }] },
+      { ...CONVERSATION, entries: [{ kind: "thinking", id: "t", ms: 20, text: "Weighing it", truncated: false }] },
+      { ...CONVERSATION, thinkingText: `${longest}x` }, { ...CONVERSATION, thinkingText: 7 },
+    ]) {
+      const refusing = recording({ queries: { "q.lane.conversation": () => bad } });
+      await expect(laneOps(refusing, clock()).conversation(remote))
+        .rejects.toThrow("malformed q.result q.lane.conversation");
+    }
+  });
+
   test("conversation sends after only to a runner that announced the stream, and takes its version and live text", async () => {
     const window = { ...CONVERSATION, version: 9, live: "Writing the tab" };
     const stream = recording({ queries: { "q.lane.conversation": () => window }, stream: () => true });
@@ -460,11 +484,11 @@ describe("laneOps routing", () => {
     expect([...stream.seen, ...older.seen, ...throwing.seen].map((s) => s.body)).toEqual([
       {
         key: "far", after: 8, toolStatus: true, toolTitle: true, toolProgress: true, entryTime: true, thinkingTime: true,
-        sessionStatus: true, liveThought: true,
+        thinkingText: true, sessionStatus: true, liveThought: true,
       },
-      { key: "far", toolTitle: true, entryTime: true, thinkingTime: true },
-      { key: "far", toolTitle: true, entryTime: true, thinkingTime: true },
-      { key: "far", toolTitle: true, entryTime: true, thinkingTime: true },
+      { key: "far", toolTitle: true, entryTime: true, thinkingTime: true, thinkingText: true },
+      { key: "far", toolTitle: true, entryTime: true, thinkingTime: true, thinkingText: true },
+      { key: "far", toolTitle: true, entryTime: true, thinkingTime: true, thinkingText: true },
     ]);
     for (const value of [
       { ...CONVERSATION, version: -1 }, { ...CONVERSATION, version: 1.5 }, { ...CONVERSATION, version: "9" },
@@ -482,12 +506,15 @@ describe("laneOps routing", () => {
     expect<unknown>(await laneOps(paging, clock()).conversation(remote, 8)).toEqual(window);
     expect<unknown>(await laneOps(paging, clock()).conversation(remote, undefined, 4096)).toEqual(window);
     expect(paging.seen.map((s) => s.body)).toEqual([
-      { key: "far", toolTitle: true, entryTime: true, thinkingTime: true, olderPages: true },
+      { key: "far", toolTitle: true, entryTime: true, thinkingTime: true, thinkingText: true, olderPages: true },
       {
         key: "far", after: 8, toolStatus: true, toolTitle: true, toolProgress: true, entryTime: true, thinkingTime: true,
-        sessionStatus: true, liveThought: true, olderPages: true,
+        thinkingText: true, sessionStatus: true, liveThought: true, olderPages: true,
       },
-      { key: "far", before: 4096, toolTitle: true, entryTime: true, thinkingTime: true, olderPages: true },
+      {
+        key: "far", before: 4096, toolTitle: true, entryTime: true, thinkingTime: true, thinkingText: true,
+        olderPages: true,
+      },
     ]);
 
     const older = recording({ queries: { "q.lane.conversation": () => CONVERSATION } });
