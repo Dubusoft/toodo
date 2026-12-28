@@ -15,7 +15,7 @@ import { DECISION_DELIVERY_HANDOVER_MS, decisionDeliveryTick, queueDecisionAnswe
 import { routeOwnerMessage } from "../src/decision-inbound.ts";
 import { closeDismissedDecisions, relayDecisionClose, relayLine, relayText, retryDecisionRelays } from "../src/decision-relay.ts";
 import { laneSendText, sendToLane } from "../src/lane-send.ts";
-import { answeredLine, ownerDecisionTick, type TickDeps } from "../src/owner-decisions.ts";
+import { answeredLine, closeOwnerDecision, ownerDecisionTick, type TickDeps } from "../src/owner-decisions.ts";
 import { sendVerified } from "../src/panes.ts";
 import { type Lane, takeoverReleased } from "../src/registry.ts";
 import type { RunnerCall } from "../src/runner/call.ts";
@@ -515,6 +515,29 @@ test("an answer that already reached the lane directly is not relayed again; a l
   const relayTo = await relayDecisionClose(t.deps, readDecisions(t.deps.config.stateDir).decisions[0] as never);
   expect(relayLine(relayTo)).toStartWith("DECISION_RELAYED demo-lane d2 decision-close-d2");
   expect(t.typed).toEqual(["[LEAD] Answer to your question d2 (Which store?). Choice 2. json. Use json; keep the old file. Confirm you got this message: dori report ack decision-close-d2"]);
+});
+
+test("an answer typed into a session relaunched before its ack does not count as reached: the lead's close relays into the relaunched lane", async () => {
+  const t = await setup();
+  t.control.pane = "take";
+  const { stateDir } = t.deps.config;
+  const target = decisionTargetOf(lane);
+  seedDecision(stateDir, {
+    id: "d1", kind: "request", state: "open", source: "lane", lane: lane.key, channel: "555", thread: "1000", question: "the 2FA code", options: [], recommend: 0,
+    reason: "r", waiting: "w", blocking: true, openedAt: T0, target,
+    revisions: [{ rev: 1, channel: "1000", message: "m1", edit: 0, hash: "h", text: "482913", target, at: T0, delivery: { id: "decision-d1-r1", state: "queued", updatedAt: T0 } }],
+  });
+  t.messages.put({ id: "decision-d1-r1", lane: lane.key, subject: "decision:d1", text: "[dori] Owner answered d1", state: "delivered", at: T0, updatedAt: T0 });
+  const relaunched: Lane = { ...lane, lastRecoveryAt: T0 + MIN };
+  await t.deps.registry.update(lane.key, () => relaunched);
+  const enqueued: string[] = [];
+  const deps = tickDeps(t, enqueued);
+  await decisionDeliveryTick(deps, t.messages, async () => [relaunched]);
+  expect(enqueued).toEqual(["DECISION_ANSWER_UNDELIVERED demo-lane d1 r1 decision-d1-r1: lane demo-lane was relaunched, replaced or moved; take the answer over with dori decision close d1; the owner's reply is message 1000/m1, read it with get_chat_message"]);
+  expect(t.messages.get("decision-d1-r1")?.state).toBe("delivered");
+  const { decision } = await closeOwnerDecision(deps, "d1", { text: "482913" });
+  expect(relayLine(await relayDecisionClose(t.deps, decision))).toStartWith("DECISION_RELAYED demo-lane d1 decision-close-d1");
+  expect(t.typed).toEqual(["[LEAD] Answer to your request d1 (the 2FA code). 482913. Confirm you got this message: dori report ack decision-close-d1"]);
 });
 
 /** A text with every character a shell would act on, and a line break. */

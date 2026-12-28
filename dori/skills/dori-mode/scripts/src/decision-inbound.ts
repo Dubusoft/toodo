@@ -1,16 +1,17 @@
 import type { LaneMessage, LaneMessageStore } from "./lane-messages.ts";
 import { queueDecisionAnswer, type QueueOutcome, recordAnswerRevision } from "./decision-delivery.ts";
 import { answersIn, type AnswerRevision, DECISION_TEXT_MAX, type DecisionAnswerValue, type DecisionsFile, decisionTargetOf, directAnswer, hasAnswer, type OwnerDecision, patchOne, readDecisions, sameTarget, type TargetLane, updateDecisions } from "./decision-store.ts";
-import { answeredLine, choiceLabel, CLOSE_TEXT_STDIN, interviewRecordingText, ownWordsLabel } from "./owner-decisions.ts";
+import { answeredLine, choiceLabel, CLOSE_TEXT_STDIN, interviewRecordingText, ownWordsLabel, textAnswerLabel } from "./owner-decisions.ts";
 import { decisionAnswerPlace } from "./decision-toodo.ts";
 import { formAnswerFits, type FormAnswer } from "./runner/interview-form.ts";
 
 /*
  * Routing an owner message to exactly one side (references/messaging.md, "Decision answers straight to the lane"):
- * `direct` when it is a qualifying answer to an open question a lane asked, recorded as an answer revision and queued as
- * lane message decision-d<ID>-r<n>; `lead` for everything else, which then reaches the lead as INBOUND exactly as before.
- * A message keeps the side it got first: an edit or delete of a direct answer revises or withdraws it, an edit or delete
- * of any other message goes to the lead.
+ * `direct` when it is a qualifying answer to an open question or request of a lane (a request takes only the named
+ * written form `d<ID>: <text>`), recorded as an answer revision and queued as lane message decision-d<ID>-r<n>;
+ * `lead` for everything else, which then reaches the lead as INBOUND exactly as before. A message keeps the side it got
+ * first: an edit or delete of a direct answer revises or withdraws it, an edit or delete of any other message goes to
+ * the lead.
  */
 
 export type InboundSide = "direct" | "lead";
@@ -79,11 +80,12 @@ const answeredDecision = (decisions: readonly OwnerDecision[], channel: string, 
 };
 
 /**
- * Whether `d` may take a direct answer now: a lane's own question (not a request, not the lead's), with a recorded
- * target whose lane is still open on the same runner and session, and no answer the lead already holds.
+ * Whether `d` may take a direct answer now: a lane's own question or request (not the lead's), with a recorded target
+ * whose lane is still open on the same runner and session, and no answer the lead already holds. A choice on a request
+ * is refused when it is recorded (recordAnswerRevision), so it goes to the lead.
  */
 export const delegated = (d: OwnerDecision, lanes: readonly TargetLane[]): boolean => {
-  if (d.source !== "lane" || d.kind === "request" || !d.target || d.answers?.length) return false;
+  if (d.source !== "lane" || !d.target || d.answers?.length) return false;
   const target = d.target;
   const lane = lanes.find((l) => l.key === target.lane);
   return lane !== undefined && sameTarget(target, decisionTargetOf(lane));
@@ -100,7 +102,7 @@ const directOf = (stateDir: string, channel: string, message: string): { readonl
 };
 
 const choiceText = (d: OwnerDecision, r: AnswerRevision): string =>
-  r.form ? "form" : r.text ? ownWordsLabel(r.text) : r.choice === undefined ? "withdrawn" : choiceLabel(d, r.choice);
+  r.form ? "form" : r.text ? textAnswerLabel(d, r.text) : r.choice === undefined ? "withdrawn" : choiceLabel(d, r.choice);
 
 /** Queues the newest revision's lane message and tells the lead: digest, or urgent when the lane may have had an older one. */
 const deliver = async (routing: DirectRouting, d: OwnerDecision, r: AnswerRevision): Promise<void> => {

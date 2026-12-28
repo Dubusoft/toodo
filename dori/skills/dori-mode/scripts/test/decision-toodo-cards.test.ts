@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 
-import { closeOwnerDecision, closeStaleDecisions, type DecisionContext, openLaneDecision, openOwnerDecision } from "../src/owner-decisions.ts";
+import { closeOwnerDecision, closeStaleDecisions, type DecisionContext, decisionListLine, openLaneDecision, openOwnerDecision } from "../src/owner-decisions.ts";
 import type { LaneThreadRouting } from "../src/lane-thread-inbound.ts";
 import { decisionDeliveryTick } from "../src/decision-delivery.ts";
 import { parseAnswerForm } from "../src/decision-inbound.ts";
@@ -14,6 +14,7 @@ import { decodeFormValue } from "../src/runner/interview-form.ts";
 import {
   OWNER_REMIND_MAX_WAIT_MS, ownerRemindDueAt, remindOwnerDecisions, routeToodoOwnerMessage, toodoAnswerReceipts, toodoDecisionTick,
 } from "../src/decision-toodo-cards.ts";
+import type { ToodoWrite } from "../src/toodo-client.ts";
 import { storePath, withState } from "./fakes.ts";
 
 const cleanups: (() => void)[] = [];
@@ -114,13 +115,15 @@ const world = (server: { keepsQuestion?: boolean; decided?: boolean; formNotice?
     return opened.decision;
   };
   const logs: string[] = [];
+  /** Every lead event and supervisor log line of routing, the delivery tick and the card tick. */
+  const trace: string[] = [];
   const tick = (language?: string) => toodoDecisionTick({
     stateDir: state.dir, chat: () => toodo.chat, home: "/home/test", ...(language ? { language } : {}),
-    log: (line) => { logs.push(line); },
+    log: (line) => { logs.push(line); trace.push(line); },
   });
   const store = new SqliteLaneMessages(storePath(state.dir));
   const emitted: string[] = [];
-  const routing: LaneThreadRouting = { stateDir: state.dir, store: () => store, lanes: async () => lanes, now: () => 2_000, emit: async (_id, line) => { emitted.push(line); }, log: () => {} };
+  const routing: LaneThreadRouting = { stateDir: state.dir, store: () => store, lanes: async () => lanes, now: () => 2_000, emit: async (_id, line) => { emitted.push(line); trace.push(line); }, log: (line) => { trace.push(line); } };
   let owner = 500;
   const say = (thread: number, body: string): ToodoChatMessage =>
     ({ id: ++owner, place: { kind: "thread", id: thread }, author: "user", body, attachments: [] });
@@ -129,8 +132,9 @@ const world = (server: { keepsQuestion?: boolean; decided?: boolean; formNotice?
   });
   const route = (m: ToodoChatMessage) => routeToodoOwnerMessage(routing, () => toodo.chat, m);
   const decision = (id: string) => readDecisions(state.dir).decisions.find((d) => d.id === id);
-  const deliveryTick = () => decisionDeliveryTick({ ...ctx, enqueue: () => {}, log: () => {} }, store, async () => lanes);
-  return { ctx, toodo, ask, tick, deliveryTick, logs, store, emitted, say, submit, route, decision, lanes, dir: state.dir };
+  const deliveryTick = (extra: Partial<DecisionContext> = {}) =>
+    decisionDeliveryTick({ ...ctx, ...extra, enqueue: (_id, line) => { trace.push(line); }, log: (line) => { trace.push(line); } }, store, async () => lanes);
+  return { ctx, toodo, ask, tick, deliveryTick, logs, trace, store, emitted, say, submit, route, decision, lanes, dir: state.dir };
 };
 
 const interviewFixture = () => interviewChoices({
@@ -400,23 +404,92 @@ test("`d<ID>: <text>` is a direct answer in the owner's own words; it must name 
   expect(parseAnswerForm({ content: `d01:\n${"x".repeat(2000)}`, attachments: [] })).toEqual({ id: "d1", text: "x".repeat(2000) });
 });
 
-test("`d<ID>: <text>` on an interview form, a request, or an unknown decision goes to the lead", async () => {
+test("`d<ID>: <text>` on an interview form or an unknown decision goes to the lead", async () => {
   const form = world();
   await form.ask("ap-1731-1", 1731, serializeInterviewText(interviewFixture()));
   expect(await form.route(form.say(1, "d1: one day"))).toBe("lead");
   expect(form.store.list()).toEqual([]);
-
-  const request = world();
-  await request.ask("ap-1731-1", 1731, serializeRequestText({ need: "the 2FA code", reason: "login", waiting: "deploy", blocking: true }));
-  expect(await request.route(request.say(1, "d1: 482913"))).toBe("lead");
-  expect(request.store.list()).toEqual([]);
-  expect(request.emitted[0]).toStartWith("OWNER_DECISION_ANSWERED ap-1731-1 d1 blocking toodo:thread/1: [request] the 2FA code");
 
   const unknown = world();
   await unknown.ask("ap-1731-1", 1731);
   expect(await unknown.route(unknown.say(1, "d9: Use the existing SQLite store"))).toBe("lead");
   expect(unknown.store.list()).toEqual([]);
   expect(unknown.decision("d1")?.revisions).toBeUndefined();
+});
+
+const codeRequest = serializeRequestText({ need: "the 2FA code", reason: "login", waiting: "deploy", blocking: true });
+
+test("`d<ID>: <text>` on a lane's request goes straight to the lane, which acks it closed; the value shows in no lead line, log, post or note", async () => {
+  const w = world();
+  const d = await w.ask("ap-1731-1", 1731, codeRequest);
+  await w.tick();
+  expect(w.toodo.awaiting.get(1)).toBe(true);
+  const reply = w.say(1, "d1: 482913");
+  expect(await w.route(reply)).toBe("direct");
+  expect(w.store.get("decision-d1-r1")?.text).toBe('[dori] Owner answered d1 (the 2FA code) in their own words: "482913". Use it only for this request and keep it out of reports, task notes, the repo and other threads. Revision r1. Confirm with: ~/.toodo/runner/bin/dori report ack decision-d1-r1');
+  expect(w.emitted).toEqual([`DECISION_ANSWER_DIRECT ap-1731-1 d1 r1 text decision-d1-r1 from toodo:thread/1/${reply.id}: queued for the lane, nothing to do`]);
+  expect(w.toodo.receipts).toEqual([`handled ${reply.id} reply ${w.toodo.posts[0]?.id}`]);
+  await w.tick();
+  expect(w.toodo.awaiting.get(1)).toBe(false);
+
+  updateLaneMessage(w.store, w.store.get("decision-d1-r1")!, { state: "delivered" }, 2_001);
+  const second = w.say(1, "d1: 571204");
+  expect(await w.route(second)).toBe("direct");
+  expect(w.store.get("decision-d1-r2")?.text).toBe('[dori] Owner changed the answer to d1 (the 2FA code) to their own words: "571204". Use it only for this request and keep it out of reports, task notes, the repo and other threads. Revision r2 replaces r1; follow r2. Confirm with: ~/.toodo/runner/bin/dori report ack decision-d1-r2');
+  expect(w.emitted.at(-1)).toStartWith(`DECISION_ANSWER_CORRECTED ap-1731-1 d1 r2 text decision-d1-r2 replaces r1 from toodo:thread/1/${second.id}:`);
+
+  ackLaneMessage(w.store, "ap-1731-1", "decision-d1-r2", 2_002);
+  const notes: string[] = [];
+  await w.deliveryTick({ taskNotes: { addProgressNote: async (_task, note) => { notes.push(note); return { wrote: true } as ToodoWrite; } } });
+  await w.tick();
+  expect(w.decision(d.id)).toMatchObject({ state: "closed", closeText: "레인 ap-1731-1이 직접 쓴 답을 받았습니다" });
+  expect(w.trace).toContain("DECISION_ANSWER_ACKED ap-1731-1 d1 r2 text decision-d1-r2: the lane confirmed it received the answer; the decision closes, nothing to do");
+  expect(notes).toEqual([]);
+  expect(w.toodo.posts).toHaveLength(1);
+  const lines = [...w.trace, decisionListLine(w.decision(d.id)!, 3_000)].join("\n");
+  expect(lines).not.toContain("OWNER_DECISION_ANSWERED");
+  expect(lines).not.toMatch(/482913|571204/);
+});
+
+test("a bare number, `d<ID>=<N>`, unnamed text or a message with a file on a lane's request is the lead's answer, with nothing queued", async () => {
+  const file = { id: 9, name: "code.txt", contentType: "text/plain", size: 6 };
+  for (const [body, attachments] of [["482", []], ["d1=482", []], ["the code is 482913", []], ["d1: 482913", [file]]] as const) {
+    const w = world();
+    await w.ask("ap-1731-1", 1731, codeRequest);
+    const reply = { ...w.say(1, body), attachments: [...attachments] };
+    expect(await w.route(reply)).toBe("lead");
+    expect(w.store.list()).toEqual([]);
+    expect(w.decision("d1")?.revisions).toBeUndefined();
+    expect(w.decision("d1")).toMatchObject({ state: "answered", answers: [{ channel: "toodo:thread/1", message: String(reply.id) }] });
+    expect(w.emitted).toHaveLength(1);
+    expect(w.emitted[0]).toStartWith(`OWNER_DECISION_ANSWERED ap-1731-1 d1 blocking toodo:thread/1: [request] the 2FA code; the owner's reply is message toodo:thread/1/${reply.id}`);
+    // The lead holds an answer now, so a later named one is the lead's too.
+    expect(await w.route(w.say(1, "d1: 571204"))).toBe("lead");
+    expect(w.store.list()).toEqual([]);
+  }
+});
+
+test("a request's answer queued for a lane that then closes or is relaunched is handed to the lead, and the stale close leaves it open", async () => {
+  for (const [now, reason] of [
+    [{ closedAt: "2026-12-01T00:00:00.000Z" }, "lane ap-1731-1 is closed"],
+    [{ lastRecoveryAt: 9 }, "lane ap-1731-1 was relaunched, replaced or moved"],
+  ] as const) {
+    const w = world();
+    await w.ask("ap-1731-1", 1731, codeRequest);
+    await w.tick();
+    const reply = w.say(1, "d1: 482913");
+    expect(await w.route(reply)).toBe("direct");
+    const lane = { ...w.lanes[0]!, ...now };
+    w.lanes.splice(0, 1, ...("closedAt" in now ? [] : [lane]));
+    await w.deliveryTick();
+    await closeStaleDecisions({ ...w.ctx, log: (line) => { w.trace.push(line); }, lanes: async () => [lane], tasks: async () => [] });
+    await w.tick();
+    expect(w.trace).toContain(`DECISION_ANSWER_UNDELIVERED ap-1731-1 d1 r1 decision-d1-r1: ${reason}; take the answer over with dori decision close d1; the owner's reply is message toodo:thread/1/${reply.id}, read it with get_chat_message`);
+    expect(w.trace.join("\n")).not.toContain("482913");
+    expect(w.decision("d1")).toMatchObject({ state: "open", revisions: [{ delivery: { state: "undelivered" } }] });
+    expect(w.toodo.awaiting.get(1)).toBe(false);
+    expect(w.toodo.posts).toHaveLength(1);
+  }
 });
 
 test("an answer in the owner's own words corrects an earlier form answer the lane may have", async () => {

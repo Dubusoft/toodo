@@ -1,6 +1,9 @@
 import { deliverLaneMessage, queueSteering } from "./ci-follow.ts";
 import { reachedLane } from "./decision-delivery.ts";
-import { DECISION_RELAY_ATTEMPTS, DECISION_RELAY_RETRY_MS, type DecisionRelay, hasAnswer, type OwnerDecision, patchOne, readDecisions } from "./decision-store.ts";
+import {
+  answerUndelivered, DECISION_RELAY_ATTEMPTS, DECISION_RELAY_RETRY_MS, type DecisionRelay, hasAnswer, type OwnerDecision, patchOne,
+  readDecisions,
+} from "./decision-store.ts";
 import type { FlowDeps } from "./done-flow.ts";
 import { type LaneMessageStore, openLaneMessages, updateLaneMessage } from "./lane-messages.ts";
 import { openOperations } from "./operations.ts";
@@ -16,7 +19,8 @@ import { errLine } from "./line-text.ts";
  * own; the supervisor tries it again (retryDecisionRelays) under the same message id and delivery operation, so a text
  * that was typed is never typed twice, up to DECISION_RELAY_ATTEMPTS tries DECISION_RELAY_RETRY_MS apart. Only then does
  * the tick raise urgent DECISION_RELAY_FAILED once, and the lead hands the answer over itself. A lane the owner's answer
- * already reached directly (DECISION_ANSWER_DIRECT, delivered or acked) gets nothing more.
+ * already reached directly (DECISION_ANSWER_DIRECT, delivered or acked) gets nothing more, unless that answer was then
+ * handed over as undelivered (typed into a session relaunched before its ack).
  */
 
 const relayMessageId = (id: string): string => `decision-close-${id}`;
@@ -44,10 +48,13 @@ export const relayLine = (d: OwnerDecision): string | undefined => {
     : relayFailedLine(d);
 };
 
-/** The direct answer revision that already reached the lane, unless the close settled on another choice (a button press the lead took over). */
+/**
+ * The direct answer revision that already reached the lane, unless the close settled on another choice (a button press
+ * the lead took over) or the answer ended undelivered: its message may have been typed, but into a session now gone.
+ */
 const answeredDirectly = (d: OwnerDecision, store: LaneMessageStore): number | undefined => {
   const r = d.revisions?.at(-1);
-  return r && hasAnswer(r) && (d.choice === undefined || d.choice === r.choice)
+  return r && hasAnswer(r) && !answerUndelivered(d) && (d.choice === undefined || d.choice === r.choice)
     && reachedLane(store.get(r.delivery.id)) ? r.rev : undefined;
 };
 

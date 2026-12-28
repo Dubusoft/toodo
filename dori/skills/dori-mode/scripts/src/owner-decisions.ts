@@ -294,6 +294,9 @@ const deliveryPart = (r: AnswerRevision): string => {
 export const choiceLabel = (d: Pick<OwnerDecision, "options">, choice: number): string => `choice=${choice} "${short(d.options[choice - 1] ?? "", 80)}"`;
 /** How the lead's lines name an answer in the owner's own words: `text "Use the existing store"`, shortened. */
 export const ownWordsLabel = (text: string): string => `text "${short(text, 80)}"`;
+/** ownWordsLabel for direct answer `text` to `d`; a request's value, often a one-time code, reads just `text`. */
+export const textAnswerLabel = (d: Pick<OwnerDecision, "kind">, text: string): string =>
+  d.kind === "request" ? "text" : ownWordsLabel(text);
 /** The question as the lead's lines show it: a request marked `[request]`. */
 const subject = (d: OwnerDecision, max = 80): string => (d.kind === "request" ? `[request] ${short(d.question, max - 10)}` : short(d.question, max));
 /** The card's place, or no chat place for a record predating Toodo. */
@@ -347,16 +350,19 @@ export const relayFailedLine = (d: Pick<OwnerDecision, "id" | "relay">): string 
   `DECISION_RELAY_FAILED ${d.relay?.lane ?? "-"} ${d.id}: ${d.relay?.reason ?? "not delivered"}; the close text did not reach the lane after ${d.relay?.attempts ?? 1} attempts and is not retried again, hand it to the lane yourself with dori lane send naming ${d.id} (its parked goal resumes once the lane acks it)`;
 
 /**
- * The event of an opened decision. A lane's own question (not a request) is marked `lane-question` in place of `lane`
- * and is digest like every other decision (event-policy.ts): the form is in the lane's thread, the owner answers it
- * there and the answer goes straight to the lane, so the lead neither answers nor relays nor re-posts it.
+ * The event of an opened decision, always digest (event-policy.ts). The owner answers a lane's own question (marked
+ * `lane-question` in place of `lane`) or request in the lane's thread and the answer goes straight to the lane, so the
+ * lead neither relays nor re-posts it. An answer to a request that is not `d<ID>: <text>`, such as one with a file,
+ * still reaches the lead as OWNER_DECISION_ANSWERED.
  */
 export const openedLine = (d: OwnerDecision, duplicateOf?: string): string => {
   const laneQuestion = d.source === "lane" && d.kind !== "request";
   const head = `OWNER_DECISION_OPENED ${d.id} ${laneQuestion ? "lane-question" : "lane"} ${d.lane ?? "-"} ${d.blocking ? "blocking" : "nonblocking"} ${decisionRef(d)} ${subject(d)}${duplicateOf ? ` (duplicate of ${duplicateOf})` : ""}`;
-  return laneQuestion
-    ? `${head}; the form is in the lane's thread and the owner answers it there, the answer goes straight to the lane: do not answer, relay or re-post it, act only on a later OWNER_DECISION_ANSWERED, DECISION_ANSWER_UNDELIVERED or DECISION_RELAY_FAILED`
-    : head;
+  if (d.source !== "lane") return head;
+  const how = laneQuestion
+    ? "the form is in the lane's thread and the owner answers it there, the answer goes straight to the lane: do not answer, relay or re-post it"
+    : "the owner answers it in the lane's thread, a written answer goes straight to the lane: do not relay or re-post it";
+  return `${head}; ${how}, act only on a later OWNER_DECISION_ANSWERED, DECISION_ANSWER_UNDELIVERED or DECISION_RELAY_FAILED`;
 };
 
 const age = (ms: number): string => {
@@ -432,8 +438,9 @@ type Stale = { readonly why: string; readonly note: string; readonly skipRelay?:
  * tool call closed in omo (`closedInLane`: dismissed with Esc or answered there, so the lane moved on), or, for one
  * without a lane, its task is done. A question that only timed out in its lane (`timedOutInLane`) stays open for a late
  * answer until one of these holds; a lead-opened decision on a relaunched lane stays open, and a follow-up card
- * (followUp) is never closed here: it waits for the owner's answer or the lead's close. Left open, a nonblocking one
- * stays "waiting" forever, keeping its thread marked waiting and its buttons live. Each closes through
+ * (followUp) is never closed here: it waits for the owner's answer or the lead's close. A decision whose direct answer
+ * could not be delivered is not one of them either: the lead holds that answer and closes it. Left open, a nonblocking
+ * one stays "waiting" forever, keeping its thread marked waiting and its buttons live. Each closes through
  * closeOwnerDecision, so its card's thread gets the confirmation and toodoDecisionTick then locks the buttons and clears
  * the waiting mark: a nonblocking decision closes on its recommendation (the work already went ahead on it), a blocking
  * one or a request is cancelled. A decision that relays to its closed or relaunched lane gets a skipped relay, so nothing
@@ -535,7 +542,7 @@ export const openLaneDecision = async (
   const task = lane.task;
   return openOwnerDecision(ctx, {
     // A lane question always blocks: an older runner's nonblocking text must not open a card that goes ahead on its recommendation.
-    ...choices, ...(request ? {} : { blocking: true }), source: "lane", sourceRef: report.id, lane: lane.key, ...(request ? {} : { target: decisionTargetOf(lane) }),
+    ...choices, ...(request ? {} : { blocking: true }), source: "lane", sourceRef: report.id, lane: lane.key, target: decisionTargetOf(lane),
     ...(task !== undefined ? { task } : {}), ...(refIds(lane.thread) ? { origin: lane.thread } : {}),
   });
 };

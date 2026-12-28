@@ -7,7 +7,7 @@ import {
 } from "./decision-store.ts";
 import { type LaneMessage, type LaneMessageStore, queueLaneMessage, updateLaneMessage } from "./lane-messages.ts";
 import { RUNNER_LANE_CLI } from "./launch-footer.ts";
-import { choiceLabel, closeOwnerDecision, interviewRecordingText, ownWordsLabel, short, type TickDeps } from "./owner-decisions.ts";
+import { choiceLabel, closeOwnerDecision, interviewRecordingText, short, textAnswerLabel, type TickDeps } from "./owner-decisions.ts";
 import { LANE_QUESTION_TOOL_DOC } from "./runner/decision-text.ts";
 import { formNoteLine } from "./runner/interview-form.ts";
 import { LOCAL_RUNNER } from "./runner/serve.ts";
@@ -60,11 +60,11 @@ type RevisionResult =
 /**
  * Records one direct answer revision and its delivery intent (`intended`, lane message `decision-d<ID>-r<n>`) under
  * one decisions transaction. The same owner message at an edit already recorded, or unchanged text, is a duplicate (gateway and
- * REST catch-up both see it). Refused, recording nothing: an unknown, closed or lead decision, a request, a decision
- * opened before targets were recorded, a choice out of range, an own-words text that is blank or longer than
- * DECISION_TEXT_MAX, a target that is no longer the decision's, a withdrawal
- * with no live answer from that message. A new revision supersedes the intents of older ones not yet acked; the queue
- * side follows in queueDecisionAnswer.
+ * REST catch-up both see it). Refused, recording nothing: an unknown, closed or lead decision, a decision opened before
+ * targets were recorded, a choice on a request (it takes only a written answer) or out of range, an own-words text that
+ * is blank or longer than DECISION_TEXT_MAX, a target that is no longer the decision's, a withdrawal with no live
+ * answer from that message. A new revision supersedes the intents of older ones not yet acked; the queue side follows
+ * in queueDecisionAnswer.
  */
 export const recordAnswerRevision = (stateDir: string, id: string, input: AnswerInput, now: number): RevisionResult =>
   updateDecisions(stateDir, (file): { file?: DecisionsFile; result: RevisionResult } => {
@@ -72,9 +72,10 @@ export const recordAnswerRevision = (stateDir: string, id: string, input: Answer
     const refuse = (reason: string) => ({ result: { kind: "refused" as const, reason } });
     if (!d) return refuse("unknown decision");
     if (d.state === "closed" || d.state === "posting") return refuse(`decision is ${d.state}`);
-    if (d.source !== "lane" || d.kind === "request") return refuse("not a lane decision");
+    if (d.source !== "lane") return refuse("not a lane decision");
     if (!d.target) return refuse("decision has no recorded target");
     if (!sameTarget(d.target, input.target)) return refuse("target changed since the question was asked");
+    if (input.choice !== undefined && d.kind === "request") return refuse("a request takes a written answer, not a choice");
     if (input.choice !== undefined && (!Number.isInteger(input.choice) || input.choice < 1 || input.choice > d.options.length)) return refuse(`choice must be 1-${d.options.length}`);
     if (input.text !== undefined && (!input.text.trim() || input.text.length > DECISION_TEXT_MAX)) return refuse(`text must be 1-${DECISION_TEXT_MAX} characters`);
     const revisions = d.revisions ?? [];
@@ -103,9 +104,10 @@ export const reachedLane = (m: LaneMessage | undefined): boolean => m?.state ===
 /**
  * The lane message of revision `r`: the answer; a correction naming the revision it replaces when `replaces` (a revision
  * that may have reached the lane) is given; a withdrawal when `r` has no answer. An answer in the owner's own words is
- * quoted in full (it is at most DECISION_TEXT_MAX characters). The ack command is the `dori` the lane
- * runs: a lane on a worker has only the runner's own CLI, never a `dori` on PATH (launch-footer.ts laneCli).
- * An answer to a question that timed out in the lane says so before that command, since the lane may have gone ahead.
+ * quoted in full (it is at most DECISION_TEXT_MAX characters); one to a request, often a one-time code, also tells the
+ * lane to use it for that request only and to repeat it nowhere. The ack command is the `dori` the lane runs:
+ * a lane on a worker has only the runner's own CLI, never a `dori` on PATH (launch-footer.ts laneCli). An answer to a
+ * question that timed out in the lane says so before that command, since the lane may have gone ahead.
  */
 export const decisionAnswerText = (d: OwnerDecision, r: AnswerRevision, replaces?: number): string => {
   const q = short(d.question, 120);
@@ -123,9 +125,11 @@ export const decisionAnswerText = (d: OwnerDecision, r: AnswerRevision, replaces
     return `[dori] Owner answered interview ${d.id} (${q}). ${status}\n${interviewRecordingText(d, r.form, "lane")}${noteLine ? `\n${noteLine}` : ""}\n${ack}`;
   }
   if (r.text) {
+    const care = d.kind === "request"
+      ? "Use it only for this request and keep it out of reports, task notes, the repo and other threads. " : "";
     return replaces === undefined
-      ? `[dori] Owner answered ${d.id} (${q}) in their own words: "${r.text}".${note}Revision r${r.rev}. ${ack}`
-      : `[dori] Owner changed the answer to ${d.id} (${q}) to their own words: "${r.text}".${note}Revision r${r.rev} replaces r${replaces}; follow r${r.rev}. ${ack}`;
+      ? `[dori] Owner answered ${d.id} (${q}) in their own words: "${r.text}".${note}${care}Revision r${r.rev}. ${ack}`
+      : `[dori] Owner changed the answer to ${d.id} (${q}) to their own words: "${r.text}".${note}${care}Revision r${r.rev} replaces r${replaces}; follow r${r.rev}. ${ack}`;
   }
   if (r.choice === undefined) return `[dori] Owner withdrew the answer to ${d.id} (${q}). Revision r${r.rev} replaces r${replaces ?? r.rev - 1}: do not act on that answer; the question is open again. ${ack}`;
   const picked = `${r.choice}. ${short(d.options[r.choice - 1] ?? "", 120)}`;
@@ -207,9 +211,13 @@ type ReconcileAction = {
 const reconcileLine = (a: ReconcileAction): string =>
   `DECISION_DELIVERY_RECONCILED ${a.decision} r${a.rev} ${a.action} ${a.message} lane=${a.lane}${a.reason ? `: ${a.reason}` : ""}`;
 
-/** The lead's event for an answer whose lane session is gone: the lead takes it over (messaging.md, Failures). */
-const undeliveredLine = (a: ReconcileAction): string =>
-  `DECISION_ANSWER_UNDELIVERED ${a.lane} ${a.decision} r${a.rev} ${a.message}: ${a.reason ?? "not delivered"}; take the answer over with dori decision close ${a.decision}`;
+/**
+ * The lead's event for undelivered answer `r`: the lead takes it over (messaging.md, Failures). No INBOUND reached the
+ * lead for it, so an answer in the owner's own words names the owner message to read, never the words themselves.
+ */
+const undeliveredLine = (d: OwnerDecision, r: AnswerRevision): string =>
+  `DECISION_ANSWER_UNDELIVERED ${r.target.lane} ${d.id} r${r.rev} ${r.delivery.id}: ${r.delivery.reason ?? "not delivered"}; take the answer over with dori decision close ${d.id}`
+  + (r.text ? `; the owner's reply is message ${r.channel}/${r.message}, read it with get_chat_message` : "");
 
 /**
  * Repairs the gap between the recorded intents and the lane message store after a restart: for every revision whose intent
@@ -289,9 +297,7 @@ export const reconcileDecisionsAtStart = async (
   for (const d of readDecisions(stateDir).decisions) {
     const r = d.revisions?.at(-1);
     if (d.state === "closed" || r?.delivery.state !== "undelivered") continue;
-    await enqueue(`decision-undelivered:${d.id}:r${r.rev}`, undeliveredLine({
-      decision: d.id, rev: r.rev, action: "undelivered", message: r.delivery.id, lane: r.target.lane, ...(r.delivery.reason ? { reason: r.delivery.reason } : {}),
-    }));
+    await enqueue(`decision-undelivered:${d.id}:r${r.rev}`, undeliveredLine(d, r));
   }
 };
 
@@ -360,7 +366,7 @@ export const decisionQuestionAnswer = (
 
 /** The lead's digest line once the lane acked a direct answer and its decision closes. */
 const ackedLine = (d: OwnerDecision, r: AnswerRevision): string =>
-  `DECISION_ANSWER_ACKED ${r.target.lane} ${d.id} r${r.rev} ${r.form ? "form" : r.text ? ownWordsLabel(r.text) : r.choice === undefined ? "choice=-" : choiceLabel(d, r.choice)} ${r.delivery.id}${r.submitted ? " via form" : ""}: the lane confirmed it received the answer; the decision closes, nothing to do`;
+  `DECISION_ANSWER_ACKED ${r.target.lane} ${d.id} r${r.rev} ${r.form ? "form" : r.text ? textAnswerLabel(d, r.text) : r.choice === undefined ? "choice=-" : choiceLabel(d, r.choice)} ${r.delivery.id}${r.submitted ? " via form" : ""}: the lane confirmed it received the answer; the decision closes, nothing to do`;
 
 /** A decision with a direct answer that may settle. */
 const live = (d: OwnerDecision): boolean => d.state !== "closed" && d.state !== "posting" && !!d.revisions?.length;
@@ -376,7 +382,8 @@ export const decisionDeliveryTick = async (deps: TickDeps, store: LaneMessageSto
     log(reconcileLine(a));
     if (a.action !== "undelivered") continue;
     const d = readDecisions(stateDir).decisions.find((x) => x.id === a.decision);
-    if (d && d.state !== "closed" && d.revisions?.at(-1)?.rev === a.rev) await deps.enqueue(`decision-undelivered:${a.decision}:r${a.rev}`, undeliveredLine(a));
+    const r = d?.revisions?.at(-1);
+    if (d && d.state !== "closed" && r?.rev === a.rev) await deps.enqueue(`decision-undelivered:${d.id}:r${r.rev}`, undeliveredLine(d, r));
   }
   for (const d of readDecisions(stateDir).decisions.filter(live)) {
     const r = d.revisions?.at(-1);

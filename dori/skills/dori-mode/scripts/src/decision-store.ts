@@ -77,7 +77,10 @@ export type OwnerDecision = DecisionChoices & {
   readonly closeTasks?: number;
   /** The covered answers whose handled receipt is recorded; a close of a closed decision records the rest. */
   readonly handledAnswers?: readonly string[];
-  /** A lane decision's target when it opened: a direct answer goes to this lane session only (references/messaging.md). */
+  /**
+   * The target of a lane's question or request when it opened: a direct answer goes to this lane session only
+   * (references/messaging.md). Absent on a lead decision and on a record opened before targets were recorded.
+   */
   readonly target?: DecisionTarget;
   /** Direct answer revisions, oldest first (`rev` 1, 2, ...), each with its delivery intent. */
   readonly revisions?: readonly AnswerRevision[];
@@ -415,8 +418,19 @@ export const directAnswer = (d: OwnerDecision): AnswerDelivery | undefined => {
   return r && hasAnswer(r) && (r.delivery.state === "queued" || r.delivery.state === "acked") ? r.delivery : undefined;
 };
 
-/** Whether `d` waits on the owner: open (the lead holds no answer) with no direct answer on its way to the lane. */
-export const waitsOnOwner = (d: OwnerDecision): boolean => d.state === "open" && directAnswer(d) === undefined;
+/** Whether `d`'s newest direct answer could not be delivered to the session that asked: the lead holds that answer. */
+export const answerUndelivered = (d: OwnerDecision): boolean => {
+  const r = d.revisions?.at(-1);
+  return hasAnswer(r) && r?.delivery.state === "undelivered";
+};
+
+/**
+ * Whether `d` waits on the owner: open, with no direct answer on its way to the lane and none the lead holds because it
+ * could not be delivered (answerUndelivered). The lead closes that one, so nothing reminds the owner of it or closes it
+ * as stale; the lane itself still waits (laneOwnerWait, pendingBlockingDecisions).
+ */
+export const waitsOnOwner = (d: OwnerDecision): boolean =>
+  d.state === "open" && directAnswer(d) === undefined && !answerUndelivered(d);
 
 /**
  * The blocking decisions (questions or requests) among `decisions` that still wait on an answer: not closed, and no direct
@@ -430,7 +444,10 @@ export const pendingBlockingDecisions = (decisions: readonly OwnerDecision[], ma
     && d.timedOutInLane === undefined && (match.lane === undefined || d.lane === match.lane)
     && (match.task === undefined || d.task === match.task));
 
-/** Whether lane decision `d` was asked by `lane`'s current session (a request has no target: asked after its last recovery). */
+/**
+ * Whether lane decision `d` was asked by `lane`'s current session: by its target, or, for a record opened before
+ * targets were recorded, by whether it opened after the lane's last recovery.
+ */
 export const askedThisSession = (d: OwnerDecision, lane: TargetLane): boolean =>
   d.target ? sameTarget(d.target, decisionTargetOf(lane)) : (lane.lastRecoveryAt ?? 0) <= d.openedAt;
 

@@ -579,10 +579,13 @@ test("a lane question opens as a digest lane-question that leaves the answer to 
   expect(eventClass(line)).toBe("lead-digest");
   const lead = (await open(ctx, { lane: "ap-77-1" })).decision;
   expect(openedLine(lead)).toStartWith("OWNER_DECISION_OPENED d2 lane ap-77-1 ");
+  expect(openedLine(lead)).not.toContain("straight to the lane");
   expect(eventClass(openedLine(lead))).toBe("lead-digest");
   const request = serializeRequestText({ need: "The login code", reason: "r", waiting: "w", blocking: true });
   const asked = (await openLaneDecision(ctx, { key: "ap-78-1", thread: "none" }, { id: "row-2", text: request }))?.decision;
   if (!asked) throw new Error("expected a lane request");
+  expect(openedLine(asked)).toStartWith("OWNER_DECISION_OPENED d3 lane ap-78-1 blocking ");
+  expect(openedLine(asked)).toContain("a written answer goes straight to the lane");
   expect(eventClass(openedLine(asked))).toBe("lead-digest");
 });
 
