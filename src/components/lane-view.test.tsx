@@ -1176,7 +1176,7 @@ describe("LaneView conversation", () => {
     fireEvent.input(input, { target: { textContent: "Ship it" } });
     fireEvent.keyDown(input, { key: "Enter" });
     fireEvent.click(await lane.findByRole("button", { name: t.conversation.openTerminal }));
-    expect(sends).toEqual([{ text: "Ship it" }]);
+    expect(sends).toEqual([{ text: "Ship it", clientId: expect.any(String) }]);
     expect(lane.getByLabelText("Recent screen of ap-7-1")).toBeVisible();
 
     fireEvent.click(lane.getByRole("radio", { name: t.conversation.title }));

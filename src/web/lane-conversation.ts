@@ -120,13 +120,14 @@ export function readLaneConversation(
 }
 
 /**
- * Sends `text` to lane `key` as the owner's message. The core answers with a `LaneSendReply` whatever its status (a
- * question prompt the lane shows is a 409, a runner away a 503), so such a refusal is the reply too.
+ * Sends `text` to lane `key` as the owner's message, under `clientId`, which a retry of the text repeats so that the
+ * lane gets it once. The core answers with a `LaneSendReply` whatever its status (a question prompt the lane shows is a
+ * 409, a runner away a 503), so such a refusal is the reply too.
  */
-export function sendLaneMessage(key: string, text: string): Promise<LaneSendReply> {
+export function sendLaneMessage(key: string, text: string, clientId: string): Promise<LaneSendReply> {
   return laneRequest(
     laneMessagesPath(key),
-    { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text }) },
+    { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text, clientId }) },
     isSendReply,
   );
 }

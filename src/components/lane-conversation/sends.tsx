@@ -3,26 +3,21 @@ import { useQueryClient } from "@tanstack/react-query";
 import { ChatMessage, ChatMessageBubble, ChatMessageMetadata } from "@astryxdesign/core/Chat";
 import { breakAtHyphens } from "@/components/break-at-hyphens";
 import { Button } from "@/components/button";
+import {
+  changeKeptTexts,
+  keepSentText,
+  restoredTexts,
+  type SentText,
+  type SentTextsChange,
+} from "@/components/lane-conversation/outbox";
 import { errorMessage } from "@/lib/error-messages";
 import { useMessages } from "@/lib/i18n";
 import { type LaneConversationEntry } from "@/lib/lane-conversation";
+import { randomId } from "@/lib/random-id";
 import { sendLaneMessage } from "@/web/lane-conversation";
 
-/** Why a sent text did not go: the lane shows a question prompt, the owner holds its terminal, or what failed. */
-type Refusal = { readonly code: "asking" | "takeover" } | { readonly code: "failed"; readonly reason: string };
-
-/** A text the owner sent the lane, shown as theirs until the lane's copy of it shows. */
-export type Sent = {
-  readonly key: number;
-  readonly text: string;
-  /** The ids of the entries that showed as it was sent: the lane's copy of it is none of them, wherever it shows. */
-  readonly seen: ReadonlySet<string>;
-  /**
-   * How far it got: on its way to the lane (`sending`), taken by the lane (`delivered`, or `unconfirmed` when the lane
-   * did not confirm that it took it), or refused or failed, with why (`Refusal`).
-   */
-  readonly delivery: "sending" | "delivered" | "unconfirmed" | Refusal;
-};
+/** A text the owner sent the lane, shown as theirs until the lane's copy of it shows; `key` tells it on this page. */
+export type Sent = SentText & { readonly key: number };
 
 /** How much of a sent text's start finds where a copy of it that was cut short starts. */
 const COPY_START = 80;
@@ -43,7 +38,7 @@ export type LaneSends = {
   readonly sent: readonly Sent[];
   /** Shows `text` as sent at once and delivers it; `seen` are the ids of the entries shown as it was sent. */
   readonly send: (text: string, seen: Iterable<string>) => void;
-  /** Delivers sent text `key` again, one that did not go. */
+  /** Delivers sent text `key` again, one that did not go or is not known to have, under the client id it has. */
   readonly retry: (key: number) => void;
   /** Counts the entries `ids` as seen by every sent text: entries none of them can be a copy of. */
   readonly see: (ids: readonly string[]) => void;
@@ -56,24 +51,35 @@ export type LaneSends = {
  * keeps the conversation's draft so that they outlive a look at the lane's terminal, where the conversation is not
  * mounted. A text sent shows at once, before the lane takes it, and goes to the lane one at a time, in the order sent
  * or retried, so that the lane takes them in that order; its bubble then says what became of it, and once the lane took
- * it, the lane's copy is read at once.
+ * it, the lane's copy is read at once. Until then the text is kept on this device too (`outbox.ts`), and a page that
+ * loads shows the lane's kept texts again.
  */
 export function useLaneSends(laneKey: string): LaneSends {
   const m = useMessages();
   const queryClient = useQueryClient();
-  const [sent, setSent] = useState<{ laneKey: string; texts: readonly Sent[] }>({ laneKey, texts: [] });
-  // What was sent to another lane stays with it.
-  if (sent.laneKey !== laneKey) setSent({ laneKey, texts: [] });
-  const texts = sent.laneKey === laneKey ? sent.texts : [];
-  const update = (change: (texts: readonly Sent[]) => readonly Sent[]) =>
-    setSent((current) => (current.laneKey === laneKey ? { laneKey, texts: change(current.texts) } : current));
   const keys = useRef(0);
+  const restored = (): { laneKey: string; texts: readonly Sent[] } => ({
+    laneKey,
+    texts: restoredTexts(laneKey).map((text) => ({ ...text, key: ++keys.current })),
+  });
+  const [sent, setSent] = useState(restored);
+  // What was sent to another lane stays with it.
+  if (sent.laneKey !== laneKey) setSent(restored());
+  const texts = sent.laneKey === laneKey ? sent.texts : [];
+  const show = (change: (texts: readonly Sent[]) => readonly Sent[]) =>
+    setSent((current) => (current.laneKey === laneKey ? { laneKey, texts: change(current.texts) } : current));
+  const update = (change: SentTextsChange) => {
+    changeKeptTexts(laneKey, change);
+    show(change);
+  };
+  const settle = (clientId: string, delivery: Sent["delivery"]) =>
+    update((current) => current.map((message) => (message.clientId === clientId ? { ...message, delivery } : message)));
   const deliveries = useRef<Promise<void>>(Promise.resolve());
-  const deliver = (key: number, text: string) => {
+  const deliver = (clientId: string, text: string) => {
     deliveries.current = deliveries.current.then(async () => {
       let delivery: Sent["delivery"];
       try {
-        const reply = await sendLaneMessage(laneKey, text);
+        const reply = await sendLaneMessage(laneKey, text, clientId);
         delivery = reply.ok
           ? reply.delivery
           : reply.code === "asking" || reply.code === "takeover"
@@ -82,7 +88,7 @@ export function useLaneSends(laneKey: string): LaneSends {
       } catch (error) {
         delivery = { code: "failed", reason: errorMessage(error instanceof Error ? error : new Error(String(error)), m) };
       }
-      update((current) => current.map((message) => (message.key === key ? { ...message, delivery } : message)));
+      settle(clientId, delivery);
       if (typeof delivery !== "object") {
         void queryClient.refetchQueries({ queryKey: ["lane-conversation", laneKey], exact: true, type: "active" });
       }
@@ -91,36 +97,50 @@ export function useLaneSends(laneKey: string): LaneSends {
   return {
     sent: texts,
     send: (text, seen) => {
+      const message: SentText = { clientId: randomId(), text, delivery: "sending", seen: new Set(seen) };
       const key = ++keys.current;
-      update((current) => [...current, { key, text, delivery: "sending", seen: new Set(seen) }]);
-      deliver(key, text);
+      keepSentText(laneKey, message);
+      show((current) => [...current, { ...message, key }]);
+      deliver(message.clientId, text);
     },
     retry: (key) => {
       const message = texts.find((candidate) => candidate.key === key);
       if (message === undefined) return;
-      update((current) => current.map((other) => (other.key === key ? { ...other, delivery: "sending" } : other)));
-      deliver(key, message.text);
+      settle(message.clientId, "sending");
+      deliver(message.clientId, message.text);
     },
     see: (ids) => update((current) => current.map((message) => ({ ...message, seen: new Set([...message.seen, ...ids]) }))),
-    replace: (copies) =>
+    replace: (copies) => {
+      const replaced = new Set(texts.filter((message) => copies.has(message.key)).map((message) => message.clientId));
       update((current) =>
         current
-          .filter((message) => !copies.has(message.key))
+          .filter((message) => !replaced.has(message.clientId))
           .map((message) => ({ ...message, seen: new Set([...message.seen, ...copies.values()]) })),
-      ),
+      );
+    },
   };
 }
 
 /**
  * A text the owner sent, in the same muted bubble as the lane's copy of it that replaces it, so that it does not change
  * colour then. It shows as soon as it is sent and says it is sending until the copy comes, and that it is not confirmed
- * when the lane did not confirm that it took it. One the lane refused or that did not reach it says why, with a retry
- * that sends it again (`onRetry`).
+ * when it is not known whether the lane took it. One the lane refused or that did not reach it says why. Both offer a
+ * retry that sends it again (`onRetry`), which types nothing twice.
  */
 export function SentMessage({ text, delivery, onRetry }: { text: string; delivery: Sent["delivery"]; onRetry: () => void }) {
   const m = useMessages();
   const t = m.details.lane.conversation;
   const refusal = typeof delivery === "object" ? delivery : null;
+  const retry = (
+    <Button
+      variant="ghost"
+      size="sm"
+      label={m.common.retry}
+      className="pointer-coarse:min-h-11"
+      changesData
+      onClick={onRetry}
+    />
+  );
   return (
     <ChatMessage sender="user">
       <ChatMessageBubble
@@ -130,7 +150,14 @@ export function SentMessage({ text, delivery, onRetry }: { text: string; deliver
             status={refusal === null ? undefined : "error"}
             footer={
               refusal === null ? (
-                delivery === "unconfirmed" ? t.notConfirmed : t.sending
+                delivery === "unconfirmed" ? (
+                  <span className="flex flex-wrap items-center gap-1">
+                    {t.notConfirmed}
+                    {retry}
+                  </span>
+                ) : (
+                  t.sending
+                )
               ) : (
                 <span role="alert" className="flex flex-wrap items-center gap-1">
                   <span className="break-words-keep text-destructive">
@@ -142,14 +169,7 @@ export function SentMessage({ text, delivery, onRetry }: { text: string; deliver
                           : t.sendAsking,
                     )}
                   </span>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    label={m.common.retry}
-                    className="pointer-coarse:min-h-11"
-                    changesData
-                    onClick={onRetry}
-                  />
+                  {retry}
                 </span>
               )
             }

@@ -14,7 +14,8 @@
 //
 // `POST /api/supervisor/lanes/<key>/messages` sends the owner's text to the lane (`LaneBridge.send`, delivered as
 // `dori lane send` does). Only a caller that may control a lane's terminal may send (`LaneRoutes.refuseControl`): a
-// read-only device is refused. Nothing here logs the text.
+// read-only device is refused. Nothing here logs the text. `clientId`, the app's id of the text, becomes part of the
+// lane message's id, so its length and characters are checked here; an older app sends none.
 //
 // `POST /api/supervisor/lanes/<key>/answer` answers the prompt a lane shows on screen with one of its options or with
 // the owner's own text (`LaneBridge.answer`): the body names the question it answers, so the runner refuses a prompt
@@ -22,7 +23,7 @@
 
 import {
   type LaneAnswerReply, type LaneAnswerRequest, isLaneDirPath, LANE_SEND_TEXT_MAX, type LaneConversationReply,
-  type LaneDirReply, type LaneSendReply,
+  type LaneDirReply, type LaneSendReply, type LaneSendRequest,
 } from "../../../src/lib/lane-conversation.ts";
 import { json } from "../surface/auth.ts";
 import type { LaneBridge } from "./lane-terminal.ts";
@@ -104,17 +105,26 @@ const SEND_STATUS = { asking: 409, takeover: 409, "not-found": 404, invalid: 400
 const sendFailure = (code: Extract<LaneSendReply, { ok: false }>["code"], error: string, status: number = SEND_STATUS[code]): Response =>
   json(status, { ok: false, code, error } satisfies LaneSendReply, NO_STORE);
 
-/** The text of a message body `{ text }`, or `null` when the body is no such object. */
-function textOf(body: string): string | null {
+/** What a text's client id may be: the longest lane key and it still fit the 120 characters of a lane message id. */
+const CLIENT_ID = /^[A-Za-z0-9_-]{1,48}$/;
+
+/** The message a body `{ text, clientId? }` carries, or why it is none. */
+function messageOf(body: string, laneKey: string): LaneSendRequest | string {
   let value: unknown;
   try {
     value = JSON.parse(body);
   } catch {
-    return null;
+    return "the body is not a JSON object with a text";
   }
-  if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
-  const text = (value as { text?: unknown }).text;
-  return typeof text === "string" ? text : null;
+  if (typeof value !== "object" || value === null) return "the body is not a JSON object with a text";
+  const { text, clientId } = value as { text?: unknown; clientId?: unknown };
+  if (typeof text !== "string") return "the body is not a JSON object with a text";
+  const length = text.trim().length;
+  if (length === 0) return "the text is empty";
+  if (length > LANE_SEND_TEXT_MAX) return `the text is longer than ${LANE_SEND_TEXT_MAX} characters`;
+  if (clientId === undefined) return { laneKey, text };
+  if (typeof clientId !== "string" || !CLIENT_ID.test(clientId)) return "the clientId is not a client id";
+  return { laneKey, text, clientId };
 }
 
 /**
@@ -124,15 +134,12 @@ function textOf(body: string): string | null {
 export async function send(bridge: LaneBridge | null, key: string, body: string | null): Promise<Response> {
   if (!LANE_KEY.test(key)) return sendFailure("not-found", "the lane key is not a lane key", 400);
   if (body === null) return sendFailure("invalid", "the message body is too large", 413);
-  const text = textOf(body);
-  if (text === null) return sendFailure("invalid", "the body is not a JSON object with a text");
-  const length = text.trim().length;
-  if (length === 0) return sendFailure("invalid", "the text is empty");
-  if (length > LANE_SEND_TEXT_MAX) return sendFailure("invalid", `the text is longer than ${LANE_SEND_TEXT_MAX} characters`);
+  const message = messageOf(body, key);
+  if (typeof message === "string") return sendFailure("invalid", message);
   if (bridge === null) return sendFailure("unavailable", "the Dori supervisor does not run in this server");
   let reply: LaneSendReply;
   try {
-    reply = await bridge.send({ laneKey: key, text });
+    reply = await bridge.send(message);
   } catch (error) {
     return sendFailure("unavailable", error instanceof Error ? error.message : String(error));
   }
