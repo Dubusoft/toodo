@@ -817,8 +817,9 @@ directory a process runs in; any git checkout (a directory holding `.git`);
 refuses to delete an open file); sockets, FIFOs, symlinks, lock files and other users' files; temp entries of live
 sessions (`tmux-*`, `senpi-*`, `.X11-unix`, `*.sock`, `*.lock` and the rest of `TEMP_EXCLUDES`); and any root
 that is the home dir, above it, or a secret store. A process or an open lane that runs in the home dir or above it (`/`)
-keeps only that directory itself, not what is below it. When the in-use listing fails, that day's sweep skips the deleting
-targets and reports `inUse=failed`.
+keeps only that directory itself, not what is below it. The same holds for a process that runs in a system temp dir
+(`/tmp`, `$TMPDIR`, `/var/tmp`, `%TEMP%`) or above it; an open lane that runs in one keeps everything below it. When the
+in-use listing fails, that day's sweep skips the deleting targets and reports `inUse=failed`.
 
 The closed lanes' `node_modules` target only looks at worktrees of lanes the registry records as closed; a worktree the
 registry does not know (a lane being opened may not be registered yet) is never touched. It also keeps a worktree that

@@ -35,7 +35,8 @@ import { errText } from "../line-text.ts";
  * `~/.secrets`, an open lane's cwd, sandbox TMPDIR, session dir and memory agent, the lead's and the repos' memory
  * agents, any git checkout (a worktree, dirty or clean, stays as it is), anything a process holds open or runs in
  * (Linux /proc, macOS lsof; Windows refuses to delete an open file), sockets, FIFOs, symlinks, lock files and other
- * users' files. Running at the home dir or above it shields only that dir itself.
+ * users' files. Running at the home dir or above it shields only that dir itself, and so does a process at a
+ * system temp dir or above it.
  * Each target runs in a mode (CleanupMode): `on` removes, `report` only counts what it would remove (candidates, bytes,
  * skip reasons) and touches nothing, `off` skips it. `DORI_CLEANUP_DRY_RUN=1` puts every target in `report`;
  * `DORI_CLEANUP_TARGETS=temp=off,memoryAgents=report` sets single targets (cleanupSettings).
@@ -243,7 +244,7 @@ export class Shield {
 
 /**
  * What a process holds: files it has open (`files`) and directories it runs in (`dirs`: the whole tree counts, except
- * for the home dir and those above it).
+ * for the home dir, the system temp dirs and those above them).
  */
 export type InUse = { readonly files: readonly string[]; readonly dirs: readonly string[] };
 
@@ -716,24 +717,28 @@ export const runCleanup = async (deps: CleanupDeps): Promise<CleanupReport> => {
   // as subtrees those would shield every target.
   const homeAndAbove = new Shield(pathApi);
   homeAndAbove.add(paths.home, false);
-  const shieldCwd = (dir: string): void => { shield.add(dir, !homeAndAbove.covers(dir)); };
+  // macOS `/tmp` and `$TMPDIR` are links into /private, where lsof reports open files: walk the real paths.
+  const realOf = (p: string): Promise<string> => realpath(p).catch(() => p);
+  const temps = [...new Set(await Promise.all(paths.temps.map(realOf)))];
+  // System processes run at a temp root too (macOS privatecloudcomputed at /private/tmp).
+  const tempsAndAbove = new Shield(pathApi);
+  for (const root of [...temps, ...(paths.varTmp ? [paths.varTmp] : [])]) tempsAndAbove.add(root, false);
   for (const lane of deps.openLanes) {
     shield.add(pathApi.join(paths.laneSandbox, lane.key), true);
-    if (lane.cwd) shieldCwd(lane.cwd);
+    // A lane's cwd is recorded as it was given, maybe through such a link. One at a temp root keeps what is below it.
+    if (lane.cwd) for (const dir of [lane.cwd, await realOf(lane.cwd)]) shield.add(dir, !homeAndAbove.covers(dir));
   }
   const errors: string[] = [];
   let used: InUse = { files: [], dirs: [] };
   try {
     used = await deps.inUse();
     for (const f of used.files) shield.add(f, false);
-    for (const d of used.dirs) shieldCwd(d);
+    for (const d of used.dirs) shield.add(d, !homeAndAbove.covers(d) && !tempsAndAbove.covers(d));
   } catch (e) {
     // Without the list a busy entry could be removed: skip the targets that depend on it.
     errors.push(`in-use listing failed: ${errText(e)}`);
   }
   const inUseKnown = errors.length === 0;
-  // macOS `/tmp` and `$TMPDIR` are links into /private, where lsof reports open files: walk the real paths.
-  const temps = [...new Set(await Promise.all(paths.temps.map((t) => realpath(t).catch(() => t))))];
   const ctx: Ctx = { shield, uid: deps.uid, errors };
   if (deps.settings) errors.push(...deps.settings.ignored);
   const targets: Record<string, TargetCount> = {};
