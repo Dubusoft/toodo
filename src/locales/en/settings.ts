@@ -422,7 +422,7 @@ export const settings = {
   },
   githubPanel: {
     title: "GitHub",
-    intro: "The Toodo Connector for GitHub app tells Dori about pull request and CI changes. Dori opens and merges pull requests with gh on the Toodo server's machine.",
+    intro: "The Toodo Connector for GitHub app tells Dori about pull request and CI changes. Agents open pull requests with gh on the computer they run on, and Dori merges them with gh on the Toodo server's machine.",
     /** {command}: `toodo remote connect`, which links the server to the account. */
     signedOut: "To connect GitHub, first link this server to your toodo.dev account: run {command} on the server's machine.",
     notConnected: "Not connected.",
@@ -673,8 +673,7 @@ export const settings = {
     /** A computer's OS by the platform id Dori reports; an id not named here is shown as is. */
     osNames: { darwin: "macOS", linux: "Linux", win32: "Windows" } as Record<string, string>,
     /**
-     * git on a machine card, which lanes commit and push their GitHub work with, and gh, which Dori reads and writes
-     * GitHub with. A hint names where to run its command ({machine}: "this server" or a runner's label) and fills in
+     * git and gh on a machine card, which lanes push their work and open pull requests with. A hint names where to run its command ({machine}: "this server" or a runner's label) and fills in
      * the command ({command}, {xcode}, {brew}: sudo apt install git, xcode-select --install, brew install git; {login},
      * {setup}: gh auth login, gh auth setup-git) or a download page ({link}).
      */
@@ -686,7 +685,7 @@ export const settings = {
         other: "Install git on {machine} from {link}.",
       },
       signedOut: (tool: string) => `${tool} not signed in to GitHub`,
-      ghWhy: "Dori opens, reads, and merges pull requests with it.",
+      ghWhy: "Agents open pull requests with it, and Dori merges them with it on the Toodo server's machine.",
       installGh: "Install it on {machine} from {link}, then run {login} there.",
       signInGh: "Run {login} on {machine}.",
       pushWhy: "Agents on this computer cannot push their work to repositories that use an HTTPS address.",
@@ -877,7 +876,7 @@ export const settings = {
     how: "On the computer that runs the Toodo server, run {init} again (or the install script): it says what stopped the setup, installs omo and hc, connects omo to this server, and restarts Toodo with Dori on. From a checkout of the repository, run {setup} instead. On each other computer that should run agents, run {runner}.",
     /** {doctor}: dori doctor. */
     setupPrerequisites:
-      "Every computer that runs agents also needs git; {doctor} checks it. Dori works on GitHub with the gh sign-in of the Toodo server's machine and the git sign-in of each computer. The Toodo Connector for GitHub app only sends updates: once this server is linked to your toodo.dev account, install it under GitHub in Settings > Account & devices.",
+      "Every computer that runs agents also needs git and gh, both signed in to GitHub; {doctor} checks them. Agents work on GitHub with those sign-ins, and Dori merges with the gh sign-in of the Toodo server's machine. The Toodo Connector for GitHub app only sends updates: once this server is linked to your toodo.dev account, install it under GitHub in Settings > Account & devices.",
     hostOnlyKeys: (count: number) => `Changed only on the host (${count})`,
     differentServer: "Use a different server",
     differentServerIntro: "This app forgets the server it opens and goes back to the first sign-in screen. The server keeps its data.",

@@ -57,17 +57,17 @@ function PageLink({ href }: { href: string }) {
 }
 
 /**
- * What keeps Dori's GitHub work from running on a machine: git missing, or without the GitHub sign-in lanes' work is
- * pushed with, and, on the Toodo host alone, where Dori reads and writes GitHub, gh missing or signed out. A sign-in
- * that could not be checked (`null`) or that an older runner does not report is no problem.
+ * What keeps lanes, and on the Toodo host Dori itself, from working with GitHub on a machine: git or gh missing or
+ * signed out. A sign-in that could not be checked (`null`) is no problem, and nothing is said of gh on an older runner,
+ * which does not check it (it reports no `pushAuth`).
  */
 function githubProblems({ label, git }: MachineRow) {
-  const host = label === HOST_MACHINE;
+  const ghChecked = label === HOST_MACHINE || git?.pushAuth !== undefined;
   return {
     gitMissing: git?.git === null,
     pushSignedOut: git != null && git.git !== null && git.pushAuth === false,
-    ghMissing: host && git?.gh === null,
-    ghSignedOut: host && git?.ghAuth === false,
+    ghMissing: ghChecked && git?.gh === null,
+    ghSignedOut: ghChecked && git?.ghAuth === false,
   };
 }
 

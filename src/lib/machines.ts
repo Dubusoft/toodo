@@ -22,10 +22,10 @@ export const HOST_MACHINE = "local";
 export type MachineTools = { readonly hc: string | null; readonly omo: string | null };
 
 /**
- * git and gh on a machine: their versions (`null`: not installed). Lanes commit with git, and the machine's runner
- * pushes their work with git's own GitHub sign-in: `pushAuth` says whether git has one for https there (`null`:
- * unknown; absent from an older runner). Dori reads and writes GitHub with gh on the server host alone: `ghAuth` says
- * whether gh is signed in (`null`: gh is missing or GitHub could not be asked).
+ * git and gh on a machine: their versions (`null`: not installed) and GitHub sign-ins, which its lanes work with.
+ * `pushAuth` says whether git has a sign-in for https (`null`: unknown; absent from an older runner, which does not
+ * check gh either), `ghAuth` whether gh is signed in (`null`: gh is missing or GitHub could not be asked). Dori itself
+ * reads and merges pull requests with gh on the server host.
  */
 export type MachineGit = {
   readonly git: string | null; readonly gh: string | null; readonly ghAuth: boolean | null; readonly pushAuth?: boolean | null;
