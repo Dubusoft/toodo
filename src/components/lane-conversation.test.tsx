@@ -1978,7 +1978,7 @@ describe("LaneConversation with the task's thread", () => {
     expect(sent.map((call) => call.name)).not.toContain("mark_chat_read");
   });
 
-  it("shows a form as its dialog's content in place, items named Q1 and Q2, and submits it there to stay at its review", async () => {
+  it("shows a form as its dialog's content in place, items named 1/2 and 2/2, and submits it there to stay at its review", async () => {
     serve(windowOf(brief));
     const sent = serveThread([interview]);
     renderConversation({ thread: taskThread() });
@@ -1989,10 +1989,10 @@ describe("LaneConversation with the task's thread", () => {
     // An item's tab is named by its place, then by the mark that says whether it is answered.
     const tabs = within(conversation).getAllByRole("tab");
     expect(tabs).toHaveLength(3);
-    expect(tabs[0]).toHaveAccessibleName(/^Q1\D/);
-    expect(tabs[1]).toHaveAccessibleName(/^Q2\D/);
+    expect(tabs[0]).toHaveAccessibleName(/^1\/2\D/);
+    expect(tabs[1]).toHaveAccessibleName(/^2\/2\D/);
     expect(tabs[2]).toHaveAccessibleName(en.chat.form.review);
-    expect(within(conversation).getByRole("tabpanel", { name: "Q1" })).toHaveTextContent(
+    expect(within(conversation).getByRole("tabpanel", { name: "1/2" })).toHaveTextContent(
       "Which store should the cache use?",
     );
 
