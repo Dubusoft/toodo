@@ -18,6 +18,13 @@ A link `https://<app>/#host=<hostId>` names the host, at the app of its channel 
 online, and a sign-in on toodo.dev opens the one of the account's primary machine: the host names its app to toodo.dev
 when its relay comes on, which it does by itself while the machine is signed in to toodo.dev.
 
+## Search engines
+
+The app's `index.html` carries `<meta name="robots" content="noindex">`, so search results show the home page,
+`toodo.dev`, and not the app. The Worker answers every path that names no file with that page, on `app.toodo.dev`,
+`dev.toodo.dev`, and any `<name>.toodo.dev` address that still reaches it. Don't block these addresses in a `robots.txt`: a crawler that
+may not fetch the page never reads its `noindex`.
+
 ## Android App Links and iOS Universal Links
 
 The Android and iOS apps (`mobile/android` and `mobile/ios`) handle links on both origins: the app takes the host
