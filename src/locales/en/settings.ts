@@ -733,6 +733,42 @@ export const settings = {
     signInNeeded: "Needs sign-in",
     signInRejected: (names: string) =>
       `Agents cannot use ${names}: its sign-in expired and could not be refreshed, or the provider rejected it. Agents on this computer fail until you sign in again.`,
+    /** An account the AI agent tool passes over for now, as at a usage limit. */
+    accountLimited: "Limited for now",
+    accountNeeds: { oauth: "Needs sign-in", api_key: "Needs a new key" },
+    /** Under an account that must sign in again, by how its provider signs in. */
+    accountRejected: {
+      oauth: "Agents cannot use this account until you sign in again: its sign-in expired, or the provider rejected it.",
+      api_key: "Agents cannot use this key until you replace it: the provider rejected it.",
+    },
+    /** Under an account set by an environment variable, in place of its buttons; `name` is the variable when known. */
+    environmentAccount: (name: string | null) =>
+      `${name ? `Set by ${name}` : "Set by an environment variable"} on that computer, so it can be neither signed in again nor removed here. Change it on that computer.`,
+    accountsOfProvider: (provider: string) => `Accounts of ${provider}`,
+    /** The names of an account's buttons for screen readers. */
+    accountActions: {
+      signInAgain: (account: string, provider: string) => `Sign in to ${provider} as ${account} again`,
+      replaceKey: (account: string, provider: string) => `Replace the ${provider} API key of ${account}`,
+      remove: (account: string, provider: string) => `Remove ${account} from ${provider}`,
+    },
+    removeAccount: {
+      action: "Remove",
+      removing: "Removing...",
+      title: (account: string, machine: string) => `Remove ${account} from ${machine}?`,
+      /**
+       * What the removal does to the agents there: another account of the provider is left, only other providers' are,
+       * or none.
+       */
+      effects: {
+        sibling: (account: string, provider: string, machine: string) =>
+          `${machine} forgets the ${provider} account ${account}. Agents working with it switch to another ${provider} account from their next request; a request being answered now may fail.`,
+        lastOfProvider: (account: string, provider: string, machine: string) =>
+          `${machine} forgets the ${provider} account ${account}. No other ${provider} account works there, so agents working with it may stop until you sign in to one.`,
+        last: (account: string, provider: string, machine: string) =>
+          `${machine} forgets the ${provider} account ${account}. No other AI account works there, so running agents stop at their next request and no agent can work there until you sign in again.`,
+      },
+      failed: (reason: string) => `The account could not be removed: ${reason}`,
+    },
     signIn: (provider: string) => `Sign in to ${provider}`,
     signInAgain: (provider: string) => `Sign in to ${provider} again`,
     enterKey: (provider: string) => `Enter an API key for ${provider}`,
@@ -754,7 +790,8 @@ export const settings = {
     jobs: "Recent jobs",
     jobTitle: {
       install: (tool: string) => `Install or update ${tool}`,
-      login: (provider: string) => `${provider} sign-in`,
+      login: (provider: string, account: string | null) => `${provider} sign-in${account === null ? "" : ` (${account})`}`,
+      removeAccount: (provider: string, account: string) => `Remove ${account} from ${provider}`,
       runner: (label: string) => `Add ${label}`,
     },
     jobOn: (machine: string) => `on ${machine}`,

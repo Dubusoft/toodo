@@ -59,7 +59,12 @@ const local: LaneRef = { key: "demo", pane: "w1:p1", tab: "w1:t1", cwd: "/repo/d
 const remote: LaneRef = { key: "far", machine: "box", runner: "box", pane: "w9:p2", tab: "w9:t2", remoteCwd: "/srv/far", mode: "ulw", model: "m" };
 const PANE = { pane_id: "w1:p1", workspace_id: "w1", tab_id: "w1:t1", agent_status: "working" };
 const INSPECTION = { status: "working", cwd: "/repo/demo", cwdExists: true };
-const OBSERVATION = { os: "linux", sampledAt: 5, sample: { load1: 0.1, memFreePct: 50, diskFreeGb: 10, swapFreeGb: 0, swapTotalGb: 0, panes: 1 }, panes: [PANE] };
+const OBSERVATION = { os: "linux", sampledAt: 5, sample: { load1: 0.1, memFreePct: 50, diskFreeGb: 10, swapFreeGb: 0, swapTotalGb: 0, panes: 1 }, panes: [PANE],
+  accounts: [{
+    id: "anthropic-subscription", name: "Anthropic Subscription", authType: "oauth", configured: true, source: "stored", envName: null, accounts: 1,
+    blocked: null, needsSignIn: ["work"],
+    signedIn: [{ name: "work", displayName: null, email: "ana@example.com", plan: "max", state: "needs-sign-in", environment: false }],
+  }] };
 const TOOL_JOB = {
   state: "running", log: "$ omo --mode rpc (sign in anthropic-subscription)\n", signIn: { url: "https://claude.com/cai/oauth/authorize", ask: "Paste the code", options: null, secret: false },
   exitCode: null, version: null,

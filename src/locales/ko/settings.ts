@@ -709,6 +709,34 @@ export const settings: Partial<Messages["settings"]> = {
     signInNeeded: "다시 로그인 필요",
     signInRejected: (names: string) =>
       `에이전트가 ${names} 로그인을 쓸 수 없습니다. 로그인이 만료되어 갱신되지 않았거나 프로바이더가 거부했습니다. 다시 로그인하기 전까지 이 컴퓨터의 에이전트가 실패합니다.`,
+    accountLimited: "잠시 제한됨",
+    accountNeeds: { oauth: "다시 로그인 필요", api_key: "새 키 필요" },
+    accountRejected: {
+      oauth: "다시 로그인하기 전까지 에이전트가 이 계정을 쓸 수 없습니다. 로그인이 만료되었거나 프로바이더가 거부했습니다.",
+      api_key: "키를 바꾸기 전까지 에이전트가 이 키를 쓸 수 없습니다. 프로바이더가 키를 거부했습니다.",
+    },
+    environmentAccount: (name: string | null) =>
+      `그 컴퓨터의 환경 변수${name ? `(${name})` : ""}로 설정된 계정이라 여기서 다시 로그인하거나 제거할 수 없습니다. 그 컴퓨터에서 바꾸세요.`,
+    accountsOfProvider: (provider: string) => `${provider} 계정`,
+    accountActions: {
+      signInAgain: (account: string, provider: string) => `${provider} ${account} 계정 다시 로그인`,
+      replaceKey: (account: string, provider: string) => `${provider} ${account} 계정의 API 키 바꾸기`,
+      remove: (account: string, provider: string) => `${provider} ${account} 계정 제거`,
+    },
+    removeAccount: {
+      action: "제거",
+      removing: "제거하는 중...",
+      title: (account: string, machine: string) => `${machine}에서 ${account} 계정을 제거할까요?`,
+      effects: {
+        sibling: (account: string, provider: string, machine: string) =>
+          `${machine}에 저장된 ${provider}의 ${account} 계정 로그인을 지웁니다. 이 계정으로 일하던 에이전트는 다음 요청부터 같은 프로바이더의 다른 계정을 씁니다. 지금 처리 중인 요청은 실패할 수 있습니다.`,
+        lastOfProvider: (account: string, provider: string, machine: string) =>
+          `${machine}에 저장된 ${provider}의 ${account} 계정 로그인을 지웁니다. 이 프로바이더에 쓸 수 있는 다른 계정이 없어, 이 계정으로 일하던 에이전트는 다시 로그인할 때까지 멈출 수 있습니다.`,
+        last: (account: string, provider: string, machine: string) =>
+          `${machine}에 저장된 ${provider}의 ${account} 계정 로그인을 지웁니다. 쓸 수 있는 AI 계정이 남지 않아, 일하던 에이전트는 다음 요청에서 멈추고 다시 로그인할 때까지 이 컴퓨터에서 에이전트가 일할 수 없습니다.`,
+      },
+      failed: (reason: string) => `계정을 제거하지 못했습니다: ${reason}`,
+    },
     signIn: (provider: string) => `${provider} 로그인`,
     signInAgain: (provider: string) => `${provider} 다시 로그인`,
     enterKey: (provider: string) => `${provider} API 키 입력`,
@@ -726,7 +754,8 @@ export const settings: Partial<Messages["settings"]> = {
     jobs: "최근 작업",
     jobTitle: {
       install: (tool: string) => `${tool} 설치 또는 업데이트`,
-      login: (provider: string) => `${provider} 로그인`,
+      login: (provider: string, account: string | null) => `${provider}${account === null ? "" : ` ${account} 계정`} 로그인`,
+      removeAccount: (provider: string, account: string) => `${provider} ${account} 계정 제거`,
       runner: (label: string) => `${label} 추가`,
     },
     jobOn: (machine: string) => `${machine}에서`,

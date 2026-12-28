@@ -25,7 +25,7 @@ const host = (accounts: readonly MachineAccount[] | null, more: Partial<MachineR
 });
 const runner: MachineRow = { ...host([chatgpt]), label: "mac-mini", os: "darwin", config: false };
 const signIn: MachineJob = {
-  id: "job-1", kind: "login", tool: "omo", provider: { id: claude.id, name: claude.name, authType: "oauth" }, machine: "local", state: "running",
+  id: "job-1", kind: "login", tool: "omo", provider: { id: claude.id, name: claude.name, authType: "oauth" }, account: null, machine: "local", state: "running",
   command: "omo --mode rpc (sign in anthropic-subscription)", startedAt: 1, endedAt: null,
   log: "$ omo --mode rpc (sign in anthropic-subscription)\n", exitCode: null, version: null,
   signIn: { url: "https://claude.com/cai/oauth/authorize?code=true", ask: "Paste the code Anthropic shows after you sign in:", options: null, secret: false },

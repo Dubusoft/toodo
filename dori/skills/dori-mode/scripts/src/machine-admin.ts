@@ -37,7 +37,7 @@ import { labelFromHost, parseInstallTarget, removeRunnerMachine } from "./runner
 import { bootstrapScript, EnrollRefused, PasteEnrollments } from "./runner/paste-enroll.ts";
 import { installProblem, precheckRunner } from "./runner/precheck.ts";
 import { LABEL_PATTERN } from "./runner/protocol.ts";
-import { loginCommand, type ProviderLoginHandle, readProviderAccounts, startProviderLogin } from "./provider-login.ts";
+import { checkProviderJob, providerCommand, type ProviderJobKind, type ProviderLoginHandle, readProviderAccounts, startProviderJob } from "./provider-login.ts";
 import { localRunnerConfigIO, remoteRunnerConfigIO, type RunnerConfigIO, runRunnerSetup } from "./runner/runner-setup.ts";
 import { defaultsPrompter } from "./setup-cli.ts";
 import { queueRunnerAdmin } from "./runner/serve.ts";
@@ -145,7 +145,9 @@ export class MachineAdmin {
         case "omo-models": return { ok: true, omo: await this.#omoModels(request.machine) };
         case "omo-model-set": return { ok: true, omo: await this.#omoModelSet(request.machine, request.category, request.model, request.reasoning) };
         case "install": return { ok: true, job: await this.#install(request.machine, request.tool) };
-        case "login": return { ok: true, job: await this.#login(request.machine, request.provider, request.authType) };
+        case "login":
+        case "account-remove":
+          return { ok: true, job: await this.#providerJob(request.op, request.machine, request.provider, request.authType, request.account) };
         case "login-answer": return { ok: true, job: await this.#loginAnswer(request.job, request.value) };
         case "cancel": return { ok: true, job: await this.#cancel(request.job) };
         case "precheck": return { ok: true, precheck: await precheckRunner(this.#deps, request) };
@@ -427,11 +429,14 @@ export class MachineAdmin {
   }
 
   /**
-   * Signs omo provider `id` in the way `authType` names on the host or on runner `machine`'s host, once omo there lists
-   * it and it can be signed in from here. It runs in omo, so it waits for no other omo job there; a runner older than
-   * this list (no `accounts` in its observation) is refused.
+   * Signs omo provider `id` in the way `authType` names, its `account` again when named, or removes that account, on
+   * the host or on runner `machine`'s host, once omo there lists it and checkProviderJob lets it pass. It runs in omo,
+   * so it is refused while another omo job runs there; a runner older than this list (no `accounts` in its observation,
+   * or none with `signedIn` when an account is named) is refused.
    */
-  async #login(machine: string, id: string, authType: ProviderAuthType): Promise<MachineJob> {
+  async #providerJob(
+    kind: ProviderJobKind, machine: string, id: string, authType: ProviderAuthType, account: string | undefined,
+  ): Promise<MachineJob> {
     const host = machine === HOST_MACHINE;
     let accounts: readonly MachineAccount[] | null | undefined;
     if (host) accounts = await readProviderAccounts(this.#run);
@@ -442,18 +447,18 @@ export class MachineAdmin {
     if (accounts === null) throw new Error(`omo on ${machine} could not list its providers`);
     const listed = accounts.find((a) => a.id === id && a.authType === authType);
     if (listed === undefined) throw new Error(`omo on ${machine} does not sign ${id} in with ${authType === "oauth" ? "OAuth" : "an API key"}`);
-    if (listed.blocked !== null) throw new Error(`${listed.name} cannot be signed in from the web app (${listed.blocked})`);
+    checkProviderJob(kind, listed, account);
     const provider: MachineProvider = { id: listed.id, name: listed.name, authType: listed.authType };
-    if (!host) return this.#runnerToolJob(machine, { tool: "omo", kind: "login", provider });
+    if (!host) return this.#runnerToolJob(machine, { tool: "omo", kind, provider, account });
     const busy = this.#runningFor(machine, "omo");
     if (busy) throw new Error(`an omo job is already running (${busy.job.id})`);
-    const command = loginCommand(provider);
+    const command = providerCommand(kind, provider, account);
     const lines: string[] = [];
     const log = (): string => jobLog(command, lines.map((l) => `${l}\n`).join(""), MACHINE_JOB_LOG_LIMIT);
     let handle: ProviderLoginHandle | undefined;
-    const { running, update } = this.#track(this.#newId(), "login", "omo", provider, machine, command, () => { handle?.cancel(); });
-    const login = startProviderLogin({
-      provider, env: this.#env, cwd: this.#deps.home,
+    const { running, update } = this.#track(this.#newId(), kind, "omo", provider, machine, command, () => { handle?.cancel(); }, account);
+    handle = startProviderJob(kind, {
+      provider, account, env: this.#env, cwd: this.#deps.home,
       onLog: (line) => { lines.push(line); update({ log: log() }); },
       onSignIn: (signIn) => { update({ signIn }); },
       onEnd: ({ state, error }) => {
@@ -461,8 +466,7 @@ export class MachineAdmin {
         update({ state, log: log(), signIn: null, endedAt: this.#deps.now() }, true);
       },
     });
-    handle = login;
-    running.answer = (value) => { login.answer(value); };
+    if (kind === "login") running.answer = (value) => { handle?.answer(value); };
     return running.job;
   }
 
@@ -481,17 +485,17 @@ export class MachineAdmin {
    * FOLLOW_EVERY_MS and publishes them like a host job's, until it ends or cannot be read for FOLLOW_GIVE_UP_MS.
    */
   async #runnerToolJob(
-    machine: string, body: { readonly tool: MachineTool; readonly kind: ToolJobKind; readonly provider?: MachineProvider },
+    machine: string, body: { readonly tool: MachineTool; readonly kind: ToolJobKind; readonly provider?: MachineProvider; readonly account?: string },
   ): Promise<MachineJob> {
     const busy = this.#runningFor(machine, body.tool);
     if (busy) throw new Error(`a ${body.tool} job is already running on ${machine} (${busy.job.id})`);
     const id = this.#newId();
-    const { provider, ...rest } = body;
+    const { provider, account, ...rest } = body;
     const { command } = await this.#deps.runners.toolJob(machine, {
-      job: id, ...rest, ...(provider ? { provider: provider.id, auth: provider.authType } : {}),
+      job: id, ...rest, ...(provider ? { provider: provider.id, auth: provider.authType } : {}), ...(account === undefined ? {} : { account }),
     });
     const { running, update } = this.#track(
-      id, body.kind, body.tool, body.provider ?? null, machine, command, () => this.#deps.runners.toolCancel(machine, id),
+      id, body.kind, body.tool, body.provider ?? null, machine, command, () => this.#deps.runners.toolCancel(machine, id), account,
     );
     if (body.kind === "login") running.answer = (value) => this.#deps.runners.toolAnswer(machine, id, value);
     let failingSince: number | undefined;
@@ -556,11 +560,11 @@ export class MachineAdmin {
   /** Holds a new running job and returns the function that changes it and publishes it, at most every PUBLISH_EVERY_MS. */
   #track(
     id: string, kind: MachineJob["kind"], tool: MachineTool | null, provider: MachineProvider | null, machine: string, command: string,
-    kill: Running["kill"],
+    kill: Running["kill"], account?: string,
   ): { readonly running: Running; readonly update: Update } {
     const running: Running = {
       job: {
-        id, kind, tool, provider, machine, state: "running", command, startedAt: this.#deps.now(), endedAt: null,
+        id, kind, tool, provider, account: account ?? null, machine, state: "running", command, startedAt: this.#deps.now(), endedAt: null,
         log: `$ ${command}\n`, exitCode: null, version: null, signIn: kind === "login" ? { url: null, ask: null, options: null, secret: false } : null, problem: null,
       },
       kill,

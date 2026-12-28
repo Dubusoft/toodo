@@ -5,13 +5,17 @@
 // PowerShell). omo is updated only by its own `omo update`.
 import { join, win32 } from "node:path";
 
+import type { ProviderJobKind } from "./provider-login.ts";
 import { redactSecrets } from "./redact.ts";
 import type { Ran, Runner } from "./run.ts";
 import { hcInstallCommand, powershellInstall, spawnArgv } from "./runtime/hc.ts";
 
 export type Tool = "hc" | "omo";
-/** `install` installs a missing tool or updates an installed one; `login` signs an agent account in inside omo (provider-login.ts). */
-export type ToolJobKind = "install" | "login";
+/**
+ * `install` installs a missing tool or updates an installed one; the others sign in or remove an account inside omo
+ * (provider-login.ts).
+ */
+export type ToolJobKind = "install" | ProviderJobKind;
 export type ToolJobState = "running" | "succeeded" | "failed" | "cancelled";
 
 /** omo's one-line installer (into ~/.local/bin, checked against the release SHA256SUMS). */

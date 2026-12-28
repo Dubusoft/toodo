@@ -50,13 +50,30 @@ export type SignInBlock = (typeof SIGN_IN_BLOCKS)[number];
 export type MachineProvider = { readonly id: string; readonly name: string; readonly authType: ProviderAuthType };
 
 /**
+ * One account omo holds for a provider on a machine, as `omo auth check` lists it: `name`, which never changes, names
+ * it to omo; `displayName` is the name its owner gave it, `email` and `plan` (the subscription) what the provider said
+ * of it, each `null` when omo reports none. `state` is `needs-sign-in` when its sign-in expired or the provider
+ * rejected it, and `limited` while omo passes over it for now, as at a usage limit. `environment` marks one set by an
+ * environment variable on that machine, which omo can neither sign in again nor remove.
+ */
+export type SignedInAccount = {
+  readonly name: string;
+  readonly displayName: string | null;
+  readonly email: string | null;
+  readonly plan: string | null;
+  readonly state: "ready" | "needs-sign-in" | "limited";
+  readonly environment: boolean;
+};
+
+/**
  * One provider omo can sign in on a machine, as omo lists it (`get_auth_providers`): whether it
  * is signed in (`configured`) and from where (`source`: `stored` for a sign-in omo keeps,
  * `environment` for a key in its environment, named by `envName`), how many accounts
  * `omo auth check` reports for it (`null` while it is not signed in), which of them omo says must
  * sign in again because their sign-in expired or the provider rejected it (`needsSignIn`, absent
- * from a runner older than this list), and why it cannot be signed in from here (`blocked`, `null`
- * when it can).
+ * from a runner older than this list), each of its accounts (`signedIn`, absent while none is known and from a
+ * runner older than this list, which only counts them), and why it cannot be signed in from here (`blocked`,
+ * `null` when it can).
  */
 export type MachineAccount = MachineProvider & {
   readonly configured: boolean;
@@ -64,6 +81,7 @@ export type MachineAccount = MachineProvider & {
   readonly envName: string | null;
   readonly accounts: number | null;
   readonly needsSignIn?: readonly string[];
+  readonly signedIn?: readonly SignedInAccount[];
   readonly blocked: SignInBlock | null;
 };
 
@@ -278,13 +296,16 @@ export type MachineJob = {
   readonly id: string;
   /**
    * `install` installs a missing tool or updates an installed one; `login` signs a provider's
-   * account in inside omo (with an OAuth sign-in or an API key); `runner` adds a computer over ssh.
+   * account in inside omo (with an OAuth sign-in or an API key); `account-remove` removes one of a
+   * provider's accounts from omo; `runner` adds a computer over ssh.
    */
-  readonly kind: "install" | "login" | "runner";
-  /** The tool an install is for (`omo` for a sign-in, which runs in it); `null` for a runner install. */
+  readonly kind: "install" | "login" | "account-remove" | "runner";
+  /** The tool an install is for (`omo` for a sign-in or a removal, which run in it); `null` for a runner install. */
   readonly tool: MachineTool | null;
-  /** The account a sign-in is for; `null` for any other job. */
+  /** The provider a sign-in or a removal is for; `null` for any other job. */
   readonly provider: MachineProvider | null;
+  /** The account (`SignedInAccount.name`) a sign-in signs in again or a removal removes; `null` when none is named. */
+  readonly account: string | null;
   /** Where it runs: the host, a runner's machine, or the computer a runner install adds. */
   readonly machine: string;
   readonly state: MachineJobState;
@@ -311,7 +332,7 @@ export const MACHINE_JOB_EVENT = "job";
 
 /** The requests the web app makes (`POST /api/machines`). */
 export const MACHINE_OPS = [
-  "list", "config", "config-set", "omo-models", "omo-model-set", "install", "login", "login-answer", "cancel", "precheck", "add-ssh", "enroll-code", "revoke", "rename",
+  "list", "config", "config-set", "omo-models", "omo-model-set", "install", "login", "login-answer", "account-remove", "cancel", "precheck", "add-ssh", "enroll-code", "revoke", "rename",
 ] as const;
 
 /**
@@ -356,10 +377,13 @@ export type MachineRequest =
   /** `machine`: the host (`HOST_MACHINE`) or a runner's label. */
   | { readonly op: "install"; readonly machine: string; readonly tool: MachineTool }
   /**
-   * Signs omo provider `provider` in on `machine` the way `authType` names: an OAuth sign-in
-   * (Claude signs its first account in again, or a first one), or an API key the job then asks for.
+   * Signs omo provider `provider` in on `machine` the way `authType` names: an OAuth sign-in, or an
+   * API key the job then asks for. `account` (`SignedInAccount.name`) signs that account alone in again,
+   * a new API key taking its key's place; without it Claude signs its first account in again, or a first one.
    */
-  | { readonly op: "login"; readonly machine: string; readonly provider: string; readonly authType: ProviderAuthType }
+  | { readonly op: "login"; readonly machine: string; readonly provider: string; readonly authType: ProviderAuthType; readonly account?: string }
+  /** Removes `account` (`SignedInAccount.name`) of `provider` from omo on `machine`; its other accounts stay. */
+  | { readonly op: "account-remove"; readonly machine: string; readonly provider: string; readonly authType: ProviderAuthType; readonly account: string }
   /** Answers what sign-in `job` asks (`SignInPrompt.ask`); the answer is passed on to omo and never kept or logged. */
   | { readonly op: "login-answer"; readonly job: string; readonly value: string }
   | { readonly op: "cancel"; readonly job: string }
@@ -394,6 +418,7 @@ export type MachineResults = {
   readonly install: { readonly job: MachineJob };
   readonly login: { readonly job: MachineJob };
   readonly "login-answer": { readonly job: MachineJob };
+  readonly "account-remove": { readonly job: MachineJob };
   readonly cancel: { readonly job: MachineJob };
   readonly precheck: { readonly precheck: RunnerPrecheck };
   readonly "add-ssh": { readonly job: MachineJob };

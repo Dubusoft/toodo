@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, within } from "@testing-library/rea
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "@/lib/i18n";
 import { MachinesPanel } from "@/components/machines-panel";
-import type { MachineAccount, MachineGit, MachineJob, MachineRequest, MachineRow, OmoCategoryModel, OmoModelsView } from "@/lib/machines";
+import type { MachineAccount, MachineGit, MachineJob, MachineRequest, MachineRow, OmoCategoryModel, OmoModelsView, SignedInAccount } from "@/lib/machines";
 
 const TOKEN_KEY = "toodo-server-token";
 
@@ -29,7 +29,7 @@ const accounts: MachineAccount[] = [
 ];
 const claude = { id: "anthropic-subscription", name: "Anthropic Subscription (Claude Pro/Max)", authType: "oauth" } as const;
 const login: MachineJob = {
-  id: "job-1", kind: "login", tool: "omo", provider: claude, machine: "local", state: "running",
+  id: "job-1", kind: "login", tool: "omo", provider: claude, account: null, machine: "local", state: "running",
   command: "omo --mode rpc (sign in anthropic-subscription)", startedAt: 1, endedAt: null,
   log: "$ omo --mode rpc (sign in anthropic-subscription)\nSign-in page: https://claude.com/cai/oauth/authorize?code=true\n", exitCode: null,
   version: null,
@@ -203,6 +203,78 @@ describe("MachinesPanel", () => {
     expect(within(row).getByText("Sign in again")).toBeInTheDocument();
     expect(within(row).getByRole("alert")).toHaveTextContent("Agents cannot use default: its sign-in expired");
     expect(within(row).getByRole("button", { name: "Sign in to Anthropic Subscription (Claude Pro/Max) again" })).toBeInTheDocument();
+  });
+
+  describe("with each account listed", () => {
+    const held = (name: string, more: Partial<SignedInAccount> = {}): SignedInAccount => ({
+      name, displayName: null, email: null, plan: null, state: "ready", environment: false, ...more,
+    });
+    const claudeWith = (...signedIn: SignedInAccount[]) => account(claude.id, claude.name, "oauth", {
+      configured: true, source: "stored", accounts: signedIn.length, signedIn,
+      needsSignIn: signedIn.filter((a) => a.state === "needs-sign-in").map((a) => a.name),
+    });
+    const home = held("default", { email: "ana@example.com", plan: "max" });
+    const work = held("work", { email: "ana@work.example", state: "needs-sign-in" });
+    const row = (accounts: readonly MachineAccount[], more: Partial<MachineRow> = {}): MachineRow =>
+      ({ ...host, tools: { hc: "0.1.22", omo: "5.1.200" }, accounts, ...more });
+    const accountRow = (name: string) => screen.findByRole("listitem", { name });
+
+    it("shows its email, subscription and state, and signs the expired one alone in again", async () => {
+      const posted = serve([row([claudeWith(home, work)])], [], undefined, { ...login, account: "work" });
+      renderPanel();
+
+      const ready = await accountRow("ana@example.com");
+      expect(ready).toHaveTextContent(/default.*max.*Signed in/);
+      expect(within(ready).queryByRole("alert")).toBeNull();
+      const expired = await accountRow("ana@work.example");
+      expect(within(expired).getByText("Needs sign-in")).toBeInTheDocument();
+      expect(within(expired).getByRole("alert")).toHaveTextContent("Agents cannot use this account until you sign in again");
+      fireEvent.click(within(expired).getByRole("button", { name: `Sign in to ${claude.name} as ana@work.example again` }));
+      const dialog = await screen.findByRole("dialog", { name: "AI sign-ins" });
+      expect(within(dialog).getByRole("listitem", { name: `${claude.name} sign-in (work)` })).toBeInTheDocument();
+      expect(posted).toEqual([{ op: "login", machine: "local", provider: claude.id, authType: "oauth", account: "work" }]);
+    });
+
+    it.each([
+      ["another account of the provider is left", [claudeWith(home, held("spare"))], /switch to another/],
+      ["only an expired account of the provider is left", [claudeWith(home, work), account("openai", "OpenAI", "api_key", { configured: true, accounts: 1, signedIn: [held("default")] })], /No other Anthropic Subscription .* account works there/],
+      ["no account that works is left", [claudeWith(home, work)], /No other AI account works there/],
+    ])("removes an account only after a confirmation that names it and the computer: %s", async (_case, accounts, effect) => {
+      const posted = serve([row(accounts, { label: "mac-mini" })], [], undefined, { ...login, kind: "account-remove", account: "default", signIn: null });
+      renderPanel();
+
+      fireEvent.click(within(await accountRow("ana@example.com")).getByRole("button", { name: `Remove ana@example.com from ${claude.name}` }));
+      const dialog = await screen.findByRole("alertdialog", { name: "Remove ana@example.com from mac-mini?" });
+      expect(dialog).toHaveTextContent(effect);
+      expect(posted).toEqual([]);
+      fireEvent.click(within(dialog).getByRole("button", { name: "Remove" }));
+      await vi.waitFor(() => expect(posted).toEqual([
+        { op: "account-remove", machine: "mac-mini", provider: claude.id, authType: "oauth", account: "default" },
+      ]));
+    });
+
+    it("says why an account of the environment, or of a provider that cannot be signed in here, lacks a button", async () => {
+      serve([row([
+        account("openrouter", "OpenRouter", "api_key", { configured: true, source: "environment", envName: "OPENROUTER_API_KEY", accounts: 1, signedIn: [held("env", { environment: true })] }),
+        account("github-copilot", "GitHub Copilot", "oauth", { configured: true, source: "stored", accounts: 1, blocked: "device-code-hidden", signedIn: [held("octo")] }),
+      ])]);
+      renderPanel();
+
+      const environment = await accountRow("env");
+      expect(environment).toHaveTextContent("Set by OPENROUTER_API_KEY on that computer, so it can be neither signed in again nor removed here.");
+      expect(within(environment).queryByRole("button")).toBeNull();
+      const copilot = await accountRow("GitHub Copilot (Sign-in)");
+      expect(copilot).toHaveTextContent(/Cannot be signed in from here/);
+      expect(within(copilot).getAllByRole("button").map((button) => button.textContent)).toEqual(["Remove"]);
+    });
+
+    it("says why the last removal of an account failed", async () => {
+      const failed: MachineJob = { ...login, kind: "account-remove", account: "work", state: "failed", signIn: null, log: "$ omo\nthe sign-in is shared\n" };
+      serve([row([claudeWith(home, work)])], [failed]);
+      renderPanel();
+      expect(await within(await accountRow("ana@work.example")).findByText("The account could not be removed: the sign-in is shared")).toBeInTheDocument();
+      expect(within(await accountRow("ana@example.com")).queryByRole("alert")).toBeNull();
+    });
   });
 
   it("lists only the providers signed in on a computer, and offers the others in its Sign in menu, saying why one cannot be signed in here", async () => {
