@@ -185,7 +185,7 @@ describe("App: review", () => {
     );
   });
 
-  it("saves the review as a snapshot and reopens it as it was saved", async () => {
+  it("offers no saving, and opens a saved review as it was saved until it is deleted", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date(2026, 9, 14, 10));
     const at = new Date(2026, 9, 13, 15).getTime() / 1000;
@@ -211,9 +211,10 @@ describe("App: review", () => {
       savedAt: at + 3600,
       entryCount: 1,
     };
-    mocked.saveReviewSnapshot.mockImplementation(async () => {
-      mocked.listReviewSnapshots.mockResolvedValue({ status: "ok", data: [summary] });
-      return { status: "ok", data: summary };
+    mocked.listReviewSnapshots.mockResolvedValue({ status: "ok", data: [summary] });
+    mocked.deleteReviewSnapshot.mockImplementation(async () => {
+      mocked.listReviewSnapshots.mockResolvedValue({ status: "ok", data: [] });
+      return { status: "ok", data: null };
     });
     const report = (fileName: string, contents: string) => ({
       fileName,
@@ -237,26 +238,15 @@ describe("App: review", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Recap" }));
     const remaining = await screen.findByRole("region", { name: "Remaining work" });
     expect(within(remaining).getByText("Started")).toBeInTheDocument();
-    // Nothing is saved yet, so there is no saved recap to pick.
-    expect(screen.queryByRole("combobox", { name: "Saved recaps" })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Export" }));
-    expect(screen.getByRole("menuitem", { name: "Change time zone" })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("menuitem", { name: "Save as snapshot" }));
-    // The notice keeps each date of the title in a span of its own, so its text is matched as a whole.
-    expect(
-      await screen.findByText(
-        (_, element) =>
-          element?.textContent === 'Saved "Week review 2026-10-12 to 2026-10-18" with 1 task; reopen it from Saved recaps.',
-      ),
-    ).toBeInTheDocument();
-    expect(mocked.saveReviewSnapshot).toHaveBeenCalledWith({
-      period: "week",
-      from: "2026-10-12",
-      to: null,
-      workspaceId: null,
-      label: null,
-      title: null,
-    });
+    expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual([
+      "Copy as Markdown",
+      "Save as Markdown",
+      "Save as CSV",
+      "Print or save as PDF",
+      "Change time zone",
+    ]);
+    fireEvent.click(screen.getByRole("button", { name: "Export" }));
 
     // The option shows the save date as its description, on a line of its own after the title.
     chooseOption(await screen.findByRole("combobox", { name: "Saved recaps" }), /^Week review 2026-10-12 to 2026-10-18\s*Saved 2026-10-13$/);
@@ -268,15 +258,19 @@ describe("App: review", () => {
     expect(screen.queryByRole("region", { name: "Remaining work" })).not.toBeInTheDocument();
     expect(screen.queryByLabelText("Week starting")).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Export" }));
-    expect(screen.queryByRole("menuitem", { name: "Save as snapshot" })).not.toBeInTheDocument();
     expect(screen.queryByRole("menuitem", { name: "Change time zone" })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("menuitem", { name: "Copy as Markdown" }));
     expect(await screen.findByText("Copied as Markdown.")).toBeInTheDocument();
     expect(writeText).toHaveBeenCalledWith("# Saved week\n");
     expect(mocked.reviewReport).not.toHaveBeenCalled();
 
-    fireEvent.click(screen.getByRole("button", { name: "Back to the live recap" }));
+    // Deleting asks first, and with no saved recap left the choice of them goes.
+    fireEvent.click(screen.getByRole("button", { name: "Delete saved recap" }));
+    fireEvent.click(within(screen.getByRole("group", { name: "Delete saved recap" })).getByRole("button", { name: "Delete" }));
+    expect(await screen.findByText("Deleted the saved recap.")).toBeInTheDocument();
+    expect(mocked.deleteReviewSnapshot).toHaveBeenCalledWith(7);
     expect(await screen.findByRole("region", { name: "Remaining work" })).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByRole("combobox", { name: "Saved recaps" })).not.toBeInTheDocument());
   });
 
   it("reviews the chosen period across workspaces, copies it as Markdown, and downloads it as CSV", async () => {
@@ -665,7 +659,7 @@ describe("App: review", () => {
 
     fireEvent.click(await screen.findByRole("button", { name: "Recap" }));
     fireEvent.click(await screen.findByRole("button", { name: "Export" }));
-    for (const name of ["Save as snapshot", "Copy as Markdown", "Change time zone"]) {
+    for (const name of ["Copy as Markdown", "Save as Markdown", "Change time zone"]) {
       expect(isDisabled(screen.getByRole("menuitem", { name }))).toBe(true);
     }
 

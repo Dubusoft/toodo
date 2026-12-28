@@ -60,7 +60,6 @@ vi.mock("@/lib/bindings", () => ({
     reviewReport: vi.fn(),
     getReviewTimeZone: vi.fn(),
     setReviewTimeZone: vi.fn(),
-    saveReviewSnapshot: vi.fn(),
     listReviewSnapshots: vi.fn(),
     getReviewSnapshot: vi.fn(),
     deleteReviewSnapshot: vi.fn(),

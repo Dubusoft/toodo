@@ -3,7 +3,7 @@
 
 import type * as B from "../../../src/lib/api.ts";
 import type { Task } from "../domain/model.ts";
-import { EmptyPeriod, Period, review, type TaskReview } from "../domain/review.ts";
+import { changesSince, EmptyPeriod, Period, review, type TaskReview } from "../domain/review.ts";
 import { debugString, trim } from "../domain/rust.ts";
 import { StorageError } from "../storage/errors.ts";
 import { reviewSummariesTouching, type StoredSummary } from "../storage/review-summaries.ts";
@@ -112,8 +112,20 @@ export function rendered(period: ReportPeriod, format: B.ReportFormat, contents:
   };
 }
 
-export function render({ report }: Reviewed, format: Exclude<B.ReportFormat, "brief">): B.ReviewReport {
-  return rendered(report.period, format, format === "csv" ? csv(report) : report.markdown());
+/** `stored` with what `report`, the review of its period now, adds to it. */
+export function withChanges(storage: Storage, stored: StoredSummary, { period, entries }: Report): B.ReviewSummary {
+  const { workspaceId, asOf } = stored;
+  const tasks = storage.reviewTasks().filter((task) => workspaceId === null || task.workspaceId === workspaceId);
+  const { completed, reopened } = changesSince(Period.of(period.start, period.end), tasks, asOf);
+  const inTopics = new Set(stored.topics.flatMap((topic) => topic.taskIds));
+  return {
+    ...stored,
+    otherTaskIds: entries
+      .filter(({ outcome, task }) => outcome === "completed" && !inTopics.has(task.id))
+      .map(({ task }) => task.id),
+    completedSince: completed,
+    reopenedSince: reopened,
+  };
 }
 
 /** The written summaries that stand for tasks of the review: those of its workspace, or of all, for days of its
@@ -166,12 +178,16 @@ export const reviewPeriod: Command<"reviewPeriod"> = command((storage, from, to)
 });
 
 /** The review of a period rendered as Markdown, in full or brief, or CSV, as the web app, the MCP tool
- * `review_report`, and `toodo review` show it. */
+ * `review_report`, and `toodo review` show it. The full Markdown starts with the summary written of the period. */
 export const reviewReport: Command<"reviewReport"> = command((storage, request) => {
   const review = reviewed(storage, request);
-  if (request.format !== "brief") return render(review, request.format);
   const { report } = review;
-  return rendered(report.period, "brief", brief(report, writtenFor(storage, review, request.workspaceId ?? null)));
+  const { period } = report;
+  if (request.format === "csv") return rendered(period, "csv", csv(report));
+  const written = writtenFor(storage, review, request.workspaceId ?? null);
+  if (request.format === "brief") return rendered(period, "brief", brief(report, written));
+  const own = written.find(({ from, to }) => from === period.from.toString() && to === period.to.toString());
+  return rendered(period, "markdown", report.markdown(own === undefined ? null : withChanges(storage, own, report)));
 });
 
 /** The time zone reviewed periods are judged in. */

@@ -2,10 +2,11 @@ import { expect, test } from "bun:test";
 import type { TaskId } from "../domain/model.ts";
 import type { Storage } from "../storage/storage.ts";
 import { memoryStorage, newTask, workspace } from "../storage/storage-fixtures.ts";
+import { insertReviewSnapshot } from "../storage/testing.ts";
 import type { ReportFormat } from "../../../src/lib/api.ts";
 import { commandFailure } from "./command-fixtures.ts";
 import { getReviewTimeZone, reviewEntries, reviewPeriod, reviewReport, setReviewTimeZone } from "./review.ts";
-import { deleteReviewSnapshot, getReviewSnapshot, listReviewSnapshots, saveReviewSnapshot } from "./snapshots.ts";
+import { deleteReviewSnapshot, getReviewSnapshot, listReviewSnapshots } from "./snapshots.ts";
 
 function second(at: string): number {
   return Temporal.Instant.from(at).epochMilliseconds / 1000;
@@ -82,13 +83,23 @@ test("a saved review reads back unchanged after its task is reopened", () => {
   at("2026-11-04T09:00:00Z");
   storage.completeTask(id, "Shipped behind a flag", []);
   at("2026-11-05T09:00:00Z");
-  const saved = saveReviewSnapshot(storage, { period: "week", from: "2026-11-02" });
-  expect(saved.title).toBe("Week review 2026-11-02 to 2026-11-08");
-  expect([saved.entryCount, saved.timeZone]).toEqual([1, "UTC"]);
   const live = () => reviewPeriod(storage, "2026-11-02", "2026-11-08").entries;
   const before = live();
   const report = (format: ReportFormat) => reviewReport(storage, { period: "week", from: "2026-11-02", format });
   const [markdown, csv] = [report("markdown"), report("csv")];
+  const described = {
+    title: "Week review 2026-11-02 to 2026-11-08", period: "week", from: "2026-11-02", to: "2026-11-08",
+    timeZone: "UTC", workspaceId: null, label: null, entryCount: 1,
+  } as const;
+  const [start, end, savedAt] = [second("2026-11-02T00:00:00Z"), second("2026-11-09T00:00:00Z"), storage.now()];
+  const { id: savedId } = insertReviewSnapshot(storage.db, {
+    info: { ...described, startAt: start, endAt: end },
+    entries: JSON.stringify(before),
+    workspaces: JSON.stringify([{ id: 1, name: "toodo" }]),
+    markdown: markdown.contents,
+    csv: csv.contents,
+  }, savedAt);
+  const saved = { ...described, id: savedId, start, end, savedAt };
 
   at("2026-11-06T09:00:00Z");
   storage.reopenTask(id, "Flag broke checkout", "Reopened to fix checkout");

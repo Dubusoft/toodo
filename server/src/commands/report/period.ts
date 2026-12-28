@@ -63,11 +63,6 @@ export class ReportPeriod {
     }
   }
 
-  /** The title of the period with its label, e.g. `Year review 2026`. */
-  name(): string {
-    return `${this.title()} ${this.label()}`;
-  }
-
   label(): string {
     switch (this.kind) {
       case "month":

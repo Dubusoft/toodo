@@ -1,7 +1,7 @@
 // Review reports of a period as Markdown and CSV, rendered from the entries of
 // `review_period` in the time zone of the reader (see `docs/architecture.md`, Review).
 
-import type { ReviewEntry, Task } from "../../../../src/lib/api.ts";
+import type { ReviewEntry, ReviewSummary, Task } from "../../../../src/lib/api.ts";
 import { OUTCOMES } from "../../domain/review.ts";
 import { addDays, midnight, readDay, yearMonth, zoned } from "./calendar.ts";
 import type { TimeZone } from "./calendar.ts";
@@ -23,7 +23,7 @@ import {
   waitingSeconds,
 } from "./format.ts";
 import type { ReportPeriod } from "./period.ts";
-import { summaryLines, yearInReviewLines } from "./summary.ts";
+import { summaryLines, writtenLines, yearInReviewLines } from "./summary.ts";
 
 export type DueState = "on_time" | "late" | "overdue" | "upcoming";
 
@@ -125,8 +125,9 @@ export class Report {
     return estimated === null || actual === null ? null : [estimated, actual];
   }
 
-  /** The review as Markdown, for pasting into a report. */
-  markdown(): string {
+  /** The review as Markdown, for pasting into a report. It starts with `written`, the summary an agent wrote of the
+   * period, and calls its own summary of the numbers Counts then, as the Recap screen does. */
+  markdown(written: ReviewSummary | null = null): string {
     const period = this.period;
     const lines = [`# ${period.title()}: ${period.label()}`, ""];
     const groups = OUTCOMES.map((outcome) => [outcome, this.entries.filter((entry) => entry.outcome === outcome)] as const)
@@ -135,6 +136,8 @@ export class Report {
       lines.push("No recorded activity.", "");
       return lines.join("\n");
     }
+    if (written !== null) writtenLines(this, lines, written);
+    lines.push(written === null ? "## Summary" : "## Counts", "");
     summaryLines(this, lines, groups);
     if (period.kind === "year") yearInReviewLines(this, lines);
     const months = period.months();

@@ -38,11 +38,6 @@ export interface ReviewSnapshot {
   csv: string;
 }
 
-/** A review to save; storage assigns its id and the time it was saved. */
-export interface NewReviewSnapshot extends Omit<ReviewSnapshot, "info"> {
-  info: Omit<ReviewSnapshotInfo, "id" | "createdAt">;
-}
-
 const INFO_COLUMNS = `id, title, period, from_day, to_day, time_zone, workspace_id, label,
      start_at, end_at, created_at, entry_count`;
 
@@ -86,39 +81,6 @@ export function reviewTimeZone(db: Database): string | null {
 /** Sets the time zone reviews are judged in; `null` goes back to the server's. */
 export function setReviewTimeZone(db: Database, timeZone: string | null): void {
   setSetting(db, REVIEW_TIME_ZONE, timeZone);
-}
-
-/** Saves `snapshot` as saved at `at` and returns what describes it. */
-export function saveReviewSnapshot(
-  db: Database,
-  snapshot: NewReviewSnapshot,
-  at: number,
-): ReviewSnapshotInfo {
-  const saved = snapshot.info;
-  const { lastInsertRowid } = db.run(
-    `INSERT INTO review_snapshots (title, period, from_day, to_day, time_zone,
-         workspace_id, label, start_at, end_at, created_at, entry_count, entries,
-         workspaces, markdown, csv)
-     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)`,
-    [
-      saved.title,
-      saved.period,
-      saved.from,
-      saved.to,
-      saved.timeZone,
-      saved.workspaceId,
-      saved.label,
-      saved.startAt,
-      saved.endAt,
-      at,
-      saved.entryCount,
-      snapshot.entries,
-      snapshot.workspaces,
-      snapshot.markdown,
-      snapshot.csv,
-    ],
-  );
-  return { ...saved, id: Number(lastInsertRowid), createdAt: at };
 }
 
 /** The saved reviews, the most recently saved first. */

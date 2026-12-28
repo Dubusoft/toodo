@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import type { ReviewSummaryLine } from "../../../src/lib/api.ts";
+import type { ReviewReportRequest, ReviewSummaryLine } from "../../../src/lib/api.ts";
 import type { TaskId, Workspace } from "../domain/model.ts";
 import type { Storage } from "../storage/storage.ts";
 import { finish, memoryStorage, newTask, workspace } from "../storage/storage-fixtures.ts";
@@ -119,6 +119,31 @@ test("completed tasks outside the topics are listed, and those completed or reop
   finish(storage, docs);
   done("Next week", 10);
   expect(read()).toMatchObject({ otherTaskIds: [between, search], completedSince: 2, reopenedSince: 1 });
+});
+
+test("the Markdown report starts with the summary of its period and is otherwise as without one", () => {
+  const { storage, toodo, on, done } = week();
+  const [login, search] = [done("Add login", 3), done("Add search", 4)];
+  on(5);
+  const report = (fields: Partial<ReviewReportRequest> = {}) =>
+    reviewReport(storage, { ...WEEK, workspaceId: toodo.id, format: "markdown", ...fields }).contents;
+  const others: Partial<ReviewReportRequest>[] = [
+    { format: "csv" }, { workspaceId: null }, { label: "docs" }, { timeZone: "Asia/Seoul" }, { period: "month" },
+  ];
+  const [plain, plainOthers] = [report(), others.map(report)];
+  saveReviewSummary(storage, summary(toodo.id, {
+    lines: [line("**New:** Sign-in\nworks.", [login]), line("Search works.", [search])],
+    topics: [{ name: "Sign-in", taskIds: [login] }],
+  }));
+
+  const title = "# Week review: 2026-11-02 to 2026-11-08\n\n";
+  const written = "## Summary\n\n- **New:** Sign-in works.\n- Search works.\n\nWritten from the records of 2026-11-05 12:00";
+  expect(report()).toBe(plain.replace(`${title}## Summary\n`, `${title}${written}.\n\n## Counts\n`));
+  expect(others.map(report)).toEqual(plainOthers);
+
+  done("Add filters", 6);
+  storage.reopenTask(search, "Misses titles", "Reopened");
+  expect(report()).toStartWith(`${title}${written}, 1 more finished since, 1 reopened since.\n\n## Counts\n`);
 });
 
 test("the brief report gives each task's ID, title, and first sentence of its note", () => {

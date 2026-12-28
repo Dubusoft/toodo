@@ -214,8 +214,6 @@ const ENTRIES: readonly Entry[] = [
   def("getReviewSummary", ["request:object:ReviewSummaryRequest"], (s, request) => getReviewSummary(s.reader, request)),
   def("getReviewTimeZone", [], (s) => review.getReviewTimeZone(s.reader)),
   def("setReviewTimeZone", ["timeZone:string?"], (s, zone) => review.setReviewTimeZone(s.storage, zone)),
-  def("saveReviewSnapshot", ["request:object:SaveReviewSnapshotRequest"], (s, request) =>
-    snapshots.saveReviewSnapshot(s.storage, request)),
   def("listReviewSnapshots", [], (s) => snapshots.listReviewSnapshots(s.reader)),
   def("getReviewSnapshot", ["id:int"], (s, id) => snapshots.getReviewSnapshot(s.reader, id)),
   def("deleteReviewSnapshot", ["id:int"], (s, id) => snapshots.deleteReviewSnapshot(s.storage, id)),
@@ -346,14 +344,6 @@ const STRUCTS: Readonly<Record<string, Decoder<unknown>>> = {
     label: optional(string),
   }, false),
   ReviewSummaryRequest: reviewSummaryRequest,
-  SaveReviewSnapshotRequest: struct("SaveReviewSnapshotRequest", {
-    period: required(reviewPeriodKind),
-    from: required(string),
-    to: optional(string),
-    workspaceId: optional(i64),
-    label: optional(string),
-    title: optional(string),
-  }, false),
   ChatPlace: chatPlace,
   ChatFormAnswer: struct("ChatFormAnswer", {
     item: required(string),

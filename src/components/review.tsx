@@ -36,7 +36,6 @@ import {
   useReviewSnapshots,
   useReviewSummary,
   useReviewTimeZone,
-  useSaveReviewSnapshot,
   useSetReviewTimeZone,
   useWorkspaces,
 } from "@/lib/queries";
@@ -294,7 +293,6 @@ export function Review({
   const timeZone = useReviewTimeZone();
   const snapshots = useReviewSnapshots();
   const snapshot = useReviewSnapshot(snapshotId);
-  const saveSnapshot = useSaveReviewSnapshot();
   const deleteSnapshot = useDeleteReviewSnapshot();
   const viewing = snapshotId !== null;
   const review = viewing ? snapshot : live;
@@ -395,22 +393,6 @@ export function Review({
     setSnapshotId(id);
   }
 
-  async function saveAsSnapshot() {
-    try {
-      const saved = await saveSnapshot.mutateAsync({
-        period: period.kind,
-        from: period.from,
-        to: period.kind === "custom" ? period.to : null,
-        workspaceId: filter.workspaceId,
-        label: filter.label,
-        title: null,
-      });
-      setNotice(() => (messages: Messages["review"]) => keepDatesWhole(messages.snapshotSaved(saved.title, saved.entryCount)));
-    } catch (error) {
-      setNotice(() => (messages: Messages["review"]) => messages.snapshotSaveFailed(error instanceof Error ? error.message : String(error)));
-    }
-  }
-
   async function removeSnapshot(id: ReviewSnapshotId) {
     try {
       await deleteSnapshot.mutateAsync(id);
@@ -477,7 +459,8 @@ export function Review({
 
   return (
     <section ref={page} aria-labelledby="review-heading" className="flex flex-col gap-4 print:pb-0">
-      <header className="flex flex-col gap-1">
+      {/* The printout has the title, then the written summary (see `RecapSummary`), then the rest. */}
+      <header className="flex flex-col gap-1 print:-order-2">
         <h2 ref={heading} id="review-heading" tabIndex={-1} className="text-xl font-semibold tracking-tight outline-none">
           {viewing && snapshot.data ? keepDatesWhole(snapshot.data.summary.title) : m.review.periodTitles[shownPeriod.kind]}
         </h2>
@@ -658,7 +641,6 @@ export function Review({
             <div className="ml-auto flex">
               <ExportMenu
                 items={[
-                  ...(viewing ? [] : [{ label: m.review.saveSnapshot, isDisabled: !entries, onClick: () => void saveAsSnapshot() }]),
                   { label: m.review.copyMarkdown, isDisabled: !entries, onClick: () => void copyMarkdown() },
                   { label: m.review.saveMarkdown, isDisabled: !entries, onClick: () => void saveAs("markdown") },
                   { label: m.review.saveCsv, isDisabled: !entries, onClick: () => void saveAs("csv") },

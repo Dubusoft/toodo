@@ -3,7 +3,6 @@ import {
   commands,
   type ReviewSnapshotId,
   type ReviewSummaryRequest,
-  type SaveReviewSnapshotRequest,
 } from "@/lib/bindings";
 import { unwrap } from "./command";
 import { queryKeys } from "./keys";
@@ -60,14 +59,6 @@ export function useReviewSnapshot(id: ReviewSnapshotId | null) {
     queryFn: () => unwrap(commands.getReviewSnapshot(id ?? 0)),
     enabled: id !== null,
     staleTime: Infinity,
-  });
-}
-
-export function useSaveReviewSnapshot() {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: (request: SaveReviewSnapshotRequest) => unwrap(commands.saveReviewSnapshot(request)),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.reviewSnapshots }),
   });
 }
 
