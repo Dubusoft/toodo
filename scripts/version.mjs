@@ -1,4 +1,4 @@
-// Version arithmetic for scripts/bump-version.mjs, kept apart from its file I/O so tests
+// Version arithmetic of the version and store release scripts, kept apart from their I/O so tests
 // can import it.
 
 export const usage = "Usage: npm run bump <major|minor|patch|X.Y.Z>, or npm run check-version";
@@ -20,6 +20,16 @@ export function nextVersion(current, request) {
       if (!versionPattern.test(request)) throw new Error(usage);
       return request;
   }
+}
+
+// Negative when version `a` is older than `b`, positive when it is newer. A missing part counts as 0 ("1.0" is 1.0.0).
+export function compareVersions(a, b) {
+  const [left, right] = [a, b].map((version) => version.split(".").map(Number));
+  for (let i = 0; i < Math.max(left.length, right.length); i++) {
+    const difference = (left[i] ?? 0) - (right[i] ?? 0);
+    if (difference !== 0) return difference;
+  }
+  return 0;
 }
 
 // Replaces the first `count` matches of `pattern` in `text`, each of which must hold

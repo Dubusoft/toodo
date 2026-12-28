@@ -1,23 +1,21 @@
 name: iOS
 
 # Archives the Capacitor iOS app (mobile/ios) with its NotificationService extension, signs both
-# for App Store distribution, and uploads the build to TestFlight, where it can be tested and
-# attached to an App Store version for review, on every push to main that touches the app and when
-# dispatched by hand. A push to dev does not upload: the mobile apps are released only from main. This workflow
-# never submits a build for review or releases it; mobile/ios/scripts/testflight.sh does the signing and the upload.
+# for App Store distribution, and uploads the build to TestFlight (mobile/ios/scripts/testflight.sh).
+# With submit, it then submits that build to App Review (scripts/app-store-submit.mjs), and Apple releases the version
+# as soon as it is approved. mobile-release.yml starts such a run when a push to main raises the app version. No push
+# starts this workflow by itself; a run started by hand without submit stops at TestFlight.
+# Re-running a submit run is safe: a build that is already uploaded is not uploaded again, and a version that is
+# already submitted is left alone.
 # It first checks mobile/native-version.json (scripts/mobile-version.mjs): a native change without a new mobile version
 # fails the build, since live-update bundles are matched to that version.
 on:
-  push:
-    branches:
-      - main
-    paths:
-      - "mobile/**"
-      - "src/**"
-      - "package.json"
-      - "package-lock.json"
-      - ".github/workflows/ios.yml"
   workflow_dispatch:
+    inputs:
+      submit:
+        description: Submit the build to App Review, and release it once approved (main only).
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -27,15 +25,48 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  testflight:
-    name: Upload to TestFlight
-    runs-on: macos-latest
-    timeout-minutes: 60
+  plan:
+    name: Check what to upload
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      build: ${{ steps.build.outputs.number }}
+      upload: ${{ steps.plan.outputs.upload || 'true' }}
     steps:
+      - name: Require main to submit
+        if: inputs.submit && github.ref != 'refs/heads/main'
+        run: |
+          echo "::error::Only main is submitted to App Review, not $GITHUB_REF."
+          exit 1
+
       - uses: actions/checkout@v4
 
       - name: Check the mobile native version
         run: node scripts/mobile-version.mjs --check
+
+      # TestFlight needs a build number above every earlier upload of the version. Builds 1-100 are
+      # left to uploads made by hand (the script run locally), so CI uses run_number + 100.
+      - name: Compute the build number
+        id: build
+        run: echo "number=$((GITHUB_RUN_NUMBER + 100))" >> "$GITHUB_OUTPUT"
+
+      - name: Check the version in App Store Connect
+        id: plan
+        if: inputs.submit
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_API_KEY_P8: ${{ secrets.ASC_API_KEY_P8 }}
+        run: node scripts/app-store-submit.mjs plan --build "${{ steps.build.outputs.number }}" >> "$GITHUB_OUTPUT"
+
+  testflight:
+    name: Upload to TestFlight
+    needs: plan
+    if: needs.plan.outputs.upload == 'true'
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
 
       - uses: maxim-lobanov/setup-xcode@v1
         with:
@@ -61,8 +92,6 @@ jobs:
         working-directory: mobile
         run: npx cap sync ios
 
-      # TestFlight needs a build number above every earlier upload of the version. Builds 1-100 are
-      # left to uploads made by hand (the script run locally), so CI uses run_number + 100.
       - name: Archive, sign, and upload to TestFlight
         env:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
@@ -72,4 +101,24 @@ jobs:
           IOS_DIST_P12_B64: ${{ secrets.IOS_DIST_P12_B64 }}
           IOS_DIST_P12_PASSWORD: ${{ secrets.IOS_DIST_P12_PASSWORD }}
           UPLOAD: "1"
-        run: BUILD_NUMBER=$((GITHUB_RUN_NUMBER + 100)) mobile/ios/scripts/testflight.sh
+          BUILD_NUMBER: ${{ needs.plan.outputs.build }}
+        run: mobile/ios/scripts/testflight.sh
+
+  submit:
+    name: Submit to App Review
+    needs: [plan, testflight]
+    # Also runs when the upload was skipped because App Store Connect already has the build or the version.
+    if: >-
+      !cancelled() && inputs.submit && needs.plan.result == 'success' &&
+      (needs.testflight.result == 'success' || needs.testflight.result == 'skipped')
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Wait for the build and submit it to App Review
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_API_KEY_P8: ${{ secrets.ASC_API_KEY_P8 }}
+        run: node scripts/app-store-submit.mjs submit --build "${{ needs.plan.outputs.build }}"
