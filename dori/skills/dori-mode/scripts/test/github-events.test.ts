@@ -6,6 +6,7 @@ import { Database } from "bun:sqlite";
 import { GitHubEvents, githubSummary, githubTargets, importGithub, PRE_SQLITE_GITHUB_FILE } from "../src/github-events.ts";
 import { Repos } from "../src/repos.ts";
 import type { GitHubSignal } from "../../../../../host/src/protocol.ts";
+import type { GitHubPass } from "../src/github-signals.ts";
 import type { GitHubApi, GitHubConditional, GitHubResult } from "../src/github-types.ts";
 import { fakeGitHubApi } from "./fake-github.ts";
 import { SQLITE_FILE } from "../src/store.ts";
@@ -715,6 +716,36 @@ test("signals for an untargeted repo, a repo without a baseline, or naming no PR
   await f.github.refresh(f.deps, f.emit, [signal({ repo: "acme/fresh", number: 1 })]);
   expect(pathsSince(f.calls, from)).toEqual([]);
   expect(f.events).toEqual([]);
+});
+
+const scheduled = (patch: Partial<GitHubPass>): GitHubPass =>
+  ({ sync: false, issues: false, named: [], repos: new Set(), issueRepos: new Set(), ...patch });
+const CHECKS = "repos/acme/app/commits/abc/check-runs?per_page=100";
+const passedChecks = ok({ check_runs: [{ id: 4, status: "completed", conclusion: "success" }] }, '"passed"');
+const badGateway: PollResponse = { ok: false, code: 1, status: 502, error: "Bad Gateway" };
+
+test("a signalled PR whose read fails is found by a full read on the issue clock", async () => {
+  const f = await fixture();
+  await f.github.pass(f.deps, f.emit, scheduled({ sync: true }));
+  f.responses.set(CHECKS, passedChecks);
+  f.responses.set("repos/acme/app/pulls/7", badGateway);
+  await f.github.pass(f.deps, f.emit, scheduled({ named: [signal({ repo: "acme/app", number: 7 })] }));
+  expect(f.events.map((e) => e.line)).toEqual(["HOST_GITHUB acme/app poll_failed github api HTTP 502 code=1"]);
+  f.events.length = 0;
+  f.responses.set("repos/acme/app/pulls/7", ok(pull()));
+  await f.github.pass(f.deps, f.emit, scheduled({ issues: true }));
+  expect(kinds(f.events)).toEqual(["acme/app#7 checks_green"]);
+});
+
+test("a signal for a PR that a cut-short full read already finished reads it again", async () => {
+  const f = await fixture();
+  f.responses.set("repos/acme/app/pulls?state=all&sort=updated&direction=desc&per_page=100", ok([pull(), pull({ number: 8 })]));
+  f.responses.set("repos/acme/app/pulls/8", badGateway);
+  await f.github.pass(f.deps, f.emit, scheduled({ sync: true }));
+  f.events.length = 0;
+  f.responses.set(CHECKS, passedChecks);
+  await f.github.pass(f.deps, f.emit, scheduled({ named: [signal({ repo: "acme/app", number: 7 })] }));
+  expect(kinds(f.events)).toEqual(["acme/app#7 checks_green"]);
 });
 
 test("a repo filter polls only the due repos", async () => {

@@ -289,7 +289,7 @@ const signalPulls = (signal: GitHubSignal, pulls: Readonly<Record<string, Pick<P
  * one budget still converges instead of repeating the same requests every pass. Kept in memory only: after a restart
  * the read starts over from the durable snapshot, and a re-emitted event carries the same id.
  */
-type RepoProgress = { readonly cache: Readonly<Record<string, Cached>>; readonly pulls: Readonly<Record<string, Pull>>; readonly done: ReadonlySet<number> };
+type RepoProgress = { readonly cache: Readonly<Record<string, Cached>>; readonly pulls: Readonly<Record<string, Pull>>; readonly done: Set<number> };
 
 export class GitHubEvents {
   private readonly synced = new Set<string>();
@@ -377,6 +377,11 @@ export class GitHubEvents {
     const full = new Set([...targets.keys()].filter((repo) => !this.synced.has(repo)));
     const changed = new Set<string>();
     const named = [...pass.named];
+    // A cut-short read skips the PRs it finished until their updated_at moves, which a check run does not do.
+    for (const signal of named) {
+      const partial = this.partial.get(signal.repo ?? "");
+      if (partial) for (const number of signalPulls(signal, partial.pulls)) partial.done.delete(number);
+    }
     if (full.size) {
       await this.tick(deps, emit, { targets, repos: full, pullsOnly: true });
       for (const repo of full) {
@@ -549,7 +554,11 @@ export class GitHubEvents {
         }
       } catch (e) {
         if (!(e instanceof Error)) throw e;
-        if (numbers.size) this.refreshFailures.add(repo);
+        if (numbers.size) {
+          this.refreshFailures.add(repo);
+          // The signal is already acked: a full read, retried like a failed startup sync, finds what it named.
+          this.synced.delete(repo);
+        }
         next = this.failed(deps, emit, repo, e, next);
       }
     }));

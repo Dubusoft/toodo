@@ -106,6 +106,29 @@ test("failed checks respect the persisted interval", async () => {
   expect(f.events).toEqual([]);
 });
 
+test.each(["merged acme/app#7", "pr acme/app feat/x"])("a failed check of %s is retried without another signal", async (until) => {
+  const f = fixture();
+  f.waits.register({ ...f.input, until }, f.clock.now());
+  let checks = 0;
+  const tick = (sync: boolean) => f.waits.tick(f.clock.now, run, f.emit, async () => {
+    if (++checks === 1) throw new Error("GitHub 502");
+    return { signal: until, ok: checks === 3, detail: "" };
+  }, { sync, repos: new Set<string>(), issueRepos: new Set<string>() });
+  await tick(true);
+  f.clock.at += 30_000;
+  await tick(false);
+  expect(checks).toBe(1);
+  f.clock.at += 30_000;
+  await tick(false);
+  expect(checks).toBe(2);
+  // That check answered, so the wait is back to waiting for a signal.
+  f.clock.at += 60_000;
+  await tick(false);
+  expect(checks).toBe(2);
+  await tick(true);
+  expect(f.events.map((e) => e.line)).toEqual(["WAIT_DONE release tell owner"]);
+});
+
 test("a throwing check does not prevent another wait or a later tick", async () => {
   const f = fixture();
   f.waits.register(f.input, f.clock.now());

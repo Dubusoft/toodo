@@ -247,7 +247,9 @@ export class Waits {
           try {
             const signal = parseSignal(w.until);
             if (signal.kind === "pr" || signal.kind === "merged") {
-              return pass.sync || !this.checked.has(w.id) || pass.repos.has(signal.repo.toLowerCase());
+              // A failed check has no signal to bring it back, so it is retried on the wait's own interval.
+              return pass.sync || !this.checked.has(w.id) || pass.repos.has(signal.repo.toLowerCase())
+                || (w.failures !== undefined && w.nextAt <= at);
             }
             if (signal.kind === "closed" && pass.issueRepos.has(signal.repo.toLowerCase())) return true;
           } catch (error) {
