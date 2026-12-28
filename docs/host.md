@@ -137,10 +137,6 @@ so the two never drift:
 - `toodo status [--json | --page N]`: `dori status`, Dori's one-screen state (services,
   lead, lanes, waits, repos, gateway).
 - `toodo quota [--json]`: `dori quota`, the Claude usage of every account.
-- `toodo logs [--follow] [--lines N]`: the journal of `toodo.service`
-  (`journalctl --user -u toodo.service`, the last 100 lines unless `--lines` says).
-- `toodo restart`: `systemctl --user restart toodo.service`, the core and the supervisor.
-  `systemctl --user reload toodo.service` replaces only the supervisor Worker.
 - `toodo review [--period ...] [--format markdown|csv]`: the review of a period, with the
   options of the Rust command, read from the database directly.
 - `toodo doctor`: `toodo.service` is active and runs this checkout with no secret in its
@@ -160,6 +156,10 @@ it, and what removes it.
 `dori doctor` and `dori status` check `toodo.service` in place of `dori-supervisor.service`
 while it is active, and `dori doctor` fails when `dori-supervisor.service` still runs or is
 enabled beside it.
+
+The service's log and restarts are systemd's own: `journalctl --user -u toodo.service -n 100` (`-f` keeps printing),
+`systemctl --user restart toodo.service` (the core and the supervisor), and `systemctl --user reload toodo.service`
+(only the supervisor Worker).
 
 ## Updates
 

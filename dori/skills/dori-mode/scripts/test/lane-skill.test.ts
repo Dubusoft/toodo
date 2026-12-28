@@ -47,22 +47,21 @@ test("the lane skill holds the private reporting contract and none of the public
   for (const old of ["may reach the owner as your report", "plain chat message", "rejects `reply`", "answer: <answer>", "reply --text"]) expect(text).not.toContain(old);
 });
 
-/** The wording the footer changed when lanes stopped using gh, turned back into the frozen footer's gh wording. */
+/** The wording of the footer's login, report-kind and git sign-in rules, turned back into the frozen footer's. */
 const frozenGhWording = (text: string): string => text
   .replace(/^[^]*$/, (all) => all.replace("ask the owner with ask_user_question to check the Chrome sign-in", `send \`${/`(\S+) heavy <label>/.exec(all)?.[1]} report <key> question\` asking the owner to check the Chrome sign-in`))
   .replace("<milestone|progress|request|blocked>", "<milestone|progress|question|request|blocked>")
   .replace("; request (owner input, see the owner-input rule above)", "; question (with --option choices, see the owner-decision rule above), request (owner input, see the owner-input rule above)")
-  .replace(/- No GitHub token is in the lane environment: [^\n]*? Use every secret only through/, "- Only GH_TOKEN and GITHUB_TOKEN are in the lane environment. Use every other secret only through")
-  .replace("transcript. Production deploys", "transcript. GitHub access uses GH_TOKEN directly: gh and git push https://... read it. Production deploys")
-  .replace(/backup; ~\/\.npmrc \(no GitHub token is in the lane environment[^)]*\)[^;]*; /, "backup; gh's hosts.yml login and ~/.npmrc (GitHub and registry tokens arrive in the lane environment at launch); ");
+  .replace(/- Git and GitHub: [^\n]*? Use every secret only through/, "- Only GH_TOKEN and GITHUB_TOKEN are in the lane environment. Use every other secret only through")
+  .replace("transcript. Production deploys", "transcript. GitHub access uses GH_TOKEN directly: gh and git push https://... read it. Production deploys");
 
 /**
  * The footer without the no-change lines of a `pr` lane, the remote-effect rule, the input-text rule, the task-name rule
  * and the summary rule, which the frozen legacy footer predates, without the done, `merged`-signal, owner-decision,
- * owner-input and login rules (reworded since, so both sides drop them), and with its first-progress and gh wording
- * turned back into the frozen one.
+ * owner-input, permission, sandbox-table and login rules (reworded since, so both sides drop them), and with its
+ * first-progress and git sign-in wording turned back into the frozen one.
  */
-const REWORDED_RULE_START = /^- Done: once |^ {2}A `merged` signal |^- Owner decisions go (?:only )?through (?:the dori report question|omo's question tool)|^- Owner input \(|^- Logins \(web consoles/;
+const REWORDED_RULE_START = /^- Done: once |^ {2}A `merged` signal |^- Owner decisions go (?:only )?through (?:the dori report question|omo's question tool)|^- Owner input \(|^- The lane's omo never stops |^- Sandbox permissions: (?!none)|^- Logins \(web consoles/;
 const withoutNoChange = (text: string): string => text.split("\n").filter((l) => !l.includes("Open the PR only when there is a change to ship.") && !l.startsWith("- The PR rules above apply only when the work changes the repo") && !l.startsWith("- Remote effects outlive your session only as receipts") && l !== INPUT_TEXT_RULE && l !== TASK_NAME_RULE && l !== `  ${SUMMARY_RULE.slice(2)}` && !REWORDED_RULE_START.test(l)).join("\n").replace("as soon as you have read your task and set the goal", "as soon as the brief is read and the goal set").replace(/^[^]*$/, frozenGhWording);
 
 test("a legacy lane's footer is byte for byte the footer before the lane skill, for every variant and option", () => {
