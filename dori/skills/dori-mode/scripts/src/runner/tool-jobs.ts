@@ -1,5 +1,6 @@
 import {
-  type AuthType, checkProviderJob, type Provider, providerCommand, PROVIDER_ID, type ProviderJobKind, readProviderAccounts, startProviderJob,
+  type AuthType, checkProviderJob, type Provider, providerCommand, PROVIDER_ID, type ProviderJobKind, type ProviderJobTarget, readProviderAccounts,
+  startProviderJob,
 } from "../provider-login.ts";
 import type { Runner } from "../run.ts";
 import {
@@ -42,7 +43,7 @@ export class RunnerToolJobs {
 
   async start(body: {
     readonly job: string; readonly tool: Tool; readonly kind: ToolJobKind; readonly provider?: string; readonly auth?: AuthType;
-    readonly account?: string;
+    readonly account?: string; readonly add?: boolean;
   }): Promise<{ detail: string; result: CommandResults["tool.job"] }> {
     const held = this.#jobs.get(body.job);
     if (held) return { detail: `already ${held.view.state}`, result: { command: held.command } };
@@ -53,9 +54,9 @@ export class RunnerToolJobs {
       }
       const listed = (await readProviderAccounts(this.#run))?.find((a) => a.id === provider && a.authType === auth);
       if (listed === undefined) throw new Error(`omo here does not sign ${provider} in with ${auth === "oauth" ? "OAuth" : "an API key"}`);
-      checkProviderJob(body.kind, listed, body.account);
+      checkProviderJob(body.kind, listed, body);
       this.#refuseBusy(body.tool);
-      return this.#providerJob(body.job, body.kind, listed, body.account);
+      return this.#providerJob(body.job, body.kind, listed, body);
     }
     const installed = (await toolVersions(this.#run))[body.tool] !== null;
     // Checked after the version read, so two jobs that arrive together cannot both start.
@@ -100,15 +101,15 @@ export class RunnerToolJobs {
   }
 
   #providerJob(
-    job: string, kind: ProviderJobKind, provider: Provider, account: string | undefined,
+    job: string, kind: ProviderJobKind, provider: Provider, { account, add }: ProviderJobTarget,
   ): { detail: string; result: CommandResults["tool.job"] } {
-    const command = providerCommand(kind, provider, account);
+    const command = providerCommand(kind, provider, { account, add });
     const lines: string[] = [];
     const log = (): string => jobLog(command, lines.map((l) => `${l}\n`).join(""), TOOL_JOB_LOG_LIMIT);
     let entry: Held | undefined;
     const set = (patch: Partial<ToolJobView>): void => { if (entry) entry.view = { ...entry.view, ...patch }; };
     const started = startProviderJob(kind, {
-      provider, account, env: this.#env, cwd: this.#home,
+      provider, account, add, env: this.#env, cwd: this.#home,
       onLog: (line) => { lines.push(line); set({ log: log() }); },
       onSignIn: (signIn) => { set({ signIn }); },
       onEnd: ({ state, error }) => {

@@ -266,7 +266,8 @@ const isProviderAccount = (v: unknown): boolean => isObj(v) && isStr(v.id) && is
   && isBool(v.configured) && (v.source === null || isStr(v.source)) && (v.envName === null || isStr(v.envName))
   && (v.accounts === null || isNum(v.accounts)) && (v.blocked === null || oneOf(["device-code-hidden", "browser-only"])(v.blocked))
   && (v.needsSignIn === undefined || listOf(v.needsSignIn, isStr))
-  && (v.signedIn === undefined || listOf(v.signedIn, isSignedInAccount));
+  && (v.signedIn === undefined || listOf(v.signedIn, isSignedInAccount))
+  && (v.canAdd === undefined || isBool(v.canAdd));
 const isSignIn = (v: unknown): boolean => isObj(v) && (v.url === null || isStr(v.url)) && (v.ask === null || isStr(v.ask))
   && (v.options === null || listOf(v.options, isStr)) && isBool(v.secret);
 const isOmoCategory = (v: unknown): boolean => isObj(v) && isStr(v.category) && (v.model === null || isStr(v.model))

@@ -742,7 +742,14 @@ export const settings: Partial<Messages["settings"]> = {
     enterKey: (provider: string) => `${provider} API 키 입력`,
     replaceKey: (provider: string) => `${provider} API 키 바꾸기`,
     continueSignIn: (provider: string) => `${provider} 로그인 이어서 하기`,
-    actions: { signIn: "로그인", signInAgain: "다시 로그인", enterKey: "키 입력", replaceKey: "키 바꾸기", continueSignIn: "로그인 이어서 하기" },
+    addAccount: (provider: string) => `${provider} 계정 추가`,
+    addKey: (provider: string) => `${provider} API 키 추가`,
+    actions: {
+      signIn: "로그인", signInAgain: "다시 로그인", enterKey: "키 입력", replaceKey: "키 바꾸기", continueSignIn: "로그인 이어서 하기",
+      addAccount: "계정 추가", addKey: "키 추가",
+    },
+    addAccountNote:
+      "브라우저가 목록에 있는 계정으로 아직 로그인되어 있을 수 있습니다. 추가하려는 계정으로 로그인하거나 시크릿 창에서 로그인 페이지를 여세요. 목록에 있는 계정으로 로그인하면 새 계정이 추가되지 않습니다.",
     keyReplacesOAuth: "프로바이더마다 한 가지 로그인만 둡니다. 키를 넣으면 이 프로바이더의 로그인을 대신합니다(먼저 백업합니다).",
     blocked: {
       "device-code-hidden":

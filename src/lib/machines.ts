@@ -82,6 +82,11 @@ export type MachineAccount = MachineProvider & {
   readonly accounts: number | null;
   readonly needsSignIn?: readonly string[];
   readonly signedIn?: readonly SignedInAccount[];
+  /**
+   * Whether a sign-in can add one more account beside those in `signedIn` (a `login` with `add`); absent while its
+   * accounts are not known and from a runner that does not take `add` yet, which could renew an account instead.
+   */
+  readonly canAdd?: boolean;
   readonly blocked: SignInBlock | null;
 };
 
@@ -379,9 +384,14 @@ export type MachineRequest =
   /**
    * Signs omo provider `provider` in on `machine` the way `authType` names: an OAuth sign-in, or an
    * API key the job then asks for. `account` (`SignedInAccount.name`) signs that account alone in again,
-   * a new API key taking its key's place; without it Claude signs its first account in again, or a first one.
+   * a new API key taking its key's place; `add` adds one more account and leaves the others as they are, where
+   * `MachineAccount.canAdd` is true. With neither, Claude signs its first account in again, or a first one; no request
+   * has both.
    */
-  | { readonly op: "login"; readonly machine: string; readonly provider: string; readonly authType: ProviderAuthType; readonly account?: string }
+  | {
+    readonly op: "login"; readonly machine: string; readonly provider: string; readonly authType: ProviderAuthType;
+    readonly account?: string; readonly add?: true;
+  }
   /** Removes `account` (`SignedInAccount.name`) of `provider` from omo on `machine`; its other accounts stay. */
   | { readonly op: "account-remove"; readonly machine: string; readonly provider: string; readonly authType: ProviderAuthType; readonly account: string }
   /** Answers what sign-in `job` asks (`SignInPrompt.ask`); the answer is passed on to omo and never kept or logged. */

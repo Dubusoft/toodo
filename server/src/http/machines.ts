@@ -74,6 +74,9 @@ export function parseMachineRequest(value: unknown): MachineRequest | null {
       if (!isName(value.machine) || typeof value.provider !== "string" || !PROVIDER_ID_PATTERN.test(value.provider)
         || !(PROVIDER_AUTH_TYPES as readonly unknown[]).includes(value.authType)) return null;
       const target = { machine: value.machine, provider: value.provider, authType: value.authType as ProviderAuthType };
+      if (value.add !== undefined) {
+        return op === "login" && value.add === true && value.account === undefined ? { op, ...target, add: true } : null;
+      }
       if (isName(value.account)) return { op, ...target, account: value.account };
       return op === "login" && value.account === undefined ? { op, ...target } : null;
     }

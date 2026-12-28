@@ -64,6 +64,7 @@ const OBSERVATION = { os: "linux", sampledAt: 5, sample: { load1: 0.1, memFreePc
     id: "anthropic-subscription", name: "Anthropic Subscription", authType: "oauth", configured: true, source: "stored", envName: null, accounts: 1,
     blocked: null, needsSignIn: ["work"],
     signedIn: [{ name: "work", displayName: null, email: "ana@example.com", plan: "max", state: "needs-sign-in", environment: false }],
+    canAdd: true,
   }] };
 const TOOL_JOB = {
   state: "running", log: "$ omo --mode rpc (sign in anthropic-subscription)\n", signIn: { url: "https://claude.com/cai/oauth/authorize", ask: "Paste the code", options: null, secret: false },

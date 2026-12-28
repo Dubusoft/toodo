@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 
-import { accountToReuse, parseAuthCheck, parseAuthProviders, routeChoice, signInBlock } from "../src/provider-login.ts";
+import { accountToReuse, newAccountName, parseAuthCheck, parseAuthProviders, routeChoice, signInBlock } from "../src/provider-login.ts";
 
 test("takes the sign-in routes that work without a browser on the host, as omo 5.1 offers them, and leaves other choices to the owner", () => {
   // ChatGPT: the legacy sign-in (Continue with ChatGPT needs an OmO device), then the browser login with its paste field.
@@ -21,6 +21,12 @@ test("blocks only the OAuth sign-ins omo cannot finish without a browser on the 
 test("signs the first existing account in again, or lets omo name a first one", () => {
   expect(accountToReuse("Name for this account (existing: default, work; press Enter to add account-3, or type an existing name to refresh it)")).toBe("default");
   expect(accountToReuse("Name for this account (press Enter for default)")).toBe("");
+});
+
+test("names an added account with a free account-N, never the taken one Cursor would overwrite on Enter", () => {
+  expect(newAccountName("Name for this account (press Enter for default)")).toBe("");
+  expect(newAccountName("Name for this account (existing: default, work; press Enter to add account-3, or type an existing name to refresh it)")).toBe("account-3");
+  expect(newAccountName("Name for this account (existing: account-3, work)")).toBe("account-4");
 });
 
 test("reads omo's provider list, keeping both kinds of one provider and dropping rows it cannot name", () => {

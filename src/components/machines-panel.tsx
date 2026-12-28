@@ -202,50 +202,65 @@ const accountTitle = (account: SignedInAccount) => account.displayName ?? accoun
 type RemovalEffect = keyof Texts["removeAccount"]["effects"];
 
 /**
- * A provider signed in on a machine with its accounts, one row each. A sign-in running for none of them (a new account)
- * is continued from the provider's own line. `removal` tells what removing one of the accounts leaves there.
+ * A provider signed in on a machine with its accounts, one row each, and under them the button that adds one more
+ * account (or API key) and leaves those as they are, where omo can add one (`canAdd`). A sign-in running for none of
+ * them (a new account) is continued from that place instead, whether or not one can be added. `removal` tells what
+ * removing one of the accounts leaves there.
  */
 function ProviderAccounts({ machine, place, account, signedIn, jobs, removal, replacesOAuth, busy, running, onShow, t }: {
   machine: string; place: string; account: MachineAccount; signedIn: readonly SignedInAccount[]; jobs: readonly MachineJob[];
   removal: (removed: SignedInAccount) => RemovalEffect; replacesOAuth: boolean; busy: boolean; running: MachineJob | undefined;
   onShow: (job: MachineJob) => void; t: Texts;
 }) {
+  const action = useMachineJobAction();
   const { name, authType } = account;
-  const adding = running !== undefined && !signedIn.some((held) => held.name === running.account);
+  const adding = running !== undefined && !signedIn.some((held) => held.name === running.account) ? running : undefined;
+  const add = authType === "api_key" ? "addKey" : "addAccount";
   return (
     <li aria-label={`${name} (${t.authTypes[authType]})`} className="flex flex-col gap-2">
       <div className="flex flex-wrap items-center gap-2">
         <span className="min-w-24">{breakAtHyphens(name)}</span>
         <span className="text-xs text-muted-foreground">{t.authTypes[authType]}</span>
-        {adding && (
-          <Button
-            size="sm" variant="secondary" className="pointer-coarse:min-h-11"
-            label={t.continueSignIn(name)} onClick={() => onShow(running)}
-          >
-            {t.actions.continueSignIn}
-          </Button>
-        )}
       </div>
       {account.blocked !== null && <p className="text-muted-foreground">{t.blocked[account.blocked]}</p>}
       {replacesOAuth && <p className="text-muted-foreground">{t.keyReplacesOAuth}</p>}
-      <ul aria-label={t.accountsOfProvider(name)} className="flex flex-col gap-3 border-l pl-3">
-        {signedIn.map((held) => (
-          <SignedInRow
-            key={held.name}
-            machine={machine}
-            place={place}
-            provider={account}
-            account={held}
-            // The newest job for this account: a sign-in or a removal that runs, or how the last one ended.
-            job={jobs.find((job) => job.machine === machine && job.account === held.name
-              && job.provider?.id === account.id && job.provider.authType === authType)}
-            effect={removal(held)}
-            busy={busy}
-            onShow={onShow}
-            t={t}
-          />
-        ))}
-      </ul>
+      {/* The rule beside the accounts runs on past them, so the button under them lines up with their rows. */}
+      <div className="flex flex-col gap-3 border-l pl-3">
+        <ul aria-label={t.accountsOfProvider(name)} className="flex flex-col gap-3">
+          {signedIn.map((held) => (
+            <SignedInRow
+              key={held.name}
+              machine={machine}
+              place={place}
+              provider={account}
+              account={held}
+              // The newest job for this account: a sign-in or a removal that runs, or how the last one ended.
+              job={jobs.find((job) => job.machine === machine && job.account === held.name
+                && job.provider?.id === account.id && job.provider.authType === authType)}
+              effect={removal(held)}
+              busy={busy}
+              onShow={onShow}
+              t={t}
+            />
+          ))}
+        </ul>
+        {(adding || account.canAdd) && (
+          <Button
+            changesData
+            size="sm"
+            variant="secondary"
+            className="self-start pointer-coarse:min-h-11"
+            label={adding ? t.continueSignIn(name) : t[add](name)}
+            isDisabled={adding ? false : busy || action.isPending}
+            onClick={() => adding
+              ? onShow(adding)
+              : action.mutate({ op: "login", machine, provider: account.id, authType, add: true }, { onSuccess: onShow })}
+          >
+            {adding ? t.actions.continueSignIn : t.actions[add]}
+          </Button>
+        )}
+        {action.error && <p role="alert" className="break-words text-destructive">{breakAtHyphens(action.error.message)}</p>}
+      </div>
     </li>
   );
 }
@@ -339,8 +354,12 @@ function SignedInRow({ machine, place, provider, account, job, effect, busy, onS
  * The sign-in a provider's button started, over the page it was started from, so what it asks shows where it was
  * asked for: the provider's page to open, the code, address or key to send back, the sign-in's progress and log, and
  * that it is signed in once it is. Closing it leaves a running sign-in running; its row's Continue opens it again.
+ * While it adds an OAuth account beside those listed (`addsBesideListed`), a note over it asks for another account:
+ * the browser may still be signed in to a listed one, and signing that one in adds none.
  */
-function SignInDialog({ job, onClose, t }: { job: MachineJob; onClose: () => void; t: Texts }) {
+function SignInDialog({ job, addsBesideListed, onClose, t }: {
+  job: MachineJob; addsBesideListed: boolean; onClose: () => void; t: Texts;
+}) {
   const narrow = useNarrow();
   useCloseOnBack(true, onClose);
   return (
@@ -354,9 +373,12 @@ function SignInDialog({ job, onClose, t }: { job: MachineJob; onClose: () => voi
     >
       {/* The job's card under it names the provider. */}
       <DialogHeader title={t.accounts} onOpenChange={(open) => !open && onClose()} />
-      <ul className="min-h-0 flex-1 overflow-y-auto overscroll-contain py-3 text-sm break-words-keep">
-        <MachineJobCard job={job} t={t} />
-      </ul>
+      <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto overscroll-contain py-3 text-sm break-words-keep">
+        {addsBesideListed && <p className="text-muted-foreground">{t.addAccountNote}</p>}
+        <ul>
+          <MachineJobCard job={job} t={t} />
+        </ul>
+      </div>
     </Dialog>
   );
 }
@@ -438,10 +460,10 @@ function SignInMenu({ machine, name, offered, replacesOAuth, primary, busy, onSh
  * The AI accounts omo signs in on a machine. Its list holds only the providers signed in there with their accounts,
  * those with one omo can no longer use first, and any other provider whose sign-in still runs, so its row can open that
  * sign-in again. Every other provider is in the menu of the Sign in button under the list, which is hidden once none is
- * left, and so is one signed in by the environment alone, since omo can hold an account of its own beside that. Until a
- * provider is signed in or being signed in, a hint asks for one and the Sign in button is the primary action; the
- * section is titled while none is signed in or one must sign in again. A sign-in started here, or continued from its
- * row, shows in a dialog over the list, followed in `jobs`.
+ * left, and so is one signed in by the environment alone, since omo can hold an account of its own beside that, unless
+ * its own row adds that account (`canAdd`). Until a provider is signed in or being signed in, a hint asks for one
+ * and the Sign in button is the primary action; the section is titled while none is signed in or one must sign in
+ * again. A sign-in started here, or continued from its row, shows in a dialog over the list, followed in `jobs`.
  */
 export function AgentAccounts({ row, jobs, busy, t }: { row: MachineRow; jobs: readonly MachineJob[]; busy: boolean; t: Texts }) {
   const [shown, setShown] = useState<MachineJob | null>(null);
@@ -456,7 +478,8 @@ export function AgentAccounts({ row, jobs, busy, t }: { row: MachineRow; jobs: r
   const signedIn = accounts.filter((a) => a.configured && !rejected.includes(a));
   const signingIn = accounts.filter((a) => !a.configured && running(a) !== undefined);
   const environmentOnly = (a: MachineAccount) => !!a.signedIn?.length && a.signedIn.every((held) => held.environment);
-  const offered = accounts.filter((a) => (!a.configured || environmentOnly(a)) && running(a) === undefined);
+  const offered = accounts.filter((a) =>
+    (!a.configured || (environmentOnly(a) && !a.canAdd)) && running(a) === undefined);
   const listed = [...rejected, ...signedIn, ...signingIn];
   const noneSignedIn = signedIn.length === 0 && rejected.length === 0;
   const name = machineName(row, t);
@@ -464,6 +487,12 @@ export function AgentAccounts({ row, jobs, busy, t }: { row: MachineRow; jobs: r
     a.signedIn?.some((held) => held !== removed && held.state !== "needs-sign-in") ?? (a.configured && !a.needsSignIn?.length);
   const removal = (provider: MachineAccount) => (removed: SignedInAccount): RemovalEffect =>
     usable(provider, removed) ? "sibling" : accounts.some((a) => usable(a, removed)) ? "lastOfProvider" : "last";
+  // An OAuth sign-in that names no account adds one beside those its provider lists, where omo can add one there.
+  const addsBesideListed = (job: MachineJob) => job.kind === "login" && job.state === "running" && job.account === null
+    && job.provider?.authType === "oauth"
+    && accounts.some((a) => a.id === job.provider?.id && a.authType === "oauth" && !!a.signedIn?.length && a.canAdd);
+  // The sign-in the dialog shows, as it stands now.
+  const showing = shown && (jobs.find((job) => job.id === shown.id) ?? shown);
   return (
     <div className="flex flex-col gap-2">
       {(noneSignedIn || rejected.length > 0) && <span className="text-muted-foreground">{t.accounts}</span>}
@@ -511,7 +540,7 @@ export function AgentAccounts({ row, jobs, busy, t }: { row: MachineRow; jobs: r
           t={t}
         />
       )}
-      {shown && <SignInDialog job={jobs.find((job) => job.id === shown.id) ?? shown} onClose={() => setShown(null)} t={t} />}
+      {showing && <SignInDialog job={showing} addsBesideListed={addsBesideListed(showing)} onClose={() => setShown(null)} t={t} />}
     </div>
   );
 }

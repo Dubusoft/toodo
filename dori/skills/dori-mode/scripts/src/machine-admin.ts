@@ -37,7 +37,9 @@ import { labelFromHost, parseInstallTarget, removeRunnerMachine } from "./runner
 import { bootstrapScript, EnrollRefused, PasteEnrollments } from "./runner/paste-enroll.ts";
 import { installProblem, precheckRunner } from "./runner/precheck.ts";
 import { LABEL_PATTERN } from "./runner/protocol.ts";
-import { checkProviderJob, providerCommand, type ProviderJobKind, type ProviderLoginHandle, readProviderAccounts, startProviderJob } from "./provider-login.ts";
+import {
+  checkProviderJob, providerCommand, type ProviderJobKind, type ProviderJobTarget, type ProviderLoginHandle, readProviderAccounts, startProviderJob,
+} from "./provider-login.ts";
 import { localRunnerConfigIO, remoteRunnerConfigIO, type RunnerConfigIO, runRunnerSetup } from "./runner/runner-setup.ts";
 import { defaultsPrompter } from "./setup-cli.ts";
 import { queueRunnerAdmin } from "./runner/serve.ts";
@@ -147,7 +149,7 @@ export class MachineAdmin {
         case "install": return { ok: true, job: await this.#install(request.machine, request.tool) };
         case "login":
         case "account-remove":
-          return { ok: true, job: await this.#providerJob(request.op, request.machine, request.provider, request.authType, request.account) };
+          return { ok: true, job: await this.#providerJob(request.op, request.machine, request.provider, request.authType, request) };
         case "login-answer": return { ok: true, job: await this.#loginAnswer(request.job, request.value) };
         case "cancel": return { ok: true, job: await this.#cancel(request.job) };
         case "precheck": return { ok: true, precheck: await precheckRunner(this.#deps, request) };
@@ -429,13 +431,14 @@ export class MachineAdmin {
   }
 
   /**
-   * Signs omo provider `id` in the way `authType` names, its `account` again when named, or removes that account, on
-   * the host or on runner `machine`'s host, once omo there lists it and checkProviderJob lets it pass. It runs in omo,
-   * so it is refused while another omo job runs there; a runner older than this list (no `accounts` in its observation,
-   * or none with `signedIn` when an account is named) is refused.
+   * Signs omo provider `id` in the way `authType` names, its `account` again when named or one more account with `add`,
+   * or removes that account, on the host or on runner `machine`'s host, once omo there lists it and checkProviderJob
+   * lets it pass. It runs in omo, so it is refused while another omo job runs there; a runner older than this list (no
+   * `accounts` in its observation, none with `signedIn` when an account is named, or no `canAdd` beside the accounts it
+   * counts when one is added) is refused.
    */
   async #providerJob(
-    kind: ProviderJobKind, machine: string, id: string, authType: ProviderAuthType, account: string | undefined,
+    kind: ProviderJobKind, machine: string, id: string, authType: ProviderAuthType, { account, add }: ProviderJobTarget,
   ): Promise<MachineJob> {
     const host = machine === HOST_MACHINE;
     let accounts: readonly MachineAccount[] | null | undefined;
@@ -447,18 +450,21 @@ export class MachineAdmin {
     if (accounts === null) throw new Error(`omo on ${machine} could not list its providers`);
     const listed = accounts.find((a) => a.id === id && a.authType === authType);
     if (listed === undefined) throw new Error(`omo on ${machine} does not sign ${id} in with ${authType === "oauth" ? "OAuth" : "an API key"}`);
-    checkProviderJob(kind, listed, account);
+    if (add && !host && listed.accounts !== null && listed.canAdd === undefined) {
+      throw new Error(`the runner on ${machine} cannot add an account yet; update it on that machine (dori update)`);
+    }
+    checkProviderJob(kind, listed, { account, add });
     const provider: MachineProvider = { id: listed.id, name: listed.name, authType: listed.authType };
-    if (!host) return this.#runnerToolJob(machine, { tool: "omo", kind, provider, account });
+    if (!host) return this.#runnerToolJob(machine, { tool: "omo", kind, provider, account, add });
     const busy = this.#runningFor(machine, "omo");
     if (busy) throw new Error(`an omo job is already running (${busy.job.id})`);
-    const command = providerCommand(kind, provider, account);
+    const command = providerCommand(kind, provider, { account, add });
     const lines: string[] = [];
     const log = (): string => jobLog(command, lines.map((l) => `${l}\n`).join(""), MACHINE_JOB_LOG_LIMIT);
     let handle: ProviderLoginHandle | undefined;
     const { running, update } = this.#track(this.#newId(), kind, "omo", provider, machine, command, () => { handle?.cancel(); }, account);
     handle = startProviderJob(kind, {
-      provider, account, env: this.#env, cwd: this.#deps.home,
+      provider, account, add, env: this.#env, cwd: this.#deps.home,
       onLog: (line) => { lines.push(line); update({ log: log() }); },
       onSignIn: (signIn) => { update({ signIn }); },
       onEnd: ({ state, error }) => {
@@ -485,14 +491,15 @@ export class MachineAdmin {
    * FOLLOW_EVERY_MS and publishes them like a host job's, until it ends or cannot be read for FOLLOW_GIVE_UP_MS.
    */
   async #runnerToolJob(
-    machine: string, body: { readonly tool: MachineTool; readonly kind: ToolJobKind; readonly provider?: MachineProvider; readonly account?: string },
+    machine: string, body: ProviderJobTarget & { readonly tool: MachineTool; readonly kind: ToolJobKind; readonly provider?: MachineProvider },
   ): Promise<MachineJob> {
     const busy = this.#runningFor(machine, body.tool);
     if (busy) throw new Error(`a ${body.tool} job is already running on ${machine} (${busy.job.id})`);
     const id = this.#newId();
-    const { provider, account, ...rest } = body;
+    const { provider, account, add, ...rest } = body;
     const { command } = await this.#deps.runners.toolJob(machine, {
       job: id, ...rest, ...(provider ? { provider: provider.id, auth: provider.authType } : {}), ...(account === undefined ? {} : { account }),
+      ...(add ? { add } : {}),
     });
     const { running, update } = this.#track(
       id, body.kind, body.tool, body.provider ?? null, machine, command, () => this.#deps.runners.toolCancel(machine, id), account,

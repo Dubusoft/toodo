@@ -125,7 +125,7 @@ all, and an answer whose connection has closed is dropped: the caller times out 
 | `q.process` | `{qid, pane}` | `{info?, error?}`: hc's process info |
 | `q.stat` | `{qid, paths}` | `{exists}`, one boolean per path |
 | `q.lane.inspect` | `{qid, key, cwd?, git?, roots?, branches?, done?, doneCwd?, session?, sessionsDir?}` | `{status, pane?, process?, cwd, cwdExists, git?, done?, session?}` |
-| `q.machine.observe` | `{qid, tools?}` | `{os, sampledAt, sample, panes, guard?, profiles?}`; with `tools`, also `tools {hc, omo}` (`null`: not installed), and `toolJobs: true`, `windowsToolJobs: true` (it runs them on Windows too; a Windows runner without it refuses them) and `accounts` (the providers omo lists, each `{id, name, authType, configured, source, envName, accounts, needsSignIn, signedIn, blocked}`, `signedIn` its accounts `{name, displayName, email, plan, state, environment}`; `null` when omo cannot be asked) from a runner that carries out `tool.job` |
+| `q.machine.observe` | `{qid, tools?}` | `{os, sampledAt, sample, panes, guard?, profiles?}`; with `tools`, also `tools {hc, omo}` (`null`: not installed), and `toolJobs: true`, `windowsToolJobs: true` (it runs them on Windows too; a Windows runner without it refuses them) and `accounts` (the providers omo lists, each `{id, name, authType, configured, source, envName, accounts, needsSignIn, signedIn, canAdd, blocked}`, `signedIn` its accounts `{name, displayName, email, plan, state, environment}`, `canAdd` whether `tool.job` `add` can add another, absent while its accounts are not known; `null` when omo cannot be asked) from a runner that carries out `tool.job` |
 | `q.lane.dag` | `{qid, key}` | `{dag?}`: lane `key`'s workflow runs as its DAG bridge last wrote them (`~/.cache/dori/lane-dag/<key>.json`, `src/lane-dag.ts`), since protocol 14; absent when the lane has no readable file |
 | `q.tool.job` | `{qid, job}` | `{state: running\|succeeded\|failed\|cancelled, log, signIn, exitCode, version}` of tool job `job` |
 
@@ -418,7 +418,7 @@ answers `cmd.result failed RUNNER_CMD_UNSUPPORTED <type>`. Under `jobs: deny` bo
 | --- | --- | --- |
 | `wait.check` | `{cmdId, waitId, signal, cwd}` | `{met, error?}` |
 | `job.run` | `{cmdId, opKey, name, command: string[], cwd, timeoutSec, heavy}` | `{exitCode, timedOut, output, err}` |
-| `tool.job` | `{cmdId, job, tool: hc\|omo, kind: install\|login\|account-remove, provider?, auth?: oauth\|api_key, account?}` | `{command}` |
+| `tool.job` | `{cmdId, job, tool: hc\|omo, kind: install\|login\|account-remove, provider?, auth?: oauth\|api_key, account?, add?}` | `{command}` |
 | `tool.answer` | `{cmdId, job, value}` | `{}` |
 | `tool.cancel` | `{cmdId, job}` | `{}` |
 | `runner.upgrade` | `{cmdId, sha256, offset, total, data}` | `{received, installed}` |
@@ -435,7 +435,8 @@ answers `cmd.result failed RUNNER_CMD_UNSUPPORTED <type>`. Under `jobs: deny` bo
   answer of a run it had sent.
 - `tool.job` installs or updates hc or omo (`install`), or signs in omo provider `provider` (an omo provider id) the way
   `auth` names (`login`, tool `omo`; refused unless omo there lists it and it is not `blocked`; with `account`, that account alone
-  again), or removes `account` of it (`account-remove`; both refuse an account the environment sets), on the runner's host for
+  again; with `add: true`, one more account, the others left as they are, refused beside `account` and where `canAdd` is
+  not true), or removes `account` of it (`account-remove`; both refuse an account the environment sets), on the runner's host for
   Settings > Dori, the same way the supervisor does on its own host (`src/tool-jobs.ts`: hc's installer
   or `hc update`, omo's installer or `omo update`; `src/provider-login.ts`: `omo --mode rpc` driven through its headless
   sign-in route, or `verify_api_key` and `login_api_key`), `~/.local/bin` on the PATH. It answers once the job has
@@ -447,8 +448,8 @@ answers `cmd.result failed RUNNER_CMD_UNSUPPORTED <type>`. Under `jobs: deny` bo
   last ten), so a restarted runner answers `no tool job` and the supervisor ends it failed. On Windows the installers
   are install.ps1 under Windows PowerShell; a Windows runner that reports no `windowsToolJobs` refuses it. One older than it refuses it `RUNNER_CMD_REJECTED unknown-type`, and reports no `toolJobs` (or, before the provider
   list, no `accounts`; a runner that signed in only Claude and Codex reported `logins`) in `q.machine.observe`, so no
-  protocol bump is needed: the supervisor starts a sign-in only on a runner that reports `accounts`, and names an account only to one that reports
-  `signedIn`. `tool.cancel` stops
+  protocol bump is needed: the supervisor starts a sign-in only on a runner that reports `accounts`, names an account only to one that reports
+  `signedIn`, and sends `add` only to one that reports `canAdd`. `tool.cancel` stops
   a running job.
 - `runner.upgrade` takes one part of a new bundle (`data`: base64 of the `total`-byte bundle from `offset`) into
   `~/.toodo/runner/bin/dori.js.<sha256>.part`: offset 0 starts it afresh, any other offset must continue the staged bytes

@@ -79,13 +79,14 @@ for await (const chunk of Bun.stdin.stream()) {
  * A host whose PATH holds fake `hc` and `omo` scripts (`omo update` given as a shell body, `omo auth check` with a
  * signed-in Claude account, one that must sign in again and one from the environment, a rejected OpenAI key and no
  * Codex account, `omo --mode rpc` the FAKE_RPC sign-in), and a runner `mac-mini` whose tool jobs run with the same
- * scripts (`oldRunner`: one that predates the provider list, reporting no `accounts`). `connected` runners have a fresh
- * heartbeat in the hub, each one editing omo.jsonc itself (`omo`, in `runnerHome`, with the same scripts) or too old
- * for it (`old`); `ssh` gives the host ssh targets, every ssh command recorded in `ssh`. `windows` makes every runner a
- * Windows one that runs tool jobs there (`new`) or predates that (`old`).
+ * scripts (`oldRunner`: one that predates the provider list, reporting no `accounts`, or, as `no-add`, one that
+ * predates adding an account, reporting no `canAdd`). `connected` runners have a fresh heartbeat in the hub, each
+ * editing omo.jsonc itself (`omo`, in `runnerHome`, with the same scripts) or too old for it (`old`); `ssh` gives
+ * the host ssh targets, every ssh command recorded in `ssh`. `windows` makes every runner a Windows one that runs tool
+ * jobs there (`new`) or predates that (`old`).
  */
 const world = (omo: {
-  readonly update?: string; readonly oldRunner?: boolean; readonly lanes?: readonly Partial<Lane>[]; readonly windows?: "new" | "old";
+  readonly update?: string; readonly oldRunner?: true | "no-add"; readonly lanes?: readonly Partial<Lane>[]; readonly windows?: "new" | "old";
   readonly connected?: Readonly<Record<string, "omo" | "old">>; readonly ssh?: Readonly<Record<string, string>>;
 } = {}) => {
   const root = mkdtempSync(join(tmpdir(), "machine-admin-"));
@@ -150,7 +151,10 @@ const world = (omo: {
       observeMachine: async (machine) => ({
         os: omo.windows ? "win32" : "darwin", sampledAt: 0, sample: {} as never, panes: [], tools: { hc: "0.1.22", omo: "5.1.84" }, toolJobs: true,
         ...(omo.windows !== "old" ? { windowsToolJobs: true as const } : {}),
-        ...(omo.oldRunner ? {} : { accounts: await readProviderAccounts(envRunner(env)) }),
+        ...(omo.oldRunner === true ? {} : {
+          accounts: (await readProviderAccounts(envRunner(env)))?.map(({ canAdd, ...row }) =>
+            omo.oldRunner === "no-add" || canAdd === undefined ? row : { ...row, canAdd }) ?? null,
+        }),
         ...(machine !== undefined && connected[machine] === "omo" ? { omoConfig: true as const } : {}),
       }),
       omoConfig: async () => runnerOmo.read(),
@@ -270,13 +274,13 @@ test("lists the server host with hc's, omo's, git's and gh's versions, its GitHu
   const none = { configured: false, source: null, envName: null, accounts: null, blocked: null };
   const held = { displayName: null, email: null, plan: null, state: "ready", environment: false } as const;
   expect(machines[0]?.accounts).toEqual([
-    { id: "anthropic-subscription", name: "Anthropic Subscription (Claude Pro/Max)", authType: "oauth", ...none, configured: true, source: "stored", accounts: 3, needsSignIn: ["work"],
+    { id: "anthropic-subscription", name: "Anthropic Subscription (Claude Pro/Max)", authType: "oauth", ...none, configured: true, source: "stored", accounts: 3, needsSignIn: ["work"], canAdd: true,
       signedIn: [
         { ...held, name: "default" }, { ...held, name: "work", state: "needs-sign-in" }, { ...held, name: "env", environment: true },
       ] },
     { id: "chatgpt-subscription", name: "ChatGPT Subscription (Plus/Pro)", authType: "oauth", ...none },
     { id: "github-copilot", name: "GitHub Copilot", authType: "oauth", ...none, blocked: "device-code-hidden" },
-    { id: "openai", name: "OpenAI", authType: "api_key", ...none, configured: true, source: "stored", accounts: 1, needsSignIn: ["old"],
+    { id: "openai", name: "OpenAI", authType: "api_key", ...none, configured: true, source: "stored", accounts: 1, needsSignIn: ["old"], canAdd: true,
       signedIn: [{ ...held, name: "old", state: "needs-sign-in" }] },
   ]);
 });
@@ -440,6 +444,68 @@ test.each(["local", "mac-mini"])("signs one account in again, replaces one key a
     expect((await admin.handle({ op: "account-remove", ...claude, account })).ok).toBe(false);
   }
   expect(answers()).toBe(before);
+});
+
+/** What omo is answered when a Claude account is added, up to the code. */
+const ADDED_CLAUDE = "name=account-3\nmethod=Copy code login (headless)\n";
+
+test.each(["local", "mac-mini"])("adds a Claude account on %s under a name none there has, and refuses an add it cannot carry out", async (machine) => {
+  const { admin, next, answers } = world();
+  const claude = { op: "login", machine, provider: "anthropic-subscription", authType: "oauth", add: true } as const;
+  const login = ok(await admin.handle(claude)).job;
+  expect(login).toMatchObject({ kind: "login", account: null, command: "omo --mode rpc (add an account to anthropic-subscription)" });
+  await next(login.id, (job) => job.signIn?.ask != null);
+  ok(await admin.handle({ op: "login-answer", job: login.id, value: "the-code" }));
+  const done = await next(login.id, (job) => job.state !== "running");
+  expect(done).toMatchObject({ state: "succeeded", account: null });
+  expect(done.log).toContain("Signing in a new account.");
+
+  // Neither an account to renew beside it, nor a provider that is blocked or whose accounts are not known.
+  expect((await admin.handle({ ...claude, account: "work" })).ok).toBe(false);
+  for (const provider of ["github-copilot", "chatgpt-subscription"]) {
+    expect((await admin.handle({ ...claude, provider })).ok).toBe(false);
+  }
+  expect(answers()).toBe(`${ADDED_CLAUDE}code=the-code\n`);
+});
+
+test.each(["local", "mac-mini"])("an added account that is not signed in on %s stores and removes nothing", async (machine) => {
+  const { admin, next, answers } = world();
+  const claude = { op: "login", machine, provider: "anthropic-subscription", authType: "oauth", add: true } as const;
+  const wrong = ok(await admin.handle(claude)).job;
+  await next(wrong.id, (job) => job.signIn?.ask != null);
+  ok(await admin.handle({ op: "login-answer", job: wrong.id, value: "wrong" }));
+  expect(await next(wrong.id, (job) => job.state !== "running")).toMatchObject({ state: "failed" });
+  const cancelled = ok(await admin.handle(claude)).job;
+  await next(cancelled.id, (job) => job.signIn?.ask != null);
+  ok(await admin.handle({ op: "cancel", job: cancelled.id }));
+  expect(await next(cancelled.id, (job) => job.state !== "running")).toMatchObject({ state: "cancelled" });
+  expect(answers()).toBe(`${ADDED_CLAUDE}code=wrong\n${ADDED_CLAUDE}`);
+});
+
+test.each(["local", "mac-mini"])("adds an API key on %s once the provider accepts it, removing none", async (machine) => {
+  const { admin, next, answers } = world();
+  const openai = { op: "login", machine, provider: "openai", authType: "api_key", add: true } as const;
+  const unanswered = ok(await admin.handle(openai)).job;
+  expect(unanswered.command).toBe("omo --mode rpc (add an account to openai with an API key)");
+  await next(unanswered.id, (job) => job.signIn?.ask != null);
+  ok(await admin.handle({ op: "cancel", job: unanswered.id }));
+  expect(await next(unanswered.id, (job) => job.state !== "running")).toMatchObject({ state: "cancelled" });
+  for (const [key, state] of [["sk-bad", "failed"], ["sk-good", "succeeded"]] as const) {
+    const added = ok(await admin.handle(openai)).job;
+    await next(added.id, (job) => job.signIn?.ask != null);
+    ok(await admin.handle({ op: "login-answer", job: added.id, value: key }));
+    expect(await next(added.id, (job) => job.state !== "running")).toMatchObject({ state });
+  }
+  expect(answers()).toBe("key openai=sk-good\n");
+}, 15_000);
+
+test("asks a runner that cannot add an account to be updated, sending it nothing", async () => {
+  const { admin, answers } = world({ oldRunner: "no-add" });
+  expect(await admin.handle({ op: "login", machine: "mac-mini", provider: "anthropic-subscription", authType: "oauth", add: true })).toEqual({
+    ok: false, error: "the runner on mac-mini cannot add an account yet; update it on that machine (dori update)",
+  });
+  expect(ok(await admin.handle({ op: "list" })).jobs).toEqual([]);
+  expect(answers()).toBe("");
 });
 
 test("reads the host's omo category models and sets one, keeping the file's comments and a backup of it", async () => {

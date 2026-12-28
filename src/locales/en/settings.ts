@@ -774,10 +774,18 @@ export const settings = {
     enterKey: (provider: string) => `Enter an API key for ${provider}`,
     replaceKey: (provider: string) => `Replace the API key for ${provider}`,
     continueSignIn: (provider: string) => `Continue the sign-in to ${provider}`,
+    addAccount: (provider: string) => `Add an account to ${provider}`,
+    addKey: (provider: string) => `Add an API key for ${provider}`,
     /**
      * What a provider's button shows: its row names the provider, and the labels above name both for screen readers.
      */
-    actions: { signIn: "Sign in", signInAgain: "Sign in again", enterKey: "Enter key", replaceKey: "Replace key", continueSignIn: "Continue sign-in" },
+    actions: {
+      signIn: "Sign in", signInAgain: "Sign in again", enterKey: "Enter key", replaceKey: "Replace key", continueSignIn: "Continue sign-in",
+      addAccount: "Add account", addKey: "Add key",
+    },
+    /** Over an OAuth sign-in in its dialog while it adds one more account to a provider that holds some already. */
+    addAccountNote:
+      "Your browser may still be signed in to one of the accounts already listed. Sign in with the account you want to add, or open the sign-in page in a private window: signing in with a listed account adds no new one.",
     keyReplacesOAuth: "Each provider keeps one kind of sign-in: a key replaces this provider's sign-in (it is backed up first).",
     blocked: {
       "device-code-hidden":
