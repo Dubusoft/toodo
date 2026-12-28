@@ -1,6 +1,6 @@
 import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, rmSync, writeFileSync, type Stats } from "node:fs";
 import { homedir } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, join, normalize, sep } from "node:path";
 import { resolveToodoHome } from "../../../../../../server/src/home/root.ts";
 import { writeFileAtomic } from "../durable-write.ts";
 import { tryStateLock } from "../state-lock.ts";
@@ -239,7 +239,7 @@ const tightenLaneRoots = (dir: string, uid: number | undefined): void => {
  * On Windows there is no chmod: the installer sets the protected DACL, which new entries inherit.
  */
 export const ensureRunnerDir = (dir: string, options: FsSafetyOptions = {}): void => {
-  if (!(isWindows(options) && isUncPath(dir)) && !existsSync(dir) && !isDanglingLink(dir)) {
+  if (!(isWindows(options) && isUncPath(dir)) && !existsSync(dir) && !firstLinkBelow(dirname(dir), basename(dir))) {
     mkdirSync(dir, { recursive: true, mode: RUNNER_DIR_MODE });
     if (!isWindows(options)) chmodSync(dir, RUNNER_DIR_MODE);
   }
@@ -247,8 +247,24 @@ export const ensureRunnerDir = (dir: string, options: FsSafetyOptions = {}): voi
   checkRunnerDir(dir, options);
 };
 
-const isDanglingLink = (path: string): boolean => {
-  try { return lstatSync(path).isSymbolicLink(); } catch { return false; }
+/**
+ * The first component of `path` below `root` that is a link, as a path relative to `root`: a symbolic link (a dangling
+ * one too) or a regular file with more than one hard link, either of which can carry a write to a file elsewhere.
+ * `root` itself is never judged. A missing component ends the walk, as nothing below it can exist.
+ */
+export const firstLinkBelow = (root: string, path: string): string | undefined => {
+  let below = "";
+  for (const name of normalize(path).split(sep)) {
+    below = join(below, name);
+    let st: Stats;
+    try { st = lstatSync(join(root, below)); }
+    catch (e) {
+      if (e instanceof Error && "code" in e && (e.code === "ENOENT" || e.code === "ENOTDIR")) return undefined;
+      throw e;
+    }
+    if (st.isSymbolicLink() || (st.isFile() && st.nlink > 1)) return below;
+  }
+  return undefined;
 };
 
 /** Creates a subdirectory of the runner directory with 0700, refusing an existing symlink in its place. */
