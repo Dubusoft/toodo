@@ -72,7 +72,7 @@ export type TestServerOptions = {
   /** Whether native notifications go through the fake gateway; on unless `false`
    * (`TOODO_PUSH_GATEWAY=off`). */
   nativePush?: boolean;
-  /** Whether announced chat and sticky note changes notify the devices; not unless `true`. */
+  /** Whether announced chat changes notify the devices; not unless `true`. */
   notify?: boolean;
   /** `Config.passwordOverPrivateHttp`; on unless given. */
   passwordOverPrivateHttp?: boolean;

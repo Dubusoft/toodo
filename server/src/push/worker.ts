@@ -92,7 +92,7 @@ export class PushWorker {
   }
 
   /** Clears the notifications of the decisions that are over since the last call. Called after
-   * every chat and sticky note change, so no way of ending a decision has to report it. */
+   * every chat change, so no way of ending a decision has to report it. */
   decisionsChanged(): void {
     let settled: string[];
     try {
@@ -207,11 +207,11 @@ export class PushWorker {
   }
 
   #raise(alert: Alert): void {
-    const { tag, message, chat, stickyNoteId } = alert;
+    const { tag, message, chat } = alert;
     try {
       raiseDecisionAlert(
         this.#db,
-        { tag, message, thread: chat?.threadId ?? null, stickyNote: stickyNoteId },
+        { tag, message, thread: chat?.threadId ?? null },
         this.#push.now(),
       );
     } catch (error) {

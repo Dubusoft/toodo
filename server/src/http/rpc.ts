@@ -11,7 +11,6 @@ import { CommandError, commandError, panicked } from "../commands/errors.ts";
 import * as guidelines from "../commands/guidelines.ts";
 import * as review from "../commands/review.ts";
 import * as snapshots from "../commands/snapshots.ts";
-import * as sticky from "../commands/sticky.ts";
 import * as taskAttachments from "../commands/task-attachments.ts";
 import * as tasks from "../commands/tasks.ts";
 import type { Args, Reply } from "../commands/types.ts";
@@ -110,7 +109,6 @@ export const READ_COMMANDS: ReadonlySet<string> = new Set([
   "list_chat_channels",
   "list_chat_threads",
   "search_chat",
-  "list_sticky_notes",
 ]);
 
 /** Whether `command` may change data. Commands that only read leave the notifications'
@@ -131,13 +129,6 @@ function guidelineChanged(s: Services, guideline: B.Guideline): B.Guideline {
  * read) to connected clients and the agent. */
 function chatChanged<T>(s: Services, result: T): T {
   s.chatChanged();
-  return result;
-}
-
-/** Announces a change of the sticky notes to connected clients and the lead's supervisor;
- * `change` names an answer. */
-function stickyNotesChanged<T>(s: Services, result: T, change?: B.StickyNoteEventChange): T {
-  s.stickyNotesChanged(change);
   return result;
 }
 
@@ -275,17 +266,6 @@ const ENTRIES: readonly Entry[] = [
   def("createChatThread", ["thread:object:NewChatThread"], (s, thread) =>
     chatChanged(s, chat.createChatThread(s.storage, thread))),
 
-  def("listStickyNotes", ["filter:object:StickyNoteFilter"], (s, filter) => sticky.listStickyNotes(s.reader, filter)),
-  def("createStickyNote", ["note:object:NewStickyNote"], (s, note) =>
-    stickyNotesChanged(s, sticky.createStickyNote(s.storage, note))),
-  def("updateStickyNote", ["id:int", "edit:object:StickyNoteEdit"], (s, id, edit) =>
-    stickyNotesChanged(s, sticky.updateStickyNote(s.storage, id, edit))),
-  def("holdStickyNote", ["id:int", "held:bool"], (s, id, held) =>
-    stickyNotesChanged(s, sticky.holdStickyNote(s.storage, id, held))),
-  def("removeStickyNote", ["id:int"], (s, id) => stickyNotesChanged(s, sticky.removeStickyNote(s.storage, id))),
-  def("answerStickyNote", ["id:int", "answer:string"], (s, id, answer) =>
-    stickyNotesChanged(s, sticky.answerStickyNote(s.storage, id, answer), "answer")),
-
   def("getBackupSettings", [], (s) => backup.getBackupSettings(s.backups)),
   def("getBackupStatus", [], (s) => backup.getBackupStatus(s.backups)),
   def("saveBackupSettings", ["settings:object:BackupSettings"], (s, settings) =>
@@ -407,18 +387,6 @@ const STRUCTS: Readonly<Record<string, Decoder<unknown>>> = {
   NewChatThread: struct("NewChatThread", {
     title: required(string),
     taskId: required(i64),
-  }, false),
-  StickyNoteFilter: struct("StickyNoteFilter", { open: required(bool), before: optional(i64) }, false),
-  NewStickyNote: struct("NewStickyNote", {
-    workspaceId: optional(i64),
-    body: required(string),
-    clientId: required(string),
-    autopilot: optional(bool),
-  }, false),
-  StickyNoteEdit: struct("StickyNoteEdit", {
-    workspaceId: optional(i64),
-    body: required(string),
-    autopilot: optional(bool),
   }, false),
   BackupSettings: struct("BackupSettings", {
     enabled: required(bool),

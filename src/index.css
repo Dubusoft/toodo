@@ -48,7 +48,7 @@
 
 /*
  * From `md` up the chat popup (`chat-panel.tsx`) and a task's details sheet (`details-sheet.tsx`)
- * float over the window's right side like sticky notes: each keeps its own size and place, and
+ * float over the window's right side: each keeps its own size and place, and
  * where they overlap the one used last lies on top. The chat does, unless the details took a
  * pointer press or the focus since (`data-front-panel="details"` on the root, set by
  * `src/lib/front-panel.ts`). `--details-width` is set by the open sheet.
@@ -412,9 +412,9 @@ dialog.exit-confirm button {
 }
 
 /*
- * The sidebar rows of the chat and the sticky notes (`chat-panel.tsx`, `sticky-notes.tsx`) end with their counts,
- * as the sidebar's other counts do. Astryx's Button draws its end content right after the label, so the span it
- * holds the counts (`data-counts`) in takes the room left in the row.
+ * The sidebar row of the chat (`chat-panel.tsx`) ends with its counts, as the sidebar's other counts do. Astryx's
+ * Button draws its end content right after the label, so the span it holds the counts (`data-counts`) in takes the
+ * room left in the row.
  */
 .astryx-button span:has(> [data-counts]) {
   margin-inline-start: auto;

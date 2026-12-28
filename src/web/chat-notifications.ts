@@ -22,8 +22,8 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 /** Picks, of the notifications the tray shows, those to take out of it. */
 export type PickNotifications = <T extends DeliveredNotification>(shown: readonly T[]) => Promise<readonly T[]>;
 
-/** The tags of notifications that may ask for a decision: a chat message, a waiting thread, a sticky note question. */
-const decisionTag = /^(chat-\d+|thread-\d+-awaiting|sticky-\d+-asking)$/;
+/** The tags of notifications that may ask for a decision: a chat message or a waiting thread. */
+const decisionTag = /^(chat-\d+|thread-\d+-awaiting)$/;
 
 /** The most tags the server answers about at once (`POST /api/push/settled`). */
 const maxSettledTags = 200;

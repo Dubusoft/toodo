@@ -13,8 +13,8 @@ import { cachedTasks } from "./tasks";
 
 /**
  * Applies the task, workspace, guideline, chat, and App language changes the server reports
- * while the app is mounted, so a change made on another device or by an agent shows here too. A change to the chat or
- * the sticky notes, and coming back to the app, also clear the notifications of decisions that are over.
+ * while the app is mounted, so a change made on another device or by an agent shows here too. A change to the chat,
+ * and coming back to the app, also clear the notifications of decisions that are over.
  */
 export function useServerEvents() {
   const queryClient = useQueryClient();
@@ -42,10 +42,6 @@ export function useServerEvents() {
       events.chatChanged.listen(() => {
         void clearSettledNotifications();
         return queryClient.invalidateQueries({ queryKey: queryKeys.chat });
-      }),
-      events.stickyNotesChanged.listen(() => {
-        void clearSettledNotifications();
-        return queryClient.invalidateQueries({ queryKey: queryKeys.stickyNotes });
       }),
       events.appLanguageChanged.listen((event) => queryClient.setQueryData(appLanguageKey, event.payload)),
     ];

@@ -86,16 +86,6 @@ export type StorageFailure =
   /** The upload is on a message or a task already, or was uploaded by the other side of the chat. */
   | { readonly kind: "chat_attachment_not_free"; readonly attachment: number }
   | { readonly kind: "task_attachment_not_found"; readonly task: number; readonly attachment: number }
-  | { readonly kind: "sticky_note_not_found"; readonly note: number }
-  /** The owner edits or removes a note only while it is open, before the lead closed it. */
-  | { readonly kind: "sticky_note_closed"; readonly note: number; readonly status: string }
-  /** The owner answers a note only while the lead asks about it. */
-  | { readonly kind: "sticky_note_not_asking"; readonly note: number; readonly status: string }
-  /** The lead asks about a note only once it took it, and closes it only while it is open. */
-  | { readonly kind: "sticky_note_not_open"; readonly note: number; readonly status: string; readonly change: "ask" | "close" }
-  /** The thread was not opened to ask about a note, as threads were before questions moved
-   * to the board. */
-  | { readonly kind: "chat_thread_without_sticky_note"; readonly thread: number }
   | { readonly kind: "device_not_found"; readonly device: number }
   /** The device has not subscribed to push notifications. */
   | { readonly kind: "push_subscription_not_found"; readonly device: number }
@@ -223,21 +213,6 @@ function describe(failure: StorageFailure): string {
       return `chat attachment ${failure.attachment} is attached to a message or a task already or was uploaded by the other side of the chat; upload the file again`;
     case "task_attachment_not_found":
       return `attachment ${failure.attachment} is not attached to task ${failure.task}; get_task lists the task's attachments`;
-    case "sticky_note_not_found":
-      return `sticky note ${failure.note} does not exist`;
-    case "sticky_note_closed":
-      return `sticky note ${failure.note} is ${failure.status}; only an open note, which the lead has not closed yet, can be edited or removed`;
-    case "sticky_note_not_open":
-      if (failure.status === "posted") {
-        return `sticky note ${failure.note} is posted; take it with take_sticky_notes first`;
-      }
-      return failure.change === "ask"
-        ? `sticky note ${failure.note} is ${failure.status}; ask_sticky_note asks only about a taken note, and an asking note waits on the owner's answer on the board (get_sticky_note ${failure.note} shows the question)`
-        : `sticky note ${failure.note} is ${failure.status} already; get_sticky_note ${failure.note} shows its tasks and close note`;
-    case "sticky_note_not_asking":
-      return `sticky note ${failure.note} is ${failure.status}; only a note the lead asks about can be answered`;
-    case "chat_thread_without_sticky_note":
-      return `chat thread ${failure.thread} was not opened about a sticky note; list_threads shows each thread's stickyNoteId`;
     case "device_not_found":
       return `device ${failure.device} does not exist`;
     case "push_subscription_not_found":

@@ -1,4 +1,4 @@
-// Task, workspace, chat, sticky note, and App language changes announced to connected clients: the name each event is
+// Task, workspace, chat, and App language changes announced to connected clients: the name each event is
 // sent under, its payload from `src/lib/api.ts`, and what the server tells about them.
 
 import type * as B from "../../../src/lib/api.ts";
@@ -13,7 +13,6 @@ export type {
   ChatChanged,
   ChatTyping,
   GuidelinesChanged,
-  StickyNotesChanged,
   TaskReady,
   TaskStatusChanged,
   TasksChanged,
@@ -31,7 +30,6 @@ export const EVENT_NAMES = {
   chatTyping: "chat-typing",
   chatActivity: "chat-activity",
   appLanguageChanged: "app-language-changed",
-  stickyNotesChanged: "sticky-notes-changed",
 } as const satisfies Record<keyof Events, string>;
 
 export interface Notifier {
@@ -49,9 +47,4 @@ export interface Notifier {
   agentAwaiting(notice: ChatNotice, latest: LatestMessage | null): void;
   /** The agent started or stopped writing in `at`. */
   agentTyping(at: B.ChatPlace, typing: boolean): void;
-  /** A sticky note was posted, changed, taken, answered, or closed; `change` names an answer. */
-  stickyNotesChanged(change?: B.StickyNoteEventChange): void;
-  /** The lead asked the owner about `note` on the board: announced with the change `ask`, and
-   * the owner's devices are told, as of a thread that started waiting on an answer. */
-  stickyNoteAsked(note: B.StickyNote): void;
 }

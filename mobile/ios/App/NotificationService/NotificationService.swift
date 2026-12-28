@@ -7,7 +7,7 @@ import UserNotifications
 // removed here: iOS runs this extension for every alert push, even after a force quit, while a silent clear signal
 // would be deferred and would never wake a force-quit app.
 final class NotificationService: UNNotificationServiceExtension {
-    private static let carriedKeys = ["taskId", "chat", "channelId", "threadId", "stickyNoteId", "tag"]
+    private static let carriedKeys = ["taskId", "chat", "channelId", "threadId", "tag"]
 
     // Guards the two properties below, which the request, the notification center's callbacks, and the expiry reach
     // from different threads.

@@ -172,7 +172,6 @@ function chatThread(id: number, overrides: Partial<ChatThread> = {}): ChatThread
     lastMessage: null,
     awaitingAt: null,
     awaitingQuestion: null,
-    stickyNoteId: null,
     ...overrides,
   };
 }

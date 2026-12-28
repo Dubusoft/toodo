@@ -168,7 +168,7 @@ which the app embeds.
 - [`NotificationService/NotificationService.swift`](../mobile/ios/App/NotificationService/NotificationService.swift)
   reads `e` from the push, opens it, and replaces the placeholder alert with the notification's title and body (the
   title falls back to "Toodo", the body to "Open Toodo to see what changed."). Its `tag` becomes the thread
-  identifier, and `taskId`, `chat`, `channelId`, `threadId`, `stickyNoteId`, and `tag` are copied into the
+  identifier, and `taskId`, `chat`, `channelId`, `threadId`, and `tag` are copied into the
   notification's user info. Before it shows the notification, it removes the delivered ones whose `tag` is listed in
   `settled` (see [Clearing on iOS](#clearing-on-ios)). If the envelope can't be opened, the generic alert from the
   gateway is shown as it is.
@@ -226,7 +226,7 @@ urgent alerts and `NORMAL` otherwise, so no notification is shown until the app'
   envelope can't be opened it posts a generic "Toodo" / "New notification". A clear signal is the exception: it
   cancels the notification with its tag, posts nothing, and doesn't reach the push plugin's listeners.
   The tap intent carries `google.message_id` and the carried notification keys (`taskId`, `chat`, `channelId`,
-  `threadId`, `stickyNoteId`, `tag`), so the push plugin reports the tap as `pushNotificationActionPerformed`, also when the tap launched the app, and the web app opens the chat place or task
+  `threadId`, `tag`), so the push plugin reports the tap as `pushNotificationActionPerformed`, also when the tap launched the app, and the web app opens the chat place or task
   it names (`listenForNativeOpen` in `src/web/push.ts`, the same on iOS). The carried keys are also set as string
   extras on the notification itself, so the push plugin's `getDeliveredNotifications()` returns them in `data`.
 - [`PushEnvelope.java`](../mobile/android/app/src/main/java/com/dubusoft/toodo/PushEnvelope.java) opens the
@@ -277,9 +277,8 @@ tag of each such notification when it raises it
 | --- | --- |
 | `chat-<message id>`, on a message with open choices or a form | It is answered or the agent closed it, or the message is gone |
 | `chat-<message id>` of another message in a waiting thread, `thread-<id>-awaiting` | The thread no longer waits |
-| `sticky-<id>-asking` | The note is no longer `asking` |
 
-After every chat or sticky note change, the server finds the decisions that are now over and sends their clear signals.
+After every chat change, the server finds the decisions that are now over and sends their clear signals.
 A notification of such a decision that has not gone out yet, such as one held while another device is in use, is
 dropped instead of sent.
 
@@ -314,7 +313,7 @@ The server doesn't send iOS a signal of its own when a decision ends:
 
 ### Checking while the App Is Open
 
-The app also asks. On start and sign-in, when it comes back to the foreground, and on each chat or sticky note change,
+The app also asks. On start and sign-in, when it comes back to the foreground, and on each chat change,
 it sends the decision tags its tray shows to `POST /api/push/settled` with `{ "tags": [...] }` and removes those the
 answer `{ "tags": [...] }` lists as over. A request takes at most 200 tags of at most 64 characters. Tags the server
 never recorded are left out, as are those it settled more than 30 days ago once it has pruned them. Any signed-in

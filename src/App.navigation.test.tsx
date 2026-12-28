@@ -510,7 +510,6 @@ describe("App: search, command palette, and navigation", () => {
       lastMessageAt: null,
       lastMessage: null,
       awaitingAt,
-      stickyNoteId: null,
     });
     mocked.listChatThreads.mockResolvedValue({ status: "ok", data: [thread(1, 10), thread(2, 20), thread(3, null)] as never });
     renderApp();
@@ -650,7 +649,6 @@ describe("App: search, command palette, and navigation", () => {
     lastMessage: null,
     awaitingAt: null,
     awaitingQuestion: null,
-    stickyNoteId: null,
   };
 
   it("opens a task's work in chat when it has no lane", async () => {

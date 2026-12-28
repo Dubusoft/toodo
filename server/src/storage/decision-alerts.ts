@@ -20,7 +20,6 @@ const OPEN_MESSAGE = `m.actions_closed_at IS NULL
 const STILL_WAITS = `CASE waits_on
     WHEN 'message' THEN EXISTS (SELECT 1 FROM chat_messages m WHERE m.id = waits_id AND ${OPEN_MESSAGE})
     WHEN 'thread' THEN EXISTS (SELECT 1 FROM chat_threads t WHERE t.id = waits_id AND t.awaiting_at IS NOT NULL)
-    WHEN 'sticky_note' THEN EXISTS (SELECT 1 FROM sticky_notes n WHERE n.id = waits_id AND n.status = 'asking')
   END`;
 
 /** A notification about a decision: its tag and the places the decision may wait in. */
@@ -28,13 +27,11 @@ export interface DecisionAlert {
   tag: string;
   message: number | null;
   thread: number | null;
-  stickyNote: number | null;
 }
 
-/** What the decision `alert` tells of waits on: its sticky note, else its message while that offers an
- * open choice or form, else its thread; `null` when it has none of them. */
-function waitsOn(db: Database, alert: DecisionAlert): ["message" | "thread" | "sticky_note", number] | null {
-  if (alert.stickyNote !== null) return ["sticky_note", alert.stickyNote];
+/** What the decision `alert` tells of waits on: its message while that offers an open choice or form, else
+ * its thread; `null` when it has neither. */
+function waitsOn(db: Database, alert: DecisionAlert): ["message" | "thread", number] | null {
   if (alert.message !== null) {
     const open = db.query(`SELECT 1 FROM chat_messages m WHERE m.id = ?1 AND ${OPEN_MESSAGE}`).get(alert.message);
     if (open !== null) return ["message", alert.message];
@@ -42,8 +39,8 @@ function waitsOn(db: Database, alert: DecisionAlert): ["message" | "thread" | "s
   return alert.thread === null ? null : ["thread", alert.thread];
 }
 
-/** Records that `alert` is raised at `at`. A tag raised before waits anew, as a sticky note can be asked
- * about again under the same one. Rows settled longer than `SETTLED_KEPT` ago go. */
+/** Records that `alert` is raised at `at`. A tag raised before waits anew, as a thread can wait
+ * again under the same one. Rows settled longer than `SETTLED_KEPT` ago go. */
 export function raiseDecisionAlert(db: Database, alert: DecisionAlert, at: number): void {
   db.transaction(() => {
     db.run("DELETE FROM decision_alerts WHERE settled_at < ?1", [at - SETTLED_KEPT]);

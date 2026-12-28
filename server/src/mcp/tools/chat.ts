@@ -253,8 +253,7 @@ export function listThreads(storage: Storage, request: ReturnType<typeof R.listT
   return threads.listChatThreads(storage.db, filter).map(thread);
 }
 
-/** Opens the thread of a task in the first channel. The lead asks about a sticky note on the board with
- * `askStickyNote` instead, without a thread. */
+/** Opens the thread of a task in the first channel. */
 export function createThread(storage: Storage, task: number, title: string): B.ChatThread {
   const created = threads.createChatThread(
     storage.db,

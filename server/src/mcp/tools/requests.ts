@@ -392,36 +392,6 @@ export const listThreads = struct("ListThreads", {
 
 export const createThread = struct("CreateThread", { title: required(string), task_id: required(i64) });
 
-export const listStickyNotes = struct("ListStickyNotes", {
-  open: defaulted(bool, () => true),
-  workspace_id: optional(i64),
-  before: optional(i64),
-});
-
-const stickyNoteRef = struct("GetStickyNote", { id: optional(i64), thread_id: optional(i64) });
-
-/** Exactly one of `id`, the note's, and `thread_id`, a thread it was asked about in before
- * questions moved to the board. */
-export const getStickyNote: Decoder<{ id: number; thread_id: null } | { id: null; thread_id: number }> = (value) => {
-  const read = stickyNoteRef(value);
-  if (read.id !== null && read.thread_id === null) return { id: read.id, thread_id: null };
-  if (read.id === null && read.thread_id !== null) return { id: null, thread_id: read.thread_id };
-  throw new ArgumentError(
-    `send exactly one of id and thread_id: get_sticky_note {"id": 5} reads sticky note 5, and get_sticky_note {"thread_id": 9} the note asked about in thread 9`,
-  );
-};
-
-export const askStickyNote = struct("AskStickyNote", {
-  id: required(i64),
-  question: required(string),
-});
-
-export const closeStickyNote = struct("CloseStickyNote", {
-  id: required(i64),
-  task_ids: list(i64),
-  note: optional(string),
-});
-
 export const updateThread = struct("UpdateThread", {
   id: required(i64),
   title: optional(string),

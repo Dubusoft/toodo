@@ -5,10 +5,8 @@ import {
   chatTargetAt,
   decodeBase64Url,
   listenForOpenChat,
-  listenForOpenStickyNotes,
   listenForOpenTask,
   pushSupport,
-  stickyNotesAt,
 } from "@/web/push";
 
 const TOKEN_KEY = "toodo-server-token";
@@ -783,9 +781,8 @@ describe("listenForNativeOpen", () => {
     const { listenForNativeOpen } = await freshPush();
     const openChat = vi.fn();
     const openTask = vi.fn();
-    const openStickyNotes = vi.fn();
-    const stop = listenForNativeOpen({ openChat, openStickyNotes, openTask });
-    return { openChat, openStickyNotes, openTask, stop, remove, tap: (data?: Record<string, unknown>) => tap({ notification: { data } }) };
+    const stop = listenForNativeOpen({ openChat, openTask });
+    return { openChat, openTask, stop, remove, tap: (data?: Record<string, unknown>) => tap({ notification: { data } }) };
   }
 
   it.each([
@@ -816,28 +813,6 @@ describe("listenForNativeOpen", () => {
 
     expect(app.openTask.mock.calls).toEqual([[7]]);
     expect(app.openChat).not.toHaveBeenCalled();
-    app.stop();
-  });
-
-  it.each(["7", 7])("opens the sticky notes board for a tap that names the sticky note %j", async (stickyNoteId) => {
-    const app = await installApp();
-
-    app.tap({ stickyNoteId });
-
-    expect(app.openStickyNotes).toHaveBeenCalledOnce();
-    expect(app.openChat).not.toHaveBeenCalled();
-    expect(app.openTask).not.toHaveBeenCalled();
-    app.stop();
-  });
-
-  it.each(["abc", 0, -3, 1.5, "9007199254740993"])("ignores a tap with the junk sticky note id %j", async (stickyNoteId) => {
-    const app = await installApp();
-
-    app.tap({ stickyNoteId });
-
-    expect(app.openStickyNotes).not.toHaveBeenCalled();
-    expect(app.openChat).not.toHaveBeenCalled();
-    expect(app.openTask).not.toHaveBeenCalled();
     app.stop();
   });
 
@@ -899,55 +874,6 @@ describe("listenForOpenTask", () => {
   });
 });
 
-describe("listenForOpenStickyNotes", () => {
-  afterEach(() => {
-    Reflect.deleteProperty(navigator, "serviceWorker");
-  });
-
-  it("opens the board when the service worker asks for it and ignores other messages", () => {
-    const container = new EventTarget();
-    Object.defineProperty(navigator, "serviceWorker", { configurable: true, value: container });
-    const open = vi.fn();
-    const stop = listenForOpenStickyNotes(open);
-
-    container.dispatchEvent(new MessageEvent("message", { data: { type: "toodo-open-sticky-notes", stickyNoteId: 4 } }));
-    container.dispatchEvent(new MessageEvent("message", { data: { type: "toodo-open-sticky-notes", stickyNoteId: "x" } }));
-    container.dispatchEvent(new MessageEvent("message", { data: { type: "toodo-open-sticky-notes", stickyNoteId: 0 } }));
-    container.dispatchEvent(new MessageEvent("message", { data: { type: "toodo-open-sticky-notes" } }));
-    container.dispatchEvent(new MessageEvent("message", { data: { type: "other", stickyNoteId: 5 } }));
-
-    expect(open).toHaveBeenCalledOnce();
-    stop();
-  });
-
-  it("stops listening when asked", () => {
-    const container = new EventTarget();
-    Object.defineProperty(navigator, "serviceWorker", { configurable: true, value: container });
-    const open = vi.fn();
-    const stop = listenForOpenStickyNotes(open);
-
-    stop();
-    container.dispatchEvent(new MessageEvent("message", { data: { type: "toodo-open-sticky-notes", stickyNoteId: 4 } }));
-
-    expect(open).not.toHaveBeenCalled();
-  });
-});
-
-describe("stickyNotesAt", () => {
-  it.each([
-    { search: "?sticky=4", asked: true },
-    { search: "?task=3&sticky=12", asked: true },
-    { search: "?sticky=0", asked: false },
-    { search: "?sticky=x", asked: false },
-    { search: "?sticky=-2", asked: false },
-    { search: "?sticky=1.5", asked: false },
-    { search: "?sticky", asked: false },
-    { search: "", asked: false },
-  ])("reads $search as $asked", ({ search, asked }) => {
-    expect(stickyNotesAt(search)).toBe(asked);
-  });
-});
-
 describe("listenForOpenChat", () => {
   afterEach(() => {
     Reflect.deleteProperty(navigator, "serviceWorker");
@@ -998,7 +924,7 @@ describe("chatTargetAt", () => {
 describe("clearing the notifications of settled decisions", () => {
   /** A service worker showing the notifications of two decisions; `close` of each records that it left the tray. */
   function installTray() {
-    const shown = ["chat-4", "sticky-2-asking"].map((tag) => ({ tag, close: vi.fn() }));
+    const shown = ["chat-4", "thread-6-awaiting"].map((tag) => ({ tag, close: vi.fn() }));
     const getNotifications = vi.fn(async () => shown);
     Object.defineProperty(navigator, "serviceWorker", {
       configurable: true,
@@ -1025,7 +951,7 @@ describe("clearing the notifications of settled decisions", () => {
     await push.clearSettledNotifications();
 
     expect(requests(fetch)).toEqual(["POST /api/push/settled"]);
-    expect(body(fetch, 0)).toEqual({ tags: ["chat-4", "sticky-2-asking"] });
+    expect(body(fetch, 0)).toEqual({ tags: ["chat-4", "thread-6-awaiting"] });
     expect(shown.map(({ close }) => close.mock.calls.length)).toEqual([1, 0]);
   });
 

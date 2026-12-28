@@ -97,20 +97,20 @@ describe("web platform", () => {
   });
 
   it("closes the shown notifications of settled decisions only", async () => {
-    const tags = ["chat-4", "chat-9", "thread-5-awaiting", "sticky-2-asking", "task-1"];
+    const tags = ["chat-4", "chat-9", "thread-5-awaiting", "thread-6-awaiting", "task-1"];
     const shown = tags.map((tag) => ({ tag, close: vi.fn() }));
     Object.defineProperty(navigator, "serviceWorker", {
       configurable: true,
       value: { getRegistration: async () => ({ getNotifications: async () => shown }) },
     });
-    const settled = vi.fn(async (_tags: readonly string[]) => ["chat-4", "sticky-2-asking"]);
+    const settled = vi.fn(async (_tags: readonly string[]) => ["chat-4", "thread-6-awaiting"]);
     try {
       await createWebPlatform().clearSettledNotifications(settled);
     } finally {
       Reflect.deleteProperty(navigator, "serviceWorker");
     }
 
-    expect(settled).toHaveBeenCalledExactlyOnceWith(["chat-4", "chat-9", "thread-5-awaiting", "sticky-2-asking"]);
+    expect(settled).toHaveBeenCalledExactlyOnceWith(["chat-4", "chat-9", "thread-5-awaiting", "thread-6-awaiting"]);
     expect(shown.map(({ close }) => close.mock.calls.length)).toEqual([1, 0, 0, 1, 0]);
   });
 
@@ -525,7 +525,7 @@ describe("capacitor platform", () => {
     { shape: "Android, with a tag", delivered: (tag: string) => ({ id: 0, tag, data: { tag } }) },
     { shape: "iOS, with data.tag only", delivered: (tag: string) => ({ id: tag, tag: undefined, data: { tag } }) },
   ])("removes the delivered notifications of settled decisions only ($shape)", async ({ delivered }) => {
-    const notifications = ["chat-4", "chat-8", "thread-5-awaiting", "sticky-2-asking", "task-7"].map(delivered);
+    const notifications = ["chat-4", "chat-8", "thread-5-awaiting", "thread-6-awaiting", "task-7"].map(delivered);
     const PushNotifications = {
       getDeliveredNotifications: vi.fn(async () => ({ notifications })),
       removeDeliveredNotifications: vi.fn(async () => {}),
@@ -534,7 +534,7 @@ describe("capacitor platform", () => {
 
     await createCapacitorPlatform({ Plugins: { PushNotifications } }).clearSettledNotifications(settled);
 
-    expect(settled).toHaveBeenCalledExactlyOnceWith(["chat-4", "chat-8", "thread-5-awaiting", "sticky-2-asking"]);
+    expect(settled).toHaveBeenCalledExactlyOnceWith(["chat-4", "chat-8", "thread-5-awaiting", "thread-6-awaiting"]);
     expect(PushNotifications.removeDeliveredNotifications).toHaveBeenCalledExactlyOnceWith({
       notifications: [notifications[0], notifications[2]].map(({ id, tag }) => ({ id, tag })),
     });

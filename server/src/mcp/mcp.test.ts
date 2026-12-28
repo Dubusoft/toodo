@@ -2,7 +2,6 @@ import { expect, test } from "bun:test";
 import type * as B from "../../../src/lib/api.ts";
 import { FIRST_CHANNEL, chatMessageId } from "../domain/chat.ts";
 import type { Task } from "../domain/model.ts";
-import { POSTED_HOLD } from "../domain/sticky.ts";
 import { createChatAttachment } from "../storage/chat-attachments.ts";
 import { chooseChatAction, deleteUserMessage, postUserMessage, submitChatForm } from "../storage/chat.ts";
 import type { Storage } from "../storage/storage.ts";
@@ -26,9 +25,7 @@ function endpoint(storage: Storage, publicUrl: string | null = null) {
   const changed: number[] = [];
   const guidelines: (number | null)[] = [];
   const chat: string[] = [];
-  const asked: [number, string | null][] = [];
   let workspaces = 0;
-  let stickyNotes = 0;
   const listeners = new Set<() => void>();
   const changes = () => listeners.forEach((listener) => listener());
   const backend: Backend = {
@@ -46,8 +43,6 @@ function endpoint(storage: Storage, publicUrl: string | null = null) {
     agentPosted: (message: B.ChatMessage, notice) => chat.push(`posted ${message.body} in ${notice?.channel ?? "quiet"}`),
     agentAwaiting: (notice, latest) => chat.push(`awaiting in ${notice.thread} after ${latest?.body ?? "nothing"}`),
     agentTyping: (at, typing) => chat.push(`typing ${typing} in ${JSON.stringify(at)}`),
-    stickyNotesChanged: () => stickyNotes++,
-    stickyNoteAsked: (note) => asked.push([note.id, note.question]),
     onChange: (listener) => {
       listeners.add(listener);
       return () => listeners.delete(listener);
@@ -60,9 +55,7 @@ function endpoint(storage: Storage, publicUrl: string | null = null) {
     changed,
     guidelines,
     chat,
-    asked,
     workspaces: () => workspaces,
-    stickyNotes: () => stickyNotes,
     announce: changes,
   };
 }
@@ -113,7 +106,7 @@ test("The tool list is the Rust server's, every tool of it served", async () => 
   const listed = (await rpc(served, "tools/list")).result.tools as Array<{ name: string; inputSchema: Json }>;
   expect(listed).toEqual(TOOL_LIST as never);
   expect(listed.map((tool) => tool.name).sort()).toEqual(Object.keys(TOOLS).sort());
-  expect(listed).toHaveLength(61);
+  expect(listed).toHaveLength(55);
   const start = listed.find((tool) => tool.name === "start_task");
   expect(start?.inputSchema.properties.agent_command).toBeUndefined();
 });
@@ -690,92 +683,6 @@ test("update_thread leaves a waiting thread open and reopens a closed one marked
   expect([reopened.status, reopened.closedAt]).toEqual(["open", null]);
 });
 
-test("Sticky note tools take each note once, ask about one on the board, and close them", async () => {
-  const [storage, task] = storageWithTask();
-  const { served, chat, stickyNotes, asked } = endpoint(storage);
-  const post = (body: string, autopilot?: boolean) =>
-    storage.createStickyNote({ workspaceId: task.workspaceId, body, clientId: null, autopilot });
-  const [clear, unclear, duplicate] = [post("Add a logout button"), post("Fix the thing", false), post("Add logout")];
-  const ids = (notes: { id: number }[]) => notes.map((note) => note.id);
-
-  // The board holds a note for a while after it is posted.
-  expect(await value(served, "take_sticky_notes")).toEqual([]);
-  const posted = storage.now();
-  storage.setClock(() => posted + POSTED_HOLD);
-
-  // Peeking marks nothing; taking marks them once, so the next take and peek are empty.
-  expect(ids(await value(served, "peek_sticky_notes"))).toEqual([clear.id, unclear.id, duplicate.id]);
-  expect((await value(served, "peek_sticky_notes")).map((note: { status: string }) => note.status)).toEqual(["posted", "posted", "posted"]);
-  expect((await value(served, "peek_sticky_notes")).map((note: { autopilot: boolean }) => note.autopilot)).toEqual([true, false, true]);
-  expect(stickyNotes()).toBe(0);
-  const taken = await value(served, "take_sticky_notes");
-  expect(taken.map((note: { id: number; status: string }) => [note.id, note.status])).toEqual([
-    [clear.id, "taken"],
-    [unclear.id, "taken"],
-    [duplicate.id, "taken"],
-  ]);
-  expect(taken[0].takenAt).toBe(storage.now());
-  expect(await value(served, "take_sticky_notes")).toEqual([]);
-  expect(await value(served, "peek_sticky_notes")).toEqual([]);
-  expect(stickyNotes()).toBe(1);
-  expect(ids(await value(served, "list_sticky_notes", { workspace_id: task.workspaceId }))).toEqual(ids(taken));
-  expect(await value(served, "list_sticky_notes", { workspace_id: task.workspaceId + 1 })).toEqual([]);
-
-  // A note closed without tasks is dismissed, which needs a note saying why.
-  for (const args of [{ id: clear.id }, { id: clear.id, note: "  " }]) {
-    const refused = await call(served, "close_sticky_note", args);
-    expect([refused.isError, refused.structuredContent.error.code]).toEqual([true, "invalidInput"]);
-  }
-  const registered = await value(served, "close_sticky_note", { id: clear.id, task_ids: [String(task.id)] });
-  expect(registered).toMatchObject({ status: "registered", taskIds: [task.id], thread: null });
-  expect(registered.tasks).toEqual([{ id: task.id, workspaceId: task.workspaceId, title: "Add login", status: "planned" }]);
-  const again = await call(served, "close_sticky_note", { id: clear.id, task_ids: [task.id] });
-  expect([again.isError, again.structuredContent.error.code]).toEqual([true, "rejected"]);
-
-  // create_thread opens a task's thread only; a sticky note is asked about on the board.
-  for (const args of [{ title: "Which thing?" }, { title: "Which thing?", sticky_note_id: unclear.id }]) {
-    expect((await call(served, "create_thread", args)).isError).toBe(true);
-  }
-  const refusedBlank = await call(served, "ask_sticky_note", { id: unclear.id, question: "  " });
-  expect([refusedBlank.isError, refusedBlank.structuredContent.error.code]).toEqual([true, "invalidInput"]);
-  const asking = await value(served, "ask_sticky_note", { id: unclear.id, question: " Which **thing**? " });
-  expect(asking).toMatchObject({
-    id: unclear.id, status: "asking", question: "Which **thing**?", answer: null, answeredAt: null, threadId: null, autopilot: false,
-  });
-  expect(asked).toEqual([[unclear.id, "Which **thing**?"]]);
-  expect(await value(served, "get_sticky_note", { id: unclear.id })).toMatchObject({ status: "asking", question: "Which **thing**?", thread: null });
-  const twice = await call(served, "ask_sticky_note", { id: unclear.id, question: "Again?" });
-  expect([twice.isError, twice.structuredContent.error.code]).toEqual([true, "rejected"]);
-
-  // The owner's answer on the board hands the note back to the next take with the answer.
-  storage.answerStickyNote(unclear.id, "The login page");
-  const back = await value(served, "take_sticky_notes");
-  expect(back).toMatchObject([{ id: unclear.id, status: "taken", question: "Which **thing**?", answer: "The login page", answeredAt: storage.now() }]);
-
-  // get_sticky_note takes exactly one of id and thread_id; a task's thread names no note.
-  for (const args of [{}, { id: unclear.id, thread_id: 1 }]) {
-    const refused = await call(served, "get_sticky_note", args);
-    expect([refused.isError, refused.content[0].text]).toEqual([true, expect.stringContaining("exactly one of id and thread_id")]);
-  }
-  const taskThread = await value(served, "create_thread", { task_id: task.id, title: "Add login" });
-  expect(taskThread).toMatchObject({ channelId: 1, taskId: task.id, stickyNoteId: null });
-  expect((await call(served, "get_sticky_note", { thread_id: taskThread.id })).structuredContent.error.code).toBe("stickyNoteNotFound");
-  expect((await call(served, "get_sticky_note", { id: 999 })).structuredContent.error.code).toBe("stickyNoteNotFound");
-
-  const dismissed = await value(served, "close_sticky_note", { id: unclear.id, note: "Duplicate of the logout note" });
-  expect(dismissed).toMatchObject({ status: "dismissed", closeNote: "Duplicate of the logout note", taskIds: [], thread: null });
-
-  // A posted note is taken before the lead closes or asks about it.
-  const late = post("Late note");
-  for (const [name, args] of [["close_sticky_note", { id: late.id, note: "No" }], ["ask_sticky_note", { id: late.id, question: "Late?" }]] as const) {
-    const refused = await call(served, name, args);
-    expect([refused.isError, refused.content[0].text]).toEqual([true, expect.stringContaining("take_sticky_notes")]);
-  }
-  expect(ids(await value(served, "list_sticky_notes", { open: false }))).toEqual([unclear.id, clear.id]);
-  expect(stickyNotes()).toBe(4);
-  expect(chat).toEqual(["changed"]);
-});
-
 test("A task id sent as a string reaches the tool", async () => {
   const [storage, task] = storageWithTask();
   const { served } = endpoint(storage);
@@ -1039,9 +946,7 @@ test("In public mode chat apps reach the tools their OAuth grant allows from any
     ]),
   );
   const localOnly = ["current_task", "start_task", "resume_task", "end_wait", "update_workspace", "archive_workspace", "complete_task", "conclude_task", "delete_task", "delete_done_tasks", "reopen_task"];
-  // Sticky notes go from the owner's board to the local lead only.
-  const stickyTools = ["peek_sticky_notes", "take_sticky_notes", "list_sticky_notes", "get_sticky_note", "close_sticky_note", "ask_sticky_note", "create_thread"];
-  for (const name of [...localOnly, ...stickyTools]) {
+  for (const name of [...localOnly, "create_thread"]) {
     expect(write.has(name)).toBe(false);
     expect(all.has(name)).toBe(true);
     const refused = await rpcAs("write-access", "tools/call", { name, arguments: {} });

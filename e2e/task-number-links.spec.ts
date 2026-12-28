@@ -13,8 +13,8 @@ async function shoot(target: Page | Locator, name: string) {
 }
 
 /**
- * Shows the app as on a host with Dori set up, where the chat and the sticky notes are offered: the
- * scratch server runs without the host, so it has no Dori config to answer with.
+ * Shows the app as on a host with Dori set up, where the chat is offered: the scratch server runs without
+ * the host, so it has no Dori config to answer with.
  */
 test.beforeEach(async ({ app }) => {
   await app.route("**/api/dori/config", (route) =>
@@ -56,29 +56,5 @@ for (const { name, width, height } of [
     await expect(details.getByText(target.title).first()).toBeVisible();
     if (name === "mobile") await expect(chat).toBeHidden();
     await shoot(app, `detail-from-chat-${name}`);
-  });
-
-  test(`opens a task from its number in a sticky note on ${name}`, async ({ app, server }) => {
-    await app.setViewportSize({ width, height });
-    const target = await createTask(server, { workspaceId: 1, title: "Linked from a note" });
-    await server.rpc("create_sticky_note", {
-      note: { workspaceId: null, body: `Look at #${target.id}, not #999999, nor \`#${target.id}\``, clientId: `links-note-${name}` },
-    });
-    await app.reload();
-    await app.getByRole("button", { name: /^Open sticky notes/ }).click();
-    const board = app.getByRole("dialog", { name: "Sticky notes" });
-    await expect(board).toBeVisible();
-    await expect.poll(async () => await board.evaluate((element) => element.getAnimations().length)).toBe(0);
-
-    const open = board.getByRole("button", { name: `Open task #${target.id}: ${target.title}` });
-    await expect(open).toHaveCount(1);
-    await expect(board.getByRole("button", { name: /^Open task #999999/ })).toHaveCount(0);
-    await expect(board.getByText("#999999")).toBeVisible();
-    await shoot(name === "desktop" ? board : app, `sticky-${name}`);
-
-    await open.click();
-    const details = app.getByRole("complementary", { name: "Task details" });
-    await expect(details.getByText(target.title).first()).toBeVisible();
-    if (name === "mobile") await expect(board).toBeHidden();
   });
 }

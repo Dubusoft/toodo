@@ -452,6 +452,21 @@ export const MIGRATIONS: readonly string[] = [
   // 88: the message a person's message replies to. It refers to no row by constraint, since the reply outlives the
   // message it names; ids are never used again, so a deleted one stays missing.
   "ALTER TABLE chat_messages ADD COLUMN reply_to_id INTEGER CHECK (reply_to_id IS NULL OR author = 'user')",
+  // 89: the sticky notes go, open or closed, with the notifications raised about them. The tasks made from them, their
+  // `sticky:` refs, and the chat threads a note was asked about in stay.
+  `DROP TABLE sticky_note_tasks;
+  DROP TABLE sticky_notes;
+  CREATE TABLE decision_alerts_new (
+    tag TEXT PRIMARY KEY,
+    waits_on TEXT NOT NULL CHECK (waits_on IN ('message', 'thread')),
+    waits_id INTEGER NOT NULL,
+    raised_at INTEGER NOT NULL,
+    settled_at INTEGER
+  );
+  INSERT INTO decision_alerts_new (tag, waits_on, waits_id, raised_at, settled_at)
+    SELECT tag, waits_on, waits_id, raised_at, settled_at FROM decision_alerts WHERE waits_on <> 'sticky_note';
+  DROP TABLE decision_alerts;
+  ALTER TABLE decision_alerts_new RENAME TO decision_alerts;`,
 ];
 
 /** The schema version this server reads and writes. */

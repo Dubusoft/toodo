@@ -5,7 +5,6 @@
 
 import type { TaskId } from "./model.ts";
 import { charCount, trim } from "./rust.ts";
-import type { StickyNoteId } from "./sticky.ts";
 
 export type ChatMessageId = number & { readonly __brand: "ChatMessageId" };
 export type ChatChannelId = number & { readonly __brand: "ChatChannelId" };
@@ -259,8 +258,6 @@ export type ChatThread = {
   readonly lastMessageAt: number | null;
   /** Its latest message on one line, cut short; e.g. the latest status a lane reported. */
   readonly lastMessage: string | null;
-  /** The sticky note the lead asks about in it. */
-  readonly stickyNoteId: StickyNoteId | null;
 };
 
 /** Who wrote a message: a person in the web app (`user`), the agent connected over MCP

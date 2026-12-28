@@ -2,7 +2,6 @@ import type { Database } from "bun:sqlite";
 import * as criteria from "./criteria.ts";
 import * as guidelines from "./guidelines.ts";
 import * as search from "./search.ts";
-import * as stickyNotes from "./sticky-notes.ts";
 import * as archive from "./task-archive.ts";
 import * as dependencies from "./task-dependencies.ts";
 import * as events from "./task-events.ts";
@@ -52,19 +51,6 @@ export class Storage {
   readonly listEffectiveGuidelines = guidelines.listEffectiveGuidelines.bind(null, this);
   readonly updateGuideline = guidelines.updateGuideline.bind(null, this);
   readonly deleteGuideline = guidelines.deleteGuideline.bind(null, this);
-
-  readonly listStickyNotes = stickyNotes.listStickyNotes.bind(null, this);
-  readonly getStickyNote = stickyNotes.getStickyNote.bind(null, this);
-  readonly createStickyNote = stickyNotes.createStickyNote.bind(null, this);
-  readonly updateStickyNote = stickyNotes.updateStickyNote.bind(null, this);
-  readonly removeStickyNote = stickyNotes.removeStickyNote.bind(null, this);
-  readonly holdStickyNote = stickyNotes.holdStickyNote.bind(null, this);
-  readonly nextStickyNoteRelease = stickyNotes.nextStickyNoteRelease.bind(null, this);
-  readonly pendingStickyNotes = stickyNotes.pendingStickyNotes.bind(null, this);
-  readonly stickyNoteOfThread = stickyNotes.stickyNoteOfThread.bind(null, this);
-  readonly askStickyNote = stickyNotes.askStickyNote.bind(null, this);
-  readonly answerStickyNote = stickyNotes.answerStickyNote.bind(null, this);
-  readonly closeStickyNote = stickyNotes.closeStickyNote.bind(null, this);
 
   readonly criterionTask = criteria.criterionTask.bind(null, this);
   readonly setCriteria = criteria.setCriteria.bind(null, this);

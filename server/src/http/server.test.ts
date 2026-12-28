@@ -509,12 +509,6 @@ test("ending a decision over the app or MCP clears its notification, and an app 
   };
   const actions = [{ key: "yes", label: "Yes" }];
   const form = { title: "Release", items: [{ id: "D1", question: "Which build?", options: ["Beta", "Stable"] }] };
-  const askNote = async (clientId: string) => {
-    const { id } = await rpc("create_sticky_note", { note: { workspaceId: null, body: "Ship", clientId } });
-    server.services.storage.db.run("UPDATE sticky_notes SET status = 'taken', held_until = NULL WHERE id = ?1", [id]);
-    await tool("ask_sticky_note", { id, question: "Which build?" });
-    return id as number;
-  };
 
   const open = `chat-${(await tool("reply_in_chat", { body: "Still open", actions })).id}`;
   const chosen = (await tool("reply_in_chat", { body: "Ship?", actions })).id;
@@ -523,7 +517,6 @@ test("ending a decision over the app or MCP clears its notification, and an app 
   const closed = (await tool("reply_in_chat", { body: "Ship?", actions })).id;
   const thread = createChatThread(server.services.storage.db, { channel: FIRST_CHANNEL, title: "Deploy", task: null }, 100).id;
   await tool("update_thread", { id: thread, awaiting: true });
-  const [answered, dropped, removed] = [await askNote("n1"), await askNote("n2"), await askNote("n3")];
   const endings: [tag: string, end: () => Promise<unknown>][] = [
     [`chat-${chosen}`, () => rpc("choose_chat_action", { messageId: chosen, key: "yes", clientId: "c1" })],
     [
@@ -533,9 +526,6 @@ test("ending a decision over the app or MCP clears its notification, and an app 
     [`chat-${dismissed}`, () => rpc("dismiss_chat_form", { messageId: dismissed, clientId: "c3" })],
     [`chat-${closed}`, () => tool("close_chat_actions", { id: closed })],
     [`thread-${thread}-awaiting`, () => tool("update_thread", { id: thread, awaiting: false })],
-    [`sticky-${answered}-asking`, () => rpc("answer_sticky_note", { id: answered, answer: "Beta" })],
-    [`sticky-${dropped}-asking`, () => tool("close_sticky_note", { id: dropped, note: "Not needed" })],
-    [`sticky-${removed}-asking`, () => rpc("remove_sticky_note", { id: removed })],
   ];
   const tags = endings.map(([tag]) => tag);
   expect((await received()).map((payload) => (payload as { tag: string }).tag)).toEqual([open, ...tags]);
