@@ -710,6 +710,92 @@ test("the owner disconnects the server or removes a runner, and no one else can"
   expect((await accountOf(f, cookie)).remote?.machine).toBe("Laptop");
 });
 
+/** Links a machine to the account and has it uplink as `hostId`; returns its token and the unlink that ends it. */
+async function uplinked(f: Fixture, cookie: Record<string, string>, hostId: string) {
+  const auth = await authorize(f, cookie);
+  expect((await f.post("/relay/host", { hostId }, auth)).status).toBe(200);
+  return { auth, unlink: { hostId, tokenHash: await hash(auth.Authorization.slice("Bearer ".length)) } };
+}
+
+const pendingUnlinks = (f: Fixture) => f.db.query("SELECT host_id FROM relay_unlinks ORDER BY host_id").values().flat();
+
+test("removing a runner or forgetting a machine ends that machine's uplink only", async () => {
+  using f = fixture();
+  const cookie = await f.signUp("workshop");
+  const server = await uplinked(f, cookie, hostA);
+  const runner = await uplinked(f, cookie, hostB);
+  const id = (await accountOf(f, cookie)).remote?.machines.find(linked => linked.hostId === hostB)?.id;
+  expect((await f.request(`/account/machines/${id}`, { method: "DELETE", headers: cookie })).status).toBe(200);
+  expect(f.relay.unlinks).toEqual([runner.unlink]);
+  // Turning remote access off keeps the machine linked, and its uplink with it.
+  expect((await f.post("/remote/disable", undefined, server.auth)).status).toBe(200);
+  expect(f.relay.unlinks).toEqual([runner.unlink]);
+  expect((await f.post("/remote/forget", undefined, server.auth)).status).toBe(200);
+  expect(f.relay.unlinks).toEqual([runner.unlink, server.unlink]);
+  expect(pendingUnlinks(f)).toEqual([]);
+});
+
+test("deleting an account ends the uplinks of all its machines and of no other account's", async () => {
+  using f = fixture();
+  const cookie = await f.signUp("workshop");
+  const server = await uplinked(f, cookie, hostA);
+  const runner = await uplinked(f, cookie, hostB);
+  // A machine that never uplinked has no uplink to end.
+  await authorize(f, cookie);
+  const stranger = await uplinked(f, await f.signUp("stranger"), "ccccccccccccccccccccccccca");
+  expect((await f.request("/account", { method: "DELETE", headers: cookie })).status).toBe(200);
+  expect(f.relay.unlinks.toSorted((a, b) => a.hostId.localeCompare(b.hostId))).toEqual([server.unlink, runner.unlink]);
+  expect(pendingUnlinks(f)).toEqual([]);
+  expect((await f.request("/remote", { headers: stranger.auth })).status).toBe(200);
+});
+
+test("an uplink the relay fails to end holds up neither the reply nor the others, and the Cron ends it", async () => {
+  using f = fixture();
+  const cookie = await f.signUp("workshop");
+  const server = await uplinked(f, cookie, hostA);
+  const runner = await uplinked(f, cookie, hostB);
+  f.relay.failing.add(hostA);
+  const log = spyOn(console, "error").mockImplementation(() => {});
+  try {
+    expect((await f.request("/account", { method: "DELETE", headers: cookie })).status).toBe(200);
+    expect(f.relay.unlinks).toEqual([runner.unlink]);
+    expect(pendingUnlinks(f)).toEqual([hostA]);
+    await f.scheduled();
+    expect(pendingUnlinks(f)).toEqual([hostA]);
+    expect(log).toHaveBeenCalledTimes(2);
+    const logged = JSON.stringify(log.mock.calls);
+    for (const kept of [hostA, server.unlink.tokenHash]) expect(logged).not.toContain(kept);
+  } finally {
+    log.mockRestore();
+  }
+  f.relay.failing.clear();
+  await f.scheduled();
+  expect(f.relay.unlinks).toEqual([runner.unlink, server.unlink]);
+  expect(pendingUnlinks(f)).toEqual([]);
+});
+
+test("a machine unlinked during its link check is refused and takes no host id", async () => {
+  using f = fixture();
+  const cookie = await f.signUp("workshop");
+  await uplinked(f, cookie, hostA);
+  const runner = await authorize(f, cookie);
+  // The link check reads its body after the token, so the machine is unlinked between the token and the batch.
+  const unlinked: number[] = [];
+  const checked = new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      unlinked.push((await f.post("/remote/forget", undefined, runner)).status);
+      controller.enqueue(new TextEncoder().encode(JSON.stringify({ hostId: hostA })));
+      controller.close();
+    },
+  }, { highWaterMark: 0 });
+  const refused = await f.fetch(new Request(`${origin}/api/v1/relay/host`, {
+    method: "POST", headers: { "Content-Type": "application/json", ...runner }, body: checked,
+  }));
+  expect(unlinked).toEqual([200]);
+  expect(refused.status).toBe(401);
+  expect((await accountOf(f, cookie)).remote?.machines.map(linked => linked.hostId)).toEqual([hostA]);
+});
+
 test("a handle links at most 16 machines, and an approval whose token was never collected does not count", async () => {
   using f = fixture();
   const { cookie } = await machine(f);
