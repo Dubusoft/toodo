@@ -438,12 +438,13 @@ function RequestAnswer({ request, place }: { request: string; place: ChatPlace }
  * not shown as it was sent, wherever they sit (`isCopyOf`), and sending one reads the conversation again at once. The
  * composer's text, `draft`, is kept by the caller (`onDraftChange`), so that it outlives the tab; `asking`, `question`,
  * `takeover`, and `onShowTerminal` are the composer's (`Composer`).
- * A closed lane's conversation (`closed`) is read only, as the lane left it: it is read once, with no version to
- * follow, and again only on Retry, which shows under why a read failed, said muted rather than as an alert. Nothing in
- * it works any more (a call without a result got none, and no line says that the session works or its agent thinks),
- * and it has no composer. From the task's thread it shows only decisions, requests and their answers in time order
- * (`interleave`), in the lane's tone rather than the chat's (`inLane`): a card's text runs across the column as its
- * agent's does, under a line that names it a decision or a request, with its choices quiet until one is chosen; a
+ * A closed lane's conversation (`closed`) is read only, as the lane left it: it is read with no version to follow, and
+ * once a read gave the conversation it is not read again. A refused or failed read is said muted rather than as an
+ * alert, with Retry beside it, under a thread's cards too, and it is read again when the conversation shows again.
+ * Nothing in it works any more (a call without a result got none, and no line says that the session works or its agent
+ * thinks), and it has no composer. From the task's thread it shows only decisions, requests and their answers in time
+ * order (`interleave`), in the lane's tone rather than the chat's (`inLane`): a card's text runs across the column as
+ * its agent's does, under a line that names it a decision or a request, with its choices quiet until one is chosen; a
  * form shows its content inline, and Dori's decision card the decision dialog's question (`DecisionPanel`); a choice
  * shows as one muted line, as a tool call does, and another answer in the muted bubble of the owner's messages.
  * Cards take answers in place, a decision one in the owner's own words too while it takes answers: while the lane is
@@ -479,8 +480,8 @@ export function LaneConversation(props: { laneKey: string; thread?: ChatThread }
       return readLaneConversation(laneKey, { after, signal });
     },
     enabled: visible,
-    // A closed lane's no longer changes: once read, it is read again only on Retry.
-    staleTime: closed ? Infinity : 0,
+    // A closed lane's no longer changes: once a read gave it, it stays fresh. A refusal is no conversation.
+    staleTime: (query) => (closed && query.state.data?.ok === true ? Infinity : 0),
     // A streaming read is asked again as soon as it answers (below); a failed one waits like a poll.
     refetchInterval: (query) =>
       closed || streamVersion(query.state) !== undefined
@@ -782,6 +783,18 @@ export function LaneConversation(props: { laneKey: string; thread?: ChatThread }
 
   // A closed lane's conversation only looks back: that it could not be read is no alarm.
   const alarming = !closed && problem !== null && !unsupported && !slow;
+  // Beside why the conversation could not be read: nothing else reads a closed lane's again while it shows, and an open
+  // lane's slow read is worth asking for before its next poll.
+  const retry = (closed || slow) && problem !== null && (
+    <Button
+      size="sm"
+      variant="secondary"
+      className="max-md:min-h-11"
+      label={m.common.retry}
+      isLoading={read.isFetching}
+      onClick={() => void refetch()}
+    />
+  );
   // One row of the list: a thread's card with the owner's answers to it, drawn in the lane's tone (`inLane`), an entry
   // of the lane's session.
   const renderRow = (row: Item) => {
@@ -925,27 +938,24 @@ export function LaneConversation(props: { laneKey: string; thread?: ChatThread }
             >
               {breakAtHyphens(problem ?? (latest === null || (place !== null && chat.isPending) ? t.loading : empty))}
             </p>
-            {(closed || slow) && problem !== null && (
-              <Button
-                size="sm"
-                variant="secondary"
-                className="max-md:min-h-11"
-                label={m.common.retry}
-                isLoading={read.isFetching}
-                onClick={() => void refetch()}
-              />
-            )}
+            {retry}
           </div>
         )}
       </div>
       <LaneTodos phases={todos} />
       {listed && problem !== null && (
-        <p
-          role={alarming ? "alert" : "status"}
-          className={cn("shrink-0 border-t px-3 py-1.5 text-xs break-words-keep", alarming ? "text-destructive" : "text-muted-foreground")}
-        >
-          {breakAtHyphens(problem)}
-        </p>
+        <div className="flex shrink-0 flex-wrap items-center justify-center gap-2 border-t px-3 py-1.5">
+          <p
+            role={alarming ? "alert" : "status"}
+            className={cn(
+              "text-center text-xs break-words-keep",
+              alarming ? "text-destructive" : "text-muted-foreground",
+            )}
+          >
+            {breakAtHyphens(problem)}
+          </p>
+          {retry}
+        </div>
       )}
       {chat.isError && (
         <LoadFailed

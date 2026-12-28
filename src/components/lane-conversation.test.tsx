@@ -299,8 +299,10 @@ function renderConversation({
 }
 
 /** Shows lane ap-7-1's conversation as a closed lane's view does, read only, with the task's `thread`, if any. */
-function renderClosedConversation(thread?: ChatThread) {
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+function renderClosedConversation(
+  thread?: ChatThread,
+  queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } }),
+) {
   return render(
     <QueryClientProvider client={queryClient}>
       <LaneConversation laneKey="ap-7-1" closed thread={thread} />
@@ -1967,6 +1969,42 @@ describe("LaneConversation with the task's thread", () => {
     renderClosedConversation(taskThread({ status: "closed" }));
     expect(await screen.findByText(decision.body)).toBeVisible();
     expect(screen.queryByRole("combobox")).toBeNull();
+  });
+
+  it("offers Retry under a thread's card when a closed lane's read was refused", async () => {
+    const reads = serve({ ok: false, code: "slow", error: "omo thread read timed out" }, windowOf(brief));
+    serveThread([decisionCard]);
+    renderClosedConversation(taskThread());
+    expect(await screen.findByText(decisionCard.body)).toBeVisible();
+    expect(await screen.findByText(t.slow)).toHaveAttribute("role", "status");
+    expect(reads).toEqual([PATH]);
+
+    fireEvent.click(screen.getByRole("button", { name: en.common.retry }));
+    expect(await screen.findByText(brief.text)).toBeVisible();
+    expect(screen.getByText(decisionCard.body)).toBeVisible();
+    expect(screen.queryByRole("button", { name: en.common.retry })).toBeNull();
+    expect(reads).toEqual([PATH, PATH]);
+  });
+
+  it("reads a closed lane again when shown again after a refusal, and not after a good read", async () => {
+    const reads = serve({ ok: false, code: "slow", error: "omo thread read timed out" }, windowOf(brief));
+    serveThread([decisionCard]);
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const refused = renderClosedConversation(taskThread(), queryClient);
+    expect(await screen.findByText(t.slow)).toBeVisible();
+    expect(reads).toEqual([PATH]);
+    refused.unmount();
+
+    const read = renderClosedConversation(taskThread(), queryClient);
+    expect(await screen.findByText(brief.text)).toBeVisible();
+    expect(reads).toEqual([PATH, PATH]);
+    read.unmount();
+
+    renderClosedConversation(taskThread(), queryClient);
+    expect(screen.getByText(brief.text)).toBeVisible();
+    // A read started by showing it would be under way already.
+    expect(queryClient.isFetching({ queryKey: ["lane-conversation", "ap-7-1", "closed"] })).toBe(0);
+    expect(reads).toEqual([PATH, PATH]);
   });
 
   it("shows forms without their answer summaries and without marking hidden reports read", async () => {

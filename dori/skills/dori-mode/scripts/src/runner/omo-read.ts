@@ -222,8 +222,11 @@ const entryBytes = (entry: LaneConversationEntry): number => Buffer.byteLength(J
  * With `earlier` (whether entries may come from the session file's lines
  * before a byte offset), the answer's `older` is the `offset` of the oldest kept entry's item, set only when entries
  * were dropped here or `earlier` says so; the rest of that item's entries are then dropped too when some of them were,
- * so a page never splits one message. An oldest kept item without an `offset` (a window not placed in the file) gives
- * no `older`.
+ * so a page never splits one message. Nor does a page split a tool call from its result: when entries exist before the
+ * page, it starts at the first later entry that neither splits a message nor lies between a call and its result (a
+ * message delivered while the call waited, or any entry before a result whose call lies before the window), and what
+ * it skips comes with the older page; when there is no such entry it starts where the newest entries do. An oldest
+ * kept item without an `offset` (a window not placed in the file) gives no `older`.
  */
 export const sanitizeConversation = (
   items: readonly OmoItem[], truncated: boolean, state: string | null, failed: ReadonlySet<string> = new Set(),
@@ -238,6 +241,8 @@ export const sanitizeConversation = (
     offsets.push(offset);
     return entries.push(entry) - 1;
   };
+  /** The indexes of `entries` that lie between a tool call and its result, where no page may start. */
+  const between = new Set<number>();
   /**
    * The tool entries (`at`, an index into `entries`) of the latest assistant item still waiting for their output, with
    * their calls' ids.
@@ -255,6 +260,7 @@ export const sanitizeConversation = (
     const time = Number.isFinite(recorded) ? { at: recorded } : {};
     if (item.role === "tool") {
       const call = pending.shift();
+      for (let i = call === undefined ? 0 : call.at + 1; i < entries.length; i += 1) between.add(i);
       if (call === undefined) continue;
       const entry = entries[call.at];
       if (entry?.kind !== "tool") continue;
@@ -295,7 +301,10 @@ export const sanitizeConversation = (
   let older: number | undefined;
   if (earlier !== undefined) {
     let whole = start;
-    while (whole > 0 && whole < entries.length && offsets[whole] !== undefined && offsets[whole] === offsets[whole - 1]) whole += 1;
+    const first = offsets[start];
+    if (start > 0 || (first !== undefined && earlier(first))) {
+      while (offsets[whole] !== undefined && (between.has(whole) || offsets[whole] === offsets[whole - 1])) whole += 1;
+    }
     if (whole < entries.length) start = whole;
     const at = offsets[start];
     if (at !== undefined && (start > 0 || earlier(at))) older = at;
