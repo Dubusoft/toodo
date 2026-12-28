@@ -51,6 +51,7 @@ export const SKIPPED_TABLES: readonly string[] = [
   "devices",
   "push_subscriptions",
   "native_push_devices",
+  "native_push_removals",
   "oauth_clients",
   "oauth_grants",
   "oauth_tokens",

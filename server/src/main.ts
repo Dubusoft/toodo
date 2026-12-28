@@ -35,7 +35,8 @@ import { createDatabase, openConnections, openWriter } from "./storage/database.
 import { Storage } from "./storage/storage.ts";
 
 const WAIT_CHECK_PERIOD_MS = 5000;
-const SUPERSEDED_CHECK_PERIOD_MS = 60 * 60 * 1000;
+/** How often superseded devices are revoked and failed removals at the push gateway retried. */
+const DEVICE_CHECK_PERIOD_MS = 60 * 60 * 1000;
 
 /** How long open requests may finish once shutdown starts. Event streams never end on
  * their own, so without it one open browser tab would keep the server running. */
@@ -207,8 +208,13 @@ export async function openCore(config: Config, options: CoreOptions = {}): Promi
       console.error(`toodo: cannot revoke superseded devices: ${storageMessage(error)}`);
     }
   };
-  retireSuperseded();
-  const supersededChecks = setInterval(retireSuperseded, SUPERSEDED_CHECK_PERIOD_MS);
+  const checkDevices = () => {
+    retireSuperseded();
+    // Also retries the removals that a failure or a restart left queued.
+    services.nativeRegistrations.flush();
+  };
+  checkDevices();
+  const deviceChecks = setInterval(checkDevices, DEVICE_CHECK_PERIOD_MS);
 
   const machineJobs = new MachineJobFeed();
   // Port 0 listens on a free port, which the sign-in commands name once it is known.
@@ -267,9 +273,10 @@ export async function openCore(config: Config, options: CoreOptions = {}): Promi
     },
     close: async () => {
       clearInterval(waitChecks);
-      clearInterval(supersededChecks);
+      clearInterval(deviceChecks);
       stopBackups();
       await pushWorker.close();
+      await services.nativeRegistrations.close();
       connections.close();
     },
   };

@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { AppDevice, Browser } from "../push/testing.ts";
+import { queuedNativeRemovals } from "../storage/push.ts";
 import { toBase64Url } from "../../../src/lib/push-gateway/wire.ts";
 import { AGENT, signInDevice, startTestServer, type TestServer, WEB } from "./http-fixtures.ts";
 import { READY } from "./event-log.ts";
@@ -330,14 +331,56 @@ test("the app registers a device at the push gateway in place of its web subscri
 
   // Back to the web app: the gateway forgets the handle.
   expect((await server.send("PUT", "/api/push/subscription", token, browser.json("https://push.example/send/1"))).status).toBe(200);
+  await server.services.nativeRegistrations.idle();
   expect(server.gateway.handles.size).toBe(0);
   expect((await server.send("GET", "/api/push", token, undefined)).body.native).toBeNull();
   expect((await server.send("PUT", "/api/push/native", token, registration)).status).toBe(200);
   expect((await server.send("DELETE", "/api/push/native", token, {})).status).toBe(200);
+  await server.services.nativeRegistrations.idle();
   expect(server.gateway.handles.size).toBe(0);
   const after = (await server.send("GET", "/api/push", token, undefined)).body;
   expect([after.native, after.subscription]).toEqual([null, null]);
   expect((await server.send("POST", "/api/push/test", token, {})).status).toBe(404);
+});
+
+/** Signs a phone in and registers its app; resolves with its device id. */
+async function registeredPhone(server: TestServer): Promise<number> {
+  const { device, token } = (await signInDevice(server, { label: "Phone" })).body as { device: { id: number }; token: string };
+  const registration = { platform: "fcm", token: "t", publicKey: toBase64Url(new AppDevice().publicKey) };
+  expect((await server.send("PUT", "/api/push/native", token, registration)).status).toBe(200);
+  return device.id;
+}
+
+test("revoking a phone deletes its token at the push gateway", async () => {
+  const server = await start();
+  const phone = await registeredPhone(server);
+  expect(server.gateway.handles.size).toBe(1);
+  expect((await server.send("POST", `/api/devices/${phone}/revoke`, WEB, {})).status).toBe(200);
+  await server.services.nativeRegistrations.idle();
+  expect(server.gateway.handles.size).toBe(0);
+  expect(queuedNativeRemovals(server.services.storage.db)).toEqual([]);
+});
+
+test("signing in again deletes the phone's earlier token at the push gateway", async () => {
+  const server = await start();
+  await registeredPhone(server);
+  expect((await signInDevice(server, { label: "Phone" })).status).toBe(201);
+  await server.services.nativeRegistrations.idle();
+  expect(server.gateway.handles.size).toBe(0);
+});
+
+test("revoking a phone does not wait for a push gateway that never answers", async () => {
+  const server = await start();
+  const phone = await registeredPhone(server);
+  const asked = Promise.withResolvers<void>();
+  server.gateway.beforeDelete = () => {
+    asked.resolve();
+    return new Promise(() => {});
+  };
+  expect((await server.send("POST", `/api/devices/${phone}/revoke`, WEB, {})).status).toBe(200);
+  await asked.promise;
+  expect(queuedNativeRemovals(server.services.storage.db)).toEqual([...server.gateway.handles.values()]);
+  expect(server.gateway.handles.size).toBe(1);
 });
 
 test("the native push routes are gone while TOODO_PUSH_GATEWAY is off", async () => {

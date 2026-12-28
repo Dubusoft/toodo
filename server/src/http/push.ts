@@ -7,9 +7,10 @@
 //   `DELETE` unsubscribes it.
 // - `PUT /api/push/native` with `{ platform: "apns" | "fcm", token, environment?, publicKey }`
 //   registers the iOS or Android app's token at the push gateway and answers as `GET` does;
-//   `DELETE` forgets it there and here. Both answer `404` while native notifications are off
+//   `DELETE` forgets it. Both answer `404` while native notifications are off
 //   (`TOODO_PUSH_GATEWAY=off`). A device has a subscription or an app registration: saving one
-//   replaces the other, whose gateway handle is deleted.
+//   replaces the other. Gateway handles given up are deleted there in the background
+//   (`push/registrations.ts`), so no answer waits for that.
 // - `PUT /api/push/settings` with `{ completion, messages?, important?, started?, finished? }`
 //   chooses what it is told about.
 // - `POST /api/push/test` sends it a test notification.
@@ -34,7 +35,7 @@ import {
   type PushSubscription,
   type PushTarget,
 } from "../domain/push.ts";
-import { type Gateway, GatewayRefusal } from "../push/gateway.ts";
+import { GatewayRefusal } from "../push/gateway.ts";
 import type { ChatTarget } from "../push/alerts.ts";
 import { PushTestError, sendTest } from "../push/deliver.ts";
 import { parseSubscription, PushInputError, type SubscriptionInput } from "../push/subscription.ts";
@@ -124,19 +125,6 @@ export function state(services: Services, caller: Caller): Response {
   return answer(() => stateView(services, caller));
 }
 
-/** Deletes `handle` at the gateway, which the server no longer sends to; a failure only orphans
- * it there, so it is logged. */
-async function forgetHandle(gateway: Gateway | null, handle: string): Promise<void> {
-  if (gateway === null) return;
-  try {
-    await gateway.unregister(handle);
-  } catch (error) {
-    console.error(
-      `toodo-server: cannot delete a device at the push gateway: ${error instanceof Error ? error.message : String(error)}`,
-    );
-  }
-}
-
 /** A browser's `PushSubscription` JSON as serde reads it, or the message of its rejection. */
 function subscriptionInput(body: string): SubscriptionInput | string {
   let value: unknown;
@@ -172,17 +160,11 @@ export async function subscribe(services: Services, caller: Caller, body: string
   }
   const refused = await services.push.admit(created.endpoint);
   if (refused !== null) return failed(invalidInput(refused));
-  let replaced: NativePushDevice | null;
-  try {
-    replaced = nativePushDevice(services.storage.db, id);
-  } catch (error) {
-    return failed(commandError(error));
-  }
-  const response = answer(() =>
-    subscriptionView(savePushSubscription(services.storage.db, id, created, services.storage.now())),
-  );
-  if (response.ok && replaced !== null) await forgetHandle(services.push.gateway, replaced.handle);
-  return response;
+  return answer(() => {
+    const saved = savePushSubscription(services.storage.db, id, created, services.storage.now());
+    services.nativeRegistrations.flush();
+    return subscriptionView(saved);
+  });
 }
 
 /** What the app registers with, checked for shape. */
@@ -244,43 +226,39 @@ export async function registerNative(services: Services, caller: Caller, body: s
   } catch {
     return failed(invalidInput("field `publicKey` is not a usable X25519 public key"));
   }
-  let handle: string;
   try {
-    handle = await gateway.register({
-      platform: input.platform,
-      token: input.token,
-      ...(input.environment === undefined ? {} : { environment: input.environment }),
+    await services.nativeRegistrations.register(async (signal) => {
+      let handle: string;
+      try {
+        handle = await gateway.register(
+          {
+            platform: input.platform,
+            token: input.token,
+            ...(input.environment === undefined ? {} : { environment: input.environment }),
+          },
+          signal,
+        );
+      } catch (error) {
+        if (error instanceof GatewayRefusal && error.status === 400) throw invalidInput(error.message);
+        const message = error instanceof Error ? error.message : String(error);
+        throw new CommandError("external", error instanceof GatewayRefusal ? message : `cannot reach the push gateway: ${message}`);
+      }
+      saveNativePushDevice(services.storage.db, id, { platform: input.platform, handle, publicKey: input.publicKey }, services.storage.now());
     });
-  } catch (error) {
-    if (error instanceof GatewayRefusal && error.status === 400) return failed(invalidInput(error.message));
-    const message = error instanceof Error ? error.message : String(error);
-    return failed(new CommandError("external", error instanceof GatewayRefusal ? message : `cannot reach the push gateway: ${message}`));
-  }
-  let replaced: NativePushDevice | null;
-  try {
-    replaced = nativePushDevice(services.storage.db, id);
-    saveNativePushDevice(services.storage.db, id, { platform: input.platform, handle, publicKey: input.publicKey }, services.storage.now());
   } catch (error) {
     return failed(commandError(error));
   }
-  if (replaced !== null && replaced.handle !== handle) await forgetHandle(gateway, replaced.handle);
+  services.nativeRegistrations.flush();
   return answer(() => stateView(services, caller));
 }
 
-export async function unregisterNative(services: Services, caller: Caller): Promise<Response> {
-  const gateway = services.push.gateway;
-  if (gateway === null) return nativeOff();
+export function unregisterNative(services: Services, caller: Caller): Response {
+  if (services.push.gateway === null) return nativeOff();
   const id = device(caller);
   if (id instanceof Response) return id;
-  let registered: NativePushDevice | null;
-  try {
-    registered = nativePushDevice(services.storage.db, id);
-  } catch (error) {
-    return failed(commandError(error));
-  }
-  if (registered !== null) await forgetHandle(gateway, registered.handle);
   return answer(() => {
-    deleteNativePushDevice(services.storage.db, id);
+    deleteNativePushDevice(services.storage.db, id, services.storage.now());
+    services.nativeRegistrations.flush();
     return null;
   });
 }

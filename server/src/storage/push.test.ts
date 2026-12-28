@@ -14,6 +14,8 @@ import {
   nativePushDevice,
   pushTarget,
   recordNativePushFailure,
+  finishNativeRemoval,
+  queuedNativeRemovals,
   saveNativePushDevice,
   clearPushFailure,
   deletePushEndpoint,
@@ -188,6 +190,33 @@ describe("native push devices", () => {
     expect(activePushTargets(db, NOW)).toEqual([]);
   });
 
+  test("a replaced handle is queued for removal until it is finished or registered again", () => {
+    const { db, phone, laptop } = databaseWithDevices();
+    const handle = (name: string) => app(name, 1).handle;
+    saveNativePushDevice(db, phone, app("b", 1), NOW);
+    saveNativePushDevice(db, phone, app("b", 1), NOW);
+    expect(queuedNativeRemovals(db)).toEqual([]);
+
+    saveNativePushDevice(db, phone, app("c", 1), NOW);
+    savePushSubscription(db, phone, subscribing("https://push.example/a", 1), NOW + 1);
+    saveNativePushDevice(db, laptop, app("a", 1), NOW);
+    expect(deleteNativePushDevice(db, laptop, NOW + 1)).toBe(true);
+    expect(queuedNativeRemovals(db)).toEqual([handle("b"), handle("a"), handle("c")]);
+
+    saveNativePushDevice(db, laptop, app("c", 1), NOW + 2);
+    expect(queuedNativeRemovals(db)).toEqual([handle("b"), handle("a")]);
+    finishNativeRemoval(db, handle("b"));
+    expect(queuedNativeRemovals(db)).toEqual([handle("a")]);
+  });
+
+  test("a moved handle and a gone handle queue no removal", () => {
+    const { db, phone, laptop } = databaseWithDevices();
+    saveNativePushDevice(db, phone, app("a", 1), NOW);
+    saveNativePushDevice(db, laptop, app("a", 1), NOW);
+    deleteNativeHandle(db, app("a", 1).handle);
+    expect(queuedNativeRemovals(db)).toEqual([]);
+  });
+
   test("the last failure is kept until a delivery or a new registration", () => {
     const { db, phone } = databaseWithDevices();
     const handle = "a".padEnd(22, "0");
@@ -218,7 +247,7 @@ describe("native push devices", () => {
     expect(failureOf(() => saveNativePushDevice(db, phone, app("p", 1), NOW))).toEqual({ kind: "device_not_found", device: phone });
     db.run("DELETE FROM devices WHERE id = ?1", [tablet]);
     expect(nativePushDevice(db, tablet)).toBeNull();
-    expect(deleteNativePushDevice(db, laptop)).toBe(false);
+    expect(deleteNativePushDevice(db, laptop, NOW)).toBe(false);
     expect(activePushTargets(db, NOW).map((target) => target.device)).toEqual([laptop]);
   });
 });

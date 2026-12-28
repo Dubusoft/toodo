@@ -143,14 +143,18 @@ The app talks only to its own Toodo server, signed in as a device (a browser on 
   registers the token at the gateway and answers as `GET /api/push` does. `publicKey` is the device's 32-byte X25519
   public key; a low-order point is refused. `environment` applies to `apns` only. Tokens are 1 to 4096 characters
   without spaces.
-- `DELETE /api/push/native` deletes the handle at the gateway and forgets the registration.
+- `DELETE /api/push/native` forgets the registration and queues its handle for deletion at the gateway.
 - `GET /api/push` shows the device's registration under `native`: its platform, creation time, settings, and last
   failure, never its token or handle.
 
-A device has either a Web Push subscription or an app registration. Saving one replaces the other, and a replaced
-handle is deleted at the gateway. Both native routes answer `404` while native notifications are off
-(`TOODO_PUSH_GATEWAY=off`). A gateway refusal of the body becomes an invalid-input error; anything else from the
-gateway is an external error.
+A device has either a Web Push subscription or an app registration. Saving one replaces the other. When the server
+gives up a handle because notifications are turned off in the app, the device is revoked, signed in again or
+superseded by a newer sign-in, or its registration is replaced, it queues the handle in its database
+(`native_push_removals`) and deletes it at the gateway in the background. The request succeeds while the gateway is
+unreachable. A failed removal stays queued and is retried at the next removal, at least hourly, and when the server
+starts. Registering the same token again cancels its queued removal. While `TOODO_PUSH_GATEWAY=off`, removals stay
+queued. Both native routes answer `404` while native notifications are off. A gateway refusal of the body becomes
+an invalid-input error; anything else from the gateway is an external error.
 
 ## The iOS App
 
