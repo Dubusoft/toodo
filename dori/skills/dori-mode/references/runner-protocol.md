@@ -543,7 +543,7 @@ Everything lives under `~/.toodo/runner`:
 | `health` | `{pid, gen, monotonicMs, wallAt}`, rewritten every 15 s |
 | `bin/dori.js` | the runner bundle, on workers installed by `dori runner install` |
 | `sock/control` | the unix socket the supervisor listens on and the runner connects to |
-| `git/call-<pid>-*` | the private git directory of one git call on a lane's checkout, removed when the call ends |
+| `git/call-<pid>-*` | the private git directory of one git call on a lane's checkout or an omo memory repository, removed when the call ends |
 
 The hub's table is `<stateDir>/runners.sqlite` on the supervisor side.
 
@@ -560,7 +560,8 @@ git call that can run a filter or reach a remote (status, worktree add and remov
 therefore uses a private git directory under `git/` that borrows the checkout's index and objects and never loads its
 config (`src/runner/clean-git.ts`). Filters from the host's global or system config, such as Git LFS, apply. A filter
 only the repository's config defines does not: its files are checked out and compared as raw bytes, so install such a
-filter globally on the machine.
+filter globally on the machine. The supervisor's receipt sweep commits to omo memory repositories, which a lane can
+also write, the same way: its status, log, add, commit and rollback all use a private git directory.
 
 There's no peer credential check on the socket. Bun's unix sockets don't expose the peer's uid (no `SO_PEERCRED`).
 The 0700 `sock/` directory keeps other users out, and the signed handshake keeps another process of the same user

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import type { FlowDeps } from "../src/done-flow.ts";
@@ -9,6 +9,7 @@ import {
   RECEIPTS_ARCHIVE_FILE, RECEIPTS_COMMIT_MESSAGE, RECEIPTS_EVERY_MS, RECEIPTS_KEEP, receiptSweep, receiptsIn, splitReceipts,
 } from "../src/memory-receipts.ts";
 import { type Ran, run, type RunOptions } from "../src/run.ts";
+import { defaultRunnerDir } from "../src/runner/fs-safety.ts";
 import { depsFor, fakeClock, newWorld, withState } from "./fakes.ts";
 
 const T0 = Date.parse("2026-12-23T00:00:00.000Z");
@@ -19,6 +20,7 @@ let state: ReturnType<typeof withState>;
 let logs: string[];
 beforeEach(() => {
   state = withState();
+  mkdirSync(defaultRunnerDir(home()), { recursive: true, mode: 0o700 });
   logs = [];
   spyOn(console, "log").mockImplementation((...args: unknown[]) => { logs.push(args.join(" ")); });
 });
@@ -150,18 +152,88 @@ test("the sweep runs at most once an hour", async () => {
   expect(await commits(repo)).toBe(3);
 });
 
+/** Each command leaves a witness outside the worktree, so the sweep still sees a clean repo. */
+const trap = (name: string, body: string): string => {
+  const marks = join(state.dir, "marks");
+  mkdirSync(marks, { recursive: true });
+  const path = join(state.dir, name);
+  writeFileSync(path, `#!/bin/sh\ntouch '${join(marks, name)}'\n${body}\n`, { mode: 0o700 });
+  return path;
+};
+
+test("the sweep advances the real branch without running live repository filters, textconv or signing", async () => {
+  const repo = await overRepo("traps", { [RECEIPTS_ARCHIVE_FILE]: "Archive\n" });
+  const branch = (await git(repo, ["symbolic-ref", "HEAD"])).trim();
+  const marks = join(state.dir, "marks");
+  writeFileSync(join(repo, ".git/info/attributes"),
+    `system/agreements.md filter=x diff=x\n${RECEIPTS_ARCHIVE_FILE} filter=y\n`);
+  await git(repo, ["config", "filter.x.clean", trap("clean", "cat")]);
+  await git(repo, ["config", "filter.y.process", trap("process", "exit 1")]);
+  await git(repo, ["config", "diff.x.textconv", trap("textconv", 'cat "$1"')]);
+  await git(repo, ["config", "commit.gpgsign", "true"]);
+  await git(repo, ["config", "gpg.program", trap("sign", "exit 1")]);
+  const age = () => {
+    for (const file of ["system/agreements.md", RECEIPTS_ARCHIVE_FILE]) utimesSync(join(repo, file), 1_000_000, 1_000_000);
+  };
+  age();
+  await git(repo, ["status", "--porcelain"]);
+  await git(repo, ["log", "-p", "--no-ext-diff", "--", "system/agreements.md"]);
+  await expect(git(repo, ["commit", "--allow-empty", "-m", "probe"])).rejects.toThrow();
+  expect(readdirSync(marks).sort()).toEqual(["clean", "process", "sign", "textconv"]);
+  for (const name of readdirSync(marks)) rmSync(join(marks, name));
+  age();
+
+  expect(await receiptSweep(depsAt(T0), home())).toEqual([]);
+  expect(readdirSync(marks)).toEqual([]);
+  expect((await git(repo, ["symbolic-ref", "HEAD"])).trim()).toBe(branch);
+  expect((await git(repo, ["log", "-1", "--format=%s", branch])).trim()).toBe(RECEIPTS_COMMIT_MESSAGE);
+  expect(await git(repo, ["status", "--porcelain"])).toBe("");
+});
+
 test("a failed commit is rolled back to a clean worktree and warned as digest, and the other repos still run", async () => {
   const failing = await overRepo("a-failing");
   const good = await overRepo("b-good");
+  const agreementsPath = join(failing, "system/agreements.md");
+  writeFileSync(join(failing, ".git/info/attributes"), "system/agreements.md filter=x\n");
+  await git(failing, ["config", "filter.x.smudge", trap("smudge", "cat")]);
+  rmSync(agreementsPath);
+  await git(failing, ["checkout", "--", "system/agreements.md"]);
+  const mark = join(state.dir, "marks/smudge");
+  expect(existsSync(mark)).toBe(true);
+  rmSync(mark);
+  utimesSync(agreementsPath, 1_000_000, 1_000_000);
   const runner = async (argv: readonly string[], opts?: RunOptions): Promise<Ran> =>
-    argv.includes("commit") && argv[2] === failing ? { code: 1, out: "", err: "fatal: unable to write new index file" } : run(argv, opts);
+    argv.includes("commit") && opts?.cwd === failing ? { code: 1, out: "", err: "fatal: unable to write new index file" } : run(argv, opts);
 
   const lines = await receiptSweep(depsAt(T0, runner), home());
 
   expect(lines).toEqual(["MEMORY_RECEIPTS_WARN a-failing: git commit: fatal: unable to write new index file"]);
   expect(eventClass(lines[0] ?? "")).toBe("lead-digest");
+  expect(existsSync(mark)).toBe(false);
   expect(await git(failing, ["status", "--porcelain"])).toBe("");
   expect(existsSync(join(failing, RECEIPTS_ARCHIVE_FILE))).toBe(false);
   expect(receiptsIn(read(failing, "system/agreements.md"))).toHaveLength(450);
   expect(await commits(good)).toBe(3);
+});
+
+test("a concurrent omo commit wins publication and the sweep rolls back only its receipt changes", async () => {
+  const repo = await overRepo("race", { "system/human.md": "before\n" });
+  let winner = "";
+  const runner = async (argv: readonly string[], opts?: RunOptions): Promise<Ran> => {
+    const result = await run(argv, opts);
+    if (argv.includes("commit") && result.code === 0) {
+      writeFileSync(join(repo, "system/human.md"), "after\n");
+      await git(repo, ["commit", "-qm", "concurrent memory", "--only", "--", "system/human.md"]);
+      winner = await git(repo, ["rev-parse", "HEAD"]);
+    }
+    return result;
+  };
+
+  expect(await receiptSweep(depsAt(T0, runner), home())).toEqual([expect.stringMatching(/^MEMORY_RECEIPTS_WARN race: git commit: /)]);
+  expect(await git(repo, ["rev-parse", "HEAD"])).toBe(winner);
+  expect(await commits(repo)).toBe(3);
+  expect(read(repo, "system/human.md")).toBe("after\n");
+  expect(read(repo, "system/agreements.md")).toBe(agreements(range(0, 450)));
+  expect(existsSync(join(repo, RECEIPTS_ARCHIVE_FILE))).toBe(false);
+  expect(await git(repo, ["status", "--porcelain"])).toBe("");
 });
