@@ -6,8 +6,8 @@
 // device and pastes back what it gives (a code, or the address the page ends on), picks what omo asks (a region), or
 // types the key; every answer reaches omo and nothing else. The supervisor runs it on its own host (machine-admin.ts)
 // and a runner on its host (runner/tool-jobs.ts). Each provider's accounts come from `omo auth check`, which
-// prints no credential without `--credentials`; a sign-in can name one of them to sign in again, and
-// `account_remove` removes one.
+// prints no credential without `--credentials`; a sign-in can name one of them to sign in again or add one more beside
+// them, and `account_remove` removes one.
 import type { Runner } from "./run.ts";
 
 /** How omo signs a provider in (src/lib/machines.ts ProviderAuthType). */
@@ -31,28 +31,41 @@ export type ProviderAccount = Provider & {
   readonly needsSignIn?: readonly string[];
   /** Each account; absent while none is known and from a runner older than this list. */
   readonly signedIn?: readonly SignedInAccount[];
+  /** Whether a sign-in can add one more account; absent while none is known and from a runner that cannot add one. */
+  readonly canAdd?: boolean;
 };
 
 /** An omo provider id (src/lib/machines.ts PROVIDER_ID_PATTERN; not imported, to keep the web app's types out of the runner bundle). */
 export const PROVIDER_ID = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 
-/** What a provider job does: sign a provider in (`account` again, when named), or remove `account`. */
+/** What a provider job does: sign a provider in, or remove one of its accounts. */
 export type ProviderJobKind = "login" | "account-remove";
+/**
+ * Which account a provider job is for: `account` is signed in again or removed, and `add` signs in one more account,
+ * leaving the others as they are. A sign-in with neither is omo's plain one.
+ */
+export type ProviderJobTarget = { readonly account?: string; readonly add?: boolean };
 
 /** The command line a provider job's log opens with. */
-export const providerCommand = (kind: ProviderJobKind, provider: Provider, account?: string): string => {
+export const providerCommand = (kind: ProviderJobKind, provider: Provider, { account, add }: ProviderJobTarget): string => {
   const named = account === undefined ? "" : ` account ${account}`;
-  return kind === "account-remove"
-    ? `omo --mode rpc (remove ${provider.id}${named})`
-    : `omo --mode rpc (sign in ${provider.id}${named}${provider.authType === "api_key" ? " with an API key" : ""})`;
+  if (kind === "account-remove") return `omo --mode rpc (remove ${provider.id}${named})`;
+  const action = add ? `add an account to ${provider.id}` : `sign in ${provider.id}${named}`;
+  return `omo --mode rpc (${action}${provider.authType === "api_key" ? " with an API key" : ""})`;
 };
 
 /**
- * Refuses a job of `kind` on `listed` that omo cannot carry out: a sign-in the web app cannot finish, or an `account`
- * that is not there or comes from the host's environment, which omo neither signs in nor removes.
+ * Refuses a job of `kind` on `listed` that omo cannot carry out: a sign-in the web app cannot finish, an `account`
+ * that is not there or comes from the host's environment, which omo neither signs in nor removes, or an `add` where
+ * `canAdd` does not say it can, or of a job that names an account or removes one.
  */
-export const checkProviderJob = (kind: ProviderJobKind, listed: ProviderAccount, account?: string): void => {
+export const checkProviderJob = (kind: ProviderJobKind, listed: ProviderAccount, { account, add }: ProviderJobTarget): void => {
   if (kind === "login" && listed.blocked !== null) throw new Error(`${listed.name} cannot be signed in from the web app (${listed.blocked})`);
+  if (add) {
+    if (kind === "account-remove" || account !== undefined) throw new Error("only a sign-in that names no account can add one");
+    if (listed.canAdd !== true) throw new Error(`${listed.name} cannot take another account there; its accounts are not known`);
+    return;
+  }
   if (account === undefined) {
     if (kind === "account-remove") throw new Error("a removal names the account to remove");
     return;
@@ -102,13 +115,30 @@ const ROUTES: Readonly<Record<string, readonly RegExp[]>> = {
 const NAMED_BY_ANSWER: ReadonlySet<string> = new Set(["anthropic-subscription"]);
 
 /**
- * omo's account-name question; answered with the account to sign in again, or, when none is named, with its first
- * existing one, or Enter for a first one.
+ * omo's account-name question; answered with the account to sign in again, with a new name when adding one, or, when
+ * neither is asked for, with its first existing one, or Enter for a first one.
  */
 const ACCOUNT_NAME = /^Name for this account\b/;
 
-/** The account a sign-in signs in again: the first of `existing: a, b; ...` in omo's question, or "" for omo's default. */
-export const accountToReuse = (title: string): string => /existing: ([^;)]+)/.exec(title)?.[1]?.split(",")[0]?.trim() ?? "";
+/** The accounts omo's question lists as `existing: a, b; ...`. */
+const existingAccounts = (title: string): readonly string[] =>
+  /existing: ([^;)]+)/.exec(title)?.[1]?.split(",").map((name) => name.trim()) ?? [];
+
+/** The account a sign-in signs in again: the first one omo's question lists, or "" for omo's default. */
+export const accountToReuse = (title: string): string => existingAccounts(title)[0] ?? "";
+
+/**
+ * The name an added account gets: "" for omo's default when omo's question lists none, else the first free
+ * `account-N` counting from one past their number. Enter would not do: Cursor CLI's default is `account-<count + 1>`
+ * even when that name is taken, and signing in under it overwrites that account.
+ */
+export const newAccountName = (title: string): string => {
+  const existing = existingAccounts(title);
+  if (existing.length === 0) return "";
+  let n = existing.length + 1;
+  while (existing.includes(`account-${n}`)) n += 1;
+  return `account-${n}`;
+};
 
 /**
  * How a sign-in of `provider` answers a choice of `options`: the option it takes itself, `"owner"` when the owner picks,
@@ -138,8 +168,8 @@ type Pending = { readonly id: string; readonly title: string; readonly options: 
 
 const errorText = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
-type ProviderJobOptions = {
-  readonly provider: Provider; readonly account?: string; readonly env: Record<string, string>; readonly cwd: string;
+type ProviderJobOptions = ProviderJobTarget & {
+  readonly provider: Provider; readonly env: Record<string, string>; readonly cwd: string;
   readonly onLog: (line: string) => void; readonly onSignIn: (signIn: SignIn) => void; readonly onEnd: (end: ProviderJobEnd) => void;
 };
 
@@ -188,11 +218,11 @@ const startAccountRemoval = ({ provider, account, env, cwd, onLog, onEnd }: Prov
 /**
  * Starts signing `provider` in inside omo: an OAuth sign-in, or an API key it asks the owner for. With `account` that
  * account alone is signed in again; omo only ever adds an API key, so a new key is stored first and the account's old
- * one removed after it. `onLog` gets each step as a line (never an answer), `onSignIn` the page and question whenever
- * they change, and `onEnd` the outcome once.
+ * one removed after it. With `add` one more account is signed in and none is renewed or removed. `onLog` gets each step
+ * as a line (never an answer), `onSignIn` the page and question whenever they change, and `onEnd` the outcome once.
  */
 const startProviderLogin = (opts: ProviderJobOptions): ProviderLoginHandle => {
-  const { account } = opts;
+  const { account, add } = opts;
   const { id: provider, name, authType } = opts.provider;
   let ended = false;
   let cancelled = false;
@@ -311,8 +341,8 @@ const startProviderLogin = (opts: ProviderJobOptions): ProviderLoginHandle => {
     } else if (frame.method === "input") {
       const title = frame.title ?? "";
       if (ACCOUNT_NAME.test(title)) {
-        const named = account ?? accountToReuse(title);
-        opts.onLog(named ? `Signing in account ${named} again.` : "Signing in a new account.");
+        const named = add ? newAccountName(title) : account ?? accountToReuse(title);
+        opts.onLog(named && !add ? `Signing in account ${named} again.` : "Signing in a new account.");
         send({ type: "extension_ui_response", id: frame.id, value: named });
         return;
       }
@@ -457,7 +487,8 @@ export const parseAuthCheck = (out: string): { readonly authType: string | null;
 
 /**
  * The providers omo on this host signs in, as `get_auth_providers` lists them, each signed-in one with its
- * accounts from `omo auth check`; null when omo cannot be asked (not installed, or no answer).
+ * accounts from `omo auth check` and whether one more can be added; null when omo cannot be asked (not installed, or no
+ * answer).
  */
 export const readProviderAccounts = async (run: Runner): Promise<ProviderAccount[] | null> => {
   const listed = await run(["omo", "--mode", "rpc"], {
@@ -477,6 +508,7 @@ export const readProviderAccounts = async (run: Runner): Promise<ProviderAccount
       ? {
         ...row, accounts: check.signedIn.length, signedIn: check.signedIn,
         needsSignIn: check.signedIn.filter((a) => a.state === "needs-sign-in").map((a) => a.name),
+        canAdd: row.blocked === null,
       }
       : row;
   });

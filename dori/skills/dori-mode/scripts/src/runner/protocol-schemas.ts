@@ -237,14 +237,15 @@ export const COMMAND_SCHEMAS = {
   "guard.kill": cmd({ keys: req("string[]") }),
   /**
    * Installs or updates hc or omo (`install`), or signs omo provider `provider` in the way `auth` names (`login`, tool
-   * `omo`; its account `account` again, when named) or removes `account` of it (`account-remove`), on the runner's host
-   * (Settings > Dori), as job `job`; its state and log are read with `q.tool.job`. A runner reports it can with
-   * `q.machine.observe` `toolJobs` (and `accounts` for sign-in, each with `signedIn` for `account`), so no proto bump:
-   * an older runner refuses it `RUNNER_CMD_REJECTED unknown-type`.
+   * `omo`; its account `account` again, when named, or one more account with `add`) or removes `account` of it
+   * (`account-remove`), on the runner's host (Settings > Dori), as job `job`; its state and log are read with
+   * `q.tool.job`. A runner reports it can with `q.machine.observe` `toolJobs` (and `accounts` for sign-in, each with
+   * `signedIn` for `account` and `canAdd` for `add`), so no proto bump: an older runner refuses it
+   * `RUNNER_CMD_REJECTED unknown-type`.
    */
   "tool.job": cmd({
     job: req("string"), tool: req({ enum: ["hc", "omo"] }), kind: req({ enum: ["install", "login", "account-remove"] }), provider: opt("string"),
-    auth: opt({ enum: ["oauth", "api_key"] }), account: opt("string"),
+    auth: opt({ enum: ["oauth", "api_key"] }), account: opt("string"), add: opt("bool"),
   }),
   /**
    * Passes the owner's answer (a pasted code or address, a choice, an API key) to the question sign-in `job` waits on;

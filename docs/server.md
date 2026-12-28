@@ -1394,14 +1394,17 @@ Settings > Account & devices shows them under GitHub, with the button that insta
   `displayName`, `email`, subscription (`plan`), `state` (`ready`, `needs-sign-in`, `limited`)
   and whether an `environment` variable sets it; a runner older than that list only counts them,
   and the panel then shows the count), the accounts omo says must sign in again (`needsSignIn`:
-  a sign-in that expired and could not be refreshed, or one the provider rejected), and `blocked` when it cannot be signed in from the web
+  a sign-in that expired and could not be refreshed, or one the provider rejected), whether one
+  more account can be added (`canAdd`; absent while its accounts are not known and from a runner
+  that cannot add one), and `blocked` when it cannot be signed in from the web
   app; `null` when omo cannot be asked or the runner predates it), and the latest jobs. `GET .../config` answers a runner's
   `runner-config.json` as config entries: the host's own file, or a worker's over ssh when the
   host has its target. `POST` takes one request: `config-set` of a key (only the placement keys
   `workspaces`, `detectWorkspaces`, `reposRoot` and `worktreeRoot`; every other key runs a
   command or moves the sandbox and is changed on that machine), `install` of `hc` or `omo` on
   a `machine` (an update when it is installed), `login` of an omo `provider` id with its
-  `authType` on a `machine` (with `account`, that account alone again), `account-remove` of one
+  `authType` on a `machine` (with `account`, that account alone again; with `add: true`, never
+  beside `account`, one more account, leaving the others as they are), `account-remove` of one
   `account` of a `provider` on a `machine` (its other accounts stay), `login-answer` of a running sign-in's `job` with the `value` it
   asked for, `cancel` of a running job, or adding another computer as a
   runner: `precheck` of an ssh `target` and `label` (whether the target resolves to a private
@@ -1432,7 +1435,8 @@ Settings > Account & devices shows them under GitHub, with the button that insta
   signs the account in inside omo, which has no sign-in command for it: the Worker drives
   `omo --mode rpc` as omo's own clients do. An OAuth sign-in runs `login_start`, with an
   `account` as its `slotId` (Claude's is named in answer to omo's account question instead):
-  Claude takes its copy-code login (with no `account`, its first one signed in again, or a first one) and ChatGPT its
+  Claude takes its copy-code login (with no `account`, its first one signed in again, or a first one;
+  with `add`, a new one under the first free `account-N` name) and ChatGPT its
   legacy browser login with its paste field (its device-code login loses the user code over
   RPC, and Continue with ChatGPT needs an OmO-registered device); any other choice omo asks,
   such as Kimi's region, goes to the owner. The owner opens the page on any device and pastes
@@ -1442,7 +1446,8 @@ Settings > Account & devices shows them under GitHub, with the button that insta
   device-code page without the code, and Radius's browser login returns only to that
   machine. An API key is asked for in a hidden field and goes to `verify_api_key`, then
   `login_api_key` (a key over a provider's OAuth sign-in replaces it; omo backs it up). omo only adds
-  keys, so replacing an `account`'s key stores the new one, then removes the old one. A removal
+  keys, so `add` stores one more, and replacing an `account`'s key stores the new one, then removes the old one.
+  An `add` is refused where `canAdd` is not true; on a runner that cannot add one, the error asks to update it. A removal
   runs `account_remove`; an account the environment sets is refused both. A lane working with a
   removed account goes on with another account of the provider from its next request, and fails
   there when none is left. Every

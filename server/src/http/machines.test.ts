@@ -48,6 +48,8 @@ describe("machines", () => {
     const account = { machine: "mac-mini", provider: "openrouter", authType: "api_key", account: "work" };
     expect((await server.send("POST", "/api/machines", WEB, { op: "login", ...account })).status).toBe(200);
     expect((await server.send("POST", "/api/machines", WEB, { op: "account-remove", ...account })).status).toBe(200);
+    const added = { op: "login", machine: "mac-mini", provider: "openrouter", authType: "api_key", add: true } as const;
+    expect((await server.send("POST", "/api/machines", WEB, added)).status).toBe(200);
     expect((await server.send("POST", "/api/machines", WEB, { op: "login-answer", job: "job-1", value: "code" })).status).toBe(200);
     expect((await server.send("POST", "/api/machines", WEB, { op: "rename", machine: "mac-mini", name: "Living room Mac" })).status).toBe(200);
     expect(seen).toEqual([
@@ -58,6 +60,7 @@ describe("machines", () => {
       { op: "login", machine: "mac-mini", provider: "openrouter", authType: "api_key" },
       { op: "login", machine: "mac-mini", provider: "openrouter", authType: "api_key", account: "work" },
       { op: "account-remove", machine: "mac-mini", provider: "openrouter", authType: "api_key", account: "work" },
+      added,
       { op: "login-answer", job: "job-1", value: "code" },
       { op: "rename", machine: "mac-mini", name: "Living room Mac" },
     ]);
@@ -125,7 +128,10 @@ describe("machines", () => {
       { op: "login", machine: "local", provider: "gemini", authType: "password" },
       { op: "login", machine: "local", provider: "../auth", authType: "oauth" },
       { op: "login", machine: "local", provider: "gemini", authType: "oauth", account: "" },
+      { op: "login", machine: "local", provider: "gemini", authType: "oauth", account: "work", add: true },
+      { op: "login", machine: "local", provider: "gemini", authType: "oauth", add: false },
       { op: "account-remove", machine: "local", provider: "gemini", authType: "oauth" },
+      { op: "account-remove", machine: "local", provider: "gemini", authType: "oauth", account: "work", add: true },
       { op: "login-answer", job: "job-1", value: " " },
       { op: "login-answer", job: "job-1", value: "x".repeat(4097) },
       { op: "cancel" },

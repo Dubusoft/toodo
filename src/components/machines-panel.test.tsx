@@ -275,6 +275,84 @@ describe("MachinesPanel", () => {
       expect(await within(await accountRow("ana@work.example")).findByText("The account could not be removed: the sign-in is shared")).toBeInTheDocument();
       expect(within(await accountRow("ana@example.com")).queryByRole("alert")).toBeNull();
     });
+
+    it.each([
+      {
+        kind: "sign-in", provider: claudeWith(home, work), item: `${claude.name} (Sign-in)`, button: `Add an account to ${claude.name}`,
+        text: /^Add account$/, notes: 1,
+      },
+      {
+        kind: "API key", provider: account("openai", "OpenAI", "api_key", { configured: true, source: "stored", accounts: 1, signedIn: [held("default")] }),
+        item: "OpenAI (API key)", button: "Add an API key for OpenAI", text: /^Add key$/, notes: 0,
+      },
+    ])("adds one more $kind to its provider from under its accounts, and shows its sign-in", async ({ provider, item, button, text, notes }) => {
+      const { id, name, authType } = provider;
+      const posted = serve([row([{ ...provider, canAdd: true }])], [], undefined, { ...login, provider: { id, name, authType } });
+      renderPanel();
+
+      const listed = await accountRow(item);
+      const add = within(listed).getByRole("button", { name: button });
+      expect(add).toHaveTextContent(text);
+      // It follows the accounts rather than sitting among them.
+      expect(within(listed).getByRole("list", { name: `Accounts of ${name}` }).compareDocumentPosition(add)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+      fireEvent.click(add);
+      const dialog = await screen.findByRole("dialog", { name: "AI sign-ins" });
+      expect(within(dialog).getByRole("listitem", { name: `${name} sign-in` })).toBeInTheDocument();
+      // Only an OAuth sign-in can land on an account the browser is still signed in to.
+      expect(within(dialog).queryAllByText(/private window/)).toHaveLength(notes);
+      expect(posted).toEqual([{ op: "login", machine: "local", provider: id, authType, add: true }]);
+    });
+
+    it.each([
+      ["omo cannot add one there", { ...claudeWith(home, work), canAdd: false }],
+      ["the computer does not say whether omo can", claudeWith(home, work)],
+      ["it cannot be signed in from here", { ...claudeWith(home, work), canAdd: false, blocked: "browser-only" as const }],
+    ])("offers to add no account to a provider when %s", async (_case, provider) => {
+      serve([row([provider])]);
+      renderPanel();
+
+      const listed = await accountRow(`${claude.name} (Sign-in)`);
+      expect(within(listed).queryByRole("button", { name: `Add an account to ${claude.name}` })).toBeNull();
+    });
+
+    it.each([
+      ["one more can be added", { ...claudeWith(home, work), canAdd: true }],
+      ["it is not known whether one more can be added", claudeWith(home, work)],
+    ])("continues a running sign-in of a new account from under the accounts, in place of Add account, when %s", async (_case, provider) => {
+      serve([row([provider])], [login]);
+      renderPanel();
+
+      const listed = await accountRow(`${claude.name} (Sign-in)`);
+      expect(within(listed).queryByRole("button", { name: `Add an account to ${claude.name}` })).toBeNull();
+      const resume = within(listed).getByRole("button", { name: `Continue the sign-in to ${claude.name}` });
+      expect(within(listed).getByRole("list", { name: `Accounts of ${claude.name}` }).compareDocumentPosition(resume)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+      fireEvent.click(resume);
+      const dialog = await screen.findByRole("dialog", { name: "AI sign-ins" });
+      expect(within(dialog).getByRole("listitem", { name: `${claude.name} sign-in` })).toBeInTheDocument();
+    });
+
+    it("does not say the browser may be signed in to a listed account when it signs that account in again", async () => {
+      serve([row([{ ...claudeWith(home, work), canAdd: true }])], [], undefined, { ...login, account: "work" });
+      renderPanel();
+
+      fireEvent.click(within(await accountRow("ana@work.example")).getByRole("button", { name: `Sign in to ${claude.name} as ana@work.example again` }));
+      const dialog = await screen.findByRole("dialog", { name: "AI sign-ins" });
+      expect(within(dialog).getByRole("listitem", { name: `${claude.name} sign-in (work)` })).toBeInTheDocument();
+      expect(within(dialog).queryByText(/private window/)).toBeNull();
+    });
+
+    it("adds an account to a provider the environment alone signs in from its row, and offers it in the Sign in menu only when its row cannot", async () => {
+      const fromEnvironment = (id: string, name: string, envName: string, more: Partial<MachineAccount> = {}) => account(id, name, "api_key", {
+        configured: true, source: "environment", envName, accounts: 1, signedIn: [held("env", { environment: true })], ...more,
+      });
+      serve([row([fromEnvironment("openrouter", "OpenRouter", "OPENROUTER_API_KEY", { canAdd: true }), fromEnvironment("openai", "OpenAI", "OPENAI_API_KEY")])]);
+      renderPanel();
+
+      expect(within(await accountRow("OpenRouter (API key)")).getByRole("button", { name: "Add an API key for OpenRouter" })).toHaveTextContent(/^Add key$/);
+      expect(within(await accountRow("OpenAI (API key)")).queryByRole("button", { name: "Add an API key for OpenAI" })).toBeNull();
+      const menu = await openSignInMenu("This server");
+      expect(within(menu).getAllByRole("menuitem").map((item) => item.getAttribute("aria-label"))).toEqual(["Enter an API key for OpenAI"]);
+    });
   });
 
   it("lists only the providers signed in on a computer, and offers the others in its Sign in menu, saying why one cannot be signed in here", async () => {

@@ -93,6 +93,9 @@ describe("runner command policy", () => {
     expect(checkCommand(policy, frame("tool.job", {
       job: "j", tool: "omo", kind: "account-remove", provider: "openai", auth: "api_key", account: "work",
     }), realpath).ok).toBe(true);
+    const add = { job: "j", tool: "omo", kind: "login", provider: "openai", auth: "api_key", add: true };
+    expect(checkCommand(policy, frame("tool.job", add), realpath).ok).toBe(true);
+    expect(rule(frame("tool.job", { ...add, add: "yes" }))).toBe("field-type");
     expect(rule(set({ reasoning: undefined }))).toBe("missing-field");
     expect(rule(set({ path: "/etc/passwd" }))).toBe("unknown-field");
   });
