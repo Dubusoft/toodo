@@ -1,0 +1,47 @@
+name: Android dev app
+
+# A push to dev that changes the app version (mobile/package.json's version) runs the Android workflow on dev with
+# channel dev, which builds the dev test app and uploads it to Google Play's internal testing track. Live-update
+# bundles are offered only to an app of exactly their version, so the installed test app takes no dev bundle until
+# this new one is out.
+# The version before the push is compared with the version after it, so a bump counts wherever it sits among the
+# pushed commits. Any other change of mobile/package.json starts nothing: every upload counts against Play's daily
+# save quota.
+on:
+  push:
+    branches:
+      - dev
+    paths:
+      - mobile/package.json
+
+permissions:
+  contents: read
+
+jobs:
+  dispatch:
+    name: Release the dev test app on a new version
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - uses: actions/checkout@v4
+
+      # Dispatched, not called with "uses:", because the versionCode comes from the Android workflow's own run number.
+      - name: Dispatch the Android workflow when the version changed
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          git fetch --no-tags --depth=1 origin "$BEFORE"
+          old=$(git show "$BEFORE:mobile/package.json" | jq -er .version)
+          new=$(jq -er .version mobile/package.json)
+          if [ "$old" = "$new" ]; then
+            echo "::notice::The app version is still $new: no new test app is needed."
+            exit 0
+          fi
+          echo "::notice::The app version changed from $old to $new: starting the Android workflow with channel dev."
+          gh workflow run android.yml --ref "$GITHUB_REF_NAME" -f channel=dev
