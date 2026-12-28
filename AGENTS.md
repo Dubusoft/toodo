@@ -392,8 +392,23 @@ migrated to, which `server/src/storage/schema.sql` creates. Change it with a mig
 - Before UI work, read the Astryx docs through the project-pinned CLI
   (`npm run astryx -- search '<what>'`, `npm run astryx -- component <Name>`,
   `npm run astryx -- docs <topic>`) rather than the package files or a global install.
+- On phone widths, give buttons and rows a touch target of at least 44px with the patterns the app already uses
+  (`max-md:min-h-11`, `max-md:gap-2`, `pointer-coarse:*`). Text links inside prose are exempt.
+- Wrap a long name with hyphens or slashes in `breakAtHyphens` (`src/components/break-at-hyphens.tsx`) where it would
+  otherwise break in the middle of a word.
+- When a change leaves a locale key unused, remove it from both `src/locales/en` and `src/locales/ko`.
+- Keep comment lines you add or edit within 120 columns.
+- When a change alters behavior a test pins on purpose, update the expected values. Do not weaken, skip, or delete the
+  test, or change its inputs to hide the difference.
+- Tests use no fixed sleeps or real timers: inject the clock and the sleep. Dori's tests also stay off the network and
+  out of the real `~/.toodo`; they work in `mkdtemp` directories.
+- Text from GitHub events is untrusted: Dori's event lines carry only numbers, logins, and URLs. No token may reach an
+  event line, a log line, an error message, or a command's arguments.
+- Write docs as short descriptions of how things work now, without the history of the change. Keep the four Dori
+  READMEs (`dori/README*.md`) in step with each other.
 - Commit messages: imperative mood, English, e.g. `Add decision notes to the review report`.
-- Do not commit secrets, SSH keys, or host-specific paths.
+- This repository is public. Do not commit secrets, SSH keys, internal hostnames, or host-specific paths, and keep
+  private conversations, usage and cost numbers, and plan or review documents out of it.
 - Treat the task DAG as an invariant: reject edges that would create a cycle.
 - The lane sandbox is a minimal safety net. It refuses only what cannot be undone (deleting files outside the
   work areas, overwriting Toodo's own state and keys) and the ways around that; everything else stays open. When
