@@ -13,6 +13,8 @@ import { type ClientSession, connectSession, type ConnectOptions } from "@/lib/r
 import { HOST_ID_PATTERN } from "@/lib/relay/wire";
 import { platform, type Platform } from "@/platform";
 import { demoServer } from "@/web/demo/server";
+import { sharedStream } from "@/web/shared-streams";
+import { isSharedPath } from "@/web/stream-hub";
 
 export interface Server {
   /** The local storage key of `name` for this server. */
@@ -315,10 +317,16 @@ export function relayedServer(
   };
 }
 
+/**
+ * Whether the tabs of this browser share their long-lived streams: over plain HTTP, where the browser speaks HTTP/1.1
+ * and opens only six connections to the server for all of them. Some phone browsers have no SharedWorker.
+ */
+const sharesStreams = location.protocol === "http:" && "SharedWorker" in globalThis;
+
 /** The server that serves this app, reached with relative URLs. */
 const servingServer: Server = {
   key: (name) => name,
-  fetch: (path, init) => fetch(path, init),
+  fetch: (path, init) => (sharesStreams && isSharedPath(path) ? sharedStream(path, init) : fetch(path, init)),
 };
 
 /** The relay the app was built for, or null for the app a server serves. */

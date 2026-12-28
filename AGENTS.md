@@ -138,8 +138,9 @@ Layout:
     service worker and the install offer only on the web. `npm run build:shell` builds
     `dist-web` with relative asset URLs for the shells; the default build is unchanged.
   - `src/web/`: browser modules the bindings and the app use to talk to `toodo-server`:
-    commands (`core.ts`), events over SSE (`event.ts`), server access and devices,
-    connection state, Web Push, and install prompts. PWA artwork is in `src/web/pwa/`.
+    commands (`core.ts`), events over SSE (`event.ts`), the streams all tabs share over plain HTTP
+    (`stream-hub.ts`, in a SharedWorker), server access and devices, connection state, Web Push,
+    and install prompts. PWA artwork is in `src/web/pwa/`.
 - `server/`: the Toodo server on Bun (`toodo-server`). It was ported from a Rust server,
   now removed, and keeps its database, messages, and answers byte for byte.
   - `server/src/storage/database.ts`: `bun:sqlite` connections: one writer and a
