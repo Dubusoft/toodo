@@ -90,7 +90,7 @@ export const completeLines = (path: string, from: number): LogLine[] => {
   return lines;
 };
 
-type TakenEvent = { readonly id: string; readonly line: string; readonly meta?: { readonly lane?: string; readonly thread?: string; readonly cwd?: string } };
+export type TakenEvent = { readonly id: string; readonly line: string; readonly meta?: { readonly lane?: string; readonly thread?: string; readonly cwd?: string } };
 
 /** The string lane/thread/cwd of a log line's `meta` field; undefined when it has none (or only malformed parts). */
 const metaOf = (value: unknown): TakenEvent["meta"] => {
@@ -143,7 +143,10 @@ const prunePending = (stateDir: string, now: number): void => {
   }
 };
 
-const pendTake = (stateDir: string, payload: { readonly offset: number; readonly ids: readonly string[]; readonly at: number; readonly session: string }): string => {
+/** What a take printed, as its pending record and then its receipt hold it; `places` as pendPlacesShown added them. */
+type TakePayload = { readonly offset: number; readonly ids: readonly string[]; readonly at: number; readonly session: string; readonly places?: readonly string[] };
+
+const pendTake = (stateDir: string, payload: TakePayload): string => {
   prunePending(stateDir, payload.at);
   mkdirSync(pendingDir(stateDir), { recursive: true });
   const token = `take-${randomBytes(4).toString("hex")}`;
@@ -155,17 +158,43 @@ export const TAKE_UNKNOWN_NEXT = "run dori inbox take again; it reprints every e
 
 /**
  * `dori confirm take-<hex>`: publishes the pending take as its take receipt (the payload unchanged, so the supervisor
- * consumes it as before) and removes the pending file. Returns the receipt path; an unknown or used token throws.
+ * consumes it as before), records its chat places as shown to its session, and removes the pending file. Returns the
+ * receipt path; an unknown or used token throws.
  */
 export const confirmTake = (stateDir: string, token: string): string => {
   const path = pendingPath(stateDir, token);
-  let payload: { at?: unknown };
-  try { payload = JSON.parse(readFileSync(path, "utf8")) as { at?: unknown }; } catch {
+  let payload: Partial<TakePayload>;
+  try { payload = JSON.parse(readFileSync(path, "utf8")) as Partial<TakePayload>; } catch {
     throw new InboxError(`CONFIRM_TAKE_UNKNOWN ${token}: no pending take has this token (already confirmed, expired, or never printed); ${TAKE_UNKNOWN_NEXT}`);
   }
+  recordPlacesShown(stateDir, payload.session, payload.places ?? []);
   const receipt = publishReceipt(stateDir, TAKES_DIR, typeof payload.at === "number" ? payload.at : Date.now(), payload);
   dropFile(path);
   return receipt;
+};
+
+/**
+ * The chat places whose earlier conversation the current lead session was shown (chat-history.ts), as `{session, places}`.
+ * Only the newest session is kept: another session starts with none. It is recorded when the take is confirmed, so a take
+ * that was cut off prints the conversation again.
+ */
+const HISTORY_SHOWN_FILE = "history-shown.json";
+export const placesShown = (stateDir: string, session: string | undefined): ReadonlySet<string> => {
+  if (!session) return new Set();
+  try {
+    const shown = JSON.parse(readFileSync(join(stateDir, HISTORY_SHOWN_FILE), "utf8")) as { session?: unknown; places?: unknown } | null;
+    return new Set(shown?.session === session && Array.isArray(shown.places) ? shown.places.filter((ref): ref is string => typeof ref === "string") : []);
+  } catch { return new Set(); }
+};
+/** Adds the chat `places` whose earlier conversation the take of `token` prints to its pending record. */
+export const pendPlacesShown = (stateDir: string, token: string, places: readonly string[]): void => {
+  const path = pendingPath(stateDir, token);
+  writeDurable(path, JSON.stringify({ ...(JSON.parse(readFileSync(path, "utf8")) as TakePayload), places }));
+};
+const recordPlacesShown = (stateDir: string, session: string | undefined, places: readonly string[]): void => {
+  const shown = placesShown(stateDir, session);
+  if (!session || places.every((ref) => shown.has(ref))) return;
+  writeDurable(join(stateDir, HISTORY_SHOWN_FILE), JSON.stringify({ session, places: [...new Set([...shown, ...places])] }));
 };
 
 /**
@@ -300,14 +329,18 @@ const STALE_PREVIEW_MAX = 5;
 const STALE_PREVIEW_CHARS = 160;
 const OWNER_INBOUND = /^INBOUND (toodo:(?:channel|thread)\/\d+) (\d+) owner(?: (.*))?$/s;
 
-/** The owner chat messages among `events` (INBOUND owner lines) not acked yet, in order: what `dori inbox take` acks. */
-export const unackedOwnerMessages = (stateDir: string, events: readonly TakenEvent[]): { readonly ref: string; readonly id: number }[] => {
-  const acked = readAcked(stateDir);
-  return events.flatMap((event) => {
+/** The owner chat messages among `events` (INBOUND owner lines), in order. */
+export const ownerMessages = (events: readonly TakenEvent[]): { readonly ref: string; readonly id: number }[] =>
+  events.flatMap((event) => {
     const m = OWNER_INBOUND.exec(event.line);
-    if (!m || event.id !== toodoChatEventId(Number(m[2])) || acked.has(event.id)) return [];
+    if (!m || event.id !== toodoChatEventId(Number(m[2]))) return [];
     return [{ ref: m[1] ?? "", id: Number(m[2]) }];
   });
+
+/** The owner chat messages among `events` not acked yet, in order: what `dori inbox take` acks. */
+export const unackedOwnerMessages = (stateDir: string, events: readonly TakenEvent[]): { readonly ref: string; readonly id: number }[] => {
+  const acked = readAcked(stateDir);
+  return ownerMessages(events).filter((m) => !acked.has(toodoChatEventId(m.id)));
 };
 
 /**

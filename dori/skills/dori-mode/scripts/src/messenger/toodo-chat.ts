@@ -55,6 +55,8 @@ export type ToodoChatMessage = {
   readonly place: ToodoPlace;
   readonly author: "user" | "agent" | "system";
   readonly body: string;
+  /** When it was posted, in Unix seconds. */
+  readonly at?: number;
   readonly attachments: readonly ToodoAttachment[];
   readonly choiceOf?: { readonly message: number; readonly key: string };
   readonly form?: ChatFormState;
@@ -115,6 +117,7 @@ const toMessage = (raw: unknown, tool: string): ToodoChatMessage => {
   return {
     id: raw.id, author: raw.author, body: raw.body,
     place: isId(raw.threadId) ? { kind: "thread", id: raw.threadId } : { kind: "channel", id: raw.channelId },
+    ...(typeof raw.at === "number" ? { at: raw.at } : {}),
     attachments: files.map((f) => toAttachment(f) ?? bad(`an unreadable attachment (${raw.id})`)),
     ...(isRecord(choice) ? { choiceOf: { message: choice.messageId as number, key: choice.key as string } } : {}),
     ...(form ? { form } : {}), ...(submission ? { formOf: submission } : {}),
@@ -184,6 +187,11 @@ export class ToodoChat {
   async deletions(take: boolean, ids?: readonly number[]): Promise<ToodoChatDeletion[]> {
     const tool = take ? "take_deleted_chat" : "peek_deleted_chat";
     return toDeletions(await this.mcp.call(tool, take && ids ? { ids: [...ids] } : {}), tool);
+  }
+
+  /** The latest `limit` messages of everyone at `place` itself (a channel without its threads) before message `before`, oldest first. */
+  async history(place: ToodoPlace, before: number, limit: number): Promise<ToodoChatMessage[]> {
+    return toMessages(await this.mcp.call("list_chat", { ...placeArgs(place), before, limit }), "list_chat");
   }
 
   /**
