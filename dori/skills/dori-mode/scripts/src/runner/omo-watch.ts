@@ -39,8 +39,13 @@ import { LineSplitter } from "./protocol.ts";
  * can stop delivering records while the endpoint still answers reads.
  */
 
-/** The records that change what the tab shows at once; text deltas and tool progress are batched (`TEXT_BATCH_MS`). */
-const changes = ["agent_start", "message_end", "tool_execution_start", "tool_execution_end", "turn_end", "agent_end"];
+/**
+ * The records that change what the tab shows at once; text deltas and tool progress are batched (`TEXT_BATCH_MS`).
+ * omo sends pending_input_update when it queues a message sent to the session, after writing it to the session's file,
+ * and nothing else may change until a running tool ends.
+ */
+const changes = ["agent_start", "message_end", "tool_execution_start", "tool_execution_end", "turn_end", "agent_end",
+  "pending_input_update"];
 /**
  * How long text deltas and tool progress gather before held readers wake: each wake reads the conversation again,
  * so a message being written or a command's output is re-read about twice a second rather than per update.

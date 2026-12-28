@@ -63,7 +63,8 @@ const terminal = async (options: {
           else if (request.type === "subscribe_sessions" && request.observe && request.sessions.ids[0] === id) {
             if (options.legacy && Array.isArray(request.mirror)) { reply({}, false); continue; }
             if (options.legacy ? request.mirror !== "all" : !Array.isArray(request.mirror)) return peer.destroy();
-            if (!options.legacy && !request.mirror.includes("agent_start")) return peer.destroy();
+            if (!options.legacy && (!request.mirror.includes("agent_start")
+              || !request.mirror.includes("pending_input_update"))) return peer.destroy();
             reply({ snapshot: sessions });
             subscribed.resolve(peer);
           } else if (request.type === "get_state" && options.state) {
@@ -889,6 +890,16 @@ test("a mirrored burst wakes both readers together with only text and message_en
     version: next.version + 1, failed: new Set(), progress: new Map(),
     activity: { doing: "writing", step: null, text: "hello" },
   });
+});
+
+test("a message omo queued wakes a held read, with none of its text", async () => {
+  // Timers that never fire: only the record can end the read.
+  const t = await terminal({ timers: { set: () => ({}), clear: () => {} } });
+  const initial = await t.watch.wait(id);
+  if (!initial) throw new Error("subscription failed");
+  const held = t.watch.wait(id, initial.version);
+  send(await t.subscribed, { type: "pending_input_update", changes: [{ state: "queued", text: "queued message" }] });
+  expect(await held).toEqual({ version: initial.version + 1, failed: new Set(), progress: new Map() });
 });
 
 test("a terminal refusing selective mirrors still filters records and caps partial text", async () => {
