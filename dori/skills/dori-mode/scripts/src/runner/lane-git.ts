@@ -6,6 +6,7 @@ import type { Ran, Runner } from "../run.ts";
 import {
   addWorktree, deleteRemoteBranch, fetchRefs, type GitPort, localGit, lsRemoteHead, readChanges, removeWorktree, restoreFile,
 } from "./clean-git.ts";
+import type { RepoMemory } from "./cleanup-memory.ts";
 import type { CommandResults, LaneGitOp, LaneInspection, SupervisorCommandBodies, WorkspaceEntry } from "./protocol.ts";
 
 /**
@@ -383,6 +384,20 @@ export const repoMemorySources = (repos: readonly WorkspaceEntry[]): string[] =>
     const configured = configuredMemoryName(path);
     return [path, repoMemoryName(repo), ...(configured ? [configured] : [])];
   });
+
+/**
+ * The memories the lanes of the checkouts `repos` share, each with one checkout of its repo. Never the lead's: a memory
+ * `leadCwd` is configured with is left out, and one omo derives from `leadCwd` itself has no name to match.
+ */
+export const repoMemories = (repos: readonly WorkspaceEntry[], leadCwd: string): RepoMemory[] => {
+  const lead = configuredMemoryName(leadCwd);
+  const found = new Map<string, string>();
+  for (const { repo, path } of repos) {
+    const name = configuredMemoryName(path) || repoMemoryName(repo);
+    if (name !== lead && path !== leadCwd && !found.has(name)) found.set(name, path);
+  }
+  return [...found].map(([name, repo]) => ({ name, repo }));
+};
 
 /** What `writeMemoryName` puts in `info/exclude`: the config and omo's migration backups of it, at the worktree top. */
 const MEMORY_EXCLUDES = [`/${OMO_CONFIG}`, `/${OMO_CONFIG}.bak.*`];

@@ -17,7 +17,7 @@ import { secretCommandRunner } from "./secret-run.ts";
 import { SECRET_AUDIT_FILE, secretAuditFile } from "./secret-audit.ts";
 import { SecretStore } from "../secret-store.ts";
 import { addKnownSecrets, replaceKnownSecrets } from "../redact.ts";
-import { laneGitEffect, repoMemorySources } from "./lane-git.ts";
+import { laneGitEffect, repoMemories, repoMemorySources } from "./lane-git.ts";
 import { ensureOmoLaneProfile, omoUserConfig } from "./omo-profile.ts";
 import { runnerPolicy } from "./local-policy.ts";
 import { policyReloader } from "./policy-reload.ts";
@@ -49,6 +49,7 @@ import { selectPlatform } from "./platform.ts";
 import { processCommands } from "./cleanup-artifacts.ts";
 import { CLEANUP_STATUS_FILE, cleanupPaths, cleanupSettings, inUsePaths, runCleanup, startCleanup } from "./cleanup.ts";
 import { processList, readLastRuns } from "./cleanup-dev-caches.ts";
+import { readMemoryUpkeeps } from "./cleanup-memory.ts";
 import { HEARTBEAT_MS, RunnerClient } from "./client.ts";
 import { defaultRunnerDir, ENROLL_DIR_UNSAFE_EXIT, holdServeLock, runStartupCheck, SERVE_LOCK } from "./fs-safety.ts";
 import { probe, startHealth } from "./health.ts";
@@ -446,11 +447,13 @@ const serveMain = async (values: { label?: string; enroll?: boolean; "enroll-onl
       delay: (ms, fn) => { const timer = setTimeout(fn, ms); return () => { clearTimeout(timer); }; },
       sweep: () => {
         const owned = Object.values(runnerLanes.records()).map((r) => ({ key: r.key, cwd: r.cwd }));
+        const repos = [...workspaces().workspaces, ...workspaces().detected];
         return runCleanup({
           paths: cleanupPaths(process.platform, process.env, homedir()), now: realClock.now(), run, log,
           repos: workspaces().workspaces.map((w) => w.path),
           openLanes: [...owned, ...observedOnly.map((l) => ({ key: l.key }))],
-          keepAgents: [cfg.leadCwd, ...repoMemorySources([...workspaces().workspaces, ...workspaces().detected])],
+          keepAgents: [cfg.leadCwd, ...repoMemorySources(repos)],
+          memories: repoMemories(repos, cfg.leadCwd), leadRepo: cfg.memoryCheck.repo.trim(), memoryNotes: readMemoryUpkeeps(cleanupStatus),
           inUse: () => inUsePaths(process.platform, run, process.getuid?.()),
           procs: () => processCommands(process.platform, run),
           uid: process.getuid?.(),
