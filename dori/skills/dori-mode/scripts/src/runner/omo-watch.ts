@@ -61,8 +61,13 @@ const CLOSED_CALLS_MAX = 16;
 const STATUS_POLL_MS = 3_000;
 /** How long to wait for the subscribed terminal's messages before leaving the read to the CLI. */
 export const OMO_MESSAGES_TIMEOUT_MS = 2_000;
-/** How long one `steer` may take to be admitted by the terminal; the other requests wait 1.5 seconds. */
+/** How long the terminal may take to answer one delivery frame of `steer`; the other requests wait 1.5 seconds. */
 export const OMO_STEER_TIMEOUT_MS = 5_000;
+/**
+ * The most `admit_external_message` frames one `steer` sends while the session's turns change under it: naming a turn
+ * takes two, and the rest cover turns that end in between.
+ */
+export const OMO_ADMIT_FRAMES_MAX = 6;
 /** The records after which the status line is read at once: a reply's usage, or a change of the session's jobs. */
 const statusChanges = ["message_end", "turn_end", "agent_end", "session_lifecycle", "session_status"];
 /** The background sources omo names terminal monitors and an active goal by (`waitingOn.background[].source`). */
@@ -936,23 +941,55 @@ export class OmoWatch {
   }
 
   /**
-   * Delivers `text` to omo session `id` as one `steer` frame on its terminal endpoint, the pipe or socket the watch
-   * reads, so a runner on Windows, where omo refuses `omo thread` (it needs a unix socket), can deliver a lane message.
-   * `whenIdle: "start"` steers a running turn and starts one on an idle session, as `omo thread send --mode auto` does.
-   * `key` is the `clientMessageId`: omo answers a retry from its admission receipt, delivering nothing twice.
+   * Delivers `text` to omo session `id` as an `admit_external_message` frame on its terminal endpoint, the pipe or
+   * socket the watch reads, so a runner on Windows, where omo refuses `omo thread` (it needs a unix socket), can
+   * deliver a lane message. The sender is Toodo and `displayText` is the text, so omo's terminal shows it as sent from
+   * Toodo.
+   * `deliverAs: "steer"` joins a running turn and starts one on an idle session; a follow-up would reach the agent only
+   * after its whole run. A session mid-turn answers `turn_conflict` with its turn to a frame naming none or an ended
+   * one, admitting nothing, so the frame is sent again naming that turn, or none once the named turn ended, at most
+   * OMO_ADMIT_FRAMES_MAX frames in all. `key` is the `deliveryId`: omo answers a retry `already_admitted`.
+   * An omo older than the command refuses it as `unsupported`, having admitted nothing, and gets a `steer` frame
+   * instead. No other answer falls back: omo keeps separate id spaces for the two commands, so one message sent through
+   * both can be delivered twice.
    * The endpoint is the subscribed one, else the one whose `list_sessions` names exactly session `id`.
    */
   async steer(id: string, text: string, key: string): Promise<OmoSendResult> {
     const path = this.sessions.get(id)?.endpoint ?? await this.endpointOf(id);
     if (!path) return { kind: "unavailable", reason: "no endpoint" };
+    let turn: string | undefined;
+    for (let sent = 0; sent < OMO_ADMIT_FRAMES_MAX; sent++) {
+      const row = await request(this.deps, path, {
+        id: "d", type: "admit_external_message", sessionId: id, deliveryId: key, text, displayText: text,
+        sender: { kind: "external", platform: "Toodo" }, deliverAs: "steer",
+        ...(turn !== undefined ? { expectedTurnId: turn } : {}),
+      }, this.sends);
+      if (!row) return { kind: "unavailable", reason: "unreachable" };
+      if (row.success !== true) return row.error === "unsupported" ? this.steerFrame(path, text, key) : refusalOf(row);
+      const data = isRecord(row.data) ? row.data : {};
+      const kind = typeof data.kind === "string" ? data.kind : undefined;
+      if (kind === "turn_conflict") {
+        turn = turn === undefined && typeof data.turnId === "string" ? data.turnId : undefined;
+        continue;
+      }
+      if (kind !== "started" && kind !== "steered" && kind !== "queued" && kind !== "held" && kind !== "already_admitted") {
+        return { kind: "unavailable", reason: `omo delivery ${kind ?? "missing"}` };
+      }
+      return { kind: "delivered", delivery: kind, deduplicated: kind === "already_admitted" };
+    }
+    return { kind: "unavailable", reason: "omo delivery turn_conflict" };
+  }
+
+  /**
+   * `steer` for an omo without `admit_external_message`: one `steer` frame, whose `whenIdle: "start"` starts a turn on
+   * an idle session, with `key` as the `clientMessageId` omo answers a retry from.
+   */
+  private async steerFrame(path: string, text: string, key: string): Promise<OmoSendResult> {
     const row = await request(
       this.deps, path, { id: "d", type: "steer", message: text, whenIdle: "start", clientMessageId: key }, this.sends,
     );
     if (!row) return { kind: "unavailable", reason: "unreachable" };
-    if (row.success !== true) {
-      const code = [row.errorCode, row.error].find((value) => typeof value === "string" && value);
-      return { kind: "unavailable", reason: `omo ${code ?? "refused"}` };
-    }
+    if (row.success !== true) return refusalOf(row);
     const data = isRecord(row.data) ? row.data : {};
     const admission = isRecord(data.admission) ? data.admission : {};
     const disposition = [data.disposition, admission.disposition].find((value) => typeof value === "string");
@@ -1072,10 +1109,20 @@ class MessageLines {
 type RequestFrame = { id: "st"; type: "get_state"; observe: true } | { id: "m"; type: "get_messages"; sessionId: string }
   | { id: "l"; type: "list_sessions"; observe: true }
   | { id: "d"; type: "steer"; message: string; whenIdle: "start"; clientMessageId: string }
+  | {
+    id: "d"; type: "admit_external_message"; sessionId: string; deliveryId: string; text: string; displayText: string;
+    sender: { kind: "external"; platform: "Toodo" }; deliverAs: "steer"; expectedTurnId?: string;
+  }
   | ({ id: "a"; type: "extension_ui_response"; uiRequestId: string } & (OmoAnswer | OmoDismissal));
 
 const dataOf = (row: Record<string, unknown> | undefined): Record<string, unknown> | undefined =>
   row?.success === true && isRecord(row.data) ? row.data : undefined;
+
+/** A delivery omo refused (`success: false`), by its error code, else its error. */
+const refusalOf = (row: Record<string, unknown>): OmoSendResult => {
+  const code = [row.errorCode, row.error].find((value) => typeof value === "string" && value);
+  return { kind: "unavailable", reason: `omo ${code ?? "refused"}` };
+};
 
 /**
  * Authenticate a fresh connection for one request and resolve to its response row, or undefined when no reply came. A

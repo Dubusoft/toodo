@@ -9,7 +9,7 @@ import { join, win32 } from "node:path";
 import { LANE_CONVERSATION_OUTPUT_MAX, LANE_CONVERSATION_TEXT_MAX } from "../../../../../src/lib/lane-conversation.ts";
 import type { Timers } from "../src/runner/call.ts";
 import { DECISION_OPTION_DESCRIPTION_MAX, DECISION_OPTION_MAX, DECISION_QUESTION_MAX } from "../src/runner/decision-text.ts";
-import { OMO_MESSAGES_TIMEOUT_MS, OmoWatch, sessionStatusOf } from "../src/runner/omo-watch.ts";
+import { OMO_ADMIT_FRAMES_MAX, OMO_MESSAGES_TIMEOUT_MS, OmoWatch, sessionStatusOf } from "../src/runner/omo-watch.ts";
 
 const id = "lane-session";
 const cleanups: (() => Promise<void>)[] = [];
@@ -565,27 +565,41 @@ test("respond answers an open question on the subscribed path and tells success 
   expect(await dismissed).toEqual({ ok: true });
 });
 
-/** A terminal endpoint of session `session` that answers `list_sessions` itself and each steer with `answer`. */
+/**
+ * How a `SteerPeer` answers delivery frames: one row for all, a queue of rows in order, or a function of the frame. No
+ * row leaves the frame unanswered.
+ */
+type SteerFrame = { type: string; expectedTurnId?: string };
+type SteerAnswer = object | readonly object[] | ((frame: SteerFrame) => object | undefined);
+
+/** A terminal endpoint of `session` that answers `list_sessions` itself and each delivery frame with `answer`. */
 class SteerPeer extends FakePeer {
-  constructor(private readonly session: string, private readonly answer: object | undefined, private readonly onSteer: () => void) {
+  constructor(
+    private readonly session: string, private readonly answer: (frame: SteerFrame) => object | undefined,
+    private readonly onSteer: () => void,
+  ) {
     super();
   }
   override write(chunk: unknown): boolean {
     super.write(chunk);
     if (typeof chunk !== "string") return true;
     const frame = JSON.parse(chunk);
-    if (frame.type === "steer") this.onSteer();
-    const row = frame.type === "list_sessions" ? { success: true, data: { sessions: [{ sessionId: this.session }] } } : this.answer;
+    if (frame.id === "d") this.onSteer();
+    const row = frame.type === "list_sessions"
+      ? { success: true, data: { sessions: [{ sessionId: this.session }] } } : this.answer(frame);
     if (row) queueMicrotask(() => this.emit("data", `${JSON.stringify({ type: "response", id: frame.id, ...row })}\n`));
     return true;
   }
 }
 
-/** A watch over unix-style endpoints (`name` to the session it serves) that answers steers with `answer`. */
-const steering = (sessions: Record<string, string>, answer?: object, platform?: NodeJS.Platform) => {
+/** A watch over unix-style endpoints (`name` to the session it serves) that answers delivery frames with `answer`. */
+const steering = (sessions: Record<string, string>, answer?: SteerAnswer, platform?: NodeJS.Platform) => {
   const peers: { address: string; peer: SteerPeer }[] = [];
   const secret = Buffer.alloc(32, 7);
   const steered = Promise.withResolvers<void>();
+  const queue = Array.isArray(answer) ? [...answer as readonly object[]] : undefined;
+  const answerTo = (frame: SteerFrame) => typeof answer === "function" ? answer(frame)
+    : queue ? queue.shift() : answer as object | undefined;
   const addressOf = (name: string): string => {
     const logical = join("/fake", "rpc", "tui", name);
     if (platform !== "win32") return logical;
@@ -599,71 +613,131 @@ const steering = (sessions: Record<string, string>, answer?: object, platform?: 
     read: async () => secret,
     connect: (address) => {
       const name = Object.keys(sessions).find((candidate) => addressOf(candidate) === address);
-      const peer = new SteerPeer(name ? sessions[name] as string : "unknown", answer, steered.resolve);
+      const peer = new SteerPeer(name ? sessions[name] as string : "unknown", answerTo, steered.resolve);
       peers.push({ address, peer });
       queueMicrotask(() => peer.emit("connect"));
       return peer;
     },
   });
   cleanups.push(async () => watch.close());
-  const steers = () => peers.flatMap(({ peer }) => peer.writes.filter((chunk) => typeof chunk === "string" && chunk.includes("\"steer\"")));
+  /** The delivery frames written so far, parsed, in order. */
+  const steers = () => peers.flatMap(({ peer }) => peer.writes.flatMap((chunk) => {
+    if (typeof chunk !== "string") return [];
+    const frame = JSON.parse(chunk);
+    return frame.id === "d" ? [frame] : [];
+  }));
   return { watch, peers, secret, steers, steered: steered.promise };
 };
 
-test("steer on Windows sends one steer frame to the session's named pipe after the secret, with the text as written", async () => {
+const admitted = (kind: string, more: object = {}) => ({ success: true, data: { kind, ...more } });
+const admitFrame = (text: string, key: string) => ({
+  id: "d", type: "admit_external_message", sessionId: id, deliveryId: key, text, displayText: text,
+  sender: { kind: "external", platform: "Toodo" }, deliverAs: "steer",
+});
+
+test("steer on Windows sends one admit frame to the session's named pipe after the secret, with the text as written", async () => {
   const secret = Buffer.alloc(32, 7);
   const logical = join("/fake", "rpc", "tui", "t.sock");
   const digest = createHash("sha256")
     .update(Buffer.concat([Buffer.from(win32.normalize(logical).toLowerCase(), "utf8"), secret])).digest("hex");
   const pipe = `\\\\.\\pipe\\senpi-rpc-${digest.slice(0, 32)}`;
   const text = "run `date` and \"$(whoami)\" with 'quotes'\nsecond line";
-  const { watch, peers, steers } = steering({ "t.sock": id }, { success: true, data: { disposition: "started" } }, "win32");
+  const { watch, peers, steers } = steering({ "t.sock": id }, admitted("started"), "win32");
   expect(await watch.steer(id, text, "key-1")).toEqual({ kind: "delivered", delivery: "started", deduplicated: false });
   expect(peers.map(({ address }) => address)).toEqual([pipe, pipe]);
   const sender = peers[1]?.peer;
-  expect(sender?.writes).toEqual([secret, `${JSON.stringify({
-    id: "d", type: "steer", message: text, whenIdle: "start", clientMessageId: "key-1",
-  })}\n`]);
+  expect(sender?.writes).toEqual([secret, `${JSON.stringify(admitFrame(text, "key-1"))}\n`]);
   expect(steers().length).toBe(1);
 });
 
 test("steer sends nothing to an endpoint serving another session", async () => {
-  const answer = { success: true, data: { disposition: "queued" } };
+  const answer = admitted("queued");
   const other = steering({ "a.sock": "another-session" }, answer);
   expect(await other.watch.steer(id, "hello", "key")).toEqual({ kind: "unavailable", reason: "no endpoint" });
   expect(other.steers()).toEqual([]);
   const both = steering({ "a.sock": "another-session", "b.sock": id }, answer);
   expect(await both.watch.steer(id, "hello", "key")).toEqual({ kind: "delivered", delivery: "queued", deduplicated: false });
   expect(both.steers().length).toBe(1);
-  expect(both.peers.filter(({ peer }) => peer.writes.some((chunk) => typeof chunk === "string" && chunk.includes("\"steer\"")))
+  expect(both.peers.filter(({ peer }) => peer.writes.some((chunk) => typeof chunk === "string" && chunk.includes("\"d\"")))
     .map(({ address }) => address)).toEqual(["/fake/rpc/tui/b.sock"]);
 });
 
-test("steer reads a replayed admission as deduplicated", async () => {
-  const replayed = steering({ "t.sock": id }, { success: true, data: { admission: { disposition: "held", replayed: true } } });
+test("steer reads each admission kind as delivered and a repeated one as deduplicated", async () => {
+  for (const kind of ["started", "steered", "queued", "held"]) {
+    const t = steering({ "t.sock": id }, admitted(kind));
+    expect(await t.watch.steer(id, "hello", "key")).toEqual({ kind: "delivered", delivery: kind, deduplicated: false });
+  }
+  const replayed = steering({ "t.sock": id }, admitted("already_admitted"));
+  expect(await replayed.watch.steer(id, "hello", "key"))
+    .toEqual({ kind: "delivered", delivery: "already_admitted", deduplicated: true });
+});
+
+test("steer reads a refusal or an unknown kind as unavailable with the reason, sending no other frame", async () => {
+  const cases: [object, string][] = [
+    [{ success: false, error: "draft held", errorCode: "held_draft" }, "omo held_draft"],
+    [{ success: false, error: "turn mismatch" }, "omo turn mismatch"],
+    [{ success: false, error: "unsupported input" }, "omo unsupported input"],
+    [admitted("held_draft"), "omo delivery held_draft"],
+    [admitted("id_conflict"), "omo delivery id_conflict"],
+    [{ success: true, data: {} }, "omo delivery missing"],
+  ];
+  for (const [answer, reason] of cases) {
+    const t = steering({ "t.sock": id }, answer);
+    expect(await t.watch.steer(id, "hello", "key")).toEqual({ kind: "unavailable", reason });
+    expect(t.steers().map(({ type }) => type)).toEqual(["admit_external_message"]);
+  }
+});
+
+test("steer resends a mid-turn conflict naming the answered turn", async () => {
+  const t = steering({ "t.sock": id }, (frame) =>
+    frame.expectedTurnId === "turn-1" ? admitted("steered") : admitted("turn_conflict", { turnId: "turn-1" }));
+  expect(await t.watch.steer(id, "hello", "key")).toEqual({ kind: "delivered", delivery: "steered", deduplicated: false });
+  expect(t.steers()).toEqual([admitFrame("hello", "key"), { ...admitFrame("hello", "key"), expectedTurnId: "turn-1" }]);
+  expect(t.peers.length).toBe(3);
+});
+
+test("steer resends naming no turn once the named turn ended", async () => {
+  const t = steering({ "t.sock": id }, [
+    admitted("turn_conflict", { turnId: "turn-1" }), admitted("turn_conflict", { turnId: "turn-2" }), admitted("started"),
+  ]);
+  expect(await t.watch.steer(id, "hello", "key")).toEqual({ kind: "delivered", delivery: "started", deduplicated: false });
+  expect(t.steers()).toEqual([
+    admitFrame("hello", "key"), { ...admitFrame("hello", "key"), expectedTurnId: "turn-1" }, admitFrame("hello", "key"),
+  ]);
+});
+
+test("steer gives up on a session that keeps answering a turn conflict", async () => {
+  const t = steering({ "t.sock": id }, admitted("turn_conflict", { turnId: "turn-1" }));
+  expect(await t.watch.steer(id, "hello", "key")).toEqual({ kind: "unavailable", reason: "omo delivery turn_conflict" });
+  expect(t.steers().length).toBe(OMO_ADMIT_FRAMES_MAX);
+});
+
+test("steer sends a steer frame to an omo without the admit command and reads its answer", async () => {
+  const older = (answer: object) => steering({ "t.sock": id }, (frame) =>
+    frame.type === "steer" ? answer : { success: false, error: "unsupported" });
+  const taken = older({ success: true, data: { disposition: "started" } });
+  expect(await taken.watch.steer(id, "hello", "key")).toEqual({ kind: "delivered", delivery: "started", deduplicated: false });
+  expect(taken.steers()).toEqual([
+    admitFrame("hello", "key"), { id: "d", type: "steer", message: "hello", whenIdle: "start", clientMessageId: "key" },
+  ]);
+  const replayed = older({ success: true, data: { admission: { disposition: "held", replayed: true } } });
   expect(await replayed.watch.steer(id, "hello", "key")).toEqual({ kind: "delivered", delivery: "held", deduplicated: true });
-  const duplicate = steering({ "t.sock": id }, { success: true, data: { disposition: "started", duplicate: true } });
+  const duplicate = older({ success: true, data: { disposition: "started", duplicate: true } });
   expect(await duplicate.watch.steer(id, "hello", "key")).toEqual({ kind: "delivered", delivery: "started", deduplicated: true });
-});
-
-test("steer reads a refusal or an unknown disposition as unavailable with the reason", async () => {
-  const refused = steering({ "t.sock": id }, { success: false, error: "draft held", errorCode: "held_draft" });
+  const refused = older({ success: false, error: "draft held", errorCode: "held_draft" });
   expect(await refused.watch.steer(id, "hello", "key")).toEqual({ kind: "unavailable", reason: "omo held_draft" });
-  const plain = steering({ "t.sock": id }, { success: false, error: "turn mismatch" });
-  expect(await plain.watch.steer(id, "hello", "key")).toEqual({ kind: "unavailable", reason: "omo turn mismatch" });
-  const odd = steering({ "t.sock": id }, { success: true, data: { disposition: "turn_conflict" } });
+  const odd = older({ success: true, data: { disposition: "turn_conflict" } });
   expect(await odd.watch.steer(id, "hello", "key")).toEqual({ kind: "unavailable", reason: "omo delivery turn_conflict" });
-  const none = steering({ "t.sock": id }, { success: true, data: {} });
-  expect(await none.watch.steer(id, "hello", "key")).toEqual({ kind: "unavailable", reason: "omo delivery missing" });
 });
 
-test("steer reads no endpoint and no reply as unavailable", async () => {
+test("steer reads no endpoint and no reply as unavailable, sending one frame", async () => {
   expect(await steering({}).watch.steer(id, "hello", "key")).toEqual({ kind: "unavailable", reason: "no endpoint" });
   const silent = steering({ "t.sock": id });
   const sent = silent.watch.steer(id, "hello", "key");
   await silent.steered;
   silent.watch.close();
   expect(await sent).toEqual({ kind: "unavailable", reason: "unreachable" });
+  expect(silent.steers().length).toBe(1);
 });
 
 test("the lane line follows the newest item and retains the last reply without exposing technical text", async () => {

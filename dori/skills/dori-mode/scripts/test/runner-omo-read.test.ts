@@ -367,6 +367,25 @@ test("a message steered through the terminal's endpoint is put back by its conte
   expect(sessionWindow(whole(transcript), { cwd: "/repo" }).entries).toEqual(live.entries);
 });
 
+test("an external message keeps its display text, live and from the file", async () => {
+  const items = [user("brief"), assistant(text("one")), assistant(text("two"))];
+  const message = {
+    ...steered("From a / b\nsecond line", "d1"),
+    details: {
+      ...steered("From a / b\nsecond line", "d1").details,
+      sender: { kind: "external", platform: "Toodo" },
+      display_text: "From a / b\nsecond line",
+    },
+  };
+  const transcript = file(
+    fileLine(items[0]!), fileLine(items[1]!), JSON.stringify({ type: "custom_message", ...message }),
+    fileLine(items[2]!),
+  );
+  const live = await readWith(items, transcript);
+  expect(said(live)).toEqual(["user:brief", "assistant:one", "user:From a / b\nsecond line", "assistant:two"]);
+  expect(sessionWindow(whole(transcript), { cwd: "/repo" }).entries).toEqual(live.entries);
+});
+
 test("messages held while the session is stopped show once, where they arrived, before and after it goes on", async () => {
   const notice = (message: object) => JSON.stringify({
     type: "custom", customType: "session-notice", data: { notices: [{ producer: "session_control_delivery", message: { role: "custom", ...message } }] },

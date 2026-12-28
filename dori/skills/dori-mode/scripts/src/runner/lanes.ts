@@ -169,7 +169,7 @@ export type RunnerLanesDeps = {
   readonly respond?: (session: string, call: string, answer: OmoAnswer | OmoDismissal) => Promise<OmoResponse>;
   /**
    * Delivers `text` to omo session `session` through its terminal endpoint (the OmoWatch's `steer`), with `key` as the
-   * endpoint's client message id so a retry deduplicates. It is the win32 delivery path, where omo refuses
+   * endpoint's delivery id so a retry deduplicates. It is the win32 delivery path, where omo refuses
    * `omo thread send`; without it a win32 `send` over RPC is refused ("no omo watch").
    */
   readonly steer?: (session: string, text: string, key: string) => Promise<OmoSendResult>;
