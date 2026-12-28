@@ -197,6 +197,7 @@ function waitingText(raw: string, t: Messages["settings"]["schedules"]): string 
   const runner = /^runner (.+) offline$/.exec(raw);
   if (runner) return t.waitingRunner(runner[1]);
   if (raw === "heavy slot") return t.waitingHeavy;
+  if (raw === "leftover run") return t.waitingLeftover;
   return t.waiting(raw);
 }
 
@@ -246,15 +247,24 @@ function EditJob({
   const m = useMessages();
   const t = m.settings.schedules;
   const [draft, setDraft] = useState(() => draftOf(job, zone));
+  const [rerun, setRerun] = useState(job.rerunInterrupted);
   const saved = draftTiming(draft, zone);
+  const [opened] = useState(saved);
   function submit(event: FormEvent) {
     event.preventDefault();
-    // Only the schedule changes here; the host keeps the description when none is sent.
-    if (saved !== null) onSave({ op: "edit", name: job.name, timing: saved.timing, tz: saved.tz });
+    if (saved === null) return;
+    // The host keeps what is not sent. A saved schedule counts its runs from now, so one left as it was is not sent
+    // with the rerun choice.
+    if (rerun === undefined || rerun === job.rerunInterrupted) onSave({ op: "edit", name: job.name, timing: saved.timing, tz: saved.tz });
+    else if (JSON.stringify(saved) === JSON.stringify(opened)) onSave({ op: "edit", name: job.name, rerunInterrupted: rerun });
+    else onSave({ op: "edit", name: job.name, timing: saved.timing, tz: saved.tz, rerunInterrupted: rerun });
   }
   return (
     <form aria-label={t.editJob(job.name)} className="flex flex-col gap-2 rounded-md border p-2" onSubmit={submit}>
       <ScheduleFields draft={draft} onChange={setDraft} zone={zone} locale={locale} />
+      {rerun !== undefined && (
+        <CheckboxInput size="sm" label={t.rerunInterrupted} description={t.rerunInterruptedHint} value={rerun} onChange={(checked) => setRerun(checked)} />
+      )}
       <div className="flex gap-1">
         <Button changesData size="sm" variant="primary" type="submit" className="pointer-coarse:min-h-11" label={saving ? t.saving : m.common.save} isDisabled={busy || saved === null} />
         <Button size="sm" variant="ghost" className="pointer-coarse:min-h-11" label={m.common.cancel} onClick={onCancel} isDisabled={busy} />
@@ -392,9 +402,9 @@ function AskDori({ onOpenChat }: { onOpenChat: () => void }) {
 /**
  * The Dori supervisor's scheduled jobs (`dori schedule`): each with its schedule, next and
  * last run and result. The owner adds a routine by asking Dori in the chat (`onOpenChat`
- * opens it), and on a job changes only when it runs, runs it now, pauses or resumes it, or
- * removes it; what it does stays as Dori set it up. The supervisor applies a change on its
- * next pass, without a restart. Schedules read and are picked in Dori's display time zone;
+ * opens it), and on a job changes only when it runs and whether a run a restart cut short runs
+ * once more, runs it now, pauses or resumes it, or removes it; what it does stays as Dori set it
+ * up. The supervisor applies a change on its next pass, without a restart. Schedules read and are picked in Dori's display time zone;
  * a cron expression the pickers cannot show is edited as it is, under Advanced.
  */
 export function SchedulesPanel({ active, onOpenChat }: { active: boolean; onOpenChat: () => void }) {

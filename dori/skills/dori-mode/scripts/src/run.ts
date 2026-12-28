@@ -4,10 +4,11 @@ export type Ran = { readonly code: number; readonly out: string; readonly err: s
 /**
  * `timeoutMs` overrides the default for one call; 0 means no limit. `stdin`, when set, is written to the command's stdin.
  * `env` adds variables to the command's environment for this call. `raw` returns stdout as printed instead of trimmed.
+ * `onStart` gets the command's pid once it runs.
  */
 export type RunOptions = {
   readonly cwd?: string; readonly timeoutMs?: number; readonly stdin?: string;
-  readonly env?: Readonly<Record<string, string>>; readonly raw?: boolean;
+  readonly env?: Readonly<Record<string, string>>; readonly raw?: boolean; readonly onStart?: (pid: number) => void;
 };
 export type Runner = (argv: readonly string[], opts?: RunOptions) => Promise<Ran>;
 
@@ -60,6 +61,7 @@ export const makeRunner = (deps: RunDeps): Runner => async (argv, opts = {}) => 
   } catch (e) {
     return { code: 127, out: "", err: e instanceof Error ? e.message : String(e) };
   }
+  opts.onStart?.(p.pid);
   const cancels: (() => Promise<void>)[] = [];
   const collect = async (stream: ReadableStream<Uint8Array>): Promise<string> => {
     const reader = stream.getReader();

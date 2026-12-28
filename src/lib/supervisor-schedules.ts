@@ -30,6 +30,11 @@ export type ScheduledJob = {
   readonly machine: string | null;
   readonly heavy: boolean;
   readonly catchUp: ScheduleCatchUp;
+  /**
+   * Whether a run a restart cut short runs once more by itself; when `false` the lead is told and decides. Absent for
+   * an emit job, which has no command to cut short, and from a server older than the setting.
+   */
+  readonly rerunInterrupted?: boolean;
   /** Disabled: no slot runs until it is resumed. */
   readonly paused: boolean;
   /** Epoch milliseconds of the next slot; `null` while paused or when none is coming. */
@@ -53,15 +58,17 @@ export type NewScheduledJob = ScheduleTiming & {
   readonly command?: string;
   readonly cwd?: string;
   readonly catchUp?: ScheduleCatchUp;
+  readonly rerunInterrupted?: boolean;
 };
 
 /**
- * A change to a job: a new timing (counted from the change, with `tz` for its cron expression), a new description (an
- * empty one removes it), or both. A description alone leaves the schedule as it was.
+ * A change to a job, at least one of: a new timing (counted from the change, with `tz` for its cron expression), a new
+ * description (an empty one removes it), and `rerunInterrupted`. Without a timing the schedule stays as it was.
  */
-export type ScheduleEdit =
-  | { readonly timing: ScheduleTiming; readonly tz?: string; readonly description?: string }
-  | { readonly timing?: undefined; readonly description: string };
+export type ScheduleEdit = { readonly description?: string; readonly rerunInterrupted?: boolean } & (
+  | { readonly timing: ScheduleTiming; readonly tz?: string }
+  | { readonly timing?: undefined } & ({ readonly description: string } | { readonly rerunInterrupted: boolean })
+);
 
 export type ScheduleRequest =
   | { readonly op: "list" }

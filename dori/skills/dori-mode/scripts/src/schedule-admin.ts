@@ -34,16 +34,20 @@ export const setSchedulePaused = (specs: SourceSpecs, name: string, paused: bool
 };
 
 /**
- * Gives a job a new description (an empty one removes it), a new cron expression or interval (and time zone) counted
- * from `now`, or both. A description alone keeps the job's slots as they were.
+ * Gives a job a new description (an empty one removes it), turns `rerunInterrupted` on or off, and gives it a new cron
+ * expression or interval (and time zone) counted from `now`, as far as `edit` names them. Without a new schedule the
+ * job's slots stay as they were.
  */
 export const editSchedule = (specs: SourceSpecs, name: string, edit: ScheduleEdit, now: number): ScheduleSpec => {
   // validateSchedule trims the description and drops an empty one.
-  const described = (spec: ScheduleSpec): Record<string, unknown> => (edit.description === undefined ? spec : { ...spec, description: edit.description });
+  const edited = ({ rerunInterrupted, ...spec }: ScheduleSpec): Record<string, unknown> => ({
+    ...spec, ...(edit.description !== undefined ? { description: edit.description } : {}),
+    ...(edit.rerunInterrupted ?? rerunInterrupted ? { rerunInterrupted: true } : {}),
+  });
   const { timing } = edit;
-  if (timing === undefined) return specs.replace(name, described(findSchedule(specs, name))) as ScheduleSpec;
+  if (timing === undefined) return specs.replace(name, edited(findSchedule(specs, name))) as ScheduleSpec;
   return update(specs, name, now, (spec) => {
-    const { cron: _cron, everySec: _every, ...rest } = described(spec);
+    const { cron: _cron, everySec: _every, ...rest } = edited(spec);
     return { ...rest, ...timing, ...(edit.tz !== undefined ? { tz: edit.tz } : {}) };
   });
 };
@@ -58,6 +62,7 @@ const scheduledJobs = (stateDir: string, now: number): ScheduledJob[] => {
       name: spec.name, kind: spec.kind, description: spec.description ?? null, cron: spec.cron ?? null, everySec: spec.everySec ?? null, tz: spec.tz,
       text: spec.text ?? null, command: spec.command ?? null, cwd: spec.cwd ?? null, machine: spec.machine ?? null,
       heavy: spec.heavy === true, catchUp: spec.catchUp, paused: spec.paused === true,
+      ...(spec.command ? { rerunInterrupted: spec.rerunInterrupted === true } : {}),
       nextRunAt: row.nextRunAt ?? null, lastRunAt: row.lastRunAt ?? null, lastResult: row.lastResult ?? null,
       waiting: row.waiting ?? null, error: entry?.failing ? (entry.lastError ?? "failing") : null,
     };
@@ -79,6 +84,7 @@ const apply = (stateDir: string, request: ScheduleRequest, now: number): void =>
         ...(job.command !== undefined ? { command: commandArgvOf(job.command) } : {}),
         ...(job.cwd !== undefined ? { cwd: job.cwd } : {}),
         ...(job.catchUp !== undefined ? { catchUp: job.catchUp } : {}),
+        ...(job.rerunInterrupted ? { rerunInterrupted: true } : {}),
       });
       return;
     }

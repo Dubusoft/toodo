@@ -112,6 +112,34 @@ describe("SchedulesPanel", () => {
     );
   });
 
+  it("turns rerunning an interrupted command on without the schedule, sends both when both change, and offers it for commands only", async () => {
+    const command = { ...digest, rerunInterrupted: false };
+    const posted = serve([command, { ...digest, name: "brief", command: null, text: "morning brief" }]);
+    renderPanel();
+    const row = await screen.findByRole("listitem", { name: "Dori 정기 실행 gmail-digest" });
+    const open = () => {
+      fireEvent.click(within(row).getByRole("button", { name: "gmail-digest 편집" }));
+      const form = within(row).getByRole("form", { name: "gmail-digest 편집" });
+      const rerun = within(form).getByRole("checkbox", { name: /^재시작으로 끊기면 다시 실행/ });
+      expect(rerun).not.toBeChecked();
+      fireEvent.click(rerun);
+      return form;
+    };
+    fireEvent.click(within(open()).getByRole("button", { name: "저장" }));
+    await vi.waitFor(() => expect(posted).toEqual([{ op: "edit", name: "gmail-digest", rerunInterrupted: true }]));
+    await vi.waitFor(() => expect(within(row).queryByRole("form")).not.toBeInTheDocument());
+    const form = open();
+    chooseOption(within(form).getByRole("combobox", { name: "분" }), "30분");
+    fireEvent.click(within(form).getByRole("button", { name: "저장" }));
+    await vi.waitFor(() =>
+      expect(posted[1]).toEqual({ op: "edit", name: "gmail-digest", timing: { cron: "30 6 * * *" }, tz: "Asia/Seoul", rerunInterrupted: true }),
+    );
+
+    const brief = screen.getByRole("listitem", { name: "Dori 정기 실행 brief" });
+    fireEvent.click(await within(brief).findByRole("button", { name: "brief 편집" }));
+    expect(within(brief).queryByRole("checkbox", { name: /^재시작으로/ })).not.toBeInTheDocument();
+  });
+
   it("offers no form to add a routine, and asks Dori in the chat instead, also while there is none", async () => {
     serve([]);
     const onOpenChat = vi.fn();

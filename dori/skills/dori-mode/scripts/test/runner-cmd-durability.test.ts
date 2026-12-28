@@ -10,6 +10,8 @@ import { RunnerLanes } from "../src/runner/lanes.ts";
 import { observeHost } from "../src/runner/observe.ts";
 import { DEFAULT_POLICY } from "../src/runner/policy.ts";
 import type { CommandStatusState, RunnerEventBodies } from "../src/runner/protocol.ts";
+import { yieldTurn } from "../src/runner/client.ts";
+import { jobRunEffect } from "../src/runner/jobs.ts";
 import { runnerEffects } from "../src/runner/main.ts";
 import { commandDispatcher } from "../src/runner/serve.ts";
 import { RunnerState, STATE_FILE } from "../src/runner/state.ts";
@@ -205,6 +207,76 @@ test("only RPC sends wait for their session; typed text and an answer whose ques
     expect(state.command("expired")?.state).toBe("ambiguous");
     expect(retries).toHaveLength(1);
   } finally {
+    state.close();
+  }
+});
+
+const jobFrame = (cmdId: string, cmdSeq: number) => ({
+  v: 1, runner: "local", gen: 1, epoch: 1, cmdSeq, type: "job.run",
+  body: { cmdId, opKey: cmdId, name: "nightly", command: ["nightly"], cwd: "/repo", timeoutSec: 60, heavy: false },
+});
+const jobPolicy = { ...DEFAULT_POLICY, allowedRoots: ["/repo"], jobs: "allow" } as const;
+
+test("an interrupted job.run is answered once its process is gone, ambiguous, or failed when it outlives its timeout", async () => {
+  const clock = fakeClock(1_000);
+  const dir = runnerDir();
+  const before = new RunnerState(dir, clock);
+  const pids = [41, 42, 43];
+  const running = commandDispatcher({
+    state: before, policy: jobPolicy, realpath: (p) => p, log: () => {}, publish: unexpected,
+    effects: { "job.run": jobRunEffect({
+      run: async (_argv, opts) => { opts?.onStart?.(pids.shift()!); return new Promise<never>(() => {}); },
+      publish: unexpected, now: clock.now, started: (cmdId, job) => { before.recordJob(cmdId, job); },
+    }) },
+  });
+  for (const [i, cmdId] of ["gone", "ends", "stays"].entries()) running(jobFrame(cmdId, i + 1));
+  before.close();
+
+  const state = new RunnerState(dir, clock);
+  try {
+    const alive = new Set([42, 43]);
+    const waiting = new Set<() => boolean>();
+    const published: [string, string][] = [];
+    await resolveInterrupted({
+      ...noSends, waiting, state, now: clock.now, retry: unexpected, started: unexpected, recorded: unexpected, observeLane: unexpected,
+      publish: (body) => { published.push([body.cmdId, body.state]); }, alive: (pid) => alive.has(pid),
+    });
+    const tick = () => { for (const resume of waiting) if (resume()) waiting.delete(resume); };
+    expect(published).toEqual([["gone", "ambiguous"]]);
+    clock.at += 59_999;
+    alive.delete(42);
+    tick();
+    expect(published).toEqual([["gone", "ambiguous"], ["ends", "ambiguous"]]);
+    clock.at += 1;
+    tick();
+    expect(published).toEqual([["gone", "ambiguous"], ["ends", "ambiguous"], ["stays", "failed"]]);
+    expect(waiting.size).toBe(0);
+    // Asked again under its cmdId, the runner answers and starts nothing.
+    commandDispatcher({
+      state, policy: jobPolicy, realpath: (p) => p, log: () => {}, effects: { "job.run": unexpected },
+      publish: (body) => { published.push([body.cmdId, body.state]); },
+    })(jobFrame("gone", 4));
+    expect(published.at(-1)).toEqual(["gone", "ambiguous"]);
+    expect(published).toHaveLength(4);
+  } finally { state.close(); }
+});
+
+test("a job.run that fails while its runner stops stays at intent for the next boot; one that fails otherwise is answered", async () => {
+  for (const stopping of [true, false]) {
+    const state = new RunnerState(runnerDir(), fakeClock(1_000));
+    const settled = Promise.withResolvers<void>();
+    const published: string[] = [];
+    const effect = jobRunEffect({
+      run: async () => ({ code: 143, out: "", err: "" }), publish: (type) => { published.push(type); },
+      stopping: () => { settled.resolve(); return stopping; },
+    });
+    commandDispatcher({
+      state, policy: jobPolicy, realpath: (p) => p, log: () => {}, publish: (body) => { published.push(body.state); }, effects: { "job.run": effect },
+    })(jobFrame("job", 1));
+    await settled.promise;
+    await yieldTurn();
+    expect(published).toEqual(stopping ? [] : ["job.result", "verified"]);
+    expect(state.command("job")?.state).toBe(stopping ? "intent" : "verified");
     state.close();
   }
 });

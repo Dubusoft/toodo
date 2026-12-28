@@ -431,6 +431,8 @@ answers `cmd.result failed RUNNER_CMD_UNSUPPORTED <type>`. Under `jobs: deny` bo
   verified|failed, exitCode, output}` per run (journal only). `output` is capped at 64 KiB and `err` at 4 KiB, cut on
   a UTF-8 character boundary. `heavy: true` is not supported on a runner and fails before anything runs. The
   supervisor allows 30 s past `timeoutSec`; a failed or malformed answer is `RUNNER_JOB_REFUSED runner=<label>`.
+  A scheduled job's `cmdId` is `job.run:schedule:<name>:<slot>:<attempt>`, so a restarted supervisor can ask for the
+  answer of a run it had sent.
 - `tool.job` installs or updates hc or omo (`install`), or signs in omo provider `provider` (an omo provider id) the way
   `auth` names (`login`, tool `omo`; refused unless omo there lists it and it is not `blocked`), on the runner's host for
   Settings > Dori, the same way the supervisor does on its own host (`src/tool-jobs.ts`: hc's installer
@@ -1077,6 +1079,10 @@ stays. An unowned empty terminal named for a pending launch is also closed.
   30 seconds, the time the new watch gets to read omo's open calls, the call counts as closed. The answer is then
   `ambiguous`: it may have closed the call as a comment or through keys on screen, neither deduplicated against
   steered text. A dismissal (`cancelled`) is retried even then, as its only text goes under the omo key.
+- **`job.run`:** never retried by the runner. It records the command's process as it starts, answers `ambiguous` once
+  that process is gone, and `failed` if it still runs past its timeout (a command can outlive its runner on macOS). A
+  command that fails while the runner stops is left at intent, since the stop may have killed it. The supervisor runs
+  a scheduled job with `--rerun-interrupted on` once more on that `ambiguous`, under a new `cmdId`.
 - **Other commands:** they are `ambiguous`.
 
 Retries require a stored frame less than ten minutes from the original intent, so repeated crashes cannot loop

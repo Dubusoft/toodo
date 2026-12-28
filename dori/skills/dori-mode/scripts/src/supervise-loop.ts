@@ -53,7 +53,7 @@ import { autopilotLocalStateKey, closedAttempts, ledgerRows, markFollowedUp, unf
 import { judgeCandidates, liveJudgeDeps, RECONCILE_JOB } from "./autopilot-cli.ts";
 import { AUTOPILOT_FOLLOWUP_MS, AUTOPILOT_KICK_EVENTS, AutopilotTick } from "./autopilot-tick.ts";
 import { liveExecutorDeps, reconcileExecutions, runExecutor } from "./autopilot-executor.ts";
-import { pidAlive, releaseSlot, trySlot } from "./heavy-slot.ts";
+import { pidAlive, releaseOwnSlots, releaseSlot, trySlot } from "./heavy-slot.ts";
 import { ToodoEvents } from "./toodo-events.ts";
 import { openOperations, type OperationStore } from "./operations.ts";
 import { routeReports } from "./lane-reports.ts";
@@ -277,18 +277,20 @@ const checkSuperviseConfig = (deps: FlowDeps): void => {
  * Every built-in enqueues through the source registry, which records its last event and errors. The schedule sources
  * run too, each run an operation row; a heavy job takes a heavy slot like `dori heavy`, without waiting for one.
  */
-const openEventSources = (deps: FlowDeps, supervisor: Supervisor, ops: OperationStore, remote: RunnerCall, home: string): EventSources => {
+const openEventSources = (deps: FlowDeps, supervisor: Supervisor, ops: OperationStore, remote: RunnerCall, home: string, stop: AbortSignal): EventSources => {
+  // One heavy-slot directory per host, shared with the lanes' `dori heavy`.
+  const heavyDir = heavyDirOf(home || homedir());
+  releaseOwnSlots({ dir: heavyDir, slots: deps.config.heavySlots, pid: process.pid });
   // The host's load only (no pane count): a scheduled heavy job's maxLoad.
   const heavyLoad = async (): Promise<number> => (await sampleHost(deps.run, diskGuardPath(deps.config), async () => -1)).load1;
   return new EventSources({
     stateDir: deps.config.stateDir, enqueue: (id, line, meta) => supervisor.enqueue(id, line, meta), now: deps.clock.now, run: deps.run,
     policy: deps.tunables.eventPolicy, log: (line) => { console.error(line); }, remote,
     schedules: {
-      operations: ops, journaled: (id: string) => supervisor.journaled(id),
+      operations: ops, journaled: (id: string) => supervisor.journaled(id), stop,
       heavy: {
         take: async (label: string) => (await trySlot({
-          // One heavy-slot directory per host, shared with the lanes' `dori heavy`.
-          dir: heavyDirOf(home || homedir()), slots: deps.config.heavySlots, maxLoad: deps.config.heavyMaxLoad, clock: deps.clock,
+          dir: heavyDir, slots: deps.config.heavySlots, maxLoad: deps.config.heavyMaxLoad, clock: deps.clock,
           load: heavyLoad, alive: pidAlive, pid: process.pid,
         }, label)) ?? undefined,
         release: releaseSlot,
@@ -739,7 +741,7 @@ export const supervise = async (
     deps = await ensureLeadPane(deps, supervisor);
     const ops = scheduleOps = probe.step("schedules", () => openOperations(deps.config));
     const home = process.env.HOME ?? "";
-    const registry = sources = openEventSources(deps, supervisor, ops, hubCall, home);
+    const registry = sources = openEventSources(deps, supervisor, ops, hubCall, home, AbortSignal.any([signal, stop.signal]));
     const enqueueSweep = registry.enqueueFor("sweeps");
     const enqueueWait = registry.enqueueFor("waits");
     const laneMessageStore = (): LaneMessageStore => (laneMessages ??= openLaneMessages(deps.config));

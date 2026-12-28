@@ -11,7 +11,8 @@ import { COMMAND_RETENTION_MS } from "./durability.ts";
  *   before its effect;
  * - `commands`: a start or recovery keeps its original frame only while at intent, for bounded restart retries.
  *   The intent is committed before the effect, the result after it. `result` holds the detail text and
- *   `result_json` the optional structured result, so a resent cmdId can be answered again in full;
+ *   `result_json` the optional structured result, so a resent cmdId can be answered again in full. `job_json` holds
+ *   the process a `job.run` started, for the boot after a restart;
  * - `cmdAck`: the highest `cmdSeq` such that no `cmdSeq` up to it is still at intent. A `cmdSeq` below the highest one
  *   recorded that has no row at all never arrives later (the supervisor issues them in order on one connection at a
  *   time and never reuses one, and every row is recorded when its frame is read), so it does not hold the cursor
@@ -21,6 +22,8 @@ import { COMMAND_RETENTION_MS } from "./durability.ts";
 export const STATE_FILE = "state.sqlite";
 
 export type CommandRowState = "intent" | CommandOutcome;
+
+export type CommandJob = { readonly pid: number; readonly until: number };
 
 export type CommandRecord = {
   readonly cmdId: string;
@@ -32,6 +35,8 @@ export type CommandRecord = {
   readonly state: CommandRowState;
   /** Rechecked by the dispatcher before a restart retry, including policy and epoch. */
   readonly frame?: unknown;
+  /** The process a `job.run` started, and when its timeout ends it. */
+  readonly job?: CommandJob;
   readonly result?: string;
   /** The structured result stored with the final state (`result_json`); absent on old rows and detail-only results. */
   readonly resultValue?: JsonValue;
@@ -53,11 +58,12 @@ type CommandRow = {
   result: string | null;
   result_json: string | null;
   frame_json: string | null;
+  job_json: string | null;
   at: number;
   updated_at: number;
 };
 
-const COLUMNS = "cmdId, cmdSeq, type, key, epoch, state, result, result_json, frame_json, at, updated_at";
+const COLUMNS = "cmdId, cmdSeq, type, key, epoch, state, result, result_json, frame_json, job_json, at, updated_at";
 
 /** A stored result or frame that does not parse reads as absent rather than breaking the record. */
 const parseStored = (text: string | null): JsonValue | undefined => {
@@ -68,6 +74,7 @@ const parseStored = (text: string | null): JsonValue | undefined => {
 const toRecord = (row: CommandRow): CommandRecord => {
   const resultValue = parseStored(row.result_json);
   const frame = parseStored(row.frame_json);
+  const job = parseStored(row.job_json) as CommandJob | undefined;
   return {
     cmdId: row.cmdId,
     cmdSeq: row.cmdSeq,
@@ -76,6 +83,7 @@ const toRecord = (row: CommandRow): CommandRecord => {
     epoch: row.epoch,
     state: row.state as CommandRowState,
     ...(frame === undefined ? {} : { frame }),
+    ...(job === undefined ? {} : { job }),
     ...(row.result === null ? {} : { result: row.result }),
     ...(resultValue === undefined ? {} : { resultValue }),
     at: row.at,
@@ -113,11 +121,14 @@ export class RunnerState {
         at INTEGER NOT NULL,
         updated_at INTEGER NOT NULL,
         result_json TEXT,
-        frame_json TEXT
+        frame_json TEXT,
+        job_json TEXT
       );
     `);
-    if (!this.db.query("SELECT 1 FROM pragma_table_info('commands') WHERE name = 'frame_json'").get()) {
-      this.db.exec("ALTER TABLE commands ADD COLUMN frame_json TEXT");
+    for (const column of ["frame_json", "job_json"]) {
+      if (!this.db.query("SELECT 1 FROM pragma_table_info('commands') WHERE name = ?").get(column)) {
+        this.db.exec(`ALTER TABLE commands ADD COLUMN ${column} TEXT`);
+      }
     }
   }
 
@@ -172,6 +183,11 @@ export class RunnerState {
           intent.frame === undefined ? null : JSON.stringify(intent.frame));
       return { fresh: true as const };
     }).immediate();
+  }
+
+  /** Commits the process a `job.run` started. */
+  recordJob(cmdId: string, job: CommandJob): void {
+    this.db.query("UPDATE commands SET job_json = ? WHERE cmdId = ?").run(JSON.stringify(job), cmdId);
   }
 
   /** Commits the final state, the detail and (optionally) the structured result of a recorded command. */
