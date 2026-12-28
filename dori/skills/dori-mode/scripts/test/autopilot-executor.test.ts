@@ -1,6 +1,6 @@
 import { Database } from "bun:sqlite";
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -591,6 +591,16 @@ test("a lead file the description names but cannot ship stops the task before it
   const h = harness(task({ description: `Work from \`${file}\`.` }));
   expect((await runExecutor(h.fresh(), [12]))[0]).toMatchObject({ kind: "review", reasons: [`lane-file-missing:${file}`] });
   expect([h.calls.start, h.calls.admit]).toEqual([0, 0]);
+});
+
+test("the launched brief names the plan file a prerequisite's lane left", async () => {
+  const plan = join(dir, "research", "ap-3-1", "plan.md");
+  mkdirSync(dirname(plan), { recursive: true });
+  writeFileSync(plan, "the plan");
+  const h = harness(task({ dependsOn: [3] }));
+  h.dependencies([task({ id: 3, status: "done", resolution: "completed", refs: ["lane:ap-3-1"] })]);
+  expect(await runExecutor({ ...h.fresh(), stateDir: join(dir, "state") }, [12])).toEqual([{ taskId: 12, laneKey: KEY, kind: "launched" }]);
+  expect(h.inputs[0]).toMatchObject({ briefText: expect.stringContaining(`\`${plan}\``) });
 });
 
 test("an unmatched research glob in the description does not hold the task", async () => {

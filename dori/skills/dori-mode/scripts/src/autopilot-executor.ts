@@ -12,7 +12,7 @@ import { type AutopilotDeps, EXECUTE_ACTION as EXECUTE, autopilotLaunchLockPath,
 import { type AutopilotContract, type LanePolicy, planTask, REPO_MISMATCH_FIX, taskRepo } from "./autopilot-plan.ts";
 import type { FlowDeps } from "./done-flow.ts";
 import { type LaunchInput, SandboxRefusal, type TaskLaunch, validateLaunch } from "./launch.ts";
-import { laneReportFile, missingLaneFiles } from "./lane-files.ts";
+import { laneReportFile, missingLaneFiles, prerequisitePlans } from "./lane-files.ts";
 import { admitLaunch, createLaunchWorktree, type LaunchOutcome, placeLaunch, type PlacedLaunch } from "./launch-service.ts";
 import { type Observed, type Operation, type OperationSpec, type OperationStore, perform, plan, reconcile, settleOperation } from "./operations.ts";
 import type { Lane } from "./registry.ts";
@@ -186,7 +186,7 @@ const prepare = async (deps: ExecutorDeps, taskId: number, attempt: number) => {
   const repoFacts = repo && deps.repoFacts ? await deps.repoFacts(repo) : undefined;
   const planned = planTask({
     task, tasks: new Map(tasks.map((t) => [t.id, t])), config: deps.config, workspaceRepository, reportFile,
-    ...(repoFacts ? { repoFacts } : {}),
+    plans: prerequisitePlans(deps.stateDir, tasks), ...(repoFacts ? { repoFacts } : {}),
   });
   if (planned.kind === "review") return planned;
   const reasons: string[] = [];

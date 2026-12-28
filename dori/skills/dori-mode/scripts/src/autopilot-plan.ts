@@ -158,6 +158,8 @@ type PlanInput = {
   readonly task: ToodoTask;
   /** Toodo tasks by id; the task's dependencies are looked up here for the brief. */
   readonly tasks: ReadonlyMap<number, ToodoTask>;
+  /** The lead-host plan files the dependencies left, by task id (lane-files.ts prerequisitePlans). */
+  readonly plans?: ReadonlyMap<number, string>;
   readonly config: Pick<AutopilotConfig, "mergeBase">;
   /** The task workspace's `repository` (ToodoClient.workspaceRepository): free text, used only when it names a GitHub repo. */
   readonly workspaceRepository?: string | null;
@@ -322,7 +324,7 @@ export const taskContract = (input: PlanInput, options: ContractOptions): Plan =
     ...(oracle.applies ? { oracle: oracle.reason } : {}), ...(blog.applies ? { blog: blog.reason } : {}),
     approvedVersion,
   };
-  return { kind: "ready", contract, brief: renderBrief(task, contract, input.tasks, config.mergeBase, allowedBase), policy };
+  return { kind: "ready", contract, brief: renderBrief(task, contract, input, allowedBase), policy };
 };
 
 const bullet = (text: string): string => `- ${text.trim().replace(/\n/g, "\n  ")}`;
@@ -332,12 +334,13 @@ const bullet = (text: string): string => `- ${text.trim().replace(/\n/g, "\n  ")
  * other refs, its decision notes (an owner decision answered before the lane starts), and the execution contract (with
  * the oracle and blog-post narrative bullets when they apply). `dori launch` appends the lane footer (reporting, Done,
  * worktree rules, or for a conversation lane a pointer to the lane skill that holds them), so the brief does not repeat
- * it. `mergeBase` is the configured one and `ownBase` the repo's own base: a contract on the repo's default branch (a
- * repo without the merge base), one on a feature base (the owner merges its PR) and one without CI each get a line
- * saying so.
+ * it. A dependency that left a plan file names its exact path, which the launch ships to the lane like any lead file the
+ * description names. `config.mergeBase` is the configured one and `ownBase` the repo's own base: a contract on the
+ * repo's default branch (a repo without the merge base), one on a feature base (the owner merges its PR) and one
+ * without CI each get a line saying so.
  */
 const renderBrief = (
-  task: ToodoTask, contract: AutopilotContract, tasks: ReadonlyMap<number, ToodoTask>, mergeBase: string, ownBase: string = mergeBase,
+  task: ToodoTask, contract: AutopilotContract, { tasks, plans, config: { mergeBase } }: PlanInput, ownBase: string,
 ): string => {
   const out: string[] = [`# ${task.title.trim()} (Toodo #${task.id})`, "", task.description.trim(), "", "## 완료 기준"];
   out.push(...task.criteria.map((c) => bullet(`${c.text} (${c.kind}${c.target ? `: ${c.target}` : ""})`)));
@@ -345,8 +348,9 @@ const renderBrief = (
   if (deps.length > 0) {
     out.push("", "## 의존성");
     for (const id of deps) {
-      const dep = tasks.get(id);
+      const dep = tasks.get(id), planFile = plans?.get(id);
       out.push(bullet(dep ? `#${id} ${dep.title} (${dep.status}${dep.resolution ? `, ${dep.resolution}` : ""})` : `#${id}`));
+      if (planFile) out.push(`  - 계획 파일: \`${planFile}\`. 작업을 시작하기 전에 끝까지 읽고 따른다. 이 태스크의 설명이나 완료 기준과 다르면 설명과 완료 기준이 우선한다.`);
     }
   }
   const other = task.refs.filter((r) => {
