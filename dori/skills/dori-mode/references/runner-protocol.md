@@ -60,6 +60,11 @@ and with it `githubApp: true`, kept only for older runners that read it: a curre
 receipt, and a successful sealed `secret.value` also carries `githubApp: true` for them. GitHub tokens are filtered from
 every grant whatever the field says, and no launch line exports `DORI_GITHUB_APP`.
 
+A `github.op` is one of `pr-create`, `pr-status`, `push` and `fetch`, allowed only for the repo and branch of the
+lane's `pr` Done signal. The supervisor runs a PR operation itself with the `gh` sign-in of its host. For a push or
+fetch it only grants the repo and branch; the runner then runs git outside the sandbox with its machine's own git
+sign-in. No credential crosses the link.
+
 A runner advertising `lane-activity-v1` in `hello.features` sends `lane.activity` only after receiving
 `trackActivity: true` in that connection's `hello.ok`. This is a live control frame, never queued or journaled.
 Every two seconds it samples each owned working lane's conversation watch and sends only changed lines
@@ -1127,7 +1132,7 @@ accepted report in its outbox as `lane.report`. `heavy` takes the host's `~/.too
 the supervisor's scheduled heavy jobs use, so there's one heavy count per machine.
 
 **Secrets.** The lane socket also takes `secret`: `{"kind": "secret", "key": "<key>", "token": "<token>"}`,
-sent by the lane's `dori secret env` (the launch line's, which exports only the `LAUNCH_ENV_SECRETS` values, `GH_TOKEN` and `GITHUB_TOKEN`; any other call prints only the names). It carries no names and means every store value; the token is checked
+sent by the lane's `dori secret env` (the launch line's, which exports no stored value; any other call prints only the names). It carries no names and means every store value; the token is checked
 first. A grant replies `{"ok": true, "values": {"NPM_TOKEN": "...", ...}}`;
 a refusal replies `{"ok": false, "code": "RUNNER_SECRET_DENIED", "detail": "..."}` (or `RUNNER_SECRET_FAILED`). The
 local runner answers from its own store. A remote runner asks the supervisor over the link (below). The lane reply is never journaled,

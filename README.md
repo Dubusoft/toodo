@@ -113,6 +113,9 @@ The web app lists these with `?`. Letter shortcuts do nothing while you type in 
 - A current browser to use the web app
 - git, for Dori: the install script sets Dori up with Toodo, with omo and hc (see
   [dori/README.md](dori/README.md))
+- [gh](https://cli.github.com), for Dori's GitHub work: signed in on the Toodo host
+  (`gh auth login`, `gh auth setup-git`). Every other machine that runs agents needs a git
+  sign-in for GitHub. The toodo.dev GitHub App only delivers webhooks.
 
 Without a terminal, get the desktop app for your system from
 [toodo.dev](https://toodo.dev/#install): it installs and starts the server for you (see

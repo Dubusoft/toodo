@@ -48,11 +48,11 @@ in a new data directory.
   it. The supervisor still reads GitHub itself before acting, so a lost event only delays a
   reaction. A machine that is not the account's server gets `403` and reads again after 30
   minutes; the journal shows one `HOST_GITHUB_EVENTS` line per change of state.
-- The supervisor Worker sends `github-token` requests to the host for one repository and
-  purpose. The host authenticates to toodo.dev with the machine token and returns only
-  the short-lived GitHub App installation token and its metadata to the requesting Worker.
-  It caches only `observe` tokens in memory until five minutes before expiry and clears
-  them on sign-out or account change. Each write gets a fresh token.
+- The GitHub App only delivers those events. The supervisor opens, reads, and merges pull
+  requests and closes issues with the `gh` CLI on this machine, as the account `gh` uses
+  for github.com (`GH_TOKEN` or `GITHUB_TOKEN` when set, else its active account). So the
+  Toodo host needs `gh`, signed in with `gh auth login`, and git's GitHub sign-in
+  (`gh auth setup-git`); `dori doctor` checks both.
 
 The journal (`journalctl --user -u toodo.service`) shows `HOST_LISTENING`, the core's
 `toodo-server ... listening on` line, `SUPERVISOR_ENV <n> entries from ~/.toodo/env`,

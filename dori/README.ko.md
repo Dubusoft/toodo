@@ -45,7 +45,9 @@ bash -c "$(curl -fsSL https://raw.githubusercontent.com/Dubusoft/toodo/main/dori
 - [bun](https://bun.sh) 1.3 이상, git
 - hc(herdr-core): 리드와 레인이 돌아가는 헤드리스 터미널 런타임 (`curl -fsSL https://releases.herdr.dev/core/install.sh | sh`)
 - 스킬을 읽는 코딩 에이전트 ([OmO](https://github.com/code-yeongyu/oh-my-openagent) 기준으로 만들었고, 에이전트 실행 명령은 설정으로 바꿀 수 있습니다)
-- 저장소에 설치한 toodo.dev GitHub App: Toodo 호스트의 슈퍼바이저는 GitHub를 이 앱으로만 읽고 씁니다(`gh` CLI는 쓰지 않으며, 단독 `dori supervise`와 리드가 직접 돌리는 CLI 확인은 GitHub 작업을 건너뛰거나 거절합니다). 배포 버전 확인용 `npm`
+- Toodo 호스트에 로그인된 [gh](https://cli.github.com)(`gh auth login`, `gh auth setup-git`): 슈퍼바이저가 이것으로 풀 리퀘스트를 열고 읽고 병합하며 이슈를 닫으므로, 그 계정으로 표시됩니다
+- 레인을 실행하는 모든 머신의 GitHub용 git 로그인: 레인의 러너가 대신 push와 fetch를 합니다(`dori git push|fetch`, Git LFS 객체는 업로드하지 않습니다). 레인에는 어떤 토큰도 전달되지 않으며, `dori doctor`가 두 로그인을 모두 확인합니다
+- 저장소에 설치한 toodo.dev GitHub App: 웹훅(PR과 CI 알림)만 전달합니다. 배포 버전 확인용 `npm`
 
 호스트 감시는 macOS에서 전부 동작합니다. 리눅스에서는 부하와 디스크만 보고, 메모리와 스왑은 알 수 없음으로 나옵니다.
 

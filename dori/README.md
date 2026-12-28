@@ -45,7 +45,9 @@ Then open your agent and say "Dori mode".
 - [bun](https://bun.sh) 1.3 or newer, and git
 - hc (herdr-core), the headless terminal runtime the lead and the lanes run in: `curl -fsSL https://releases.herdr.dev/core/install.sh | sh`
 - a coding agent that loads skills (built for [OmO](https://github.com/code-yeongyu/oh-my-openagent); the agent command is configurable)
-- the toodo.dev GitHub App installed on your repos: the supervisor in the Toodo host reads and writes GitHub only through it (the `gh` CLI is not used; a standalone `dori supervise` and the lead's own CLI checks skip or refuse GitHub work); `npm` for published versions
+- [gh](https://cli.github.com) on the Toodo host, signed in (`gh auth login`, `gh auth setup-git`): the supervisor opens, reads and merges pull requests and closes issues with it, so they show that account
+- a git sign-in for GitHub on every machine that runs lanes: the lane's runner pushes and fetches for it (`dori git push|fetch`, which does not upload Git LFS objects); no token reaches a lane, and `dori doctor` checks both sign-ins
+- the toodo.dev GitHub App installed on your repos, which only delivers webhooks (PR and CI updates); `npm` for published versions
 - a running toodo-server on the same host: the owner talks to Dori in its web app
 
 macOS gets the full host guard. On Linux, load and disk work, and memory and swap read as unknown.
