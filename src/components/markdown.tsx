@@ -175,13 +175,29 @@ const components: Components = {
   h5: ({ children }) => <h6 className={heading}>{children}</h6>,
   h6: ({ children }) => <h6 className={heading}>{children}</h6>,
   p: ({ children }) => <p>{breakable(children)}</p>,
-  li: ({ className, children }) => <li className={className}>{breakable(children)}</li>,
+  li: ({ className, value, children }) => (
+    <li className={className} value={value}>
+      {breakable(children)}
+    </li>
+  ),
   a: ({ href, children }) => <Link href={href}>{breakable(children)}</Link>,
   img: ({ src, alt }) => <ImageLink src={src} alt={alt} />,
   ul: ({ className, children }) => (
     <ul className={cn("list-disc pl-5", className === "contains-task-list" && "list-none pl-0.5")}>{children}</ul>
   ),
-  ol: ({ children }) => <ol className="list-decimal pl-5">{children}</ol>,
+  ol: ({ node, start, children }) => {
+    // The numbers hang in the left padding, which holds one digit; `remarkListNumbers` counts the digits.
+    const extra = Number(node?.properties.dataNumberDigits ?? 1) - 1;
+    return (
+      <ol
+        start={start}
+        className="list-decimal pl-5"
+        style={extra > 0 ? { paddingLeft: `calc(var(--spacing) * 5 + ${extra}ch)` } : undefined}
+      >
+        {children}
+      </ol>
+    );
+  },
   input: ({ type, checked }) => type === "checkbox" ? <Checkbox checked={checked} /> : null,
   blockquote: ({ children }) => (
     // Its paragraphs take its muted color rather than the color the theme gives every paragraph.
@@ -278,6 +294,32 @@ function remarkPathBackslashes() {
   return (tree: Root, file: { value: unknown }) => keepPathBackslashes(tree, String(file.value));
 }
 
+function keepListNumbers(parent: Parent, source: string) {
+  for (const child of parent.children) {
+    if (child.type === "list" && child.ordered) {
+      const written = child.children.map((item) => parseInt(source.slice(item.position?.start.offset), 10));
+      // Repeating one number ("1. 1. 1.") is Markdown's way to ask for automatic numbering.
+      const automatic = written.every((number) => number === written[0]);
+      if (!automatic) {
+        child.children.forEach((item, index) => {
+          item.data = { ...item.data, hProperties: { value: String(written[index]) } };
+        });
+      }
+      const widest = automatic ? (child.start ?? 1) + written.length - 1 : Math.max(...written);
+      child.data = { ...child.data, hProperties: { dataNumberDigits: String(widest).length } };
+    }
+    if ("children" in child) keepListNumbers(child, source);
+  }
+}
+
+/**
+ * Shows the items of an ordered list under the numbers written for them: a list may resume at 2 after a paragraph,
+ * and CommonMark merges un-indented lists that each start at 1 into one that would count straight through.
+ */
+function remarkListNumbers() {
+  return (tree: Root, file: { value: unknown }) => keepListNumbers(tree, String(file.value));
+}
+
 // A Markdown file read on its own, under the title of the dialog that shows it: its top two heading
 // levels stand out as a document's, and its web images show, requested without the app's address
 // as the referrer and, on an https page, over https (see `DocumentImage`). Raw HTML stays text here too.
@@ -301,10 +343,15 @@ const documentComponents: Components = {
 // and ranges (10~20), and remark-gfm's default strikes everything between two of them.
 // The plugin lists are constants, so react-markdown keeps its processor between renders. Backslashes go back
 // before task numbers split the text, while its nodes still point into the source.
-const gfmPlugins: Options["remarkPlugins"] = [[remarkGfm, { singleTilde: false }], remarkPathBackslashes];
+const gfmPlugins: Options["remarkPlugins"] = [
+  [remarkGfm, { singleTilde: false }],
+  remarkPathBackslashes,
+  remarkListNumbers,
+];
 const gfmTaskNumberPlugins: Options["remarkPlugins"] = [
   [remarkGfm, { singleTilde: false }],
   remarkPathBackslashes,
+  remarkListNumbers,
   remarkTaskNumbers,
 ];
 
