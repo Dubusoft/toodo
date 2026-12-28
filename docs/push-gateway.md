@@ -210,8 +210,7 @@ To run it on a device, the Apple Developer account needs:
 - A provisioning profile for each App ID, both from the same team so the shared group matches. Automatic signing
   makes them once the team is set on both targets.
 
-None of this delivers anything until the gateway has its `APNS_*` secrets (see
-[Gateway Configuration](#gateway-configuration)).
+Delivery also needs the gateway's `APNS_*` secrets (see [Gateway Configuration](#gateway-configuration)).
 
 ## The Android App
 
@@ -319,8 +318,11 @@ npx wrangler secret put FCM_SERVICE_ACCOUNT_JSON  # project_id, client_email, pr
 ```
 
 A platform with any of its secrets missing answers `503 unavailable`. `GET https://push.toodo.dev/healthz` reports
-`apns` and `fcm` as `true` once each is configured. FCM is configured; the APNs key doesn't exist yet, so `apns`
-stays `false` and iOS delivery answers `503 unavailable` until its secrets are set.
+`apns` and `fcm` as `true` once each is configured; both are at `push.toodo.dev`. Its APNs key covers the sandbox and
+production environments, since the gateway sends to both with one key.
+
+An iPhone whose registration was refused with `503` doesn't register again by itself once notifications are allowed:
+turn on Receive notifications on this device in Settings > Notifications.
 
 ## Server Configuration
 
@@ -350,5 +352,8 @@ The same run minted an FCM OAuth 2.0 token inside the Worker (RS256 through WebC
 send was refused only because that project had the FCM API disabled.
 
 Local `wrangler dev` doesn't negotiate HTTP/2 upstream (cloudflare/workerd#4841), so APNs delivery works only when
-deployed. FCM HTTP v1 also takes HTTP/1.1, so it isn't affected (not measured locally). A push actually arriving on a device hasn't been measured: that needs the APNs key, a
-Toodo Firebase project, and the apps.
+deployed. FCM HTTP v1 also takes HTTP/1.1, so it isn't affected (not measured locally).
+
+`push.toodo.dev` was measured with its APNs key on 2026-12-28: a push to a made-up token came back
+`400 BadDeviceToken` from both environments, while APNs answers a bad provider token `403 InvalidProviderToken`. So
+APNs accepts the gateway's key. A push arriving on an iPhone hasn't been measured.

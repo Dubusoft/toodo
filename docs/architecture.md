@@ -610,7 +610,7 @@ or in Quick Look (iOS), whose share button saves it. A release build is signed w
 `TOODO_ANDROID_KEYSTORE_FILE`, `TOODO_ANDROID_KEYSTORE_PASSWORD`, `TOODO_ANDROID_KEY_ALIAS`, and
 `TOODO_ANDROID_KEY_PASSWORD` name the upload key, whose certificate fingerprint
 `assetlinks.json` lists. Push needs APNs signing (the iOS target's `App.entitlements` sets
-`aps-environment`) and `android/app/google-services.json`, both supplied later; without that
+`aps-environment`) and `android/app/google-services.json`, supplied later; without that
 file the Android build skips the google-services plugin.
 
 ##### Android release (Play internal testing)
