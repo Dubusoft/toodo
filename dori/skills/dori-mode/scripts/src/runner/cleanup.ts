@@ -8,6 +8,7 @@ import { preservesWork } from "../registry.ts";
 import type { Runner } from "../run.ts";
 import { sweepArtifacts } from "./cleanup-artifacts.ts";
 import { type DevCacheTarget, type Proc, sweepDevCaches } from "./cleanup-dev-caches.ts";
+import { localGit } from "./clean-git.ts";
 import { writeRunnerFile } from "./fs-safety.ts";
 import { DAY_MS, HOUR_MS } from "../time-ms.ts";
 import { errText } from "../line-text.ts";
@@ -21,7 +22,7 @@ import { errText } from "../line-text.ts";
  * - headless browser profiles (`.<id>.bun-chrome` in a temp dir): 2 hours;
  * - omo sessions (`~/.omo/agent/sessions/<cwd>/*.jsonl` and their `-artifacts` dirs) untouched for 14 days are moved to
  *   `~/.omo/agent/sessions-archive/<cwd>/`, and empty `-artifacts` dirs and empty dirs under the runner's `evidence/` go;
- * - omo memory agents (`~/.omo/memory/agents/<slug>-<hash>`) untouched for 30 days;
+ * - omo memory agents (`~/.omo/memory/agents/<slug>-<hash>`) whose last commit is 30 days old (agentAge);
  * - `git worktree prune` in every repo the runner knows (drops records of worktrees whose directory is gone);
  * - `node_modules` of the worktrees of lanes the registry records as closed, once the lane's last activity is 3 days
  *   old and the worktree has not changed for 6 hours (closedNodeModules; `report` by default);
@@ -30,10 +31,11 @@ import { errText } from "../line-text.ts";
  * - developer caches (cleanup-dev-caches.ts, `report` by default): macOS Xcode DerivedData and iOS DeviceSupport folders,
  *   unavailable simulators through `xcrun simctl delete unavailable`, and the bun, npm and pnpm caches through
  *   `bun pm cache rm`, `npm cache verify` and `pnpm store prune` only.
- * Never removed: anything outside those roots, the Toodo root's `secrets` (and a legacy `~/.dori/secrets`), `~/.secrets`, an open lane's cwd, sandbox TMPDIR,
- * session dir and memory agent, the lead's memory agent, any git checkout (a worktree, dirty or clean, stays as it is),
- * anything a process holds open or runs in (Linux /proc, macOS lsof; Windows refuses to delete an open file), sockets,
- * FIFOs, symlinks, lock files and other users' files.
+ * Never removed: anything outside those roots, the Toodo root's `secrets` (and a legacy `~/.dori/secrets`),
+ * `~/.secrets`, an open lane's cwd, sandbox TMPDIR, session dir and memory agent, the lead's and the repos' memory
+ * agents, any git checkout (a worktree, dirty or clean, stays as it is), anything a process holds open or runs in
+ * (Linux /proc, macOS lsof; Windows refuses to delete an open file), sockets, FIFOs, symlinks, lock files and other
+ * users' files. Running at the home dir or above it shields only that dir itself.
  * Each target runs in a mode (CleanupMode): `on` removes, `report` only counts what it would remove (candidates, bytes,
  * skip reasons) and touches nothing, `off` skips it. `DORI_CLEANUP_DRY_RUN=1` puts every target in `report`;
  * `DORI_CLEANUP_TARGETS=temp=off,memoryAgents=report` sets single targets (cleanupSettings).
@@ -120,6 +122,7 @@ export const CLEANUP_STATUS_FILE = "cleanup.json";
 /** Bounds one tree walk; deeper entries are left for a later day. */
 const MAX_DEPTH = 32;
 const GIT_PRUNE_TIMEOUT_MS = 30_000;
+const GIT_READ_TIMEOUT_MS = 30_000;
 const IN_USE_TIMEOUT_MS = 60_000;
 
 /**
@@ -190,8 +193,20 @@ export const cleanupPaths = (os: string, env: Readonly<Record<string, string | u
   };
 };
 
-/** The omo memory agent dir suffix for a session started in `cwd` (memory-check.ts resolveMemoryRepo). */
-export const memoryAgentSuffix = (cwd: string): string => `-${createHash("sha256").update(cwd).digest("hex").slice(0, 8)}`;
+/**
+ * The omo memory agent dir suffix for a session started in the cwd `source` (memory-check.ts resolveMemoryRepo), or for
+ * the memory a config names `source`.
+ */
+export const memoryAgentSuffix = (source: string): string => `-${createHash("sha256").update(source).digest("hex").slice(0, 8)}`;
+/**
+ * Whether the memory agent dir `name` belongs to a name (a repo's `memory.agent`) instead of a cwd: omo appends the
+ * hash of what it derives the memory from, so a name's own hash follows it. omo turns characters other than letters
+ * and digits into dashes and cuts the name at 40, so such a name is only found through CleanupDeps.keepAgents.
+ */
+const namedAgent = (name: string): boolean => {
+  const slug = name.slice(0, -memoryAgentSuffix("").length);
+  return name === `${slug}${memoryAgentSuffix(slug)}`;
+};
 /** omo's session dir name for `cwd`: `/data/dori` -> `--data-dori--`. */
 export const sessionDirName = (cwd: string): string => `--${cwd.replace(/^[\\/]+/, "").replace(/[\\/:]/g, "-")}--`;
 
@@ -226,7 +241,10 @@ export class Shield {
   }
 }
 
-/** What a process holds: files it has open (`files`) and directories it runs in (`dirs`, the whole tree counts). */
+/**
+ * What a process holds: files it has open (`files`) and directories it runs in (`dirs`: the whole tree counts, except
+ * for the home dir and those above it).
+ */
 export type InUse = { readonly files: readonly string[]; readonly dirs: readonly string[] };
 
 /** Linux: every fd target and cwd under /proc this user can read. */
@@ -273,9 +291,9 @@ export const inUsePaths = async (os: string, run: Runner, uid: number | undefine
 
 /** Why an entry the target walked was left: shielded (open lane, in use, secret store), a git checkout, a lock file,
  * another user's, a live-session temp name, an archive copy already there, a root the sweep refuses, a closed lane's
- * worktree still active (closed or worked in less than 3 days ago, changed in the last 6 hours), reopened, or build output
- * git tracks. */
-export type SkipReason = "shielded" | "checkout" | "lock" | "otherUser" | "excluded" | "archived" | "unsafeRoot" | "recent" | "reopened" | "tracked";
+ * worktree still active (closed or worked in less than 3 days ago, changed in the last 6 hours), reopened, build output
+ * git tracks, or a memory agent whose commits git cannot read. */
+export type SkipReason = "shielded" | "checkout" | "lock" | "otherUser" | "excluded" | "archived" | "unsafeRoot" | "recent" | "reopened" | "tracked" | "unreadable";
 /**
  * One target's counts. `candidates`/`candidateBytes`: what qualified for removal (removed in `on`, only counted in
  * `report`); `removed`/`bytes`: what was actually removed. `skip`: why the whole target did not run.
@@ -336,7 +354,7 @@ export type CleanupDeps = {
   readonly repos: readonly string[];
   /** The lanes open on this host: their sandbox dir (by key), cwd, session dir and memory agent stay. */
   readonly openLanes: readonly { readonly key: string; readonly cwd?: string }[];
-  /** cwds whose memory agent always stays (the lead's). */
+  /** cwds and memory names whose memory agent always stays (the lead's, the repos'). */
   readonly keepAgents: readonly string[];
   readonly inUse: () => Promise<InUse>;
   /** POSIX: only this user's entries are removed. Undefined on Windows. */
@@ -449,18 +467,38 @@ const listDirs = async (dir: string): Promise<string[]> => {
   try { return (await readdir(dir, { withFileTypes: true })).filter((e) => e.isDirectory()).map((e) => e.name); } catch { return []; }
 };
 
-/** The newest mtime of a memory agent: its dir and the git files a commit or checkout touches. */
-const agentAge = async (dir: string): Promise<number> => {
-  let newest = 0;
-  for (const p of [dir, join(dir, "repo"), join(dir, "repo", ".git"), join(dir, "repo", ".git", "index"), join(dir, "repo", ".git", "HEAD"), join(dir, "repo", ".git", "logs", "HEAD")]) {
-    try { newest = Math.max(newest, ageOf(await lstat(p))); } catch { /* absent */ }
+/** The newest change time of a path (mtime or ctime; atime is not a change), 0 when it is absent. */
+export const changedAt = async (p: string): Promise<number> => {
+  try { const st = await lstat(p); return Math.max(st.mtimeMs, st.ctimeMs); } catch { return 0; }
+};
+
+/** The newest change of `dir` or a file under it, git dirs left out, bounded like a sweep walk. */
+const newestFileChange = async (dir: string, depth = 0): Promise<number> => {
+  let newest = depth === 0 ? await changedAt(dir) : 0;
+  let entries;
+  try { entries = await readdir(dir, { withFileTypes: true }); } catch { return newest; }
+  for (const entry of entries) {
+    const path = join(dir, entry.name);
+    if (!entry.isDirectory()) newest = Math.max(newest, await changedAt(path));
+    else if (entry.name !== ".git" && depth < MAX_DEPTH) newest = Math.max(newest, await newestFileChange(path, depth + 1));
   }
   return newest;
 };
 
-/** The newest change time of a path (mtime or ctime; atime is not a change), 0 when it is absent. */
-export const changedAt = async (p: string): Promise<number> => {
-  try { const st = await lstat(p); return Math.max(st.mtimeMs, st.ctimeMs); } catch { return 0; }
+/**
+ * When a memory agent was last written: its newest commit on any branch. File times say nothing, since git maintenance
+ * touches the git dir of an unused memory too. Without a repo or a commit it is the newest file change outside the git
+ * dir; undefined when git cannot read the repo, whose age is then unknown.
+ */
+const agentAge = async (run: Runner, dir: string): Promise<number | undefined> => {
+  const repo = join(dir, "repo");
+  if (!(await isCheckout(repo))) return newestFileChange(dir);
+  // --git-dir: a broken repo must not resolve to a checkout above it.
+  const last = await localGit(run)(["git", `--git-dir=${join(repo, ".git")}`, "rev-list", "--all", "--max-count=1", "--timestamp"], { timeoutMs: GIT_READ_TIMEOUT_MS });
+  if (last.code !== 0) return undefined;
+  if (!last.out.trim()) return newestFileChange(dir);
+  const seconds = Number(last.out.trim().split(" ")[0]);
+  return Number.isFinite(seconds) ? seconds * 1000 : undefined;
 };
 
 /** A linked worktree's git dir (`.git` is a file `gitdir: <path>`), or its `.git` dir in a main checkout. */
@@ -636,19 +674,25 @@ const sweepSessions = async (
   if (emptyDirs) await walk(emptyDirs, paths.evidence, { cutoff: now - CLEANUP_AGES.emptyDirs, files: false });
 };
 
-const sweepMemoryAgents = async (deps: CleanupDeps, ctx: Ctx, agents: TargetCount | undefined): Promise<void> => {
+const sweepMemoryAgents = async (deps: CleanupDeps, ctx: Ctx, used: InUse, agents: TargetCount | undefined): Promise<void> => {
   const { paths, now } = deps;
   const { shield } = ctx;
-  const keepSuffixes = [...deps.keepAgents, ...deps.openLanes.flatMap((l) => (l.cwd ? [l.cwd] : []))].map(memoryAgentSuffix);
+  const keepSuffixes = new Set([...deps.keepAgents, ...used.dirs, ...deps.openLanes.flatMap((l) => (l.cwd ? [l.cwd] : []))].map(memoryAgentSuffix));
+  const suffixLength = memoryAgentSuffix("").length;
+  // An observed lane has no cwd here; its memory carries the name of its worktree, and so its key.
+  const kept = (name: string): boolean =>
+    keepSuffixes.has(name.slice(-suffixLength)) || namedAgent(name) || deps.openLanes.some((l) => keyNames(l.key, name.slice(0, -suffixLength)));
   if (agents && !safeRoot(paths.memoryAgents, paths)) skipped(agents, "unsafeRoot");
   else if (agents) {
     for (const name of await listDirs(paths.memoryAgents)) {
       const dir = join(paths.memoryAgents, name);
-      if (keepSuffixes.some((s) => name.endsWith(s)) || shield.covers(dir)) { agents.kept++; skipped(agents, "shielded"); continue; }
+      if (kept(name) || shield.covers(dir)) { agents.kept++; skipped(agents, "shielded"); continue; }
       try {
         const st = await lstat(dir);
         if (deps.uid !== undefined && st.uid !== deps.uid) { skipped(agents, "otherUser"); continue; }
-        if (await agentAge(dir) >= now - CLEANUP_AGES.memoryAgents) continue;
+        const age = await agentAge(deps.run, dir);
+        if (age === undefined) { agents.kept++; skipped(agents, "unreadable"); continue; }
+        if (age >= now - CLEANUP_AGES.memoryAgents) continue;
         const bytes = await treeBytes(dir);
         agents.candidates++;
         agents.candidateBytes += bytes;
@@ -668,16 +712,21 @@ export const runCleanup = async (deps: CleanupDeps): Promise<CleanupReport> => {
   const pathApi = paths.os === "win32" ? win32 : posix;
   const shield = new Shield(pathApi);
   for (const s of paths.secrets) shield.add(s, true);
+  // Something almost always runs at `/` or the home dir (daemons, login shells) without using what is swept below them:
+  // as subtrees those would shield every target.
+  const homeAndAbove = new Shield(pathApi);
+  homeAndAbove.add(paths.home, false);
+  const shieldCwd = (dir: string): void => { shield.add(dir, !homeAndAbove.covers(dir)); };
   for (const lane of deps.openLanes) {
     shield.add(pathApi.join(paths.laneSandbox, lane.key), true);
-    if (lane.cwd) shield.add(lane.cwd, true);
+    if (lane.cwd) shieldCwd(lane.cwd);
   }
   const errors: string[] = [];
   let used: InUse = { files: [], dirs: [] };
   try {
     used = await deps.inUse();
     for (const f of used.files) shield.add(f, false);
-    for (const d of used.dirs) shield.add(d, true);
+    for (const d of used.dirs) shieldCwd(d);
   } catch (e) {
     // Without the list a busy entry could be removed: skip the targets that depend on it.
     errors.push(`in-use listing failed: ${errText(e)}`);
@@ -720,9 +769,9 @@ export const runCleanup = async (deps: CleanupDeps): Promise<CleanupReport> => {
   const emptyDirs = runs("emptyArtifactDirs", false);
   await sweepSessions(deps, ctx, archived, emptyDirs, skippedRoots, walk);
 
-  // Memory agents of lanes long gone. The lead's and every open lane's stay.
+  // Memory agents of lanes long gone. The lead's, the repos' and every open lane's stay.
   const agents = runs("memoryAgents", true);
-  await sweepMemoryAgents(deps, ctx, agents);
+  await sweepMemoryAgents(deps, ctx, used, agents);
 
   // node_modules of closed lanes' worktrees: only lanes the registry records as closed, never a worktree it does not know.
   const nodeModules = runs("closedNodeModules", true);

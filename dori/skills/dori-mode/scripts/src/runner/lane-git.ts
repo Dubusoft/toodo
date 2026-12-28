@@ -6,7 +6,7 @@ import type { Ran, Runner } from "../run.ts";
 import {
   addWorktree, deleteRemoteBranch, fetchRefs, type GitPort, localGit, lsRemoteHead, readChanges, removeWorktree, restoreFile,
 } from "./clean-git.ts";
-import type { CommandResults, LaneGitOp, LaneInspection, SupervisorCommandBodies } from "./protocol.ts";
+import type { CommandResults, LaneGitOp, LaneInspection, SupervisorCommandBodies, WorkspaceEntry } from "./protocol.ts";
 
 /**
  * Runner-side git facts and git cleanup steps of a lane (design C7/C8, rows A17-A19): worktree discovery with each
@@ -356,8 +356,33 @@ export const laneGit = async (port: GitPort, body: GitBody, worktreeRoot?: strin
   return { code: r.code, out: capOutput(r.out), err: capOutput(r.err) };
 };
 
-/** The omo memory name of a repository with origin `url`: `<owner>-<repo>`, lowercased; undefined for a local path. */
-const memoryNameOf = (url: string): string | undefined => repoFromRemoteUrl(url)?.replace("/", "-").toLowerCase();
+/** The omo memory name of `<owner>/<repo>`: `<owner>-<repo>`, lowercased. */
+const repoMemoryName = (repo: string): string => repo.replace("/", "-").toLowerCase();
+
+/** The omo memory name of a repository with origin `url`; undefined for a local path. */
+const memoryNameOf = (url: string): string | undefined => {
+  const repo = repoFromRemoteUrl(url);
+  return repo === undefined ? undefined : repoMemoryName(repo);
+};
+
+/** The `memory.agent` a checkout's omo config names; undefined without one. */
+const configuredMemoryName = (path: string): string | undefined => {
+  let text: string;
+  try { text = readFileSync(join(path, OMO_CONFIG), "utf8"); } catch { return undefined; }
+  const memory = withoutMigrations(text)?.memory;
+  const agent = typeof memory === "object" && memory !== null && "agent" in memory ? memory.agent : undefined;
+  return typeof agent === "string" ? agent.trim() : undefined;
+};
+
+/**
+ * What omo hashes into the memory folder names of the checkouts `repos`: each one's path, the name writeMemoryName
+ * gives its worktrees and the name its own config sets.
+ */
+export const repoMemorySources = (repos: readonly WorkspaceEntry[]): string[] =>
+  repos.flatMap(({ repo, path }) => {
+    const configured = configuredMemoryName(path);
+    return [path, repoMemoryName(repo), ...(configured ? [configured] : [])];
+  });
 
 /** What `writeMemoryName` puts in `info/exclude`: the config and omo's migration backups of it, at the worktree top. */
 const MEMORY_EXCLUDES = [`/${OMO_CONFIG}`, `/${OMO_CONFIG}.bak.*`];
