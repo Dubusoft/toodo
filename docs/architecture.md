@@ -340,8 +340,9 @@ to one workspace, and the search, status, and type filters apply.
 A report of the work recorded in a period, across all workspaces, for status updates and
 for the year-end report. It's built only from recorded facts: the status history and its
 reasons, task types, labels, refs, completion notes, and decision notes, plus the
-read-only [historic records](#historic-records) of past periods. Nothing is generated
-or guessed by an agent.
+read-only [historic records](#historic-records) of past periods. Nothing in it is generated
+or guessed by an agent; the [summary](#review-summaries) an agent may write of a period is
+kept apart from it.
 
 - The user picks a week (from any first day, by default the Monday of the current week),
   a calendar month, quarter, or year, or a custom range of days. The `review_period`
@@ -412,12 +413,34 @@ or guessed by an agent.
   or `Not due yet`), and its completion note; UTF-8 with a byte order mark; a text cell
   that starts with `=`, `+`, `-`, `@`, a tab, or a carriage return gets a leading `'` so
   spreadsheet apps don't evaluate it as a formula, while numbers stay as they are). The server
-  renders both reports with the `review_report` command, in the review time zone unless
+  renders the reports with the `review_report` command, in the review time zone unless
   the caller names another IANA time zone, and the browser downloads the file. Agents get
   the same report from the MCP tool `review_report`, and the CLI prints it with
   `toodo review` (see [server.md](server.md)).
 - Printing the review (Export > Print or save as PDF, or the browser's print command)
   leaves out the sidebar, the controls, and banners, and uses the light theme.
+
+### Review Summaries
+
+An agent can write a short summary of a period with the MCP tool `save_review_summary`.
+`review_summaries` keeps one per workspace (or for all of them) and days.
+
+- A summary has lines and topics, each with the IDs of the tasks it rests on. The server
+  refuses one with a line or topic that names no task, with a task that has no milestone in
+  the period or is of another workspace, or with a task in two topics, and says every
+  reason. Only the one line marked `nothingLeft`, which says that no work is left, names no
+  task.
+- To write one, the agent reads `review_report` with `format: "brief"`: the ID, title, and
+  first sentence of the completion note of each task, and the time of the records. It passes
+  that time as `as_of`; without it, the summary counts as written from the records of now.
+- Writing a summary again replaces the old one only when the new one is accepted, so a
+  refused one leaves the old in place.
+- `get_review_summary` (command and MCP tool) returns the summary with what the records say
+  now: `otherTaskIds`, the completed tasks of the period that no topic has, and
+  `completedSince` and `reopenedSince`, how many tasks were completed in the period or
+  reopened after `asOf`. The server never rewrites a summary by itself.
+- Its period is judged in the review time zone. Deleting a workspace for good deletes its
+  summaries, and `toodo-server import` doesn't merge them.
 
 ## Components
 
@@ -459,8 +482,8 @@ or guessed by an agent.
     `add_criterion`, `remove_criterion`, `update_task`, `move_task`, `add_dependency`,
     `remove_dependency`, `add_progress_note`, `report_blocker`, `pause_task`,
     `resume_task`, `delete_task`, `delete_done_tasks`, `reopen_task`, `start_task`,
-    `complete_task`, `conclude_task`, and `review_report`. They reuse the storage rules, so cycles are
-    rejected.
+    `complete_task`, `conclude_task`, `review_report`, `get_review_summary`, and
+    `save_review_summary`. They reuse the storage rules, so cycles are rejected.
   - The lifecycle tools only record: `start_task` moves a ready task to `in_progress` and
     creates nothing else; `update_task` with `status: "in_review"` marks work that awaits
     review; `complete_task` checks the criteria and moves the task to `done`;

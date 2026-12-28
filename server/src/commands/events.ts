@@ -13,6 +13,7 @@ export type {
   ChatChanged,
   ChatTyping,
   GuidelinesChanged,
+  ReviewSummaryChanged,
   TaskReady,
   TaskStatusChanged,
   TasksChanged,
@@ -30,6 +31,7 @@ export const EVENT_NAMES = {
   chatTyping: "chat-typing",
   chatActivity: "chat-activity",
   appLanguageChanged: "app-language-changed",
+  reviewSummaryChanged: "review-summary-changed",
 } as const satisfies Record<keyof Events, string>;
 
 export interface Notifier {
@@ -37,6 +39,8 @@ export interface Notifier {
   workspacesChanged(): void;
   /** The guidelines of `workspace` changed, or the global ones for `null`. */
   guidelinesChanged(workspace: WorkspaceId | null): void;
+  /** The summary of a reviewed period was written. */
+  reviewSummaryChanged(summary: B.ReviewSummaryChanged): void;
   /** A person's message or a receipt of the agent was stored. */
   chatChanged(): void;
   /** The agent posted `message`, which also ends its writing in that place. `notice` names

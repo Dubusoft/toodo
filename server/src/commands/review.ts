@@ -1,5 +1,5 @@
 // Commands for reviewing the work done in a period, such as a week or a year; saved reviews
-// are in `snapshots.ts`.
+// are in `snapshots.ts`, summaries of periods in `review-summaries.ts`.
 
 import type * as B from "../../../src/lib/api.ts";
 import type { Task } from "../domain/model.ts";
@@ -11,6 +11,7 @@ import type { Storage } from "../storage/storage.ts";
 import { command, internal, invalidInput } from "./errors.ts";
 import { parseDay, systemZone, zoned, zoneName } from "./report/calendar.ts";
 import type { Day, TimeZone } from "./report/calendar.ts";
+import { brief } from "./report/brief.ts";
 import { csv } from "./report/csv.ts";
 import { ReportPeriod } from "./report/period.ts";
 import { Report } from "./report/report.ts";
@@ -103,7 +104,7 @@ export type Reviewed = {
 export function rendered(period: ReportPeriod, format: B.ReportFormat, contents: string): B.ReviewReport {
   return {
     fileName: period.fileName(format),
-    mediaType: format === "markdown" ? "text/markdown" : "text/csv",
+    mediaType: format === "csv" ? "text/csv" : "text/markdown",
     from: period.from.toString(),
     to: period.to.toString(),
     contents,
@@ -111,7 +112,8 @@ export function rendered(period: ReportPeriod, format: B.ReportFormat, contents:
 }
 
 export function render({ report }: Reviewed, format: B.ReportFormat): B.ReviewReport {
-  return rendered(report.period, format, format === "markdown" ? report.markdown() : csv(report));
+  const contents = { markdown: () => report.markdown(), brief: () => brief(report), csv: () => csv(report) }[format]();
+  return rendered(report.period, format, contents);
 }
 
 /** The period `request` names, in its time zone or else the review time zone, and the
@@ -156,7 +158,7 @@ export const reviewPeriod: Command<"reviewPeriod"> = command((storage, from, to)
   };
 });
 
-/** The review of a period rendered as Markdown or CSV, as the web app, the MCP tool
+/** The review of a period rendered as Markdown, in full or brief, or CSV, as the web app, the MCP tool
  * `review_report`, and `toodo review` show it. */
 export const reviewReport: Command<"reviewReport"> = command((storage, request) =>
   render(reviewed(storage, request), request.format));

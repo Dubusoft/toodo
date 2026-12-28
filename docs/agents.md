@@ -137,6 +137,9 @@ that every fragment appears in both texts and that no placeholder is left.
 - `review_report` renders the review of a week, month, quarter, year, or custom period as
   Markdown or CSV, the same report the app's Recap exports, e.g. `{"period": "week"}`
   for a weekly status update. Chat apps can call it with the `toodo.read` scope.
+- `save_review_summary` keeps an agent's summary of a period, and `get_review_summary` reads
+  it: read `review_report` with `"format": "brief"` first, and name the tasks each line and
+  topic rests on (see [architecture.md](architecture.md#review-summaries)).
 - A worker that finds a missing prerequisite creates the prerequisite tasks and adds
   them to its own task with `add_dependency`, which pauses it. Once they're done, the
   paused task is ready again and `resume_task` continues it.

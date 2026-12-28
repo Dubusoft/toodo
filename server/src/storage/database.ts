@@ -467,6 +467,21 @@ export const MIGRATIONS: readonly string[] = [
     SELECT tag, waits_on, waits_id, raised_at, settled_at FROM decision_alerts WHERE waits_on <> 'sticky_note';
   DROP TABLE decision_alerts;
   ALTER TABLE decision_alerts_new RENAME TO decision_alerts;`,
+  // 90: the summary of a period an agent wrote, one per workspace (unset for all of them) and days: its lines and
+  // topics as JSON, each with the tasks it rests on, the time of the records it was written from (as_of), and when it
+  // was written. The tasks are no references by constraint, since a summary outlives a task deleted for good.
+  `CREATE TABLE review_summaries (
+    id INTEGER PRIMARY KEY,
+    workspace_id INTEGER REFERENCES workspaces (id) ON DELETE CASCADE,
+    period TEXT NOT NULL CHECK (period IN ('week', 'month', 'quarter', 'year', 'custom')),
+    from_day TEXT NOT NULL,
+    to_day TEXT NOT NULL,
+    lines TEXT NOT NULL,
+    topics TEXT NOT NULL,
+    as_of INTEGER NOT NULL,
+    written_at INTEGER NOT NULL
+  );
+  CREATE UNIQUE INDEX review_summaries_period ON review_summaries (coalesce(workspace_id, 0), from_day, to_day);`,
 ];
 
 /** The schema version this server reads and writes. */

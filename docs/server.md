@@ -393,8 +393,8 @@ adds the data of another Toodo database, such as a Windows desktop app's (see
 exits. It imports workspaces, tasks (with dependencies, status history, commit records,
 notes, related links, criteria, pull request snapshots, and workspace guidelines) in one
 transaction, after writing a pre-restore backup into `<data>/backups/`. Devices, push
-subscriptions, connected OAuth apps, settings, saved reviews, chat messages, and global
-guidelines (those with no workspace) are not imported, so the other server's global
+subscriptions, connected OAuth apps, settings, saved reviews, review summaries, chat messages, and
+global guidelines (those with no workspace) are not imported, so the other server's global
 guidelines never mix with this one's. A full backup and restore keeps them. Records of the removed execution backend (herdr workspaces, runs, machine
 settings) are not imported either. The file is checked and migrated to the latest
 schema in memory first; a newer schema than the server's is refused, as is a file whose
@@ -719,7 +719,7 @@ names the instance in `serverInfo.title`.
 
 ### Agent MCP Tools
 
-The MCP server has 44 tools:
+The MCP server has 57 tools:
 
 - Skill: `read_toodo_skill`.
 - Workspaces: `list_workspaces`, `create_workspace`, `update_workspace`,
@@ -747,7 +747,7 @@ The MCP server has 44 tools:
   neither is refused. Agents can't write global guidelines: `add_guideline` needs a
   `workspace_id`, and `update_guideline` or `remove_guideline` on a global guideline's id
   is refused with code `rejected`. The owner edits them in Settings > AI guidelines.
-- Review: `review_report`.
+- Review: `review_report`, `get_review_summary`, `save_review_summary`.
 - Chat (see [Chat](#chat)): `peek_pending`, `take_pending`, `peek_deleted_chat`,
   `take_deleted_chat`, `ack_chat`, `reply_in_chat`, `close_chat_actions`,
   `set_form_notice`, `mark_chat_handled`, `list_chat`, `search_chat`, `set_typing`, `list_channels`,
@@ -1012,12 +1012,13 @@ on loopback as before and still see every tool.
 **What a chat app can do.** An app gets one or both scopes:
 
 - `toodo.read`: `read_toodo_skill`, `list_workspaces`, `list_tasks`, `search_tasks`,
-  `get_task`, `get_guidelines`, `review_report`, and the [task resources](#task-resources).
+  `get_task`, `get_guidelines`, `review_report`, `get_review_summary`, and the
+  [task resources](#task-resources).
 - `toodo.write`: the read tools, plus `create_workspace`, `create_task`, `create_plan`,
   `update_task`, `move_task`, `add_dependency`, `remove_dependency`, `add_related`,
   `remove_related`, `add_criterion`, `remove_criterion`, `check_criterion`, `add_progress_note`,
-  `report_blocker`, `pause_task`, `wait_task`, `add_guideline`, `update_guideline`, and
-  `remove_guideline`.
+  `report_blocker`, `pause_task`, `wait_task`, `add_guideline`, `update_guideline`,
+  `remove_guideline`, and `save_review_summary`.
 
 The other tools stay local: `current_task`, `start_task`, `resume_task`, `end_wait`,
 `complete_task`, `conclude_task`, `delete_task`, `delete_done_tasks`, `reopen_task`,
@@ -1271,7 +1272,7 @@ Settings > Account & devices shows them under GitHub, with the button that insta
   `update_guideline` and `delete_guideline` change either kind by id.
 - `GET /api/events`: server-sent events `tasks-changed`, `workspaces-changed`,
   `guidelines-changed`, `task-status-changed`, `task-ready`, `chat-changed`,
-  `chat-typing`, and `app-language-changed`
+  `chat-typing`, `app-language-changed`, and `review-summary-changed`
   with the payloads of the events in
   `src/lib/bindings.ts` (see [Task Events for Other
   Clients](#task-events-for-other-clients)). Every event has an id `<epoch>-<sequence>`; `epoch`

@@ -25,6 +25,7 @@ function endpoint(storage: Storage, publicUrl: string | null = null) {
   const changed: number[] = [];
   const guidelines: (number | null)[] = [];
   const chat: string[] = [];
+  const summaries: B.ReviewSummaryChanged[] = [];
   let workspaces = 0;
   const listeners = new Set<() => void>();
   const changes = () => listeners.forEach((listener) => listener());
@@ -39,6 +40,7 @@ function endpoint(storage: Storage, publicUrl: string | null = null) {
     },
     workspacesChanged: () => workspaces++,
     guidelinesChanged: (id) => guidelines.push(id),
+    reviewSummaryChanged: ({ workspaceId, from, to }) => summaries.push({ workspaceId, from, to }),
     chatChanged: () => chat.push("changed"),
     agentPosted: (message: B.ChatMessage, notice) => chat.push(`posted ${message.body} in ${notice?.channel ?? "quiet"}`),
     agentAwaiting: (notice, latest) => chat.push(`awaiting in ${notice.thread} after ${latest?.body ?? "nothing"}`),
@@ -54,6 +56,7 @@ function endpoint(storage: Storage, publicUrl: string | null = null) {
     backend,
     changed,
     guidelines,
+    summaries,
     chat,
     workspaces: () => workspaces,
     announce: changes,
@@ -106,9 +109,35 @@ test("The tool list is the Rust server's, every tool of it served", async () => 
   const listed = (await rpc(served, "tools/list")).result.tools as Array<{ name: string; inputSchema: Json }>;
   expect(listed).toEqual(TOOL_LIST as never);
   expect(listed.map((tool) => tool.name).sort()).toEqual(Object.keys(TOOLS).sort());
-  expect(listed).toHaveLength(55);
+  expect(listed).toHaveLength(57);
   const start = listed.find((tool) => tool.name === "start_task");
   expect(start?.inputSchema.properties.agent_command).toBeUndefined();
+});
+
+test("A summary of a period is saved from the brief report, announced, and read back", async () => {
+  const [storage, task] = storageWithTask();
+  const { served, summaries } = endpoint(storage);
+  const week = { period: "week", workspace_id: task.workspaceId };
+  const brief = await value(served, "review_report", { ...week, format: "brief" });
+  expect(brief.contents).toContain(`- #${task.id} [feat] Add login`);
+  expect(await value(served, "get_review_summary", week)).toBeNull();
+
+  const refused = await call(served, "save_review_summary", { ...week, lines: [{ text: "Sign-in works." }] });
+  expect(refused.isError).toBe(true);
+  expect(refused.content[0].text).toContain("line 1 names no task it rests on");
+  expect(summaries).toEqual([]);
+
+  const saved = await value(served, "save_review_summary", {
+    ...week,
+    lines: [{ text: "Sign-in is planned.", task_ids: [String(task.id)] }, { text: "Nothing is left.", nothing_left: true }],
+    topics: [{ name: "Sign-in", task_ids: [task.id] }],
+  });
+  expect(saved.lines).toEqual([
+    { text: "Sign-in is planned.", taskIds: [task.id], nothingLeft: false },
+    { text: "Nothing is left.", taskIds: [], nothingLeft: true },
+  ]);
+  expect(await value(served, "get_review_summary", week)).toEqual(saved);
+  expect(summaries).toEqual([{ workspaceId: task.workspaceId, from: brief.from, to: brief.to }]);
 });
 
 test("Files the agent uploaded go onto a task, and get_task lists them", async () => {
@@ -931,7 +960,7 @@ test("In public mode chat apps reach the tools their OAuth grant allows from any
   const names = async (token: string) =>
     new Set(((await rpcAs(token, "tools/list")).tools as Json[]).map((tool) => tool.name as string));
   const read = await names("read-access");
-  const READ = ["read_toodo_skill", "list_workspaces", "list_tasks", "search_tasks", "get_task", "get_guidelines", "review_report"];
+  const READ = ["read_toodo_skill", "list_workspaces", "list_tasks", "search_tasks", "get_task", "get_guidelines", "review_report", "get_review_summary"];
   expect(read).toEqual(new Set(READ));
   const all = await names("secret");
   expect(all).toEqual(new Set(TOOL_LIST.map((tool) => tool.name)));
@@ -942,7 +971,7 @@ test("In public mode chat apps reach the tools their OAuth grant allows from any
       ...["create_workspace", "create_task", "create_plan", "update_task", "move_task", "add_dependency"],
       ...["remove_dependency", "add_related", "remove_related", "add_criterion", "remove_criterion"],
       ...["check_criterion", "add_progress_note", "report_blocker", "pause_task", "wait_task"],
-      ...["add_guideline", "update_guideline", "remove_guideline"],
+      ...["add_guideline", "update_guideline", "remove_guideline", "save_review_summary"],
     ]),
   );
   const localOnly = ["current_task", "start_task", "resume_task", "end_wait", "update_workspace", "archive_workspace", "complete_task", "conclude_task", "delete_task", "delete_done_tasks", "reopen_task"];

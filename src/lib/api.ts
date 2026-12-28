@@ -216,10 +216,15 @@ export function makeCommands(invoke: Invoke) {
 		 */
 		reviewPeriod: (from: string, to: string) => typedError<ReviewPeriodEntries, CommandError>(invoke("review_period", { from, to })),
 		/**
-		 *  The review of a period rendered as Markdown or CSV, as the web app, the MCP tool
+		 *  The review of a period rendered as Markdown, in full or brief, or CSV, as the web app, the MCP tool
 		 *  `review_report`, and `toodo review` show it; see [`ReviewReportRequest`].
 		 */
 		reviewReport: (request: ReviewReportRequest) => typedError<ReviewReport, CommandError>(invoke("review_report", { request })),
+		/**
+		 *  The summary an agent wrote of a period, judged in the review time zone of the server,
+		 *  with what changed in the period since; `null` when none was written.
+		 */
+		getReviewSummary: (request: ReviewSummaryRequest) => typedError<ReviewSummary | null, CommandError>(invoke("get_review_summary", { request })),
 		/**  The time zone reviewed periods are judged in. */
 		getReviewTimeZone: () => typedError<ReviewTimeZone, CommandError>(invoke("get_review_time_zone")),
 		/**
@@ -355,6 +360,7 @@ export function makeEvents(listen: Listen) {
 		chatTyping: makeEvent<ChatTyping>("chat-typing"),
 		chatActivity: makeEvent<ChatActivityChanged>("chat-activity"),
 		appLanguageChanged: makeEvent<AppLanguageChanged>("app-language-changed"),
+		reviewSummaryChanged: makeEvent<ReviewSummaryChanged>("review-summary-changed"),
 	};
 }
 
@@ -1193,6 +1199,11 @@ export type ReportFormat =
 /**  Markdown, for pasting into a status update or a year-end report. */
 "markdown" | 
 /**
+ *  Markdown for an agent that summarizes the period: the ID, title, and first sentence of
+ *  the completion note of each task, and the time of the records.
+ */
+"brief" | 
+/**
  *  One row per reviewed task (RFC 4180, CRLF line ends, led by a UTF-8 byte order
  *  mark), for spreadsheets.
  */
@@ -1325,6 +1336,71 @@ export type ReviewSnapshotSummary = {
 	/**  When it was saved; durations and due dates in it are judged at this time. */
 	savedAt: Timestamp,
 	entryCount: number,
+};
+
+/**
+ *  The summary an agent wrote of a period, one per workspace and days, with what changed in
+ *  the period since.
+ */
+export type ReviewSummary = {
+	period: ReviewPeriodKind,
+	/**  The first and last day, as `YYYY-MM-DD` in the review time zone. */
+	from: string,
+	to: string,
+	/**  `null` for the summary of all workspaces. */
+	workspaceId: WorkspaceId | null,
+	lines: ReviewSummaryLine[],
+	topics: ReviewSummaryTopic[],
+	/**
+	 *  The tasks completed in the period that no topic has, those completed after the summary
+	 *  was written included, in the order they were completed.
+	 */
+	otherTaskIds: TaskId[],
+	/**  The time of the records it was written from. */
+	asOf: Timestamp,
+	writtenAt: Timestamp,
+	/**  How many tasks were completed in the period after `asOf`. */
+	completedSince: number,
+	/**
+	 *  How many tasks completed in the period by `asOf` were reopened after it and are not
+	 *  completed in the period again.
+	 */
+	reopenedSince: number,
+};
+
+/**  The summary of the days `from` to `to` was written, for a workspace or all (`null`). */
+export type ReviewSummaryChanged = {
+	workspaceId: WorkspaceId | null,
+	from: string,
+	to: string,
+};
+
+/**  A line of a summary with the tasks it rests on. */
+export type ReviewSummaryLine = {
+	text: string,
+	/**  Tasks with a milestone in the period; empty only when `nothingLeft`. */
+	taskIds: TaskId[],
+	/**  Whether it says that no work is left, which rests on no task. */
+	nothingLeft: boolean,
+};
+
+/**
+ *  Which summary to read: a period as for [`ReviewReportRequest`], judged in the review time
+ *  zone of the server.
+ */
+export type ReviewSummaryRequest = {
+	period: ReviewPeriodKind,
+	date?: string | null,
+	from?: string | null,
+	to?: string | null,
+	/**  The summary of this workspace; the one of all workspaces when omitted. */
+	workspaceId?: WorkspaceId | null,
+};
+
+/**  A topic of a summary with its tasks; a task is in one topic at most. */
+export type ReviewSummaryTopic = {
+	name: string,
+	taskIds: TaskId[],
 };
 
 /**
