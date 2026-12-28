@@ -47,6 +47,7 @@ import {
   postKeyedAgentMessage,
   postUserMessage,
   saveChatFormDraft,
+  setChatFormNotice,
   submitChatForm,
 } from "./chat.ts";
 import { StorageError, type StorageFailure } from "./errors.ts";
@@ -627,7 +628,10 @@ describe("chat actions and attachments", () => {
       ],
     };
     const asked = reply(db, { place, body: "Questions", form });
-    expect([asked.actions, asked.form]).toEqual([[], { form, draft: [], draftAt: null, submitted: null }]);
+    expect([asked.actions, asked.form]).toEqual([
+      [],
+      { form, draft: [], draftAt: null, submitted: null, notice: null },
+    ]);
 
     const mine = { item: "D2", choice: null, text: "Mine" };
     const saved = saveChatFormDraft(db, asked.id, [mine], 150);
@@ -747,6 +751,53 @@ describe("chat actions and attachments", () => {
       [answer.id, null],
       [plain.id, null],
     ]);
+  });
+
+  test("a form carries the agent's notice, set and cleared only while it takes answers", () => {
+    const db = openMemoryDatabase();
+    const form = {
+      title: "Plan",
+      items: [{ id: "D1", question: "Which?", details: [], options: ["A", "B"], recommend: 1, allowText: false }],
+    };
+    const asked = reply(db, { place: GENERAL, body: "Questions", form });
+    const noticed = setChatFormNotice(db, asked.id, "  Still waiting.  ");
+    expect(noticed.form).toEqual({ form, draft: [], draftAt: null, submitted: null, notice: "Still waiting." });
+    expect(noticed.actionsClosed).toBeNull();
+    expect(setChatFormNotice(db, asked.id, "Still waiting.")).toEqual(noticed);
+    expect(allMessages(db)).toEqual([noticed]);
+
+    // A refused notice keeps the earlier one.
+    expect(failure(() => setChatFormNotice(db, asked.id, "   "))).toEqual({
+      kind: "chat_form_notice_invalid",
+      message: asked.id,
+      problem: "it must be 1 to 500 characters, not 0",
+    });
+    expect(failure(() => setChatFormNotice(db, asked.id, "x".repeat(501))).kind).toBe("chat_form_notice_invalid");
+    expect(allMessages(db)[0]?.form?.notice).toBe("Still waiting.");
+    expect(setChatFormNotice(db, asked.id, ` ${"x".repeat(500)} `).form?.notice?.length).toBe(500);
+    expect(setChatFormNotice(db, asked.id, null).form?.notice).toBeNull();
+
+    // A submission leaves the form open, so it keeps its notice and takes another.
+    setChatFormNotice(db, asked.id, "Went on without it.");
+    const answers = [{ item: "D1", choice: 2, text: null }];
+    const { answer, offered } = submitChatForm(db, { message: asked.id, answers, clientId: "c1", note: null }, 200);
+    expect(offered.form?.notice).toBe("Went on without it.");
+    expect(setChatFormNotice(db, asked.id, "Taken.").form?.submitted?.answerId).toBe(answer.id);
+
+    const plain = reply(db, { place: GENERAL, body: "No form" });
+    expect(failure(() => setChatFormNotice(db, plain.id, "Hi"))).toEqual({
+      kind: "chat_form_not_found",
+      message: plain.id,
+    });
+    expect(failure(() => setChatFormNotice(db, answer.id, "Hi")).kind).toBe("not_an_agents_message");
+    closeChatActions(db, asked.id, 400);
+    for (const notice of ["Late", null]) {
+      expect(failure(() => setChatFormNotice(db, asked.id, notice))).toEqual({
+        kind: "chat_actions_closed",
+        message: asked.id,
+        at: 400,
+      });
+    }
   });
 
   test("uploads go once on a message of their own side and stale ones are dropped", () => {

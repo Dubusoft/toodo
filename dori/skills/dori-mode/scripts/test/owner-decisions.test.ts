@@ -5,7 +5,9 @@ import { join } from "node:path";
 
 import { decisionMain } from "../src/decision-cli.ts";
 import { recordOwnerAnswer, routeFormSubmission } from "../src/decision-inbound.ts";
-import { markClosedInLane, type OwnerDecision, readDecisions, updateDecisions } from "../src/decision-store.ts";
+import {
+  markClosedInLane, markTimedOutInLane, markWentAhead, type OwnerDecision, readDecisions, updateDecisions,
+} from "../src/decision-store.ts";
 import {
   answeredLine,
   answerOutcomeLines,
@@ -29,7 +31,9 @@ import {
   parseRequestText,
   retiredSecretRequestName,
   serializeDecisionText,
+  serializeQuestionsText,
   serializeRequestText,
+  toolQuestionItems,
   type DecisionChoices,
 } from "../src/runner/decision-text.ts";
 import { encodeFormValue } from "../src/runner/interview-form.ts";
@@ -662,6 +666,89 @@ test("a lane question tool form whose call closed in omo is marked once and clos
   expect(other?.state).toBe("open");
   expect(fake.posts.at(-1)?.body).toBe("d1 취소. 레인에서 질문이 닫혀 이 폼도 닫습니다.");
   expect(logs).toEqual(["DECISION_AUTO_CLOSED d1 question closed in lane ap-5-1 cancelled"]);
+});
+
+test("a timed-out question's form stays open until its lane closes, is relaunched, or closes it", async () => {
+  const text = serializeDecisionText({ ...choices, doc: LANE_QUESTION_TOOL_DOC });
+  const lane = { key: "ap-5-1", thread: "none" };
+  const relaunched = { ...lane, lastRecoveryAt: 1_800_000_000_500 };
+  for (const [end, why] of [
+    [{ ...lane, closedAt: "2026-12-01T00:00:00.000Z" }, "lane ap-5-1 closed"], [relaunched, "lane ap-5-1 relaunched"],
+    [undefined, "question closed in lane ap-5-1"],
+  ] as const) {
+    const dir = stateDir();
+    const ctx = context(dir);
+    await openLaneDecision(ctx, lane, { id: "row-1", text });
+    expect(markTimedOutInLane(dir, lane, [choices.question], LANE_QUESTION_TOOL_DOC, 5)).toEqual(["d1"]);
+    expect(markTimedOutInLane(dir, lane, [choices.question], LANE_QUESTION_TOOL_DOC, 6)).toEqual([]);
+    const logs: string[] = [];
+    const round = (now: typeof lane & { closedAt?: string; lastRecoveryAt?: number }) => closeStaleDecisions({
+      ...ctx, log: (line) => { logs.push(line); }, lanes: async () => [now], tasks: async () => [],
+    });
+    await round(lane);
+    expect(readDecisions(dir).decisions[0]).toMatchObject({ state: "open", timedOutInLane: 5 });
+    if (!end) markClosedInLane(dir, lane, [choices.question], LANE_QUESTION_TOOL_DOC, 7);
+    await round(end ?? lane);
+    const [closed] = readDecisions(dir).decisions;
+    expect(closed).toMatchObject({ state: "closed", cancelled: true, relay: { state: "skipped" } });
+    expect(logs).toEqual([`DECISION_AUTO_CLOSED d1 ${why} cancelled`]);
+  }
+});
+
+test("a timed-out call asked again with the same options takes its open form back, also on a replay", async () => {
+  const toolItems = toolQuestionItems([1, 2].map((i) => ({
+    question: `Question ${i}?`, options: ["Keep", "Replace"], truncated: false,
+  })));
+  if (!toolItems) throw new Error("expected form items");
+  const calls = [
+    [serializeDecisionText({ ...choices, doc: LANE_QUESTION_TOOL_DOC }), [choices.question]],
+    [serializeQuestionsText({ doc: LANE_QUESTION_TOOL_DOC, items: toolItems }), ["Question 1?", "Question 2?"]],
+  ] as const;
+  for (const [text, questions] of calls) {
+    const dir = stateDir();
+    const fake = fakeChat();
+    const ctx = context(dir, fake.chat);
+    const lane = { key: "ap-5-1", thread: "none" };
+    await openLaneDecision(ctx, lane, { id: "row-1", text });
+    markTimedOutInLane(dir, lane, questions, LANE_QUESTION_TOOL_DOC, 5);
+    await markWentAhead(dir, async () => new Map([[lane.key, { at: 60 * 60_000 }]]));
+    expect(readDecisions(dir).decisions[0]?.wentAheadAt).toBe(60 * 60_000);
+    const again = await openLaneDecision(ctx, lane, { id: "row-2", text });
+    expect(again?.duplicateOf).toBe("d1");
+    await openLaneDecision(ctx, lane, { id: "row-2", text });
+    const [d, ...rest] = readDecisions(dir).decisions;
+    expect(rest).toEqual([]);
+    expect(d).toMatchObject({ id: "d1", state: "open", sourceRef: "row-2" });
+    expect(d).not.toHaveProperty("timedOutInLane");
+    expect(d).not.toHaveProperty("wentAheadAt");
+    expect(fake.posts).toHaveLength(1);
+    // It can time out again.
+    expect(markTimedOutInLane(dir, lane, questions, LANE_QUESTION_TOOL_DOC, 9)).toEqual(["d1"]);
+  }
+});
+
+test("a timed-out question asked again with other options, or by another lane session, opens a new form", async () => {
+  const dir = stateDir();
+  const ctx = context(dir);
+  const lane = { key: "ap-5-1", thread: "none" };
+  const tool = { ...choices, doc: LANE_QUESTION_TOOL_DOC };
+  await openLaneDecision(ctx, lane, { id: "row-1", text: serializeDecisionText(tool) });
+  markTimedOutInLane(dir, lane, [choices.question], LANE_QUESTION_TOOL_DOC, 5);
+  const changed = serializeDecisionText({ ...tool, options: ["Use the existing API", "Wait"] });
+  expect((await openLaneDecision(ctx, lane, { id: "row-2", text: changed }))?.decision.id).toBe("d2");
+  // One that did not time out keeps the rule by question text alone.
+  const third = await openLaneDecision(ctx, lane, {
+    id: "row-3", text: serializeDecisionText({ ...tool, options: ["A", "B"] }),
+  });
+  expect(third?.duplicateOf).toBe("d2");
+  const other = { key: "ap-6-1", thread: "none" };
+  await openLaneDecision(ctx, other, { id: "row-4", text: serializeDecisionText(tool) });
+  markTimedOutInLane(dir, other, [choices.question], LANE_QUESTION_TOOL_DOC, 5);
+  const session = { ...other, lastRecoveryAt: 7 };
+  const relaunched = await openLaneDecision(ctx, session, { id: "row-5", text: serializeDecisionText(tool) });
+  expect(relaunched?.decision.id).toBe("d4");
+  expect(readDecisions(dir).decisions.map((d) => [d.id, d.timedOutInLane]))
+    .toEqual([["d1", 5], ["d2", undefined], ["d3", 5], ["d4", undefined]]);
 });
 
 test("a lane question whose text says nonblocking is opened blocking, a lane request keeps its own mode", async () => {

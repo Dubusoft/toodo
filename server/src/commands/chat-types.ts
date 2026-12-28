@@ -355,6 +355,7 @@ export function message(m: ChatMessage, now: number): B.ChatMessage {
         answers: m.form.submitted.answers.map(answer),
         note: m.form.submitted.note,
       },
+      notice: m.form.notice,
     },
     formOf: m.formOf === null ? null : {
       messageId: m.formOf.messageId,

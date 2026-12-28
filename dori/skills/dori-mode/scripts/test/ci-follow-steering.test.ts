@@ -8,8 +8,10 @@ import { answerLane } from "../src/lane-answer.ts";
 import { laneOps, LaneOpsError } from "../src/lane-ops.ts";
 import { ackLaneMessage, openLaneMessages } from "../src/lane-messages.ts";
 import { openOperations, operationId, plan, settleOperation } from "../src/operations.ts";
-import { decisionTargetOf, type OwnerDecision, readDecisions, updateDecisions } from "../src/decision-store.ts";
-import { queueDecisionAnswer } from "../src/decision-delivery.ts";
+import {
+  decisionTargetOf, type OwnerDecision, patchOne, readDecisions, updateDecisions,
+} from "../src/decision-store.ts";
+import { DECISION_DELIVERY_HANDOVER_MS, decisionDeliveryTick, queueDecisionAnswer } from "../src/decision-delivery.ts";
 import { routeOwnerMessage } from "../src/decision-inbound.ts";
 import { closeDismissedDecisions, relayDecisionClose, relayLine, relayText, retryDecisionRelays } from "../src/decision-relay.ts";
 import { laneSendText, sendToLane } from "../src/lane-send.ts";
@@ -451,6 +453,25 @@ test("a close text the pane keeps refusing is retried, never typed by the genera
   expect(t.typed).toEqual([]);
 });
 
+test("the close text of a question that timed out in its lane waits behind another prompt without using up its attempts", async () => {
+  const t = await setup();
+  t.control.pane = "asking";
+  closedDecision(t.deps.config.stateDir, lane.key, { timedOutInLane: T0 });
+  await relayDecisionClose(t.deps, readDecisions(t.deps.config.stateDir).decisions[0] as never);
+  for (let i = 0; i < 5; i++) {
+    t.clock.at += MIN;
+    expect((await retryDecisionRelays(t.deps))[0]?.relay).toMatchObject({ state: "failed", attempts: 0 });
+  }
+  const enqueued: string[] = [];
+  await ownerDecisionTick(tickDeps(t, enqueued));
+  expect(enqueued).toEqual([]);
+  expect(t.typed).toEqual([]);
+  t.control.pane = "take";
+  t.clock.at += MIN;
+  expect((await retryDecisionRelays(t.deps))[0]?.relay).toMatchObject({ state: "relayed" });
+  expect(t.typed).toHaveLength(1);
+});
+
 test("a close text the pane refused once is typed once by the supervisor's retry, and no DECISION_RELAY_FAILED is raised", async () => {
   const t = await setup();
   closedDecision(t.deps.config.stateDir, lane.key);
@@ -552,6 +573,55 @@ test("a direct decision answer reaches a lane that kept working after it asked, 
   await t.pass();
   expect(t.messages.get("decision-d1-r1")?.state).toBe("delivered");
   expect(t.typed).toEqual(["[dori] Owner answered d1 (Which?): 1. a. Revision r1. Confirm with: dori report ack decision-d1-r1"]);
+});
+
+test("a late answer refused by another prompt is never handed over, and is typed once it is gone", async () => {
+  const t = await setup();
+  const { stateDir } = t.deps.config;
+  queuedAnswer(stateDir, decisionTargetOf(lane), "intended");
+  patchOne(stateDir, "d1", (d) => ({ ...d, doc: LANE_QUESTION_TOOL_DOC, timedOutInLane: T0 }));
+  queueDecisionAnswer(stateDir, t.messages, "d1", T0);
+  const enqueued: string[] = [];
+  const reconcile = () => decisionDeliveryTick(tickDeps(t, enqueued), t.messages, async () => [lane]);
+  // A failure before the prompt does not count on: the runner answered since.
+  await t.pass();
+  expect(t.messages.get("decision-d1-r1")?.failingSince).toBe(T0);
+  t.control.pane = "asking";
+  t.clock.at += MIN;
+  await t.pass();
+  t.clock.at += DECISION_DELIVERY_HANDOVER_MS + MIN;
+  await t.pass();
+  await reconcile();
+  expect(t.messages.get("decision-d1-r1")?.state).toBe("queued");
+  expect(t.messages.get("decision-d1-r1")?.blocked).toContain("RUNNER_LANE_ASKING");
+  expect(t.messages.get("decision-d1-r1")?.failingSince).toBeUndefined();
+  expect(enqueued).toEqual([]);
+
+  t.control.pane = "take";
+  t.clock.at += MIN;
+  await t.pass();
+  expect(t.typed).toHaveLength(1);
+  expect(t.answers).toEqual([]);
+  ackLaneMessage(t.messages, lane.key, "decision-d1-r1", t.clock.now());
+  await reconcile();
+  expect(readDecisions(stateDir).decisions[0]).toMatchObject({ state: "closed", choice: 1 });
+});
+
+test("a late answer still queued when the lane asks its question again answers that call", async () => {
+  const t = await setup();
+  const { stateDir } = t.deps.config;
+  queuedAnswer(stateDir, decisionTargetOf(lane), "intended");
+  patchOne(stateDir, "d1", (d) => ({ ...d, doc: LANE_QUESTION_TOOL_DOC, timedOutInLane: T0 }));
+  queueDecisionAnswer(stateDir, t.messages, "d1", T0);
+  t.control.pane = "asking";
+  await t.pass();
+  expect(t.messages.get("decision-d1-r1")?.state).toBe("queued");
+  // As openOwnerDecision leaves the decision the repeated question reuses.
+  patchOne(stateDir, "d1", ({ timedOutInLane: _, ...d }) => d);
+  t.clock.at += MIN;
+  await t.pass();
+  expect(t.messages.get("decision-d1-r1")?.state).toBe("delivered");
+  expect(t.answers).toEqual([{ questions: ["Which?"], answers: [{ id: "q1", selected: ["a"] }] }]);
 });
 
 test("a direct decision answer is typed only into the lane session that asked; a relaunched lane's copy is superseded untyped", async () => {

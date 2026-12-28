@@ -516,6 +516,34 @@ describe("a form on the agent's message", () => {
     expect(mocked.saveChatFormDraft).not.toHaveBeenCalled();
   });
 
+  it("shows the agent's notice as plain text on every tab while the form takes answers", async () => {
+    serve([formMessage({ notice: "The lane went on **without** an answer." })]);
+    renderChat();
+    const card = await showForm();
+
+    for (const tab of within(card).getAllByRole("tab")) {
+      fireEvent.click(tab);
+      const notice = within(card).getByText("The lane went on **without** an answer.");
+      expect(notice.closest("[role=status]")).toBeInTheDocument();
+    }
+  });
+
+  it("shows no notice on a closed form, nor when the agent set none or a blank one", async () => {
+    serve([
+      formMessage({ notice: "The lane went on." }, { actionsClosed: { at: 1700000060 } }),
+      message(2, "agent", "None", { form: { form, draft: [], draftAt: null, submitted: null, notice: null } }),
+      message(3, "agent", "Blank", { form: { form, draft: [], draftAt: null, submitted: null, notice: "  " } }),
+      message(4, "agent", "Older server", { form: { form, draft: [], draftAt: null, submitted: null } }),
+    ]);
+    renderChat();
+    fireEvent.click(await screen.findByRole("button", { name: "Open chat" }));
+    expect(await screen.findAllByText("Toodo #42")).toHaveLength(4);
+
+    expect(screen.queryByText("The lane went on.")).not.toBeInTheDocument();
+    // The text fields keep an empty status of their own; the notice's is the one with an icon.
+    for (const id of [1, 2, 3, 4]) expect(row(id).querySelector("[role=status] svg")).toBeNull();
+  });
+
   it("says at its review that a form was closed without answering, in place of the closed note", async () => {
     serve([
       formMessage(

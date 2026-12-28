@@ -429,6 +429,9 @@ export const MIGRATIONS: readonly string[] = [
   // 84: what the person added to the whole submission of a form, beside its answers; unset when they added nothing,
   // and always for a form closed without answering.
   "ALTER TABLE chat_form_answers ADD COLUMN note TEXT",
+  // 85: what the agent tells people on its form while the form takes answers, such as that the agent went on
+  // without them; unset while it says nothing.
+  "ALTER TABLE chat_forms ADD COLUMN notice TEXT",
 ];
 
 /** The schema version this server reads and writes. */

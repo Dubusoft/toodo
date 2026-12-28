@@ -1,6 +1,9 @@
 import { afterEach, beforeEach, expect, spyOn, test, type Mock } from "bun:test";
 import { join } from "node:path";
-import { importDecisions, readDecisionRows, readDecisions, updateDecisions, type OwnerDecision } from "../src/decision-store.ts";
+import {
+  importDecisions, laneOwnerWait, markWentAhead, pendingBlockingDecisions, readDecisionRows, readDecisions,
+  updateDecisions, type OwnerDecision,
+} from "../src/decision-store.ts";
 import { immediate, openStateDb, SQLITE_FILE } from "../src/store.ts";
 import { withState } from "./fakes.ts";
 
@@ -63,4 +66,40 @@ test("updateDecisions writes only the rows that changed, and importDecisions rea
     { id: "d10", seq: 10, state: "closed", lane: null, record: JSON.stringify(d("d10", { state: "closed" })) },
   ]);
   expect(readDecisions(state.dir).nextSeq).toBe(11);
+});
+
+const GRACE_MS = 3 * 60_000;
+const target = { lane: "ap-7-1", runner: "local", generation: 0 };
+const timedOut = {
+  ...ordinary, source: "lane", lane: "ap-7-1", task: 7, target, timedOutInLane: 1_000,
+} as OwnerDecision;
+
+test("a lane went ahead of its unanswered timed-out question once its activity is past the grace", async () => {
+  const revision = { rev: 1, channel: "c", message: "m", edit: 0, hash: "h", choice: 1, target, at: 2_000,
+    delivery: { id: "decision-d4-r1", state: "queued", updatedAt: 2_000 } } as const;
+  const { timedOutInLane: _, ...waiting } = timedOut;
+  const seed = (...decisions: OwnerDecision[]) =>
+    updateDecisions(state.dir, () => ({ file: { nextSeq: 9, decisions }, result: undefined }));
+  const wentAhead = () => readDecisions(state.dir).decisions.map((d) => d.wentAheadAt);
+  const seenAt = (at: number) => markWentAhead(state.dir, async () => new Map([["ap-7-1", { at }]]));
+  const answered = { ...timedOut, id: "d4", revisions: [revision] };
+  seed(timedOut, { ...waiting, id: "d3" }, answered, { ...timedOut, id: "d5", lane: "ap-8-1" });
+  await seenAt(1_000 + GRACE_MS);
+  expect(wentAhead()).toEqual([undefined, undefined, undefined, undefined]);
+  await seenAt(1_001 + GRACE_MS);
+  await seenAt(9_000 + GRACE_MS);
+  expect(wentAhead()).toEqual([1_001 + GRACE_MS, undefined, undefined, undefined]);
+  seed({ ...waiting, id: "d3" });
+  await markWentAhead(state.dir, async () => { throw new Error("unexpected activity read"); });
+});
+
+test("a timed-out question blocks no work, and holds its lane as waiting only until it went ahead", () => {
+  const { timedOutInLane: _, ...waiting } = timedOut;
+  const pending = pendingBlockingDecisions([waiting, { ...timedOut, id: "d3" }], { lane: "ap-7-1" });
+  expect(pending.map((d) => d.id)).toEqual(["d2"]);
+  expect(pendingBlockingDecisions([timedOut], { task: 7 })).toEqual([]);
+  const lanes = [{ key: "ap-7-1" }];
+  expect(laneOwnerWait([timedOut], lanes)).toEqual({ waiting: new Set(["ap-7-1"]), resolvedAt: new Map() });
+  expect(laneOwnerWait([{ ...timedOut, wentAheadAt: 5_000 }], lanes))
+    .toEqual({ waiting: new Set(), resolvedAt: new Map([["ap-7-1", 5_000]]) });
 });

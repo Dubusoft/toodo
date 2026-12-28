@@ -192,6 +192,11 @@ export function closeChatActions(storage: Storage, request: ReturnType<typeof R.
   return message(posts.closeChatActions(storage.db, chatMessageId(request.id), now, decided), now);
 }
 
+/** Sets or clears what the form on the agent's message tells people while it takes answers. */
+export function setFormNotice(storage: Storage, request: ReturnType<typeof R.setFormNotice>): B.ChatMessage {
+  return message(posts.setChatFormNotice(storage.db, chatMessageId(request.id), request.notice), storage.now());
+}
+
 /** Where the agent says it is writing: `channel_id` or `thread_id`, else the first channel. */
 export function typingPlace(request: ReturnType<typeof R.setTyping>): B.ChatPlace {
   const place = placeOf(request.channel_id, request.thread_id);

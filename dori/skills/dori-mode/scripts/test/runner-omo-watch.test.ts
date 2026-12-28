@@ -65,7 +65,8 @@ const terminal = async (options: {
             if (options.legacy && Array.isArray(request.mirror)) { reply({}, false); continue; }
             if (options.legacy ? request.mirror !== "all" : !Array.isArray(request.mirror)) return peer.destroy();
             if (!options.legacy && (!request.mirror.includes("agent_start")
-              || !request.mirror.includes("pending_input_update"))) return peer.destroy();
+              || !request.mirror.includes("pending_input_update")
+              || !request.mirror.includes("entry_appended"))) return peer.destroy();
             reply({ snapshot: sessions });
             subscribed.resolve(peer);
           } else if (request.type === "get_state" && options.state) {
@@ -251,15 +252,62 @@ const questionWatch = async () => {
   peer.reply("p", { mode: "tui", capabilities: ["tui_observer"] });
   peer.reply("l", { sessions: [{ sessionId: id }] });
   peer.reply("s", { snapshot: [{ sessionId: id }] });
-  const ask = (call: string, text: string) => peer.emit("data", JSON.stringify({
-    sessionId: id, type: "tool_execution_start", toolName: "ask_user_question", toolCallId: call,
-    args: { waitForAnswer: true, questions: [{ question: text, options: [{ label: "Yes" }, { label: "No" }] }] },
-  }) + "\n");
-  const end = (call: string) => peer.emit("data", JSON.stringify({
-    sessionId: id, type: "tool_execution_end", toolName: "ask_user_question", toolCallId: call, result: {},
-  }) + "\n");
-  return { watch, waitingOn, ask, end, calls: watch.questions(id) };
+  const emit = (row: object) => peer.emit("data", JSON.stringify({ sessionId: id, ...row }) + "\n");
+  const ask = (call: string, text: string, waitForAnswer = true) => emit({
+    type: "tool_execution_start", toolName: "ask_user_question", toolCallId: call,
+    args: { waitForAnswer, questions: [{ question: text, options: [{ label: "Yes" }, { label: "No" }] }] },
+  });
+  /** Ends `call`, with `status` as omo's `details.status` when given. */
+  const end = (call: string, status?: string) => emit({
+    type: "tool_execution_end", toolName: "ask_user_question", toolCallId: call, isError: false,
+    result: status === undefined ? {} : { content: [], details: { status } },
+  });
+  return { watch, waitingOn, emit, ask, end, calls: watch.questions(id) };
 };
+
+const shipQuestion = { question: "Ship?", options: ["Yes", "No"], truncated: false };
+
+test.each([
+  ["timed_out", { questions: [shipQuestion], timedOut: true as const }],
+  ["cancelled", { questions: [shipQuestion] }],
+  ["answered", { questions: [shipQuestion] }],
+])("a waited question call that ends as %s says whether it timed out", async (status, closed) => {
+  const { watch, waitingOn, ask, end } = await questionWatch();
+  ask("call", "Ship?");
+  await waitingOn(1, "call");
+  end("call", status);
+  expect([...watch.takeClosed(id)]).toEqual([["call", closed]]);
+});
+
+test("an unwaited question call timed out only when its own settlement says so, without a new version", async () => {
+  const { watch, waitingOn, emit, ask, end, calls } = await questionWatch();
+  const settle = (requestId: string, status: string, customType = "ask-user:settlement") =>
+    emit({ type: "entry_appended", entry: { type: "custom", customType, data: { requestId, status } } });
+  const asked = ["late", "esc", "answered", "other"];
+  for (const call of asked) {
+    ask(call, "Ship?", false);
+    end(call, "pending");
+  }
+  await waitingOn(1, ...asked);
+  await waitingOn(2, ...asked);
+  expect([...calls.keys()]).toEqual(asked);
+  const before = (await watch.wait(id, undefined, 0))?.version;
+  settle("late", "timed_out");
+  settle("esc", "cancelled");
+  settle("other", "timed_out", "another-extension");
+  settle("unknown", "timed_out");
+  emit({ type: "entry_appended", entry: { type: "message", message: { role: "assistant", content: [] } } });
+  emit({ type: "entry_appended" });
+  expect((await watch.wait(id, undefined, 0))?.version).toBe(before);
+  // The settlement comes while omo still lists the call: it closes with the read that no longer does.
+  expect(watch.takeClosed(id).size).toBe(0);
+  emit({ type: "turn_end" });
+  await waitingOn(3);
+  expect([...watch.takeClosed(id)]).toEqual([
+    ["late", { questions: [shipQuestion], timedOut: true }], ["esc", { questions: [shipQuestion] }],
+    ["answered", { questions: [shipQuestion] }], ["other", { questions: [shipQuestion] }],
+  ]);
+});
 
 test("a question call omo does not show while it shows another is shown once no other question call is open", async () => {
   const { watch, waitingOn, ask, end, calls } = await questionWatch();

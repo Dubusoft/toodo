@@ -14,7 +14,8 @@ import { queueLaneMessage, openLaneMessages } from "../src/lane-messages.ts";
 import { acceptLaneEvent, LaneActivities, type LaneHubDeps, reconcileInventory } from "../src/runner/lanes-hub.ts";
 import { laneActivityPass } from "../src/runner/lanes.ts";
 import {
-  LANE_ACTIVITY_FEATURE, LANE_QUESTION_CLOSED_FEATURE, LANE_SESSION_FEATURE, type RunnerControlBodies,
+  LANE_ACTIVITY_FEATURE, LANE_QUESTION_CLOSED_FEATURE, LANE_QUESTION_TIMEOUT_FEATURE, LANE_SESSION_FEATURE,
+  type RunnerControlBodies,
 } from "../src/runner/protocol.ts";
 import { decisionTargetOf, type OwnerDecision, readDecisions, updateDecisions } from "../src/decision-store.ts";
 import { LANE_QUESTION_TOOL_DOC } from "../src/runner/decision-text.ts";
@@ -374,10 +375,12 @@ test.each([false, true])("journaled questions follow the admitted runner's clear
   const head = { runner: "worker-a", gen: 1, epoch: 1 };
   const hello = hub.hello(runnerControl(head, "hello", {
     label: head.runner, gen: 1, proto: PROTO, hostId: "host", cmdAck: 0,
-    features: supports ? [LANE_ASKING_FEATURE, LANE_ACTIVITY_FEATURE, LANE_QUESTION_CLOSED_FEATURE, LANE_SESSION_FEATURE] : [],
+    features: supports ? [LANE_ASKING_FEATURE, LANE_ACTIVITY_FEATURE, LANE_QUESTION_CLOSED_FEATURE,
+      LANE_QUESTION_TIMEOUT_FEATURE, LANE_SESSION_FEATURE] : [],
   }));
   expect(hello.ok && hello.reply.body.trackAsking).toBe(supports ? true : undefined);
   expect(hello.ok && hello.reply.body.questionClosed).toBe(supports ? true : undefined);
+  expect(hello.ok && hello.reply.body.questionTimedOut).toBe(supports ? true : undefined);
   expect(hello.ok && hello.reply.body.laneSession).toBe(supports ? true : undefined);
   expect(hello.ok && hello.reply.body.trackActivity).toBe(supports ? true : undefined);
   hub.heartbeat(runnerControl(head, "heartbeat", {}));
@@ -411,7 +414,8 @@ test("a reported question tracks the wait without a second urgent lead obligatio
   expect((await t.read())?.asking).toBeUndefined();
 });
 
-test("a question closed in the lane marks its waiting form for closing, and nothing for another question", async () => {
+/** A hub whose lane-a waits on the owner's answer to its question tool question "Where?" (d1). */
+const askedWhere = async () => {
   const t = await setup();
   const lane = await t.read();
   if (!lane) throw new Error("missing lane");
@@ -420,10 +424,29 @@ test("a question closed in the lane marks its waiting form for closing, and noth
     reason: "", waiting: "w", blocking: true, openedAt: T0, target: decisionTargetOf(lane), doc: LANE_QUESTION_TOOL_DOC,
   } as unknown as OwnerDecision;
   updateDecisions(t.hub.stateDir, () => ({ file: { nextSeq: 2, decisions: [decision] }, result: undefined }));
+  return t;
+};
+
+test("a question that timed out in the lane is marked apart from one closed there", async () => {
+  const t = await askedWhere();
+  const progress = (body: { questionTimedOut?: string[]; questionClosed?: string[] }) =>
+    acceptLaneEvent(t.hub, "worker-a", t.event("lane.progress", { key: "lane-a", ...body }));
+  await progress({ questionTimedOut: ["When?"] });
+  expect(readDecisions(t.hub.stateDir).decisions[0]?.timedOutInLane).toBeUndefined();
+  await progress({ questionTimedOut: ["Where?"] });
+  expect(readDecisions(t.hub.stateDir).decisions[0]).toMatchObject({ state: "open", timedOutInLane: T0 });
+  expect(readDecisions(t.hub.stateDir).decisions[0]?.closedInLane).toBeUndefined();
+  await progress({ questionClosed: ["Where?"] });
+  expect(readDecisions(t.hub.stateDir).decisions[0]?.closedInLane).toBe(T0);
+});
+
+test("a question closed in the lane marks its waiting form for closing, and nothing for another question", async () => {
+  const t = await askedWhere();
   await acceptLaneEvent(t.hub, "worker-a", t.event("lane.progress", { key: "lane-a", questionClosed: ["When?"] }));
   expect(readDecisions(t.hub.stateDir).decisions[0]?.closedInLane).toBeUndefined();
   await acceptLaneEvent(t.hub, "worker-a", t.event("lane.progress", { key: "lane-a", questionClosed: ["Where?"] }));
   expect(readDecisions(t.hub.stateDir).decisions[0]?.closedInLane).toBe(T0);
+  expect(readDecisions(t.hub.stateDir).decisions[0]?.timedOutInLane).toBeUndefined();
   expect(t.emitted).toEqual([]);
 });
 

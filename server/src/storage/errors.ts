@@ -69,6 +69,8 @@ export type StorageFailure =
   | { readonly kind: "chat_form_not_found"; readonly message: number }
   /** The answers do not fit the form on the message, as `problem` says. */
   | { readonly kind: "chat_form_answers_invalid"; readonly message: number; readonly problem: string }
+  /** The notice the agent sets on its message's form does not fit, as `problem` says. */
+  | { readonly kind: "chat_form_notice_invalid"; readonly message: number; readonly problem: string }
   /** What the agent says it decided on its message, as `problem` says, does not fit the message. */
   | { readonly kind: "chat_decided_invalid"; readonly message: number; readonly problem: string }
   /** The effect key named an earlier message of the agent, posted with other content. */
@@ -200,6 +202,8 @@ function describe(failure: StorageFailure): string {
       return `chat message ${failure.message} asks no form; list_chat shows a message's form`;
     case "chat_form_answers_invalid":
       return `the answers do not fit the form on chat message ${failure.message}: ${failure.problem}`;
+    case "chat_form_notice_invalid":
+      return `the notice does not fit the form on chat message ${failure.message}: ${failure.problem}`;
     case "chat_decided_invalid":
       return `what you decided does not fit chat message ${failure.message}: ${failure.problem}`;
     case "chat_effect_conflict":

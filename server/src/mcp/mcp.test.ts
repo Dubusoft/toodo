@@ -113,7 +113,7 @@ test("The tool list is the Rust server's, every tool of it served", async () => 
   const listed = (await rpc(served, "tools/list")).result.tools as Array<{ name: string; inputSchema: Json }>;
   expect(listed).toEqual(TOOL_LIST as never);
   expect(listed.map((tool) => tool.name).sort()).toEqual(Object.keys(TOOLS).sort());
-  expect(listed).toHaveLength(60);
+  expect(listed).toHaveLength(61);
   const start = listed.find((tool) => tool.name === "start_task");
   expect(start?.inputSchema.properties.agent_command).toBeUndefined();
 });
@@ -445,6 +445,7 @@ test("The agent asks a form, receives its answers, and closes it", async () => {
     draft: [],
     draftAt: null,
     submitted: null,
+    notice: null,
   });
   for (const form of [
     { title: "Plan", items: [] },
@@ -467,6 +468,30 @@ test("The agent asks a form, receives its answers, and closes it", async () => {
   const closed = await value(served, "close_chat_actions", { id: asked.id });
   expect(closed.actionsClosed).toEqual({ at: storage.now() });
   expect(closed.form.submitted.answerId).toBe(taken[0].id);
+});
+
+test("The agent sets and clears a notice on its open form, which announces the change and posts nothing", async () => {
+  const storage = memoryStorage();
+  const { served, chat } = endpoint(storage);
+  const asked = await value(served, "reply_in_chat", {
+    body: "Questions",
+    form: { title: "Plan", items: [{ id: "D1", question: "Which?", options: ["A", "B"] }] },
+  });
+  const before = chat.length;
+  const noticed = await value(served, "set_form_notice", { id: String(asked.id), notice: " Went on without it. " });
+  expect([noticed.form.notice, noticed.actionsClosed]).toEqual(["Went on without it.", null]);
+  expect(chat.length).toBe(before + 1);
+  expect(await value(served, "list_chat")).toEqual([noticed]);
+
+  const blank = await call(served, "set_form_notice", { id: asked.id, notice: " " });
+  expect(JSON.stringify(blank)).toContain("it must be 1 to 500 characters, not 0");
+  // Leaving the notice out is a mistake, not a way to clear it.
+  expect(JSON.stringify(await call(served, "set_form_notice", { id: asked.id }))).toContain("missing field `notice`");
+  expect(chat.length).toBe(before + 1);
+
+  expect((await value(served, "set_form_notice", { id: asked.id, notice: null })).form.notice).toBeNull();
+  await value(served, "close_chat_actions", { id: asked.id });
+  expect((await call(served, "set_form_notice", { id: asked.id, notice: "Late" })).isError).toBe(true);
 });
 
 test("A form item with no options takes a text answer and refuses a choice", async () => {

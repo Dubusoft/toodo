@@ -80,7 +80,9 @@ test("against a server that takes ids, a pass takes exactly the peeked ids and a
       if (name === "take_deleted_chat") return deleted.splice(0).filter((d) => (args.ids as number[]).includes(d.id));
       throw new Error(`unexpected tool ${name}`);
     }),
-    capabilities: async () => ({ effectKey: true, statusLine: true, takeIds: true, decided: false, form: false }),
+    capabilities: async () => ({
+      effectKey: true, statusLine: true, takeIds: true, decided: false, form: false, formNotice: false,
+    }),
   });
   let now = 0;
   const inbound = supervisorToodoChat({ chat: () => chat, enqueue: (id) => { journal.push(id); }, attachmentDir: dir(), now: () => now, pollMs: 1, log: () => {} });
@@ -109,8 +111,15 @@ test("a keyed reply sends effect_key and reports a replay; statusLine writes onl
   expect(calls[0]).toEqual(["reply_in_chat", { body: "answer", thread_id: 9, handles: [4], effect_key: "c-answer:h:9:4:r1" }]);
   await chat.statusLine(9, " reading the brief ", "lane:blog-1", 3);
   expect(calls.at(-1)).toEqual(["update_thread", { id: 9, status_line: "reading the brief", status_source: "lane:blog-1", status_version: 3 }]);
+  await chat.formNotice(11, " The wait timed out. ");
+  await chat.formNotice(11, null);
+  expect(calls.slice(-2)).toEqual([
+    ["set_form_notice", { id: 11, notice: "The wait timed out." }], ["set_form_notice", { id: 11, notice: null }],
+  ]);
   // A connection without the probe reports no capability.
-  expect(await chat.capabilities()).toEqual({ effectKey: false, statusLine: false, takeIds: false, decided: false, form: false });
+  expect(await chat.capabilities()).toEqual({
+    effectKey: false, statusLine: false, takeIds: false, decided: false, form: false, formNotice: false,
+  });
 });
 
 test("the typing dots are set at the place the reply goes", async () => {

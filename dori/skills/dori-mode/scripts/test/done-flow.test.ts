@@ -361,6 +361,12 @@ test("a non-blocking open owner decision of the lane does not hold its done clai
   expect(await claimDone(at(T0), lane, "merged acme/app#1")).toBe("LANE_DONE_CLAIMED demo-lane w:p1 merged acme/app#1");
 });
 
+test("a blocking decision that timed out in the lane does not hold its done claim", async () => {
+  await at(T0).registry.write(lane);
+  seedDecision({ id: "d1", timedOutInLane: T0 });
+  expect(await claimDone(at(T0), lane, "merged acme/app#1")).toStartWith("LANE_DONE_CLAIMED demo-lane");
+});
+
 test("once the blocking decision closes, or a direct answer to it is queued, the same done claim is recorded", async () => {
   seedDecision({ id: "d1" });
   expect(await claimDone(at(T0), lane, "merged acme/app#1")).toStartWith("LANE_DONE_NOT_CLAIMED demo-lane: blocking owner decision d1 ");

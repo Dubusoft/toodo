@@ -297,7 +297,8 @@ const deliver = async (
     const delivery = await deps.ops.send(lane, message.text, {
       mode: "verified", inputCheck: true, cmdId: `op:${id}:${ops.get(id)?.attempts ?? 0}`, onFailed: (detail) => { refused = detail; },
       onAnsweredOnScreen: () => { answeredOnScreen = true; },
-      ...(message.refuseWhileAsking ? { refuseWhileAsking: true } : {}), ...(answer ? { answer } : {}),
+      // A late answer queued to wait behind another prompt carries one only once the lane asked its question again.
+      ...(message.refuseWhileAsking && !answer ? { refuseWhileAsking: true } : {}), ...(answer ? { answer } : {}),
     });
     if (delivery === "failed") {
       typedHere = "not-done";
@@ -327,9 +328,12 @@ const deliver = async (
   const blocked = ambiguous
     ? "an interrupted delivery may or may not have been typed; not retyped"
     : `send failed (${where}): ${(refused ?? op.detail).replace(/\s+/g, " ").slice(0, 240)}`;
-  // A definite send failure starts (or continues) the message's run of failures, which decision answers hand over on.
-  const failing = (m: LaneMessage): Partial<LaneMessage> =>
-    (ambiguous || m.failingSince !== undefined ? { blocked } : { blocked, failingSince: deps.clock.now() });
+  // A definite send failure starts (or continues) the message's run of failures, which decision answers hand over on. A
+  // question prompt ends the run: the lane was reached and waits on someone, so the answer stays queued for it.
+  const failing = (m: LaneMessage): Partial<LaneMessage> => {
+    if (refused?.includes("RUNNER_LANE_ASKING")) return { blocked, failingSince: undefined };
+    return ambiguous || m.failingSince !== undefined ? { blocked } : { blocked, failingSince: deps.clock.now() };
+  };
   if (questions) {
     const latest = messages.get(message.id) ?? current;
     if (latest.state !== "queued") return latest;

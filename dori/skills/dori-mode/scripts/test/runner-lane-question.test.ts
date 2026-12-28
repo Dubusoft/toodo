@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { REPORTED_QUESTION } from "../src/ask-user.ts";
 import { LANE_QUESTION_TOOL_DOC, parseDecisionText, parseQuestionsText } from "../src/runner/decision-text.ts";
 import { laneActivityPass, RunnerLanes } from "../src/runner/lanes.ts";
-import type { OmoQuestion } from "../src/runner/omo-watch.ts";
+import type { ClosedCall, OmoQuestion } from "../src/runner/omo-watch.ts";
 import { STARTUP_GRACE_MS } from "../src/runner/serve.ts";
 import { fakeClock, withState } from "./fakes.ts";
 import { hcAnswer, newHcWorld, sentTo } from "./runner-hc-world.ts";
@@ -21,7 +21,7 @@ const setup = async () => {
   const world = newHcWorld();
   world.panes = [{ pane_id: "hc:t1", agent: "omo", agent_status: "idle", cwd: "/repo" }];
   const calls = new Map<string, readonly OmoQuestion[]>();
-  const closed = new Map<string, readonly OmoQuestion[]>();
+  const closed = new Map<string, ClosedCall>();
   const events: [string, unknown][] = [];
   const commands: string[][] = [];
   /** The session id the pass resolves for the lane, and what the pass itself publishes. */
@@ -81,12 +81,28 @@ test("a reported call that closes in omo is published once as closed, and an unr
   t.calls.set("call", [question]);
   await t.pass();
   t.calls.delete("call");
-  t.closed.set("call", [question]);
-  t.closed.set("other", [{ question: "Never reported?", options: ["A", "B"], truncated: false }]);
+  t.closed.set("call", { questions: [question] });
+  t.closed.set("other", { questions: [{ question: "Never reported?", options: ["A", "B"], truncated: false }] });
   t.events.length = 0;
   await t.pass();
   await t.pass();
   expect(t.events).toEqual([["lane.progress", { key, questionClosed: [question.question] }]]);
+});
+
+test("a reported call that timed out in omo is published once as timed out, and an unreported one is not", async () => {
+  const t = await setup();
+  const second = { question: "Which?", options: ["A", "B"], truncated: false };
+  t.calls.set("call", [question, second]);
+  await t.pass();
+  t.calls.delete("call");
+  t.closed.set("call", { questions: [question, second], timedOut: true });
+  t.closed.set("other", {
+    questions: [{ question: "Never reported?", options: [], truncated: false }], timedOut: true,
+  });
+  t.events.length = 0;
+  await t.pass();
+  await t.pass();
+  expect(t.events).toEqual([["lane.progress", { key, questionTimedOut: [question.question, second.question] }]]);
 });
 
 test("a hidden call shown after the open one closes is reported as a question form, and no blocked report goes to the lead", async () => {
@@ -94,7 +110,7 @@ test("a hidden call shown after the open one closes is reported as a question fo
   t.calls.set("open", [question]);
   await t.pass();
   t.calls.delete("open");
-  t.closed.set("open", [question]);
+  t.closed.set("open", { questions: [question] });
   t.calls.set("hidden", [{ question: "Ship now?", options: ["Yes", "No"], truncated: false }]);
   t.events.length = 0;
   await t.pass();

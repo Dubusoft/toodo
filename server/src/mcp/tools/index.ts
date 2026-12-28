@@ -242,6 +242,8 @@ export const TOOLS: Readonly<Record<string, Tool>> = {
   }),
   close_chat_actions: tool(R.closeChatActions, (context, args) =>
     chatChanged(context, chat.closeChatActions(context.storage, args))),
+  set_form_notice: tool(R.setFormNotice, (context, args) =>
+    chatChanged(context, chat.setFormNotice(context.storage, args))),
   ack_chat: tool(R.ackChat, (context, args) => chatChanged(context, chat.ackChat(context.storage, args))),
   mark_chat_handled: tool(R.markChatHandled, (context, args) =>
     chatChanged(context, chat.markChatHandled(context.storage, args))),

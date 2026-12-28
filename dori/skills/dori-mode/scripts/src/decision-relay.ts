@@ -104,11 +104,15 @@ export const closeDismissedDecisions = async (deps: FlowDeps, ctx: DecisionConte
   return done;
 };
 
-/** One try at typing `d`'s close text into its lane, recorded as attempt `attempts`. Never throws. */
+/**
+ * One try at typing `d`'s close text into its lane, recorded as attempt `attempts`. Once the question timed out in the
+ * lane, a prompt it shows is another one, which the text would settle by mistake: the text waits behind it, and a try
+ * the prompt refused does not count as an attempt. Never throws.
+ */
 const attemptRelay = async (deps: FlowDeps, d: OwnerDecision, attempts: number): Promise<OwnerDecision> => {
   const laneKey = d.lane ?? "";
   const at = deps.clock.now();
-  const record = (relay: Omit<DecisionRelay, "lane" | "at" | "attempts">): OwnerDecision =>
+  const record = (relay: Omit<DecisionRelay, "lane" | "at">): OwnerDecision =>
     patchOne(deps.config.stateDir, d.id, (x) => ({ ...x, relay: { lane: laneKey, at, attempts, ...relay } })) ?? d;
   let messages: LaneMessageStore | undefined;
   try {
@@ -118,7 +122,10 @@ const attemptRelay = async (deps: FlowDeps, d: OwnerDecision, attempts: number):
     const lane = await deps.registry.read(laneKey);
     if (!lane || statusOf(lane) === "closed") return record({ state: "skipped", reason: `lane ${laneKey} is closed` });
     const id = relayMessageId(d.id);
-    let queued = queueSteering(messages, at, lane, { id, subject: `decision:${d.id}`, text: relayText(d, d.closeText ?? "") });
+    let queued = queueSteering(messages, at, lane, {
+      id, subject: `decision:${d.id}`, text: relayText(d, d.closeText ?? ""),
+      ...(d.timedOutInLane !== undefined ? { refuseWhileAsking: true } : {}),
+    });
     // A retry finds the message the last attempt superseded and queues it again under its id: its delivery operation
     // decides whether to type it (a failed send is retried; a typed or possibly typed one is not typed again).
     if (queued.state === "superseded") queued = updateLaneMessage(messages, queued, { state: "queued" }, at);
@@ -127,7 +134,8 @@ const attemptRelay = async (deps: FlowDeps, d: OwnerDecision, attempts: number):
     if (sent.state === "delivered" || sent.state === "acked") return record({ state: "relayed", message: id });
     const reason = sent.blocked ?? `not delivered (${sent.state})`;
     if (sent.state === "queued") updateLaneMessage(messages, sent, { state: "superseded", blocked: `close relay failed: ${reason}` }, deps.clock.now());
-    return record({ state: "failed", message: id, reason });
+    const asking = reason.includes("RUNNER_LANE_ASKING");
+    return record({ state: "failed", message: id, reason, ...(asking ? { attempts: attempts - 1 } : {}) });
   } catch (e) {
     return record({ state: "failed", reason: errLine(e) });
   } finally {

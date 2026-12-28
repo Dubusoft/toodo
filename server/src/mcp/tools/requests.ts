@@ -344,6 +344,12 @@ export const closeChatActions = struct("CloseChatActions", {
   decided_note: optional(string),
 });
 
+/** `notice` must be given, `null` to clear it, so a call that forgets it clears nothing. */
+export const setFormNotice = struct("SetFormNotice", {
+  id: required(i64),
+  notice: required(optional(string).decode),
+});
+
 export const attachToTask = struct("AttachToTask", {
   task_id: required(i64),
   attachments: required(vec(i64)),
