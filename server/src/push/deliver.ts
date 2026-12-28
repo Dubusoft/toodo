@@ -5,6 +5,7 @@ import type { Database } from "bun:sqlite";
 
 import type { DeviceId } from "../domain/device.ts";
 import { type PushTarget, allows } from "../domain/push.ts";
+import { latestSettled } from "../storage/decision-alerts.ts";
 import { StorageError } from "../storage/errors.ts";
 import {
   activePushTargets,
@@ -22,6 +23,10 @@ import { type SendError, describeSendError, errorMessage, isTransient } from "./
 
 /** How many subscriptions get their messages at the same time. */
 const CONCURRENT_DELIVERIES = 8;
+
+/** How many settled tags an alert to an iOS app carries: enough for the decisions that end between two
+ * notifications, and few enough to leave the text its room in the envelope. */
+const SETTLED_TAGS = 20;
 
 /** Keeps the outcome of the latest message to `target`: a failure is shown to the device
  * until a message reaches it again. */
@@ -47,6 +52,21 @@ function dropGone(db: Database, target: PushTarget): void {
   else deleteNativeHandle(db, target.handle);
 }
 
+/** Whether `target` is an iOS app, which clears finished decisions by the tags its next alert carries. */
+function takesSettled(target: PushTarget): boolean {
+  return target.kind === "native" && target.platform === "apns";
+}
+
+/** The tags of the decisions settled last; none when they cannot be read, so the alerts still go out. */
+function readSettled(db: Database): string[] {
+  try {
+    return latestSettled(db, SETTLED_TAGS);
+  } catch (error) {
+    console.error(`toodo-server: cannot read the settled decision notifications: ${errorMessage(error)}`);
+    return [];
+  }
+}
+
 /** What one target's messages of a change came to. */
 type Delivery = {
   readonly target: PushTarget;
@@ -66,24 +86,27 @@ export type DeliverOptions = {
 };
 
 /** Sends the alerts `target` allows and `hold` does not take, and the clear signals when it
- * handles them, one after another, within the deadline. */
+ * handles them, one after another, within the deadline. Alerts to an iOS app carry `settled`. */
 async function deliverTo(
   push: Push,
   target: PushTarget,
   signals: readonly Signal[],
+  settled: readonly string[],
   hold: DeliverOptions["hold"],
 ): Promise<Delivery> {
   const delivery: Delivery = { target, sent: 0, latest: undefined, gone: false };
   const deadline = new AbortController();
   const sending = (async () => {
     for (const signal of signals) {
+      let sent = signal;
       if (signal.kind === "clear") {
         if (target.kind === "web" || !target.clears) continue;
       } else {
         if (signal.kind !== null && !allows(target.settings, signal.kind)) continue;
         if (hold?.(target, signal) === true) continue;
+        if (takesSettled(target)) sent = { ...signal, settled };
       }
-      const error = await push.sendWithRetry(target, signal, deadline.signal);
+      const error = await push.sendWithRetry(target, sent, deadline.signal);
       if (deadline.signal.aborted) return;
       if (error === null) {
         delivery.sent += 1;
@@ -136,7 +159,8 @@ async function eachLimited<T, R>(items: readonly T[], limit: number, work: (item
 /**
  * Sends every alert to every target (or the one of `options.device`) whose settings allow
  * it, unless `options.hold` takes it, and every clear signal to the apps that handle it,
- * whatever their settings. Records the outcome of each target's latest message, and drops the
+ * whatever their settings. An alert to an iOS app, which cannot get a silent signal, carries the
+ * tags of the decisions settled last instead. Records the outcome of each target's latest message, and drops the
  * targets their push service or the gateway reports gone. Native devices get nothing while
  * native notifications are off. Targets get their messages side by side,
  * `CONCURRENT_DELIVERIES` at a time; a target whose push service stays unreachable or
@@ -161,8 +185,9 @@ export async function deliver(
       (target.kind === "web" || push.gateway !== null) &&
       (options.device === undefined || target.device === options.device),
   );
+  const settled = targets.some(takesSettled) ? readSettled(db) : [];
   const deliveries = await eachLimited(targets, CONCURRENT_DELIVERIES, (target) =>
-    deliverTo(push, target, signals, options.hold),
+    deliverTo(push, target, signals, settled, options.hold),
   );
   let sent = 0;
   for (const delivery of deliveries) {

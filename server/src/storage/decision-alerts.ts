@@ -68,6 +68,17 @@ export function settleDecisionAlerts(db: Database, at: number): string[] {
     .map((row) => row.tag);
 }
 
+/** The tags of the notifications settled last, newest first, at most `limit`. A tag raised anew waits again, so
+ * it is not among them. */
+export function latestSettled(db: Database, limit: number): string[] {
+  return db
+    .query<{ tag: string }, [number]>(
+      "SELECT tag FROM decision_alerts WHERE settled_at IS NOT NULL ORDER BY settled_at DESC, tag LIMIT ?1",
+    )
+    .all(limit)
+    .map((row) => row.tag);
+}
+
 /** Those of `tags` that were raised for a decision that is over by now, settled yet or not. */
 export function settledAmong(db: Database, tags: readonly string[]): string[] {
   return db

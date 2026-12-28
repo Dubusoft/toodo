@@ -30,8 +30,10 @@
 // A notification about a decision (an agent's question waiting on the person) leaves the
 // other devices once the decision is over (`server/src/storage/decision-alerts.ts`): an app
 // registered with `clears` gets a silent signal under the notification's tag, sealed and sent
-// like a notification. Web Push subscriptions never get it, since Safari ends those whose
-// pushes show nothing; they and the other apps ask `POST /api/push/settled` when they are open.
+// like a notification. The iOS app cannot get one, so each notification to it carries the tags of the
+// decisions settled last, and its extension removes theirs. Web Push subscriptions never get the
+// signal, since Safari ends those whose pushes show nothing; they and the apps ask
+// `POST /api/push/settled` when they are open.
 //
 // This module holds the push identity and sending (`Push`); posting and send errors are in
 // `transport.ts`, delivery to every device and the test notification in `deliver.ts`, the
@@ -186,12 +188,18 @@ export class Push {
     return { kind: "refused", response };
   }
 
-  /** Seals `sent` to the native device's key and posts it to the gateway for its handle. */
+  /** Seals `sent` to the native device's key and posts it to the gateway for its handle. An alert too long
+   * with its `settled` tags goes without them, so clearing old notifications never costs a new one. */
   async #sendNative(device: NativePushDevice, sent: Signal, signal: AbortSignal): Promise<SendError | null> {
     if (this.gateway === null) return { kind: "failed", message: "native notifications are off on this server" };
+    const seal = (content: Signal) =>
+      sealEnvelope(device.publicKey, new TextEncoder().encode(JSON.stringify(signalPayload(content))));
     let envelope: Uint8Array;
     try {
-      envelope = await sealEnvelope(device.publicKey, new TextEncoder().encode(JSON.stringify(signalPayload(sent))));
+      envelope = await seal(sent);
+      if (envelope.byteLength > MAX_ENVELOPE_BYTES && sent.kind !== "clear" && sent.settled !== undefined) {
+        envelope = await seal({ ...sent, settled: [] });
+      }
     } catch {
       return { kind: "failed", message: "cannot seal for this device's key" };
     }
