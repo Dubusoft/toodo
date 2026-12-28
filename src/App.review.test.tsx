@@ -355,7 +355,7 @@ describe("App: review", () => {
     const summary = screen.getByRole("region", { name: "Counts" });
     expect(within(summary).getByText("Commits").nextSibling).toHaveTextContent("1");
     expect(within(summary).getByText("Remaining work").nextSibling).toHaveTextContent("1");
-    expect(within(summary).queryByRole("list", { name: "Completed per month" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: /^Completed per/ })).not.toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "Time and plan" })).not.toBeInTheDocument();
     fireEvent.click(within(remaining).getByRole("button", { name: "Details of #3" }));
     expect(within(remaining).getByRole("list", { name: "Labels of #3" })).toHaveTextContent("infra");
@@ -398,9 +398,7 @@ describe("App: review", () => {
     expect(screen.getByRole("heading", { name: "Year recap" })).toBeInTheDocument();
     expect(await screen.findByRole("region", { name: "Completed" })).toBeInTheDocument();
     expect(mocked.reviewPeriod).toHaveBeenLastCalledWith("2026-01-01", "2026-12-31");
-    const months = within(screen.getByRole("region", { name: "Counts" })).getByRole("list", {
-      name: "Completed per month",
-    });
+    const months = screen.getByRole("region", { name: "Completed per month" });
     expect(within(months).getAllByRole("listitem")).toHaveLength(12);
     expect(within(months).getAllByRole("listitem")[9]).toHaveTextContent("2026-101");
 
@@ -418,6 +416,35 @@ describe("App: review", () => {
     fireEvent.click(screen.getByRole("button", { name: /^toodo/ }));
     expect(await screen.findByRole("heading", { name: "toodo" })).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Year recap" })).not.toBeInTheDocument();
+  });
+
+  it("counts a year by month and a month by week, each row opening its period", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 9, 14, 10));
+    mocked.listWorkspaces.mockResolvedValue({ status: "ok", data: [toodo] });
+    mocked.listTasks.mockResolvedValue({ status: "ok", data: [] });
+    mocked.reviewPeriod.mockImplementation(async (from, to) => reviewOf(from, to, busyWeek()));
+    renderApp();
+    fireEvent.click(await screen.findByRole("button", { name: "Recap" }));
+    expect(await screen.findByRole("region", { name: "New and changed" })).toBeInTheDocument();
+
+    fireEvent.click(within(screen.getByRole("group", { name: "Recap period" })).getByRole("button", { name: "Year" }));
+    const months = await screen.findByRole("region", { name: "Completed per month" });
+    // The rows take the place of the sections, and the remaining work stays.
+    expect(screen.queryByRole("region", { name: "New and changed" })).not.toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Remaining work" })).toBeInTheDocument();
+    fireEvent.click(within(months).getByRole("button", { name: "Open 2026-10: 14 completed" }));
+
+    expect(screen.getByRole("heading", { name: "Month recap" })).toHaveFocus();
+    const weeks = await screen.findByRole("region", { name: "Completed per week" });
+    expect(mocked.reviewPeriod).toHaveBeenLastCalledWith("2026-10-01", "2026-10-31");
+    expect(within(weeks).getAllByRole("listitem")[0]).toHaveTextContent("2026-10-01 to 2026-10-040");
+    fireEvent.click(within(weeks).getByRole("button", { name: "Open 2026-10-12 to 2026-10-18: 14 completed" }));
+
+    expect(screen.getByRole("heading", { name: "Week recap" })).toBeInTheDocument();
+    expect(await screen.findByRole("region", { name: "New and changed" })).toBeInTheDocument();
+    expect(mocked.reviewPeriod).toHaveBeenLastCalledWith("2026-10-12", "2026-10-18");
+    expect(screen.queryByRole("region", { name: "Completed per week" })).not.toBeInTheDocument();
   });
 
   it("keeps the chosen period and filter when a task is opened from the review and the review is reopened", async () => {

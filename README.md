@@ -58,12 +58,14 @@ completion notes you write. Commit and pull request figures recorded by earlier 
 still show in the periods they cover.
 
 - One line of numbers counts completed tasks, tasks ended without changes, remaining
-  work, and commits, leaving out any that are zero. Pull request changes and
-  completions per month show when there are values.
-- More than 10 completed tasks are sorted into "New and changed", "Fixed", "Looked
-  into", "Upkeep and checks", and "Ended without changes", with follow-ups folded under
-  the task they came from. 10 or fewer form one list, each with the first sentence of its
-  completion note.
+  work, and commits, leaving out any that are zero. Pull request changes show when there
+  are values.
+- A month, a quarter, or more than 31 days counts its completed tasks by week, and a year
+  by month. Pressing one opens the recap of that week or month.
+- In a shorter period, more than 10 completed tasks are sorted into "New and changed",
+  "Fixed", "Looked into", "Upkeep and checks", and "Ended without changes", with
+  follow-ups folded under the task they came from. 10 or fewer form one list in any
+  period, each with the first sentence of its completion note.
 - "Remaining work" lists the tasks with activity in the period that weren't completed in
   it and are still open. A task's "Details" holds its labels, full completion note, time,
   waits, and commits.

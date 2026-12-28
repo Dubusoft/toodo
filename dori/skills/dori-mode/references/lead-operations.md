@@ -40,7 +40,11 @@ Urgent `REVIEW_SUMMARY_REQUESTED <period> <from>..<to> workspace=<id|all> reques
 2. Call `save_review_summary` for the same period and workspace, with `as_of` set to the number in the report's "Records as of" line and no `label`.
 3. When the save is refused, fix what the reasons name and save again. If it cannot be written, the app says so after 10 minutes and offers Retry.
 
-Write in the owner's language (`ownerLanguage`), in plain words a non-developer understands, one or two sentences a line, each line starting with its bold Markdown label (`**...:**`). The five lines, in this order:
+Write in the owner's language (`ownerLanguage`), in plain words a non-developer understands, one or two sentences a line. What the lines are depends on the period.
+
+### A week, or a custom range of up to 31 days
+
+The report gives each task with the first sentence of its note. Write five lines, each starting with its bold Markdown label (`**...:**`), in this order:
 
 1. What is new.
 2. What was fixed.
@@ -48,6 +52,29 @@ Write in the owner's language (`ownerLanguage`), in plain words a non-developer 
 4. What ended without changes: the tasks under "Completed" marked `not adopted`.
 5. What is left: only tasks planned or started in the period and still not done, which the report lists under "Awaiting completion", "Started" and "Planned". In a past period one of them may have been done since, so check its status with `get_task` and leave it out if so.
 
-Leave out a line that has nothing to say, except the last: with nothing left, say so in it, with `nothing_left` true and no `task_ids`. Every other line names in `task_ids` the tasks it rests on, only tasks from the report. Counts in the text come from the report.
-
 Topics group the tasks under "Completed" into about 5 to 10, each named in a few plain words by what its tasks were about for the user, not by task type. Each task goes in one topic; leave out the ones that fit none (the app lists them as Other).
+
+### A month, a quarter, or a longer custom range
+
+The report gives the summaries already written of its weeks, each line with the tasks it rests on, then the titles of the tasks no summary covers. Read nothing else and do not write the missing weeks first: without any weekly summary, write from the titles. Write, in this order, with bold labels:
+
+1. The biggest changes, up to five lines, one for each: join what several weeks say of the same work.
+2. What ended without changes, in one line.
+3. What is left, in one line: only tasks the report gives as still open.
+
+Leave out `topics`: the app lists these periods by week.
+
+### A year
+
+The report gives the summaries of its months, those of the weeks in a month without one, then the titles of the tasks no summary covers. Write, in this order:
+
+1. The biggest results of the year, in one line with a bold label.
+2. Two or three lines for each quarter that has completed tasks, each starting with the quarter in bold.
+
+Leave out `topics`: the app lists a year by month.
+
+### Every period
+
+Leave out a line that has nothing to say, except what is left (a year has no such line): with nothing left, say so in it, with `nothing_left` true and no `task_ids`. Every other line names in `task_ids` the tasks it rests on, only tasks from the report. Counts in the text come from the report.
+
+A weekly or monthly summary may say more than its part in the report: when a line says that some of its tasks are "not counted here", they ended in another period or changed since. Name only the tasks the line gives, and say only what they did; read one with `get_task` when the line does not tell them apart.
