@@ -113,13 +113,14 @@ export type Journal = {
 /**
  * `takenOffset`: lead-events.log is taken (`dori inbox take` receipts) up to this byte, always a line end. `mode` is the
  * delivery mode the cursor was kept under, `sessionSince` the last LEAD_RESTARTED, `capNotice` the hour of the last
- * restart-cap notice.
+ * restart-cap notice, `modelFailure` the lead's failing model calls until one succeeds.
  */
 export type Inbox = {
   readonly takenOffset: number;
   readonly mode?: string;
   readonly sessionSince?: number;
   readonly capNotice?: number;
+  readonly modelFailure?: ModelFailure;
   readonly push?: InboxPush;
 };
 /**
@@ -127,6 +128,11 @@ export type Inbox = {
  * and the first push attempt for this untaken range (the escalation clock starts there at the earliest).
  */
 export type InboxPush = { readonly at: number; readonly upto: number; readonly attempts: number; readonly batch: string; readonly first: number; readonly untakenLogged?: true };
+/**
+ * The lead's model calls have failed since `since`, across restarts: `restarted` once the supervisor restarted the lead
+ * for it, `told` once the owner heard that no (further) restart follows.
+ */
+export type ModelFailure = { readonly since: number; readonly restarted?: true; readonly told?: true };
 export type ForcedRestart = { readonly at: number; readonly cause: string };
 export type OutboxItem = { readonly id: string; readonly text: string; readonly attempts?: number; readonly retryAt?: number };
 

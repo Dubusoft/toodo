@@ -126,6 +126,9 @@ export class Supervisor {
   /** Consumes `dori resolved` receipts and enqueues UNRESOLVED for decision events the lead left open past resolveTimeoutMin. */
   resolveTick(): void { this.decisions.tick(); }
 
+  /** Notices a lead whose model calls keep failing: restarts it once, or tells the owner why no restart helps. */
+  modelFailureTick(): Promise<void> { return this.lead.restartOnModelFailure(); }
+
   /** Only a recorded resolution counts. An event not yet tracked is not a closed obligation. */
   resolved(id: string): boolean {
     return this.core.journal.pending?.some((item) => item.id === id && item.resolvedAt !== undefined) ?? false;

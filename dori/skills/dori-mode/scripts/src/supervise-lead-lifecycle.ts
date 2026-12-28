@@ -13,6 +13,7 @@ import { readCarried, writeCarried } from "./inbox.ts";
 import { processPwd, procTable, resolveSession, sessionDirFor, sessionDirOf, type SessionHit } from "./session-id.ts";
 import { completeLeadRestart, type StoredLeadRestartRequest } from "./lead-restart.ts";
 import { awaitStartupEvidence, confirmLead, hasStartupEvidence, heldSession, killTargets, launchDrift, LEAD_STAYS, leadPermissionArgs, ownedTargets, plainShell, processInfo, stopHung, stopLead, supervisorLaunch, UNCONFIRMED_LIMIT } from "./lead-process.ts";
+import { failureCause, newestCalls } from "./lead-model-failure.ts";
 import { softCommand, softEvidence, softLive, softSessionStarted, sessionModel } from "./lead-soft-restart.ts";
 import { sessionRuntime } from "./runtime/index.ts";
 import { powershellLaunchLine } from "./runner/lane-launch.ts";
@@ -20,7 +21,7 @@ import { redactSecrets } from "./redact.ts";
 import { launchQueue, launchQueueText } from "./routing.ts";
 import { MEMORY_FILE, resolveMemoryRepo } from "./memory-check.ts";
 import type { Durability } from "./store.ts";
-import { type Journal, type JournalCore, type Restart, SuperviseError, TransientSuperviseError } from "./supervise-journal.ts";
+import { type Journal, type JournalCore, type ModelFailure, type Restart, SuperviseError, TransientSuperviseError } from "./supervise-journal.ts";
 import type { AnnouncementOutbox, SupervisorHooks } from "./supervise-owner-tracking.ts";
 
 /** The lead's hc terminal: its name, and the label that marks it as the lead's (never a lane's `dori.lane`). */
@@ -142,6 +143,16 @@ export const leadLaunchLine = (platform: string, cwd: string, env: readonly stri
   return powershellLaunchLine(pairs, argv, cwd);
 };
 
+/** How often the lead's session is read for failed model calls. */
+const MODEL_CHECK_MS = 30_000;
+
+/** What the owner hears about failing model calls the supervisor does not (or no longer) restart the lead for. */
+const MODEL_FAILURE_NOTICE = {
+  limit: "사용량 한도에 걸린 상태라 재시작하지 않습니다. 한도가 풀리면 밀린 메시지부터 처리합니다.",
+  login: "로그인이 만료된 상태라 재시작하지 않습니다. 다시 로그인하면 밀린 메시지부터 처리합니다.",
+  other: "재시작해도 낫지 않아 더 재시작하지 않습니다. 모델 호출이 다시 되면 밀린 메시지부터 처리합니다.",
+} as const;
+
 export class LeadLifecycle {
   constructor(
     private readonly core: JournalCore, private readonly outbox: AnnouncementOutbox, private readonly hooks: SupervisorHooks,
@@ -228,6 +239,68 @@ export class LeadLifecycle {
       this.outbox.announce(`lead-restart-capped:${hour}`, `리드가 새 이벤트를 받지 않고 있지만, 지난 한 시간 동안 이미 ${count}번 재시작했기 때문에 당분간은 다시 재시작하지 않습니다. 수퍼바이저가 계속 리드에게 알립니다.`);
     }
     return true;
+  }
+
+  private modelCheckedAt = -Infinity;
+
+  private setModelFailure(modelFailure: ModelFailure | undefined): void {
+    if (!this.journal.inbox) return;
+    this.journal = { ...this.journal, inbox: { ...this.journal.inbox, modelFailure } };
+    this.persist();
+  }
+
+  /**
+   * Watches the lead's session for model calls that keep failing, every MODEL_CHECK_MS. An idle lead whose turn a failed
+   * call ended gets one urgent LEAD_TURN_FAILED, so the push ladder keeps retrying it even when it had taken its events.
+   * Once the calls have failed for push.escalateMin the lead process is restarted, once until a call succeeds, and the
+   * owner is told. A failure a new process would meet again (a usage limit, an expired sign-in, one that outlived that
+   * restart) is only told. The next delivery pass carries the restart out.
+   */
+  async restartOnModelFailure(): Promise<void> {
+    const { config, tunables, clock, run } = this.deps;
+    const now = clock.now();
+    if (this.journal.restart || now - this.modelCheckedAt < MODEL_CHECK_MS) return;
+    this.modelCheckedAt = now;
+    const pane = await paneRow(run, config.leadPane);
+    if (!pane?.agent) return;
+    const cwd = pane.cwd ?? config.leadCwd;
+    let file: string | undefined;
+    try { ({ file } = await this.sessionFile(cwd)); } catch (e) {
+      if (!(e instanceof Error)) throw e;
+      console.error(`LEAD_SESSION_UNRESOLVED ${config.leadPane}: ${e.message}`);
+    }
+    const calls = newestCalls((file && sessionTail(file)) ?? "");
+    // Delivery runs beside this check: a restart it began meanwhile leaves the session read here behind.
+    if (calls === undefined || this.journal.restart) return;
+    if (calls === "ok") {
+      if (this.journal.inbox?.modelFailure) this.setModelFailure(undefined);
+      return;
+    }
+    const failure = this.journal.inbox?.modelFailure ?? { since: calls.since };
+    if (!this.journal.inbox?.modelFailure) this.setModelFailure(failure);
+    const idle = pane.agent_status === "idle" || pane.agent_status === "done";
+    if (idle) this.enqueue(`lead-turn-failed:${failure.since}`, "LEAD_TURN_FAILED a model call failed and ended your turn unfinished: check that the owner's latest messages have a reply, then go on with your task");
+    // A call may be in flight in a busy lead: there only the failures already recorded count.
+    if ((idle ? now : calls.last) - calls.since < tunables.delivery.push.escalateMin * 60_000) return;
+    const minutes = Math.round((now - failure.since) / 60_000);
+    const cause = failureCause(calls.error);
+    const error = redactSecrets(calls.error).replace(/\s+/g, " ").slice(0, 200);
+    if (failure.restarted || cause !== "other") {
+      if (failure.told) return;
+      console.log(`LEAD_MODEL_FAILING ${config.leadPane} ${cause} for ${minutes} min; not restarting: ${error}`);
+      this.setModelFailure({ ...failure, told: true });
+      this.outbox.announce(`lead-model-failing:${failure.since}`, `리드의 모델 호출이 ${minutes}분째 실패해 메시지에 답하지 못하고 있습니다. ${MODEL_FAILURE_NOTICE[cause]}`);
+      return;
+    }
+    if (this.capRefuses("model calls failing")) return;
+    await this.noteRestart("model-failure", `model calls failing for ${minutes} min: ${error}`, cwd);
+    if (this.journal.restart) return;
+    this.setModelFailure({ ...failure, restarted: true });
+    this.outbox.announce(`lead-model-restart:${failure.since}`, `리드의 모델 호출이 ${minutes}분째 실패해 리드를 재시작합니다. 답하지 못한 메시지는 새 리드가 이어받습니다.`);
+    this.setRestart({
+      session: randomUUID(), events: [], offset: statSync(this.core.eventLog).size,
+      phase: "stopping", force: true, reason: `its model calls failed for ${minutes} min, so the supervisor restarted it`,
+    });
   }
 
   setRestart(restart: Restart | undefined): void {
