@@ -73,9 +73,4 @@ export const queryKeys = {
   chatAttachment: (id: ChatAttachmentId) => ["chat-attachment", id] as const,
   /** The text of an attachment, such as a Markdown file the app shows. */
   chatAttachmentText: (id: ChatAttachmentId) => ["chat-attachment", id, "text"] as const,
-  /** Every list of sticky notes, refetched on sticky-notes-changed events. */
-  stickyNotes: ["sticky-notes"] as const,
-  openStickyNotes: ["sticky-notes", "open"] as const,
-  /** The closed notes, loaded in pages back from the latest. */
-  closedStickyNotes: ["sticky-notes", "closed"] as const,
 };

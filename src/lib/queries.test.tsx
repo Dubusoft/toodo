@@ -39,7 +39,6 @@ test("a tasks-changed event refetches the tasks, their links, the archive, and r
     mockedEvents.guidelinesChanged,
     mockedEvents.chatChanged,
     mockedEvents.appLanguageChanged,
-    mockedEvents.stickyNotesChanged,
   ]) {
     event.listen.mockResolvedValue(() => {});
   }
@@ -67,7 +66,6 @@ test("a chat-changed event refetches the chat and nothing else", () => {
     mockedEvents.guidelinesChanged,
     mockedEvents.chatChanged,
     mockedEvents.appLanguageChanged,
-    mockedEvents.stickyNotesChanged,
   ]) {
     event.listen.mockResolvedValue(() => {});
   }
@@ -83,7 +81,7 @@ test("a chat-changed event refetches the chat and nothing else", () => {
   expect(client.getQueryState(queryKeys.workspaces)?.isInvalidated).toBe(false);
 });
 
-test("a change to the chat or the sticky notes, and coming back, clear settled notifications", async () => {
+test("a change to the chat, and coming back, clear settled notifications", async () => {
   localStorage.setItem("toodo-server-token", "device-token");
   const getNotifications = vi.fn(async () => []);
   Object.defineProperty(navigator, "serviceWorker", {
@@ -104,10 +102,8 @@ test("a change to the chat or the sticky notes, and coming back, clear settled n
 
   mockedEvents.chatChanged.listen.mock.lastCall?.[0]({ event: "chat-changed", id: 1, payload: null });
   await waitFor(() => expect(getNotifications).toHaveBeenCalledTimes(1));
-  mockedEvents.stickyNotesChanged.listen.mock.lastCall?.[0]({ event: "sticky-notes-changed", id: 2, payload: null });
-  await waitFor(() => expect(getNotifications).toHaveBeenCalledTimes(2));
   document.dispatchEvent(new Event("visibilitychange"));
-  await waitFor(() => expect(getNotifications).toHaveBeenCalledTimes(3));
+  await waitFor(() => expect(getNotifications).toHaveBeenCalledTimes(2));
 });
 
 test.each([
@@ -134,7 +130,7 @@ test.each([
   ];
   const thread = {
     id: 5, channelId: 2, taskId: 7, title: "Ship", status: "open" as const, createdAt: 1, closedAt: null,
-    unread: 0, lastMessageAt: 1, lastMessage: "Earlier", awaitingAt: null, awaitingQuestion: null, stickyNoteId: null,
+    unread: 0, lastMessageAt: 1, lastMessage: "Earlier", awaitingAt: null, awaitingQuestion: null,
   };
   mocked.listChat.mockClear().mockResolvedValue({ status: "ok", data: page });
   mocked.markChatRead.mockClear();
@@ -171,34 +167,6 @@ test.each([
   expect(opened.result.current.isFetching).toBe(false);
 });
 
-test("a sticky-notes-changed event refetches the open and past notes and not the chat", () => {
-  const client = new QueryClient();
-  client.setQueryData(queryKeys.openStickyNotes, []);
-  client.setQueryData(queryKeys.closedStickyNotes, { pages: [], pageParams: [] });
-  client.setQueryData(queryKeys.chat, { pages: [], pageParams: [] });
-  for (const event of [
-    mockedEvents.tasksChanged,
-    mockedEvents.workspacesChanged,
-    mockedEvents.guidelinesChanged,
-    mockedEvents.chatChanged,
-    mockedEvents.appLanguageChanged,
-    mockedEvents.stickyNotesChanged,
-  ]) {
-    event.listen.mockResolvedValue(() => {});
-  }
-  renderHook(() => useServerEvents(), {
-    wrapper: ({ children }: { children: ReactNode }) => (
-      <QueryClientProvider client={client}>{children}</QueryClientProvider>
-    ),
-  });
-
-  mockedEvents.stickyNotesChanged.listen.mock.lastCall?.[0]({ event: "sticky-notes-changed", id: 3, payload: null });
-
-  expect(client.getQueryState(queryKeys.openStickyNotes)?.isInvalidated).toBe(true);
-  expect(client.getQueryState(queryKeys.closedStickyNotes)?.isInvalidated).toBe(true);
-  expect(client.getQueryState(queryKeys.chat)?.isInvalidated).toBe(false);
-});
-
 test("a guidelines-changed event refetches its workspace's guidelines, and every list for a global one", () => {
   const { invalidated, wrapper } = guidelinesClient();
   for (const event of [
@@ -207,7 +175,6 @@ test("a guidelines-changed event refetches its workspace's guidelines, and every
     mockedEvents.guidelinesChanged,
     mockedEvents.chatChanged,
     mockedEvents.appLanguageChanged,
-    mockedEvents.stickyNotesChanged,
   ]) {
     event.listen.mockResolvedValue(() => {});
   }
@@ -247,7 +214,6 @@ test("an app-language-changed event takes each language set elsewhere", () => {
     mockedEvents.guidelinesChanged,
     mockedEvents.chatChanged,
     mockedEvents.appLanguageChanged,
-    mockedEvents.stickyNotesChanged,
   ]) {
     event.listen.mockResolvedValue(() => {});
   }

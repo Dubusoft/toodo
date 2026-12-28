@@ -72,7 +72,7 @@ function chatThreads(threads: readonly ChatThread[]): ChatThread[] {
  * ends, then reports `onClosed`; with no animation (reduced motion) it reports that at once.
  *
  * From `md` up it is a popup at the window's bottom right, and it stays open with a task's details,
- * floating over them like a sticky note with its own size and place (see `src/index.css`): it opens
+ * floating over them with its own size and place (see `src/index.css`): it opens
  * on top, a pointer press or the focus inside the details brings them to the front, and one inside
  * the popup brings it back. On a phone it fills the screen. Narrower than `@2xl` it shows either the
  * channels or one conversation.
@@ -306,9 +306,9 @@ function ChatPanel({
         // indicator, so the foot keeps only the part of that inset the keyboard leaves uncovered.
         "max-md:pt-[env(safe-area-inset-top)] max-md:pr-[env(safe-area-inset-right)] max-md:pb-[max(0px,calc(env(safe-area-inset-bottom)_-_(100dvh_-_var(--chat-viewport-height,100dvh))))] max-md:pl-[env(safe-area-inset-left)]",
         // It grows out from the side of its button and shrinks back that way: on a phone from Dori's avatar in
-        // the header, left of the sticky notes' icon (`App.tsx`), and from `md` up from its bottom left, toward
+        // the header's right end (`App.tsx`), and from `md` up from its bottom left, toward
         // the sidebar.
-        "origin-[calc(100%_-_4.875rem)_calc(env(safe-area-inset-top)_+_1.75rem)] md:origin-bottom-left",
+        "origin-[calc(100%_-_1.875rem)_calc(env(safe-area-inset-top)_+_1.75rem)] md:origin-bottom-left",
         open ? "motion-safe:animate-chat-in" : "motion-safe:animate-chat-out",
       )}
     >
@@ -542,7 +542,7 @@ export function Chat({
   onTargetShown?: () => void;
 }) {
   // Closing itself (its close button, Escape, or back on a phone), the chat gives the focus back to its button once
-  // the closed chat is drawn; one the app closes for another reason, such as the sticky notes opening, leaves it.
+  // the closed chat is drawn; one the app closes for another reason, such as a task opening on a phone, leaves it.
   const refocus = useRef(false);
   const close = () => {
     refocus.current = true;

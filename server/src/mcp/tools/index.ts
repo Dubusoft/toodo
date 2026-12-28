@@ -18,7 +18,6 @@ import * as edits from "./edits.ts";
 import * as lifecycle from "./lifecycle.ts";
 import * as queries from "./queries.ts";
 import * as R from "./requests.ts";
-import * as sticky from "./sticky.ts";
 import * as workspaces from "./workspaces.ts";
 
 /** What the tools run on. */
@@ -84,11 +83,6 @@ function guidelineChanged<T extends { workspaceId: number | null }>(context: Too
 
 function chatChanged<T>(context: ToolContext, value: T): T {
   context.notifier.chatChanged();
-  return value;
-}
-
-function stickyNotesChanged<T>(context: ToolContext, value: T): T {
-  context.notifier.stickyNotesChanged();
   return value;
 }
 
@@ -263,22 +257,5 @@ export const TOOLS: Readonly<Record<string, Tool>> = {
     const { thread, awaiting, changed } = chat.updateThread(context.storage, args);
     if (awaiting !== null) context.notifier.agentAwaiting(awaiting.notice, awaiting.latest);
     return changed ? chatChanged(context, thread) : thread;
-  }),
-  peek_sticky_notes: plain(({ storage }) => sticky.pendingStickyNotes(storage, false)),
-  take_sticky_notes: plain((context) => {
-    const taken = sticky.pendingStickyNotes(context.storage, true);
-    return taken.length > 0 ? stickyNotesChanged(context, taken) : taken;
-  }),
-  list_sticky_notes: tool(R.listStickyNotes, ({ reader }, args) => sticky.listStickyNotes(reader, args)),
-  get_sticky_note: tool(R.getStickyNote, ({ reader }, args) => sticky.getStickyNote(reader, args)),
-  ask_sticky_note: tool(R.askStickyNote, (context, args) => {
-    const asked = sticky.askStickyNote(context.storage, args);
-    context.notifier.stickyNoteAsked(asked);
-    return asked;
-  }),
-  close_sticky_note: tool(R.closeStickyNote, (context, args) => {
-    const closed = sticky.closeStickyNote(context.storage, args);
-    if (closed.thread !== null) context.notifier.chatChanged();
-    return stickyNotesChanged(context, closed);
   }),
 };

@@ -30,7 +30,7 @@ public class ToodoMessagingService extends MessagingService {
     private static final String CHANNEL_NAME = "Notifications";
     // Notifications are told apart by tag, so a later one with the same tag replaces the earlier one.
     private static final int NOTIFICATION_ID = 1;
-    private static final String[] CARRIED_KEYS = { "taskId", "chat", "channelId", "threadId", "stickyNoteId", "tag" };
+    private static final String[] CARRIED_KEYS = { "taskId", "chat", "channelId", "threadId", "tag" };
 
     @Override
     public void onMessageReceived(@NonNull RemoteMessage remoteMessage) {

@@ -248,54 +248,6 @@ snapshot of each merged pull request (size, reviews, merge time). Schema version
 dropped those rows, so no review has commit counts or changed lines any more; only
 reviews saved before then still carry them.
 
-### Sticky Notes
-
-A sticky note is a piece of work the owner jots down for the lead to turn into tasks,
-optionally for a workspace. Notes live in `sticky_notes`, the tasks a note was registered
-as in `sticky_note_tasks`; the rules of their statuses are in `server/src/domain/sticky.ts`.
-
-| Status | Meaning |
-| --- | --- |
-| `posted` | On the board. The owner edits it in place or removes it. The lead takes it once the board no longer holds it (`held_until`). |
-| `taken` | Handed to the lead, which does not mean the lead read it. The owner may still remove it, or edit it, which replaces it with a new posted note. |
-| `asking` | The lead asks the owner about it in its chat thread (`thread_id`). |
-| `registered` | Closed with the tasks the lead made for it. |
-| `dismissed` | Closed without tasks, with a note why; the owner's removal of an open note, and the edit of a taken or asking one, end here. |
-
-- A closed note is kept (`closed_at`, `close_note`) so the board can show what became of it.
-  The owner changes no closed note: a registered one's work lives on in its tasks.
-- Once the lead has a note, the owner's edit does not change it under the lead: the note is
-  dismissed as `replaced by sticky note #<id>` and the edit is posted as that new note, which
-  the supervisor hands to the lead as a note of its own. A removal dismisses it as
-  `removed by owner`. Either closes the note's question thread, and the lead's
-  `close_sticky_note` on it is refused, so `get_sticky_note` tells the lead what happened.
-- A posted note is held on the board (`held_until`) for 30 seconds after it is posted and
-  while the owner edits it, so the lead takes the text the owner settled on instead of a
-  draft. Opening an edit holds it for two minutes, renewed every minute while the edit stays
-  open; saving or closing the edit lets it go, and a hold left by a closed tab lapses on its
-  own. When the earliest hold ends the server announces `sticky-notes-changed`, so the
-  supervisor takes the note then. A note the lead has already is not held: its edit replaces
-  it.
-- Each note carries an `autopilot` flag, on unless the owner turns it off when posting or
-  editing it: the lead creates the note's tasks with that autopilot value, and an edit that
-  replaces a taken note carries the flag over to the new note.
-- `client_id` makes posting idempotent: the web app's retry of a lost answer returns the
-  note first stored.
-- A note is overdue while it stays `posted` for more than 10 minutes; once the lead has it,
-  the lead's own reminders cover it.
-- A chat thread names the note asked about in it (`ChatThread.stickyNoteId`), so the
-  owner's answer in the thread leads back to its note.
-- The web app reads and changes notes with `list_sticky_notes`, `create_sticky_note`,
-  `update_sticky_note`, `hold_sticky_note`, and `remove_sticky_note`; each change is
-  announced as `sticky-notes-changed`.
-- The lead takes, asks about, and closes notes with MCP tools only local agents reach
-  (`take_sticky_notes`, `create_thread` with `sticky_note_id`, `close_sticky_note`; see
-  [Sticky Notes in docs/server.md](server.md#sticky-notes)).
-- Removing a workspace, a thread, or a task keeps the note: its workspace or thread becomes
-  unset, and a purged task drops off its list.
-- A merge import leaves the other server's notes out; the tasks they became come over as
-  tasks.
-
 ## Timeline View
 
 The dependency graph is drawn on a time axis instead of as a free-form layered DAG, so
@@ -551,7 +503,7 @@ or guessed by an agent.
 - **Web Push** (`server/src/push/`): notifications to subscribed browsers.
 - **Storage**: SQLite database `toodo.sqlite3` in the server's data directory
   (`TOODO_DATA_DIR`) for workspaces, tasks, dependencies, related links, notes,
-  criteria, status history, reviews, sticky notes, and the historic records
+  criteria, status history, reviews, and the historic records
   (`server/src/storage/`).
   - The schema is versioned with `PRAGMA user_version` and migrated forward on startup;
     a database from a newer Toodo version is refused rather than modified. Migrations

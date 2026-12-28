@@ -30,7 +30,7 @@ function post(storage: Storage, fields: Partial<AgentPost>, place: ChatPlace = G
 }
 
 function raise(storage: Storage, alert: Partial<DecisionAlert> & { tag: string }, at = 100): string {
-  raiseDecisionAlert(storage.db, { message: null, thread: null, stickyNote: null, ...alert }, at);
+  raiseDecisionAlert(storage.db, { message: null, thread: null, ...alert }, at);
   return alert.tag;
 }
 
@@ -40,11 +40,11 @@ function ask(storage: Storage, fields: Partial<AgentPost>) {
   return { id, tag: raise(storage, { tag: `chat-${id}`, message: id }) };
 }
 
-function askNote(storage: Storage, clientId: string) {
-  const { id } = storage.createStickyNote({ workspaceId: null, body: "Ship", clientId });
-  storage.db.run("UPDATE sticky_notes SET status = 'taken', held_until = NULL WHERE id = ?1", [id]);
-  storage.askStickyNote(id, "Which build?");
-  return { id, tag: raise(storage, { tag: `sticky-${id}-asking`, stickyNote: id }) };
+/** Raises the notification of a new thread waiting on an answer. */
+function askInThread(storage: Storage) {
+  const { id } = createChatThread(storage.db, { channel: FIRST_CHANNEL, title: "Deploy", task: null }, 100);
+  updateChatThread(storage.db, id, { awaiting: true }, 100);
+  return { id, tag: raise(storage, { tag: `thread-${id}-awaiting`, thread: id }) };
 }
 
 describe("a decision's notification settles", () => {
@@ -82,24 +82,12 @@ describe("a decision's notification settles", () => {
         end: () => deleteChatChannel(storage.db, channel),
       };
     },
-    "once its sticky note is answered": (storage) => {
-      const { id, tag } = askNote(storage, "n");
-      return { tag, end: () => storage.answerStickyNote(id, "Beta") };
-    },
-    "once its sticky note is closed": (storage) => {
-      const { id, tag } = askNote(storage, "n");
-      return { tag, end: () => storage.closeStickyNote(id, { tasks: [], note: "Not needed" }) };
-    },
-    "once its sticky note is removed": (storage) => {
-      const { id, tag } = askNote(storage, "n");
-      return { tag, end: () => storage.removeStickyNote(id) };
-    },
   };
 
   for (const [when, start] of Object.entries(endings)) {
     test(`${when}, and the other open ones stay`, () => {
       const storage = memoryStorage();
-      const others = [ask(storage, CHOICE).tag, ask(storage, FORM).tag, askNote(storage, "other").tag];
+      const others = [ask(storage, CHOICE).tag, ask(storage, FORM).tag, askInThread(storage).tag];
       const { tag, end } = start(storage);
       expect(settleDecisionAlerts(storage.db, 150)).toEqual([]);
       expect(settledAmong(storage.db, [tag, ...others])).toEqual([]);
@@ -134,7 +122,7 @@ test("the tags settled last come newest first, up to the limit, without one rais
   const storage = memoryStorage();
   const asked = [ask(storage, CHOICE), ask(storage, CHOICE), ask(storage, CHOICE)] as const;
   const [first, second, third] = asked;
-  const note = askNote(storage, "n");
+  const waiting = askInThread(storage);
   expect(latestSettled(storage.db, 10)).toEqual([]);
 
   // The last one asked settles first, and the other two at the same time.
@@ -143,14 +131,13 @@ test("the tags settled last come newest first, up to the limit, without one rais
   closeChatActions(storage.db, second.id, 300);
   closeChatActions(storage.db, first.id, 300);
   settleDecisionAlerts(storage.db, 300);
-  storage.answerStickyNote(note.id, "Beta");
+  updateChatThread(storage.db, waiting.id, { awaiting: false }, 400);
   settleDecisionAlerts(storage.db, 400);
-  expect(latestSettled(storage.db, 10)).toEqual([note.tag, first.tag, second.tag, third.tag]);
-  expect(latestSettled(storage.db, 2)).toEqual([note.tag, first.tag]);
+  expect(latestSettled(storage.db, 10)).toEqual([waiting.tag, first.tag, second.tag, third.tag]);
+  expect(latestSettled(storage.db, 2)).toEqual([waiting.tag, first.tag]);
 
-  storage.db.run("UPDATE sticky_notes SET status = 'taken', held_until = NULL WHERE id = ?1", [note.id]);
-  storage.askStickyNote(note.id, "Which build?");
-  raise(storage, { tag: note.tag, stickyNote: note.id }, 500);
+  updateChatThread(storage.db, waiting.id, { awaiting: true }, 500);
+  raise(storage, { tag: waiting.tag, thread: waiting.id }, 500);
   expect(latestSettled(storage.db, 10)).toEqual([first.tag, second.tag, third.tag]);
 });
 

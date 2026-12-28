@@ -45,7 +45,7 @@ export const pointerText = (total: number, urgent: boolean, kinds: readonly stri
     counts.set(clean, (counts.get(clean) ?? 0) + 1);
   }
   const parts = [...counts].map(([kind, n]) => (n > 1 ? `${kind} x${n}` : kind));
-  const ownerKinds = parts.filter((part) => /^(?:INBOUND|STICKY_NOTE)(?: x\d+)?$/.test(part));
+  const ownerKinds = parts.filter((part) => /^INBOUND(?: x\d+)?$/.test(part));
   const ownerWaiting = ownerKinds.length > 0;
   if (ownerWaiting) parts.splice(0, parts.length, ...ownerKinds, ...parts.filter((part) => !ownerKinds.includes(part)));
   const tail = ownerWaiting ? OWNER_POINTER_TAIL : POINTER_TAIL;

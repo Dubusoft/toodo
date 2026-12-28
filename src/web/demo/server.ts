@@ -21,14 +21,10 @@ import type {
   ManualLaneStartReply,
   NewGlobalGuideline,
   NewGuideline,
-  NewStickyNote,
   NewTask,
   NewWorkspace,
   ReviewEntry,
   ReviewOutcome,
-  StickyNote,
-  StickyNoteEdit,
-  StickyNoteFilter,
   Task,
   TaskEdit,
   TaskId,
@@ -96,7 +92,6 @@ type Args = Record<string, unknown>;
 /** The demo's data and the commands over it, with `now` the time a change is recorded at. */
 function demoCommands(data: DemoData, now: () => Timestamp): Map<string, (args: Args) => unknown> {
   const archivedTasks = new Set<TaskId>();
-  const stickyNotes: StickyNote[] = [];
   let language: AppLanguage | null = null;
   const next = {
     workspace: Math.max(...data.workspaces.map((workspace) => workspace.id)) + 1,
@@ -104,7 +99,6 @@ function demoCommands(data: DemoData, now: () => Timestamp): Map<string, (args: 
     criterion: Math.max(0, ...data.tasks.flatMap((task) => task.criteria.map((criterion) => criterion.id))) + 1,
     guideline: Math.max(0, ...data.guidelines.map((guideline) => guideline.id)) + 1,
     message: Math.max(0, ...data.messages.map((message) => message.id)) + 1,
-    stickyNote: 1,
   };
 
   const workspace = (id: WorkspaceId): Workspace =>
@@ -124,8 +118,6 @@ function demoCommands(data: DemoData, now: () => Timestamp): Map<string, (args: 
   };
   const guideline = (id: GuidelineId): Guideline =>
     data.guidelines.find((candidate) => candidate.id === id) ?? refuse("notFound", "guidelineNotFound", `guideline ${id} not found`);
-  const stickyNote = (id: number): StickyNote =>
-    stickyNotes.find((candidate) => candidate.id === id) ?? refuse("notFound", "stickyNoteNotFound", `sticky note ${id} not found`);
 
   const settled = (dependency: Task) => dependency.status === "done" && dependency.resolution !== "not_adopted";
   const ready = (target: Task) => target.dependsOn.every((id) => settled(anyTask(id)));
@@ -201,7 +193,6 @@ function demoCommands(data: DemoData, now: () => Timestamp): Map<string, (args: 
 
   const chatAt = (place: ChatPlace) => (message: ChatMessage) =>
     place.channel !== undefined ? message.channelId === place.channel && message.threadId === null : message.threadId === place.thread;
-  const openNote = (note: StickyNote) => note.status === "posted" || note.status === "taken" || note.status === "asking";
 
   const commands: Record<string, (args: Args) => unknown> = {
     app_info: () => ({ name: "toodo", version: "demo" }),
@@ -597,48 +588,6 @@ function demoCommands(data: DemoData, now: () => Timestamp): Map<string, (args: 
       };
       data.messages.push(message);
       return message;
-    },
-
-    list_sticky_notes: (args) => {
-      const { filter } = args as { filter: StickyNoteFilter };
-      if (filter.open) return stickyNotes.filter(openNote);
-      return stickyNotes
-        .filter((note) => !openNote(note) && (filter.before == null || note.id < filter.before))
-        .sort((a, b) => b.id - a.id);
-    },
-    create_sticky_note: (args) => {
-      const { note: fields } = args as { note: NewStickyNote };
-      const created: StickyNote = {
-        id: next.stickyNote++,
-        workspaceId: fields.workspaceId,
-        body: fields.body.trim(),
-        status: "posted",
-        threadId: null,
-        question: null,
-        answer: null,
-        answeredAt: null,
-        taskIds: [],
-        createdAt: now(),
-        takenAt: null,
-        closedAt: null,
-        closeNote: null,
-        overdue: false,
-        autopilot: fields.autopilot ?? true,
-      };
-      stickyNotes.push(created);
-      return created;
-    },
-    update_sticky_note: (args) => {
-      const { id, edit } = args as { id: number; edit: StickyNoteEdit };
-      const note = stickyNote(id);
-      if (!openNote(note)) refuse("rejected", "stickyNoteClosed", `sticky note ${id} is closed`);
-      return Object.assign(note, { workspaceId: edit.workspaceId, body: edit.body.trim(), autopilot: edit.autopilot ?? note.autopilot });
-    },
-    hold_sticky_note: (args) => stickyNote((args as { id: number }).id),
-    remove_sticky_note: (args) => {
-      const note = stickyNote((args as { id: number }).id);
-      if (!openNote(note)) refuse("rejected", "stickyNoteClosed", `sticky note ${note.id} is closed`);
-      return Object.assign(note, { status: "dismissed", closedAt: now() });
     },
   };
   return new Map(Object.entries(commands));

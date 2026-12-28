@@ -2,7 +2,7 @@ import type { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
 
 import { MAX_ENVELOPE_BYTES, fromBase64Url } from "../../../src/lib/push-gateway/wire.ts";
-import { chatChannelId, chatMessageId, chatThreadId } from "../domain/chat.ts";
+import { FIRST_CHANNEL, chatChannelId, chatMessageId, chatThreadId } from "../domain/chat.ts";
 import { deviceId } from "../domain/device.ts";
 import { DEFAULT_PUSH_SETTINGS } from "../domain/push.ts";
 import { taskId } from "../domain/model.ts";
@@ -10,6 +10,7 @@ import type { TaskStatus } from "../domain/status.ts";
 import { chooseChatAction, postAgentMessage } from "../storage/chat.ts";
 import { StorageError } from "../storage/errors.ts";
 import { type ChatNotice, markChatRead } from "../storage/chat-channels.ts";
+import { createChatThread, updateChatThread } from "../storage/chat-threads.ts";
 import { activePushSubscriptions, activePushTargets, nativePushDevice, pushSubscription } from "../storage/push.ts";
 import { memoryStorage, newTask, workspace } from "../storage/storage-fixtures.ts";
 import { watchedTasks } from "../storage/task-watch.ts";
@@ -20,7 +21,6 @@ import {
   agentMessageAlert,
   alertPayload,
   awaitingAlert,
-  stickyNoteAskingAlert,
   testAlert,
 } from "./alerts.ts";
 import { PushTestError, deliver, sendTest } from "./deliver.ts";
@@ -822,27 +822,28 @@ describe("notifications of decisions that are over", () => {
     expect(await iphone.open(messages[0]!)).toEqual(alertPayload(alert));
   });
 
-  test("a sticky note asked about again is notified again and not cleared by the earlier answer", async () => {
+  test("a thread that waits again is notified again and not cleared by the earlier answer", async () => {
     const { storage, worker, ask, sent } = await setup();
-    const { id } = storage.createStickyNote({ workspaceId: null, body: "Ship", clientId: "n" });
-    const tag = `sticky-${id}-asking`;
-    const askNote = () => {
-      storage.db.run("UPDATE sticky_notes SET status = 'taken', held_until = NULL WHERE id = ?1", [id]);
-      storage.askStickyNote(id, "Which build?");
-      worker.alert(stickyNoteAskingAlert("Agent", id, "Which build?"));
+    const { id } = createChatThread(storage.db, { channel: FIRST_CHANNEL, title: "Deploy", task: null }, 100);
+    const tag = `thread-${id}-awaiting`;
+    const wait = () => {
+      updateChatThread(storage.db, id, { awaiting: true }, 100);
+      worker.alert(awaitingAlert("Agent", { ...NOTICE, thread: "Deploy", threadId: id }, null));
     };
-    askNote();
+    const answered = () => {
+      updateChatThread(storage.db, id, { awaiting: false }, 100);
+      worker.decisionsChanged();
+    };
+    wait();
     expect((await sent()).phone).toEqual([tag]);
 
-    // Another delivery is under way, so the clear is still queued when the note is asked about again.
+    // Another delivery is under way, so the clear is still queued when the thread waits again.
     const other = ask();
-    storage.answerStickyNote(id, "Beta");
-    worker.decisionsChanged();
-    askNote();
+    answered();
+    wait();
     expect((await sent()).phone).toEqual([tag, `chat-${other}`, tag]);
 
-    storage.removeStickyNote(id);
-    worker.decisionsChanged();
+    answered();
     expect((await sent()).phone).toEqual([tag, `chat-${other}`, tag, `clear ${tag}`]);
   });
 });

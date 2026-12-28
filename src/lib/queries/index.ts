@@ -40,16 +40,6 @@ export {
   useUploadRestore,
 } from "./settings";
 export {
-  useStickyNotes,
-  useClosedStickyNotes,
-  isPostingStickyNote,
-  useCreateStickyNote,
-  useUpdateStickyNote,
-  useHoldStickyNote,
-  useRemoveStickyNote,
-  useAnswerStickyNote,
-} from "./sticky-notes";
-export {
   useArchive,
   useRestoreWorkspace,
   usePurgeWorkspace,

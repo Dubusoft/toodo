@@ -37,8 +37,6 @@ export function commandErrorMessage(error: CommandError, m: Messages): string {
       return copy.panicked;
     case "guidelineNotFound":
       return copy.guidelineMissing;
-    case "stickyNoteClosed":
-      return copy.stickyNoteClosed;
     case "chatMessageNotDeletable":
       return copy.chatMessageNotDeletable;
     case "storageFailed":
@@ -53,7 +51,6 @@ export function commandErrorMessage(error: CommandError, m: Messages): string {
     case "chatMessageNotFound":
     case "chatChannelNotFound":
     case "chatThreadNotFound":
-    case "stickyNoteNotFound":
       return copy.notFound;
     case "dependencyCycle":
       return copy.dependencyCycle;

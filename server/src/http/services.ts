@@ -8,7 +8,7 @@ import type { ChatState } from "../commands/chat.ts";
 import { EVENT_NAMES, type Notifier } from "../commands/events.ts";
 import type { LatestMessage } from "../domain/chat.ts";
 import type { WorkspaceId } from "../domain/model.ts";
-import { agentMessageAlert, awaitingAlert, stickyNoteAskingAlert } from "../push/alerts.ts";
+import { agentMessageAlert, awaitingAlert } from "../push/alerts.ts";
 import type { Push } from "../push/push.ts";
 import { NativeRegistrations } from "../push/registrations.ts";
 import type { PushWorker } from "../push/worker.ts";
@@ -64,8 +64,6 @@ export class Services implements Notifier {
   /** Called on every announcement, such as the MCP listen streams that read their
    * resources again then. */
   readonly #listeners = new Set<() => void>();
-  /** Announces the sticky notes again when the next hold on a posted note ends. */
-  #stickyRelease: ReturnType<typeof setTimeout> | undefined;
 
   constructor(init: ServicesInit) {
     this.storage = init.storage;
@@ -82,7 +80,6 @@ export class Services implements Notifier {
     this.restoreLimit = init.restoreLimit ?? RESTORE_LIMIT;
     this.attachmentLimit = init.attachmentLimit ?? ATTACHMENT_LIMIT;
     this.#announced = this.reader.statusCursor();
-    this.scheduleStickyRelease();
   }
 
   emit(name: string, payload: unknown): void {
@@ -151,30 +148,6 @@ export class Services implements Notifier {
   chatChanged(): void {
     this.emit(EVENT_NAMES.chatChanged, null satisfies B.ChatChanged);
     this.pushWorker?.decisionsChanged();
-  }
-
-  /** A sticky note was posted, changed, or closed; the board and the lead's supervisor read
-   * them again. `change` names a question or an answer. */
-  stickyNotesChanged(change?: B.StickyNoteEventChange): void {
-    this.emit(EVENT_NAMES.stickyNotesChanged, (change === undefined ? null : { change }) satisfies B.StickyNotesChanged);
-    this.pushWorker?.decisionsChanged();
-    this.scheduleStickyRelease();
-  }
-
-  stickyNoteAsked(note: B.StickyNote): void {
-    this.stickyNotesChanged("ask");
-    this.pushWorker?.alert(stickyNoteAskingAlert(this.chat.agent.name, note.id, note.question ?? note.body));
-  }
-
-  /** Announces the sticky notes again once the earliest hold on a posted note ends, so the
-   * lead's supervisor takes it then instead of at its next safety poll. */
-  scheduleStickyRelease(): void {
-    clearTimeout(this.#stickyRelease);
-    this.#stickyRelease = undefined;
-    const at = this.reader.nextStickyNoteRelease();
-    if (at === null) return;
-    this.#stickyRelease = setTimeout(() => this.stickyNotesChanged(), (at - this.reader.now()) * 1000);
-    this.#stickyRelease.unref();
   }
 
   /** Tells every open app the App language now set, so its screens switch without a reload. */

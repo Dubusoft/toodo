@@ -30,14 +30,12 @@ function codeKind(code: CommandErrorCode): CommandErrorKind {
     case "chatMessageNotFound":
     case "chatChannelNotFound":
     case "chatThreadNotFound":
-    case "stickyNoteNotFound":
       return "notFound";
     case "rejected":
     case "dependencyCycle":
     case "invalidTransition":
     case "dependenciesNotDone":
     case "notPermitted":
-    case "stickyNoteClosed":
     case "chatMessageNotDeletable":
       return "rejected";
     case "external":
@@ -116,11 +114,6 @@ function storageCode(failure: StorageFailure): CommandErrorCode {
       return "chatChannelNotFound";
     case "chat_thread_not_found":
       return "chatThreadNotFound";
-    case "sticky_note_not_found":
-    case "chat_thread_without_sticky_note":
-      return "stickyNoteNotFound";
-    case "sticky_note_closed":
-      return "stickyNoteClosed";
     case "device_not_found":
     case "push_subscription_not_found":
     case "chat_action_not_found":
@@ -151,8 +144,6 @@ function storageCode(failure: StorageFailure): CommandErrorCode {
     case "chat_actions_closed":
     case "chat_attachment_not_free":
     case "chat_handle_refused":
-    case "sticky_note_not_open":
-    case "sticky_note_not_asking":
       return "rejected";
     case "self_relation":
     case "plan_link_out_of_range":

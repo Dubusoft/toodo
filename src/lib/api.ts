@@ -333,35 +333,6 @@ export function makeCommands(invoke: Invoke) {
 		listChatThreads: (filter: ChatThreadFilter) => typedError<ChatThread[], CommandError>(invoke("list_chat_threads", { filter })),
 		/**  Opens a thread under a channel, following a task if one is given. */
 		createChatThread: (thread: NewChatThread) => typedError<ChatThread, CommandError>(invoke("create_chat_thread", { thread })),
-		/**
-		 *  The open sticky notes (posted, taken, or asked about), oldest first; or, with `open`
-		 *  false, a page of the closed ones before the note `before`, the latest posted first.
-		 */
-		listStickyNotes: (filter: StickyNoteFilter) => typedError<StickyNote[], CommandError>(invoke("list_sticky_notes", { filter })),
-		/**
-		 *  Posts a sticky note for the lead. `clientId` names it, so posting it again after a
-		 *  lost answer stores it once and returns the note first stored.
-		 */
-		createStickyNote: (note: NewStickyNote) => typedError<StickyNote, CommandError>(invoke("create_sticky_note", { note })),
-		/**
-		 *  Changes the body and workspace of an open note. A posted note is changed in place; a
-		 *  note the lead has is closed as dismissed and replaced by a new posted note with the
-		 *  change, which is returned, so the lead receives the new text as a note of its own.
-		 */
-		updateStickyNote: (id: StickyNoteId, edit: StickyNoteEdit) => typedError<StickyNote, CommandError>(invoke("update_sticky_note", { id, edit })),
-		/**
-		 *  Keeps a posted note from the lead for two minutes while the owner edits it, or with
-		 *  `held` false lets it go when the edit closes; the app holds it again while the edit
-		 *  stays open. A note the lead has already is returned unchanged.
-		 */
-		holdStickyNote: (id: StickyNoteId, held: boolean) => typedError<StickyNote, CommandError>(invoke("hold_sticky_note", { id, held })),
-		/**  Takes an open note off the board, closing it (and its old question thread, if any) as dismissed. */
-		removeStickyNote: (id: StickyNoteId) => typedError<StickyNote, CommandError>(invoke("remove_sticky_note", { id })),
-		/**
-		 *  Answers the lead's question about an asking note, trimmed and non-empty, which posts
-		 *  the note again: the lead takes it at once with the answer.
-		 */
-		answerStickyNote: (id: StickyNoteId, answer: string) => typedError<StickyNote, CommandError>(invoke("answer_sticky_note", { id, answer })),
 	};
 }
 
@@ -384,7 +355,6 @@ export function makeEvents(listen: Listen) {
 		chatTyping: makeEvent<ChatTyping>("chat-typing"),
 		chatActivity: makeEvent<ChatActivityChanged>("chat-activity"),
 		appLanguageChanged: makeEvent<AppLanguageChanged>("app-language-changed"),
-		stickyNotesChanged: makeEvent<StickyNotesChanged>("sticky-notes-changed"),
 	};
 }
 
@@ -736,8 +706,6 @@ export type ChatThread = {
 	statusLine?: string | null,
 	/**  When the status line was set; unset with it. */
 	statusLineAt?: Timestamp | null,
-	/**  The sticky note the lead asks the people about in it. */
-	stickyNoteId: StickyNoteId | null,
 };
 
 /**
@@ -820,11 +788,9 @@ export type CommandErrorCode =
 /**  A referenced object does not exist. */
 "notFound" | 
 /**  No command or tool has this name. */
-"unknownCommand" | "workspaceNotFound" | "taskNotFound" | "criterionNotFound" | "dependencyNotFound" | "relationNotFound" | "runNotFound" | "guidelineNotFound" | "chatMessageNotFound" | "chatChannelNotFound" | "chatThreadNotFound" | "stickyNoteNotFound" | 
+"unknownCommand" | "workspaceNotFound" | "taskNotFound" | "criterionNotFound" | "dependencyNotFound" | "relationNotFound" | "runNotFound" | "guidelineNotFound" | "chatMessageNotFound" | "chatChannelNotFound" | "chatThreadNotFound" | 
 /**  The request breaks a rule. */
 "rejected" | 
-/**  The sticky note is closed already, so it can no longer be edited or removed. */
-"stickyNoteClosed" | 
 /**
  *  Only a person's own chat message can be deleted, not the agent's or the system's, nor
  *  one that records a choice.
@@ -1170,18 +1136,6 @@ export type NewGuideline = {
 	body: string,
 };
 
-/**  A sticky note to post. */
-export type NewStickyNote = {
-	/**  The workspace it is for; `null` leaves the choice to the lead. */
-	workspaceId: WorkspaceId | null,
-	/**  Markdown, at most 4000 characters after trimming. */
-	body: string,
-	/**  Names the note, so posting it again stores it once. */
-	clientId: string,
-	/**  Whether the lead creates its tasks with autopilot on; omitted means on. */
-	autopilot?: boolean,
-};
-
 export type NewTask = {
 	workspaceId: WorkspaceId,
 	taskType: TaskType,
@@ -1413,70 +1367,6 @@ export type SaveReviewSnapshotRequest = {
 	/**  A name for the snapshot; the period's, e.g. `Year review 2026`, when omitted. */
 	title?: string | null,
 };
-
-/**  A note the owner posts for the lead to turn into tasks. */
-export type StickyNote = {
-	id: StickyNoteId,
-	workspaceId: WorkspaceId | null,
-	/**  Markdown. */
-	body: string,
-	status: StickyNoteStatus,
-	/**  The chat thread the lead asked about it in, for a note asked about before questions moved to the board. */
-	threadId: ChatThreadId | null,
-	/**  What the lead asked the owner about it, in Markdown. */
-	question: string | null,
-	/**  The owner's answer to `question`. */
-	answer: string | null,
-	/**  When the owner answered. */
-	answeredAt: Timestamp | null,
-	/**  The tasks it was registered as. */
-	taskIds: TaskId[],
-	createdAt: Timestamp,
-	/**  When it was handed to the lead, which does not mean the lead read it. */
-	takenAt: Timestamp | null,
-	/**  Set once it is registered or dismissed. */
-	closedAt: Timestamp | null,
-	/**  Why it was dismissed, or what the lead noted on closing it. */
-	closeNote: string | null,
-	/**  Whether it waited on the board for more than 10 minutes without reaching the lead. */
-	overdue: boolean,
-	/**  Whether the lead creates its tasks with autopilot on. */
-	autopilot: boolean,
-};
-
-/**  What the owner changes on an open note. */
-export type StickyNoteEdit = {
-	workspaceId: WorkspaceId | null,
-	/**  Markdown, at most 4000 characters after trimming. */
-	body: string,
-	/**  Whether the lead creates its tasks with autopilot on; omitted keeps the note's value. */
-	autopilot?: boolean,
-};
-
-/**  Which sticky notes to list: the open ones, or a page of the closed ones. */
-export type StickyNoteFilter = {
-	open: boolean,
-	/**  With `open` false, only notes posted before this one. */
-	before?: StickyNoteId | null,
-};
-
-export type StickyNoteId = number;
-
-/**
- *  Where a sticky note stands: `posted` on the board; `taken` by the lead; `asking`, while
- *  the lead asks about it on the board, until the owner answers; closed as `registered` with its tasks or
- *  `dismissed` without. The owner may change or remove it until it is closed.
- */
-export type StickyNoteStatus = "posted" | "taken" | "asking" | "registered" | "dismissed";
-
-/**
- *  A sticky note was posted, changed, or closed: `change` is `ask` when the lead asked the
- *  owner about one and `answer` when the owner answered; `null` for every other change.
- */
-export type StickyNotesChanged = { change: StickyNoteEventChange } | null;
-
-/**  The sticky note changes `sticky-notes-changed` names. */
-export type StickyNoteEventChange = "ask" | "answer";
 
 export type Task = {
 	id: TaskId,

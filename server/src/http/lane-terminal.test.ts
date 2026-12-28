@@ -253,12 +253,12 @@ describe("manual start", () => {
     const lanes = new FakeLanes();
     const server = await start(lanes.bridge);
     const task = await plannedTask(server.base);
-    await server.base.send("POST", "/api/rpc/start_task", WEB, { id: task, reason: null, refs: ["sticky:9", `lane:wm-${task}-0123456789`] });
+    await server.base.send("POST", "/api/rpc/start_task", WEB, { id: task, reason: null, refs: ["note:9", `lane:wm-${task}-0123456789`] });
     await server.base.send("POST", "/api/rpc/pause_task", WEB, { id: task });
 
     const key = await started(server, task);
     expect(key).not.toBe(`wm-${task}-0123456789`);
-    expect((await server.base.send("POST", "/api/rpc/get_task", WEB, { id: task })).body).toMatchObject({ status: "in_progress", refs: ["sticky:9", `lane:${key}`] });
+    expect((await server.base.send("POST", "/api/rpc/get_task", WEB, { id: task })).body).toMatchObject({ status: "in_progress", refs: ["note:9", `lane:${key}`] });
   });
 
   test("leaves a paused task with an autopilot lane to that lane", async () => {

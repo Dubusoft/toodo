@@ -16,7 +16,7 @@ export const detailsSheet = "[data-details-sheet]";
  * chat is there.
  *
  * From `md` up it keeps its place and width with the chat open, and the chat popup floats over it
- * like a sticky note (see `src/index.css`): opening leaves the chat on top, even when the sheet takes
+ * (see `src/index.css`): opening leaves the chat on top, even when the sheet takes
  * the focus; a later pointer press in the sheet or a focus moved into it brings the sheet to the
  * front, and one inside the chat brings the chat back. On a phone opening a task closes the
  * chat, so the two never meet there. On desktop widths dragging its left edge resizes it leftward.

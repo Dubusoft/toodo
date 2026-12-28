@@ -411,7 +411,7 @@ describe("App: timeline", () => {
   });
 
   it("lists the threads waiting on a decision first under Needs attention with the question they wait on, and opens a lane-less task's in chat", async () => {
-    const waiting = { id: 5, channelId: 1, title: "#3 Add UI", taskId: 3, status: "open" as const, createdAt: 1, closedAt: null, awaitingAt: 10, awaitingQuestion: "[decision d1] Which path?", unread: 0, lastMessageAt: 12, lastMessage: "[progress] Still building", stickyNoteId: null };
+    const waiting = { id: 5, channelId: 1, title: "#3 Add UI", taskId: 3, status: "open" as const, createdAt: 1, closedAt: null, awaitingAt: 10, awaitingQuestion: "[decision d1] Which path?", unread: 0, lastMessageAt: 12, lastMessage: "[progress] Still building" };
     mocked.listWorkspaces.mockResolvedValue({ status: "ok", data: [toodo] });
     mocked.listTasks.mockResolvedValue({ status: "ok", data: [task(3, 1, "Add UI", { status: "in_progress" })] });
     mocked.listChatThreads.mockResolvedValue({ status: "ok", data: [waiting, { ...waiting, id: 6, title: "#4 Answered", awaitingAt: null, awaitingQuestion: null }] });

@@ -302,33 +302,6 @@
     }
   },
   {
-    "name": "ask_sticky_note",
-    "description": "Ask the owner about a sticky note you took (take_sticky_notes) that is unclear, on the sticky note board itself: no chat thread is opened. The note becomes asking and shows question until the owner answers on the board; the answer posts it again, so the next take_sticky_notes hands it back to you with question, answer, and answeredAt. Create no task for it until then. Asking again replaces the question and clears an earlier answer. Returns the note.",
-    "inputSchema": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "additionalProperties": false,
-      "properties": {
-        "id": {
-          "description": "The taken sticky note to ask about.",
-          "pattern": "^[0-9]+$",
-          "type": [
-            "integer",
-            "string"
-          ]
-        },
-        "question": {
-          "description": "What you ask the owner, in Markdown; at most 4000 characters after trimming, and not empty.",
-          "type": "string"
-        }
-      },
-      "required": [
-        "id",
-        "question"
-      ],
-      "type": "object"
-    }
-  },
-  {
     "name": "check_criterion",
     "description": "Check (met true, the default) or uncheck a manual completion criterion of a task that is not done, with evidence of what shows it holds, e.g. {\"criterion_id\": 2, \"evidence\": \"...\"}. criterion_id (or id) alone finds its task; task_id is optional and must be that task when given. Toodo checks the other kinds itself. Once every criterion of an in_progress task is met, it awaits completion (in_review) until the user, or complete_task, confirms it. Returns a receipt {id, status, ready, criterionId, state} of the criterion; pass verbose true for the whole task with its criteria instead.",
     "inputSchema": {
@@ -450,48 +423,6 @@
       "required": [
         "id",
         "notice"
-      ],
-      "type": "object"
-    }
-  },
-  {
-    "name": "close_sticky_note",
-    "description": "Close a sticky note you took: with task_ids, the tasks you created for it (put sticky:<id> in their refs), it is registered; without them it is dismissed, and note must say why, such as a duplicate. A chat thread it was asked about in before questions moved to the board, if any, is closed with it. Returns the note with its tasks.",
-    "inputSchema": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "additionalProperties": false,
-      "properties": {
-        "id": {
-          "description": "The sticky note, taken or asking.",
-          "pattern": "^[0-9]+$",
-          "type": [
-            "integer",
-            "string"
-          ]
-        },
-        "note": {
-          "default": null,
-          "description": "What you noted on closing it; required when task_ids is empty.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "task_ids": {
-          "default": [],
-          "description": "The tasks the note was registered as; leave empty to dismiss it.",
-          "items": {
-            "pattern": "^[0-9]+$",
-            "type": [
-              "integer",
-              "string"
-            ]
-          },
-          "type": "array"
-        }
-      },
-      "required": [
-        "id"
       ],
       "type": "object"
     }
@@ -1071,7 +1002,7 @@
   },
   {
     "name": "create_thread",
-    "description": "Open the thread of a task in the first channel, titled title; the task's detail in the app shows it. A task has one thread, so look for it with list_threads task_id first. Post in it with reply_in_chat thread_id. To ask the owner about a sticky note, use ask_sticky_note instead. Returns the thread.",
+    "description": "Open the thread of a task in the first channel, titled title; the task's detail in the app shows it. A task has one thread, so look for it with list_threads task_id first. Post in it with reply_in_chat thread_id. Returns the thread.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -1276,37 +1207,6 @@
     }
   },
   {
-    "name": "get_sticky_note",
-    "description": "Read a sticky note with its question and answer, the tasks it was registered as, and the chat thread it was asked about in before questions moved to the board, by exactly one of id or thread_id; thread_id finds the note an owner's answer in such a thread is about.",
-    "inputSchema": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "additionalProperties": false,
-      "properties": {
-        "id": {
-          "default": null,
-          "description": "The sticky note.",
-          "pattern": "^[0-9]+$",
-          "type": [
-            "integer",
-            "string",
-            "null"
-          ]
-        },
-        "thread_id": {
-          "default": null,
-          "description": "A chat thread a note was asked about in before questions moved to the board.",
-          "pattern": "^[0-9]+$",
-          "type": [
-            "integer",
-            "string",
-            "null"
-          ]
-        }
-      },
-      "type": "object"
-    }
-  },
-  {
     "name": "get_task",
     "description": "Read one task with its whole history: description, refs, status timeline with the reasons given for starts, pauses, and completions, progress, decision, and blocker notes, completion note (the conclusion of a task done as not_adopted), pull request, and the tasks it depends on, that depend on it, and that are related to it (id, title, status). ready says whether it can start (or resume) now, and blockedBy which of the tasks it depends on keep it from that: those not done yet (a task done as not_adopted no longer holds it back). Use it to learn what an earlier task decided, and follow its links with further get_task calls. guidelines lists the guidelines the task follows, the global ones and those of its workspace (only the global ones once it is archived), without memories rated no_effect or harmful: follow their rules and read their memories before working on the task. attachments lists the files attached to the task, such as the outputs of earlier work; read each with GET /mcp/attachments/<id> (same bearer token).",
     "inputSchema": {
@@ -1419,42 +1319,6 @@
     }
   },
   {
-    "name": "list_sticky_notes",
-    "description": "List sticky notes: the open ones (posted, taken, asking) oldest first, or with open false a page of the closed ones (registered, dismissed), the latest first; workspace_id narrows them and before pages back.",
-    "inputSchema": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "additionalProperties": false,
-      "properties": {
-        "before": {
-          "default": null,
-          "description": "With open false, only notes before this one.",
-          "pattern": "^[0-9]+$",
-          "type": [
-            "integer",
-            "string",
-            "null"
-          ]
-        },
-        "open": {
-          "default": true,
-          "description": "List the open notes, or the closed ones when false.",
-          "type": "boolean"
-        },
-        "workspace_id": {
-          "default": null,
-          "description": "Only notes posted for this workspace.",
-          "pattern": "^[0-9]+$",
-          "type": [
-            "integer",
-            "string",
-            "null"
-          ]
-        }
-      },
-      "type": "object"
-    }
-  },
-  {
     "name": "list_tasks",
     "description": "List tasks with status and depends_on, of one workspace or of all workspaces. Replies {\"tasks\": [...], \"more\": true or false}: more is true when the limit (50 when omitted) left matching tasks out. Each task has ready (planned, not waiting until a time, and nothing blocks it, so start_task or resume_task can begin it now), blockedBy (the tasks it depends on that are not done yet; a task done as not_adopted no longer holds it back), dependents (the tasks that depend on it, by ascending ID), dependentCount (the unfinished tasks waiting on it, directly or not), and unblocksDue (the nearest due date among them, or null). brief true lists each task with only id, workspaceId, title, status, ready, dueDate, dependsOn, blockedBy, dependents (as IDs), dependentCount, and unblocksDue. order sorts them: id (default, ascending ID), unblocks (what to start next: the task freeing work with the nearest due date first, then the one freeing the most tasks), or due (own due date, tasks without one last). Narrow the list to keep it short: status (e.g. [\"planned\", \"in_progress\"]), ready (true for tasks to start now), autopilot (true for tasks marked for autopilot), and limit. list_tasks {\"ready\": true, \"order\": \"unblocks\", \"brief\": true} picks the next task. By ID, when more is true, pass the first ID as before_id to read older ones.",
     "inputSchema": {
@@ -1549,7 +1413,7 @@
   },
   {
     "name": "list_threads",
-    "description": "List chat threads, the latest active first, with status (open or closed), closedAt, taskId, stickyNoteId (the sticky note asked about in it before questions moved to the board), and unread; channel_id or task_id narrows them.",
+    "description": "List chat threads, the latest active first, with status (open or closed), closedAt, taskId, and unread; channel_id or task_id narrows them.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -1704,14 +1568,6 @@
   {
     "name": "peek_pending",
     "description": "Read the chat messages people sent in the Toodo app that you have not received yet, oldest first, without marking them received; take_pending marks them.",
-    "inputSchema": {
-      "properties": {},
-      "type": "object"
-    }
-  },
-  {
-    "name": "peek_sticky_notes",
-    "description": "Read the sticky notes the owner posted in the Toodo app that you have not taken yet, oldest first, without marking them taken; take_sticky_notes marks them. Each note carries autopilot, the value to create its tasks with.",
     "inputSchema": {
       "properties": {},
       "type": "object"
@@ -2549,14 +2405,6 @@
           "type": "array"
         }
       },
-      "type": "object"
-    }
-  },
-  {
-    "name": "take_sticky_notes",
-    "description": "Take the sticky notes the owner posted that you have not taken yet, oldest first, marking them taken: the board shows them as delivered and the owner can no longer edit them. A note the owner answered comes back with question, answer, and answeredAt. Register each as tasks, created with the note's autopilot value, or ask about it with ask_sticky_note, then close it with close_sticky_note.",
-    "inputSchema": {
-      "properties": {},
       "type": "object"
     }
   },

@@ -180,43 +180,6 @@ shared fragments the agents read:
   { "id": 43, "note": "Shipped in #42.", "outcome": "shipped_with", "shipped_with": 42 }
   ```
 
-## Sticky Notes
-
-The owner posts sticky notes on the app's board: a piece of work in a few words, for a
-workspace or none. The lead turns each into tasks. The sticky note tools are for local
-agents only; chat apps connected over OAuth neither see nor call them.
-
-1. `take_sticky_notes` returns the notes posted since the last take, oldest first, and
-   marks them taken: the board shows them as delivered. A note just posted, or one the
-   owner is editing, waits on the board until the owner is done. `peek_sticky_notes`
-   returns the same notes without marking them. The owner may still remove a note you have (closed as
-   `removed by owner`) or edit it (closed as `replaced by sticky note #<id>`, the edit
-   arriving as that new note); `close_sticky_note` then refuses it, so drop it and work on
-   the new note.
-2. For a clear note, look for duplicates with `search_tasks`, create the tasks with
-   `refs: ["sticky:<id>"]` and the note's `autopilot` value (every note shows it, on by
-   default), then close the note with the tasks it became:
-
-   ```json
-   { "id": 7, "task_ids": [53, 54] }
-   ```
-
-3. For an unclear note, ask the owner on the board with `ask_sticky_note`; no chat thread
-   is opened. The note is `asking` until the owner answers; create no task before the answer.
-
-   ```json
-   { "id": 8, "question": "Which page: sign-in or sign-up?" }
-   ```
-
-   The owner answers on the board, and the note comes back to `take_sticky_notes` with
-   `question`, `answer`, and `answeredAt`. A note asked about in a chat thread before keeps
-   it: `get_sticky_note` `{"thread_id": N}` finds it, and closing the note closes that thread.
-4. A note with nothing to do, such as a duplicate, is dismissed: `close_sticky_note`
-   without `task_ids` and with a `note` saying why.
-
-`list_sticky_notes` lists the open notes, or with `open: false` the closed ones, and
-`get_sticky_note` reads one with its question, answer, tasks, and any old thread.
-
 ## Rules for Orchestrators
 
 - Add a prerequisite to an `in_progress` task last, with all prerequisites in one

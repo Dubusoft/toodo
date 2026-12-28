@@ -252,19 +252,19 @@ test("take prints owner messages first, before lane groups and ## other, without
   expect(result.events.map((e) => e.id)).toEqual(["a", "n", "toodo:chat:2", "toodo:chat:3"]);
 });
 
-test("sticky notes follow the owner chat under ## memo, and the checklist counts only the chat", () => {
+test("take marks the lines that open a decision, and the checklist counts only the owner chat and lane outcomes", () => {
   const dir = state();
   log(dir, metaLine("a", "LANE_DONE_CLAIMED alpha ok", { lane: "alpha" })
-    + line("toodo-sticky:3", "STICKY_NOTE #3 workspace=none owner fix the login page")
+    + line("wait:ci", "WAIT_FAILED ci red")
     + line("toodo-chat:2", "INBOUND toodo:channel/1 2 owner hello"));
   const result = take(dir, { maxBytes: 16_384, now: NOW });
-  expect(takeOutput(result, (l) => l.startsWith("STICKY_NOTE "))).toEqual([
+  expect(takeOutput(result, (l) => l.startsWith("WAIT_FAILED "))).toEqual([
     "## owner",
     "toodo-chat:2\tINBOUND toodo:channel/1 2 owner hello",
-    "## memo",
-    "toodo-sticky:3\t[resolve] STICKY_NOTE #3 workspace=none owner fix the login page",
     "## lane alpha",
     "a\tLANE_DONE_CLAIMED alpha ok",
+    "## other",
+    "wait:ci\t[resolve] WAIT_FAILED ci red",
     `INBOX_END ${result.token}`,
   ]);
   expect(checklistLine(result.events.map((e) => `${e.id}\t${e.line}`))).toBe(

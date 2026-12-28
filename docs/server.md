@@ -752,8 +752,6 @@ The MCP server has 44 tools:
   `take_deleted_chat`, `ack_chat`, `reply_in_chat`, `close_chat_actions`,
   `set_form_notice`, `mark_chat_handled`, `list_chat`, `search_chat`, `set_typing`, `list_channels`,
   `create_channel`, `list_threads`, `create_thread`, `update_thread`.
-- Sticky notes (see [Sticky notes](#sticky-notes)): `peek_sticky_notes`,
-  `take_sticky_notes`, `list_sticky_notes`, `get_sticky_note`, `ask_sticky_note`, `close_sticky_note`.
 
 Two of them help an agent wire a plan:
 
@@ -834,9 +832,8 @@ its conversation. A task has one thread: opening a second one
 for it, or linking it to another thread, is refused. The chat's list shows the channels
 alone, in the order people set by dragging them: a topic gets a channel of its own, which
 people delete once it is over. The chat lists no threads. A task's thread shows in the
-task's details; a thread that follows no task (a sticky note's question, or one from an
-earlier version) opens in the chat only from where it is asked about: the Decision mark,
-Needs attention, the sticky note, a notification, a link, or a search hit. Each channel and
+task's details; a thread that follows no task (one from an earlier version) opens in the
+chat only from where it is asked about: the Decision mark, Needs attention, a notification, a link, or a search hit. Each channel and
 thread keeps how far people read it. A channel counts its own messages, which opening it
 reaches; the round button adds up the channels' counts only, so a thread the chat does not
 list never keeps it up.
@@ -873,12 +870,9 @@ Each message carries its `channelId` and `threadId`. `list_chat` lists the lates
 with their receipts, of every place or only of `channel_id` (the channel itself) or
 `thread_id`, and `before` pages back. `list_channels` lists the channels with `push` and
 `unread`, and `create_channel` adds one. `create_thread` opens the thread of `task_id` in
-channel 1 (a task has one thread, so `list_threads` with `task_id` finds it first); a
-sticky note is asked about on the board instead (see [Sticky notes](#sticky-notes));
+channel 1 (a task has one thread, so `list_threads` with `task_id` finds it first);
 `list_threads` lists threads by `channel_id` or `task_id` with their `status`, `closedAt`,
-`lastMessage`, `awaitingAt`, `awaitingQuestion`, and `stickyNoteId` (the note asked about in
-a thread before questions moved to the board); and
-`update_thread` changes a
+`lastMessage`, `awaitingAt`, and `awaitingQuestion`; and `update_thread` changes a
 thread's `title`, its task (`task_id`, or `unlink_task`), its `status`, or its waiting
 state (`awaiting`). Set `awaiting: true` while the agent waits for an answer, such as a
 decision or a request: the first waiting time is kept in `awaitingAt`, waiting threads
@@ -974,40 +968,6 @@ Each person's message shows its receipt in the app: sent, then read once the age
 acknowledges it. One not handled within 10 minutes shows that it waits for an answer. A message the agent posts reaches the devices that turned on **Agent
 messages in the chat** under [Notifications](#notifications). Chat apps connected over
 OAuth do not get the chat tools.
-
-### Sticky Notes
-
-The owner posts sticky notes for the lead to turn into tasks (see
-[docs/architecture.md](architecture.md)), and the lead works through them with MCP tools that
-only local agents with the MCP token reach: chat apps connected over OAuth neither list nor
-call them.
-
-1. `take_sticky_notes` returns the `posted` notes oldest first and marks them `taken`, with
-   `takenAt`, so the next call returns only newer ones; `peek_sticky_notes` returns them
-   without marking them. A note is left out for 30 seconds after it is posted and while the
-   owner edits it in the app, so the lead receives the saved text; the server announces
-   `sticky-notes-changed` when such a hold ends. The owner may still remove a taken note from the app, which
-   dismisses it with the close note `removed by owner`, or edit it, which dismisses it with
-   `replaced by sticky note #<id>` and posts the edit as that new note for the next take.
-2. `close_sticky_note` closes a taken or asking note: with `task_ids`, the tasks made for it,
-   it is `registered`; without them it is `dismissed`, which needs a `note` saying why. A
-   chat thread it was asked about in before questions moved to the board is closed with it
-   and waits on nobody any more.
-3. `ask_sticky_note` (`id`, `question`) asks the owner about a taken note on the board, with
-   no chat thread: the note becomes `asking` with the trimmed `question` (Markdown, not
-   empty), an earlier answer is cleared, `sticky-notes-changed` carries `{ "change": "ask" }`,
-   and the owner's devices get an `awaiting_answer` notification whose `stickyNoteId` opens
-   the board. The owner answers there (`answer_sticky_note`, see [API](#api)): the note is
-   `posted` again, held by nothing, so the next `take_sticky_notes` hands it back with
-   `question`, `answer`, and `answeredAt`. Notes asked about in a chat thread before keep
-   `threadId`, and `get_sticky_note` with `thread_id` still finds them.
-
-`list_sticky_notes` lists the open notes oldest first, or with `open: false` a page of the
-closed ones latest first (`before` pages back); `workspace_id` narrows either list.
-`get_sticky_note` takes exactly one of `id` and `thread_id` and replies with the note, its
-`tasks` (`id`, `workspaceId`, `title`, `status`), and its old `thread`. Every note carries
-`question`, `answer`, and `answeredAt`. Each change is announced as `sticky-notes-changed`. Every note these tools return carries `autopilot`, the owner's
-choice for it (on by default): create the note's tasks with that `autopilot` value.
 
 ### Task Resources
 
@@ -1309,24 +1269,9 @@ Settings > Account & devices shows them under GitHub, with the button that insta
   (global guidelines, then its own) or, with no `workspaceId`, the global ones only.
   `add_global_guideline` (`{ "guideline": { "kind", "body" } }`) adds a global guideline;
   `update_guideline` and `delete_guideline` change either kind by id.
-  Sticky notes: `list_sticky_notes` (`{ "filter": { "open", "before"? } }`) returns the
-  open notes oldest first or, with `open` false, 50 closed ones before `before`, the latest
-  posted first. `create_sticky_note` (`{ "note": { "workspaceId", "body", "clientId",
-  "autopilot"? } }`) posts one, once per `clientId`, with `autopilot` on unless it is `false`;
-  `update_sticky_note` (`{ "id", "edit": { "workspaceId", "body", "autopilot"? } }`, an
-  omitted `autopilot` keeping the note's) and `remove_sticky_note` (`{ "id" }`) change a note while it is open, and
-  fail with `stickyNoteClosed` once it is closed. A posted note is edited in place; a taken
-  or asking one is dismissed as `replaced by sticky note #<id>` and `update_sticky_note`
-  answers with that new posted note. A removal dismisses the note as `removed by owner`;
-  either closes a chat thread the note was asked about in before. `answer_sticky_note`
-  (`{ "id", "answer" }`) answers the lead's question about an `asking` note: the trimmed
-  answer (not empty) is stored with `answeredAt`, and the note is `posted` again for the
-  lead to take at once; any other open note fails with `rejected`, a closed one with
-  `stickyNoteClosed`. `sticky-notes-changed` carries `{ "change": "answer" }` for it,
-  `{ "change": "ask" }` for the lead's question, and `null` for any other change.
 - `GET /api/events`: server-sent events `tasks-changed`, `workspaces-changed`,
   `guidelines-changed`, `task-status-changed`, `task-ready`, `chat-changed`,
-  `chat-typing`, `app-language-changed`, and `sticky-notes-changed`
+  `chat-typing`, and `app-language-changed`
   with the payloads of the events in
   `src/lib/bindings.ts` (see [Task Events for Other
   Clients](#task-events-for-other-clients)). Every event has an id `<epoch>-<sequence>`; `epoch`
