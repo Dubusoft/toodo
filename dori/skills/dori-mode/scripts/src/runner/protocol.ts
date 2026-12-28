@@ -164,6 +164,12 @@ export const LANE_QUESTION_DISMISS_FEATURE = "lane-question-dismiss-v1";
  */
 export const LANE_QUESTION_CLOSED_FEATURE = "lane-question-closed-v1";
 /**
+ * The hello feature of a runner that reports a lane's question tool call that timed out in omo apart from one closed
+ * any other way (a `lane.progress` `questionTimedOut` instead of `questionClosed`). A supervisor that takes it answers
+ * `hello.ok` with `questionTimedOut`; to any other the runner sends such a call as `questionClosed`.
+ */
+export const LANE_QUESTION_TIMEOUT_FEATURE = "lane-question-timeout-v1";
+/**
  * The hello feature of a runner that reports the omo session it saw a lane's agent run (a `lane.progress`
  * `omoSession`). A supervisor that takes it answers `hello.ok` with `laneSession`, and only then does the runner send
  * the field: an older supervisor refuses a body with an unknown field.
@@ -184,7 +190,7 @@ export const RUNNER_FEATURES: readonly string[] = [
   LANE_CONVERSATION_THINKING_TEXT_FEATURE, LANE_CONVERSATION_OLDER_FEATURE, LANE_ASKING_FEATURE,
   LANE_PROMPT_ANSWER_FEATURE, LANE_DIR_FEATURE, LANE_ACTIVITY_FEATURE,
   GITHUB_OP_FEATURE, LANE_QUESTION_RESPONSE_FEATURE, LANE_QUESTION_DISMISS_FEATURE, LANE_QUESTION_CLOSED_FEATURE,
-  LANE_SESSION_FEATURE, LANE_SESSION_FORK_FEATURE,
+  LANE_QUESTION_TIMEOUT_FEATURE, LANE_SESSION_FEATURE, LANE_SESSION_FORK_FEATURE,
 ];
 /** The first protocol version with the secret frames (`secret.get`, `secret.value`, `secret.run`, `secret.run.result`). */
 export const SECRET_PROTO = 6;

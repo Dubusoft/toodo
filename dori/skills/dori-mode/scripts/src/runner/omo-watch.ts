@@ -52,7 +52,8 @@ const changes = ["agent_start", "message_end", "tool_execution_start", "tool_exe
  * again, so a message being written or a command's output is re-read about twice a second rather than per update.
  */
 const TEXT_BATCH_MS = 500;
-const mirror = ["message_update", "tool_execution_update", ...changes];
+/** `entry_appended` tells only how a question asked without waiting settled (`settledTimedOut`), and wakes no one. */
+const mirror = ["message_update", "tool_execution_update", "entry_appended", ...changes];
 /**
  * How often a message that ended before its entries came with a read (`Handoff`) wakes readers to read again, and how
  * many times at most before it is let go: the session's file may take a moment to hold it, and nothing else may change.
@@ -130,6 +131,12 @@ export type OmoQuestion = {
   readonly optionDescriptions?: readonly (string | null)[];
   readonly truncated: boolean;
 };
+
+/**
+ * A question call that closed in omo: its questions, and `timedOut` only when omo closed it because nobody answered in
+ * time, never when it was dismissed, answered, or ended with its agent.
+ */
+export type ClosedCall = { readonly questions: readonly OmoQuestion[]; readonly timedOut?: true };
 
 /**
  * An answer to an open question call: the labels chosen per question id (`q1`, `q2`, ... in the order of the call's
@@ -271,12 +278,26 @@ const failedCallOf = (row: Record<string, unknown>): string | undefined => {
   return typeof message.toolCallId === "string" && message.toolCallId ? message.toolCallId : undefined;
 };
 
+/** Whether the `result` of a question call omo waited on says the call ended because its time ran out. */
+const resultTimedOut = (result: unknown): boolean =>
+  isRecord(result) && isRecord(result.details) && result.details.status === "timed_out";
+
+/**
+ * The id of the question call an `entry_appended` row settles as timed out, undefined for any other row. omo writes
+ * this entry for a call asked without waiting, whose tool call ended long before, while it still lists the question.
+ */
+const settledTimedOut = (row: Record<string, unknown>): string | undefined => {
+  const entry = row.entry;
+  if (!isRecord(entry) || entry.type !== "custom" || entry.customType !== "ask-user:settlement") return undefined;
+  const data = entry.data;
+  if (!isRecord(data) || data.status !== "timed_out") return undefined;
+  return typeof data.requestId === "string" ? data.requestId : undefined;
+};
+
 /** Keeps question call `call` in `calls` as its newest entry, dropping the oldest past CLOSED_CALLS_MAX. */
-const keepCall = (
-  calls: Map<string, readonly OmoQuestion[]>, call: string, questions: readonly OmoQuestion[],
-): void => {
+const keepCall = <T>(calls: Map<string, T>, call: string, value: T): void => {
   calls.delete(call);
-  calls.set(call, questions);
+  calls.set(call, value);
   for (const old of calls.keys()) {
     if (calls.size <= CLOSED_CALLS_MAX) break;
     calls.delete(old);
@@ -360,8 +381,10 @@ class Session {
    * ended long ago, the read that saw omo waiting on it.
    */
   private readonly unwaited = new Map<string, number | undefined>();
+  /** The calls in `unwaited` that omo settled as timed out, until a status read shows them closed. */
+  private readonly timedOut = new Set<string>();
   /** Question calls omo waited on that closed, by call id, until a sample takes them (`takeClosed`). */
-  private readonly closed = new Map<string, readonly OmoQuestion[]>();
+  private readonly closed = new Map<string, ClosedCall>();
   /**
    * Question calls omo does not show as open, by call id in the order they were flagged, which follows their start: a
    * status read issued after the call started listed omo waiting on another question call instead. omo lists only the
@@ -564,14 +587,15 @@ class Session {
 
   /**
    * Keeps question call `call`, which omo waited on, as closed until a sample takes it (`takeClosed`): it ended, was
-   * answered, or its agent ended, whoever settled it. A connection that ends closes nothing: omo may still wait on it.
+   * answered, or its agent ended, whoever settled it, or its time ran out (`timedOut`). A connection that ends closes
+   * nothing: omo may still wait on it.
    */
-  private closeCall(call: string, questions: readonly OmoQuestion[]): void {
-    keepCall(this.closed, call, questions);
+  private closeCall(call: string, questions: readonly OmoQuestion[], timedOut = false): void {
+    keepCall<ClosedCall>(this.closed, call, { questions, ...(timedOut ? { timedOut } : {}) });
   }
 
   /** The question calls closed since the last take, by call id, which this take forgets. */
-  takeClosed(): ReadonlyMap<string, readonly OmoQuestion[]> {
+  takeClosed(): ReadonlyMap<string, ClosedCall> {
     const taken = new Map(this.closed);
     this.closed.clear();
     return taken;
@@ -692,10 +716,11 @@ class Session {
       const questions = this.questions.get(call);
       if (!questions) continue;
       this.questions.delete(call);
-      this.closeCall(call, questions);
+      this.closeCall(call, questions, this.timedOut.has(call));
       this.version++;
       this.notify();
     }
+    for (const call of this.timedOut) if (!this.unwaited.has(call)) this.timedOut.delete(call);
     if (unseen.length) this.recover(unseen, read);
   }
 
@@ -801,6 +826,10 @@ class Session {
       if (this.progress.size > PROGRESS_CALLS_MAX) this.progress.delete(this.progress.keys().next().value!);
       this.version++;
       this.batch ??= this.timers.set(() => this.notify(), TEXT_BATCH_MS);
+    } else if (row.type === "entry_appended") {
+      // Every message appends an entry too, so this neither wakes readers nor changes the version.
+      const call = settledTimedOut(row);
+      if (call !== undefined && this.unwaited.has(call)) this.timedOut.add(call);
     } else if (typeof row.type === "string" && changes.includes(row.type)) {
       if (row.type === "agent_start" || row.type === "agent_end") {
         this.resetAgent(row.type === "agent_start");
@@ -847,7 +876,7 @@ class Session {
           this.unwaited.delete(row.toolCallId);
           const known = this.asked.delete(row.toolCallId);
           const open = this.questions.get(row.toolCallId);
-          if (open) this.closeCall(row.toolCallId, open);
+          if (open) this.closeCall(row.toolCallId, open, resultTimedOut(row.result));
           // A hidden call is shown once no waited call is open: read at once rather than at the next poll.
           if (open && this.hidden.size) this.readStatus();
           if (this.questions.delete(row.toolCallId) || known || row.toolName === "ask_user_question") {
@@ -926,6 +955,7 @@ class Session {
     this.hidden.clear();
     this.questions.clear();
     this.unwaited.clear();
+    this.timedOut.clear();
     this.missed.clear();
     this.gone.clear();
     this.timers.clear(this.idle);
@@ -1056,7 +1086,7 @@ export class OmoWatch {
   }
 
   /** The question calls of watched session `id` that closed since the last take (`Session.takeClosed`). */
-  takeClosed(id: string): ReadonlyMap<string, readonly OmoQuestion[]> {
+  takeClosed(id: string): ReadonlyMap<string, ClosedCall> {
     return this.sessions.get(id)?.takeClosed() ?? new Map();
   }
 

@@ -105,10 +105,15 @@ export const reachedLane = (m: LaneMessage | undefined): boolean => m?.state ===
  * that may have reached the lane) is given; a withdrawal when `r` has no answer. An answer in the owner's own words is
  * quoted in full (it is at most DECISION_TEXT_MAX characters). The ack command is the `dori` the lane
  * runs: a lane on a worker has only the runner's own CLI, never a `dori` on PATH (launch-footer.ts laneCli).
+ * An answer to a question that timed out in the lane says so before that command, since the lane may have gone ahead.
  */
 export const decisionAnswerText = (d: OwnerDecision, r: AnswerRevision, replaces?: number): string => {
   const q = short(d.question, 120);
-  const ack = `Confirm with: ${r.target.runner === LOCAL_RUNNER ? "dori" : RUNNER_LANE_CLI} report ack ${r.delivery.id}`;
+  const late = d.timedOutInLane !== undefined && hasAnswer(r)
+    ? "The question had timed out in the lane and this answer decides it now: follow it, and redo what the lane did "
+      + "differently meanwhile. " : "";
+  const cli = r.target.runner === LOCAL_RUNNER ? "dori" : RUNNER_LANE_CLI;
+  const ack = `${late}Confirm with: ${cli} report ack ${r.delivery.id}`;
   // The owner's note on a form submission, on its own line after the answer; this text is also the comment of the
   // answer to the lane's question call, so the note reaches the lane either way.
   const noteLine = r.note ? formNoteLine(r.note) : undefined;
@@ -146,7 +151,9 @@ const withDelivery = (d: OwnerDecision, rev: number, patch: Omit<AnswerDelivery,
  * lead steering message it is sent while the lane works (a lane that asked and kept working gets it mid-turn, so it
  * never waits for an idle pane and acks it by hand), but never while the lane shows a question prompt. The exception is
  * a decision that came from the lane's own question tool (doc LANE_QUESTION_TOOL_DOC): the prompt it would wait behind
- * is that very question, and the answer is the text that settles it, so its message omits `refuseWhileAsking`. Its
+ * is that very question, and the answer is the text that settles it, so its message omits `refuseWhileAsking`. Once
+ * that question timed out in the lane, a prompt it shows is another one, which the text would settle by mistake, so
+ * the late answer waits behind it like any other. Its
  * delivery also carries the structured answer (decisionQuestionAnswer), which closes the lane's open question call in
  * omo; the steer of the text is only the fallback when omo refuses it or cannot be reached. The reconcile path queues
  * through this function, so a retry after a restart keeps the exception.
@@ -173,7 +180,7 @@ export const queueDecisionAnswer = (stateDir: string, store: LaneMessageStore, i
     }
     const message = queueLaneMessage(store, now, {
       id: r.delivery.id, lane: r.target.lane, subject: `decision:${d.id}`, text: decisionAnswerText(d, r, replaces), whileWorking: true,
-      ...(d.doc === LANE_QUESTION_TOOL_DOC ? {} : { refuseWhileAsking: true }),
+      ...(d.doc === LANE_QUESTION_TOOL_DOC && d.timedOutInLane === undefined ? {} : { refuseWhileAsking: true }),
     });
     return { file: save(withDelivery(d, r.rev, { state: "queued", updatedAt: now })), result: { kind: "queued", message, ...(replaces !== undefined ? { replaces } : {}) } };
   };
@@ -315,7 +322,8 @@ export const decisionDeliveryRefusal = (stateDir: string, message: Pick<LaneMess
  * earlier revision that may have reached the lane (a correction or a withdrawal is steered as text). An answer in the
  * owner's own words selects nothing; the message text, sent as the comment, carries the words. A choice is 1-based into
  * the decision's options, or into each form item's options for a call with several questions. The relayed close of a
- * decision the owner dismissed (`dismissed`, closed as cancelled) carries the dismissal of the call.
+ * decision the owner dismissed (`dismissed`, closed as cancelled) carries the dismissal of the call. A question that
+ * timed out in the lane has no open call: one asking the same there now has other options, or its report is on its way.
  */
 export const decisionQuestionAnswer = (
   stateDir: string, store: Pick<LaneMessageStore, "get">, message: Pick<LaneMessage, "id">,
@@ -323,7 +331,8 @@ export const decisionQuestionAnswer = (
   const closing = DECISION_CLOSE_MESSAGE_ID.exec(message.id);
   if (closing) {
     const d = readDecisions(stateDir).decisions.find((x) => x.id === closing[1]);
-    return d && d.doc === LANE_QUESTION_TOOL_DOC && d.state === "closed" && d.cancelled && d.dismissed
+    return d && d.doc === LANE_QUESTION_TOOL_DOC && d.timedOutInLane === undefined
+      && d.state === "closed" && d.cancelled && d.dismissed
       ? { questions: decisionQuestions(d), answers: {}, cancelled: true } : undefined;
   }
   const m = DECISION_MESSAGE_ID.exec(message.id);
@@ -331,7 +340,8 @@ export const decisionQuestionAnswer = (
   const d = readDecisions(stateDir).decisions.find((x) => x.id === m[1]);
   const revisions = d?.revisions ?? [];
   const r = revisions.at(-1);
-  if (!d || d.doc !== LANE_QUESTION_TOOL_DOC || !r || r.rev !== Number(m[2]) || !hasAnswer(r)) return undefined;
+  if (!d || d.doc !== LANE_QUESTION_TOOL_DOC || d.timedOutInLane !== undefined) return undefined;
+  if (!r || r.rev !== Number(m[2]) || !hasAnswer(r)) return undefined;
   if (revisions.slice(0, -1).some((older) => reachedLane(store.get(older.delivery.id)))) return undefined;
   if (r.form) {
     const items = d.form?.items;

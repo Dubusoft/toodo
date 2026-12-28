@@ -6,8 +6,9 @@ import {
 } from "./decision-toodo.ts";
 import type { ToodoTask } from "./autopilot.ts";
 import {
-  type AnswerRevision, askedThisSession, DECISION_KEEP_CLOSED_MS, DECISION_RELAY_ATTEMPTS, type DecisionTarget, directAnswer, type OwnerDecision,
-  OwnerDecisionError, patchOne, readDecisions, removeOne, type ReviewCapDecision, type TargetLane, decisionTargetOf, updateDecisions,
+  type AnswerRevision, askedThisSession, DECISION_KEEP_CLOSED_MS, DECISION_RELAY_ATTEMPTS, type DecisionTarget,
+  type OwnerDecision, OwnerDecisionError, patchOne, readDecisions, removeOne, type ReviewCapDecision, sameQuestions,
+  sameTarget, type TargetLane, decisionTargetOf, updateDecisions, waitsOnOwner,
 } from "./decision-store.ts";
 import type { ToodoWriter } from "./toodo-client.ts";
 import { recordResolved } from "./decision-obligations.ts";
@@ -114,9 +115,23 @@ export const openOwnerDecision = async (ctx: DecisionContext, spec: DecisionSpec
       const decision = { ...known, form: { items: [questionItem(known, "D1")] } };
       return { file: { ...file, decisions: file.decisions.map((d) => d === known ? decision : d) }, result: { decision } };
     }
-    // A multi-question form has a generic heading: only a replay of its report identifies it.
+    // The lane asks again what timed out there, options included: its form is still open, so it takes this call's
+    // answer too. The report row moves along, so a replay of it finds the decision above.
+    const target = spec.source === "lane" ? spec.target : undefined;
+    const again = target && file.decisions.find((d) => d.state === "open" && d.timedOutInLane !== undefined
+      && d.closedInLane === undefined && !d.dismissed && d.doc === spec.doc
+      && d.target !== undefined && sameTarget(d.target, target) && sameQuestions(d, spec));
+    if (again) {
+      const { timedOutInLane: _timedOut, wentAheadAt: _wentAhead, ...rest } = again;
+      const decision: OwnerDecision = { ...rest, ...(spec.sourceRef ? { sourceRef: spec.sourceRef } : {}) };
+      const decisions = file.decisions.map((d) => d === again ? decision : d);
+      return { file: { ...file, decisions }, result: { decision, duplicateOf: again.id } };
+    }
+    // A multi-question form has a generic heading: only a replay of its report identifies it. A timed-out question
+    // asked again with other options is a new one.
     if (spec.source === "lane" && spec.lane && (!spec.form || spec.form.path)) {
-      const same = file.decisions.find((d) => d.state !== "closed" && d.lane === spec.lane && d.question === spec.question);
+      const same = file.decisions.find((d) => d.state !== "closed" && d.lane === spec.lane
+        && d.question === spec.question && d.timedOutInLane === undefined);
       if (same) return { result: { decision: same, duplicateOf: same.id } };
     }
     const decision: OwnerDecision = {
@@ -407,9 +422,6 @@ type StaleCloseDeps = DecisionContext & {
   readonly log: (line: string) => void;
 };
 
-/** Open and waiting on the owner: no direct answer on its way to the lane, and the lead holds no answer. */
-const waitsOnOwner = (d: OwnerDecision): boolean => d.state === "open" && directAnswer(d) === undefined;
-
 /** Why a waiting decision will get no answer any more, with the Korean note its close posts in the card's thread. */
 type Stale = { readonly why: string; readonly note: string; readonly skipRelay?: { readonly lane: string; readonly reason: string } };
 
@@ -418,13 +430,14 @@ type Stale = { readonly why: string; readonly note: string; readonly skipRelay?:
  * lane is closed (closed or archived), or a lane's own question (source "lane") whose open lane was relaunched since it
  * was asked (askedThisSession: nobody answers it any more, and an answer would not be delivered), or whose question
  * tool call closed in omo (`closedInLane`: dismissed with Esc or answered there, so the lane moved on), or, for one
- * without a lane, its task is done; a lead-opened decision on a relaunched lane stays open, and a follow-up card (followUp) is never
- * closed here: it waits for the owner's answer or the lead's close. Left open, a nonblocking one stays
- * "waiting" forever, keeping its thread marked waiting and its buttons live. Each closes through closeOwnerDecision, so
- * its card's thread gets the confirmation and toodoDecisionTick then locks the buttons and clears the waiting mark: a
- * nonblocking decision closes on its recommendation (the work already went ahead on it), a blocking one or a request is
- * cancelled. A decision that relays to its closed or relaunched lane gets a skipped relay, so nothing tries to type into that lane and
- * decision-resume.ts counts it as settled. The task statuses are one batched read, made only when a laneless decision
+ * without a lane, its task is done. A question that only timed out in its lane (`timedOutInLane`) stays open for a late
+ * answer until one of these holds; a lead-opened decision on a relaunched lane stays open, and a follow-up card
+ * (followUp) is never closed here: it waits for the owner's answer or the lead's close. Left open, a nonblocking one
+ * stays "waiting" forever, keeping its thread marked waiting and its buttons live. Each closes through
+ * closeOwnerDecision, so its card's thread gets the confirmation and toodoDecisionTick then locks the buttons and clears
+ * the waiting mark: a nonblocking decision closes on its recommendation (the work already went ahead on it), a blocking
+ * one or a request is cancelled. A decision that relays to its closed or relaunched lane gets a skipped relay, so nothing
+ * tries to type into that lane and decision-resume.ts counts it as settled. The task statuses are one batched read, made only when a laneless decision
  * with a task waits; a failed read, like a failed close, is logged and retried next round.
  */
 export const closeStaleDecisions = async (deps: StaleCloseDeps): Promise<void> => {

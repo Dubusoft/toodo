@@ -166,10 +166,13 @@ export function sampleQuestions(ctx: LaneQuestionContext, key: string, sample?: 
   const { record, calls, id } = sample;
   const reported = new Set(record.reportedQuestions);
   // A reported call that closed in omo (Esc, an answer in the terminal or over RPC) closes the owner's form too; the
-  // supervisor leaves a form alone once the owner answered it.
-  for (const [call, questions] of sample.closed ?? []) {
+  // supervisor leaves a form alone once the owner answered it. One whose time ran out is told apart, so that the form
+  // can stay open for a late answer.
+  for (const [call, { questions, timedOut }] of sample.closed ?? []) {
     if (questions.some((_, index) => reported.has(ctx.hash(JSON.stringify([id, call, index]))))) {
-      ctx.deps.publish("lane.progress", { key, questionClosed: questions.map((q) => q.question) });
+      const texts = questions.map((q) => q.question);
+      const closed = timedOut ? { questionTimedOut: texts } : { questionClosed: texts };
+      ctx.deps.publish("lane.progress", { key, ...closed });
     }
   }
   if (record.webManual) return;

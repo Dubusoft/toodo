@@ -30,9 +30,15 @@ const reachedAt = (d: OwnerDecision, sends: readonly Send[]): number | undefined
   return acks.length ? Math.max(...acks) : undefined;
 };
 
-/** Still on its way to the lane: open, or closed with its close text not typed in yet and not given up on (DECISION_RELAY_FAILED). */
+/**
+ * Still on its way to the lane: open, or closed with its close text not typed in yet and not given up on
+ * (DECISION_RELAY_FAILED). Not one the lane went ahead without after it timed out there (`wentAheadAt`): the lane did
+ * not park on it, so left unanswered it never holds the resume of a newer ask that was answered.
+ */
 const inFlight = (d: OwnerDecision): boolean =>
-  d.state !== "closed" || d.relay === undefined || (d.relay.state === "failed" && d.relay.reportedAt === undefined);
+  d.wentAheadAt === undefined
+  && (d.state !== "closed" || d.relay === undefined
+    || (d.relay.state === "failed" && d.relay.reportedAt === undefined));
 
 /** The acked `dori lane send` messages of `lanes` (lane-send.ts laneSendId). */
 const laneSends = (deps: FlowDeps, lanes: readonly Lane[]): Send[] => {

@@ -17,7 +17,8 @@ import { RunnerClient } from "../src/runner/client.ts";
 import { Outbox } from "../src/runner/outbox.ts";
 import { RunnerState } from "../src/runner/state.ts";
 import {
-  decodeFrame, encodeFrame, LANE_ASKING_FEATURE, LANE_SESSION_FEATURE, PROTO, type RunnerEventType, runnerEvent, supervisorControl, type TurnEvidence,
+  decodeFrame, encodeFrame, LANE_ASKING_FEATURE, LANE_QUESTION_TIMEOUT_FEATURE, LANE_SESSION_FEATURE, PROTO,
+  type RunnerEventType, runnerEvent, supervisorControl, type TurnEvidence,
 } from "../src/runner/protocol.ts";
 import { STARTUP_GRACE_MS } from "../src/runner/serve.ts";
 import type { Connector, Transport } from "../src/runner/transport.ts";
@@ -327,6 +328,47 @@ test.each([false, true])("omoSession goes out only to a supervisor whose hello.o
     client.publish("lane.progress", session);
     pair.pump();
     const expected = supported ? session : { key: "lane-a" };
+    expect(received).toEqual([[1, "lane.progress", expected], [2, "lane.progress", expected]]);
+  } finally {
+    pair.sever();
+    outbox.close();
+    state.close();
+  }
+});
+
+test.each([
+  [{ questionClosed: true, questionTimedOut: true }, { questionTimedOut: ["Where?"] }],
+  [{ questionClosed: true }, { questionClosed: ["Where?"] }],
+  [{}, {}],
+])("a timed-out question goes to a supervisor whose hello.ok said %j as %j", async (supported, sent) => {
+  const { runnerDir } = setup();
+  const clock = fakeClock(T0);
+  const state = new RunnerState(runnerDir, clock);
+  state.boot();
+  const outbox = new Outbox(runnerDir, clock);
+  const pair = memoryPair();
+  const deps = { state, outbox, clock, connect: async () => pair.runner };
+  const client = new RunnerClient({ label: "box", hostId: "host" }, deps);
+  const received: unknown[] = [];
+  pair.supervisor.onLine((line) => {
+    const frame = decodeFrame(line, "runner");
+    if (frame.type === "hello") {
+      expect(frame.body.features).toContain(LANE_QUESTION_TIMEOUT_FEATURE);
+      pair.supervisor.send(encodeFrame(supervisorControl({ runner: "box", gen: 1, epoch: 1 }, "hello.ok", {
+        proto: PROTO, epoch: 1, eventAck: 0, ...supported,
+      })));
+    } else if ("seq" in frame) received.push([frame.seq, frame.type, frame.body]);
+  });
+  try {
+    const timedOut = { key: "lane-a", questionTimedOut: ["Where?"] };
+    client.publish("lane.progress", timedOut);
+    const connected = client.connectOnce();
+    await Promise.resolve();
+    pair.pump();
+    expect((await connected).ok).toBe(true);
+    client.publish("lane.progress", timedOut);
+    pair.pump();
+    const expected = { key: "lane-a", ...sent };
     expect(received).toEqual([[1, "lane.progress", expected], [2, "lane.progress", expected]]);
   } finally {
     pair.sever();

@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { DECISION_DELIVERY_HANDOVER_MS, decisionAnswerText, decisionDeliveryTick, decisionQuestionAnswer, queueDecisionAnswer, reconcileDecisionDeliveries, reconcileDecisionsAtStart, recordAnswerRevision } from "../src/decision-delivery.ts";
-import { DECISION_TEXT_MAX, decisionTargetOf, readDecisions } from "../src/decision-store.ts";
+import { DECISION_TEXT_MAX, decisionTargetOf, markTimedOutInLane, readDecisions } from "../src/decision-store.ts";
 import { closeOwnerDecision, type DecisionContext, openLaneDecision, openOwnerDecision } from "../src/owner-decisions.ts";
 import {
   LANE_QUESTION_TOOL_DOC, serializeDecisionText, serializeQuestionsText, toolQuestionItems, type DecisionChoices,
@@ -132,6 +132,30 @@ test("an ordinary decision's answer is refused while the lane shows a question, 
   expect(q1.kind === "queued" && q1.message.refuseWhileAsking).toBe(true);
   expect(q2.kind === "queued" && q2.message.refuseWhileAsking).toBeUndefined();
   expect(q2.kind === "queued" && q2.message.whileWorking).toBe(true);
+});
+
+test("a late answer waits behind another prompt and says to redo what the lane did meanwhile", async () => {
+  const dir = stateDir();
+  const store = new SqliteLaneMessages(storePath(dir));
+  const lane = laneOf("ap-955-2");
+  const text = serializeDecisionText({ ...choices, doc: LANE_QUESTION_TOOL_DOC });
+  await openLaneDecision(context(dir), lane, { id: "row", text });
+  markTimedOutInLane(dir, lane, [choices.question], LANE_QUESTION_TOOL_DOC, 5);
+  recordAnswerRevision(dir, "d1", answer("ap-955-2", 2), 10);
+  const late = queueDecisionAnswer(dir, store, "d1", 20);
+  expect(late).toMatchObject({ kind: "queued", message: { refuseWhileAsking: true, whileWorking: true } });
+  expect(late.kind === "queued" && late.message.text).toBe(
+    "[dori] Owner answered d1 (Which path should we take?): 2. Build a replacement. Revision r1. "
+    + "The question had timed out in the lane and this answer decides it now: follow it, and redo what the lane did "
+    + "differently meanwhile. "
+    + "Confirm with: ~/.toodo/runner/bin/dori report ack decision-d1-r1",
+  );
+  // Its call is gone: a call open now with the same text is another one, which this answer must not close.
+  expect(decisionQuestionAnswer(dir, store, { id: "decision-d1-r1" })).toBeUndefined();
+  updateLaneMessage(store, store.get("decision-d1-r1")!, { state: "delivered", deliveredAt: 21 }, 21);
+  recordAnswerRevision(dir, "d1", answer("ap-955-2", undefined, 1), 30);
+  const withdrawn = queueDecisionAnswer(dir, store, "d1", 31);
+  expect(withdrawn.kind === "queued" && withdrawn.message.text).not.toContain("timed out");
 });
 
 /** An answer to d1 in the owner's own words, as decision-inbound.ts records a `d1: <text>` message. */

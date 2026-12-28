@@ -114,22 +114,38 @@ export type OwnerDecision = DecisionChoices & {
    * while the decision still waited on the owner (markClosedInLane); closeStaleDecisions then closes it, unrelayed.
    */
   readonly closedInLane?: number;
+  /**
+   * When the lane's question tool call that opened this decision timed out in omo while the decision still waited on
+   * the owner (markTimedOutInLane). Its form stays open: a late answer is still delivered to the lane. Unset again once
+   * the lane asks the same question again (owner-decisions.ts openOwnerDecision).
+   */
+  readonly timedOutInLane?: number;
+  /** When the lane was seen still working after `timedOutInLane`, so without the answer (markWentAhead). */
+  readonly wentAheadAt?: number;
+};
+
+type AskedQuestions = Pick<OwnerDecision, "options" | "question" | "form">;
+
+/** The questions `d` asks with their options, in order: its own for one with options, else each item of its form. */
+const askedItems = (d: AskedQuestions): readonly { readonly question: string; readonly options: readonly string[] }[] =>
+  d.options.length ? [d] : d.form?.items ?? [];
+
+/** The question texts the lane's question tool call that opened `d` asked, in order, as the decision holds them. */
+export const decisionQuestions = (d: AskedQuestions): string[] => askedItems(d).map((item) => item.question);
+
+/** Whether `a` and `b` ask the same questions with the same options, in the same order. */
+export const sameQuestions = (a: AskedQuestions, b: AskedQuestions): boolean => {
+  const key = (d: AskedQuestions): string => JSON.stringify(askedItems(d).map((item) => [item.question, item.options]));
+  return key(a) === key(b);
 };
 
 /**
- * The question texts the lane's question tool call that opened `d` asked, in order, as the decision holds them: its
- * question for one with options, else each item of its form.
+ * Marks `field` on lane `lane`'s own questions that its question tool call asking `questions` (its question
+ * texts, in order) opened, once that call ended in omo: each decision from the lane question tool (doc `toolDoc`)
+ * that still waits on the owner (waitsOnOwner), was asked by the lane's current session and has neither `field` nor
+ * `closedInLane` yet. A call reported question by question marks each one. Returns the ids it marked.
  */
-export const decisionQuestions = (d: Pick<OwnerDecision, "options" | "question" | "form">): string[] =>
-  d.options.length ? [d.question] : (d.form?.items ?? []).map((item) => item.question);
-
-/**
- * Marks `closedInLane` on lane `lane`'s own questions that its question tool call asking `questions` (its question
- * texts, in order) opened, once that call closed in omo: each decision from the lane question tool (doc `toolDoc`)
- * that still waits on the owner (open, no direct answer on its way) and was asked by the lane's current session. A
- * call reported question by question marks each one. Returns the ids it marked.
- */
-export const markClosedInLane = (
+const markCallEnded = (field: "closedInLane" | "timedOutInLane") => (
   stateDir: string, lane: TargetLane, questions: readonly string[], toolDoc: string, at: number,
 ): string[] => {
   const target = decisionTargetOf(lane);
@@ -139,20 +155,59 @@ export const markClosedInLane = (
       : own.length === 1 && questions.includes(own[0] ?? "");
   };
   const marks = (d: OwnerDecision): boolean => d.source === "lane" && d.lane === lane.key && d.doc === toolDoc
-    && d.state === "open" && directAnswer(d) === undefined && d.closedInLane === undefined
+    && waitsOnOwner(d) && d.closedInLane === undefined && d[field] === undefined
     && d.target !== undefined && sameTarget(d.target, target) && asked(d);
   return updateDecisions(stateDir, (file) => {
     const ids = file.decisions.filter(marks).map((d) => d.id);
     if (!ids.length) return { result: ids };
-    return { file: { ...file, decisions: file.decisions.map((d) => (ids.includes(d.id) ? { ...d, closedInLane: at } : d)) }, result: ids };
+    const decisions = file.decisions.map((d) => (ids.includes(d.id) ? { ...d, [field]: at } : d));
+    return { file: { ...file, decisions }, result: ids };
   });
+};
+
+/** The call was dismissed or answered in the lane: nobody answers its form now, so closeStaleDecisions closes it. */
+export const markClosedInLane = markCallEnded("closedInLane");
+/** The call closed because nobody answered in time: its form stays open for a late answer. */
+export const markTimedOutInLane = markCallEnded("timedOutInLane");
+
+/**
+ * How long after its question timed out a lane may still be active without having gone ahead: a lane that parks still
+ * finishes its turn (as BLOCKED_ACTIVITY_GRACE_MS in lane-reports.ts, not imported: that module imports this one).
+ */
+const TIMED_OUT_ACTIVITY_GRACE_MS = 3 * 60_000;
+
+/**
+ * Records `wentAheadAt` on each decision still waiting on the owner after its question timed out, once its lane's live
+ * activity is past TIMED_OUT_ACTIVITY_GRACE_MS. `activities` (the open lanes' last activity) is read only when such a
+ * decision waits.
+ */
+export const markWentAhead = async (
+  stateDir: string, activities: () => Promise<ReadonlyMap<string, { readonly at: number }>>,
+): Promise<void> => {
+  const parked = (d: OwnerDecision): d is OwnerDecision & { readonly timedOutInLane: number } =>
+    waitsOnOwner(d) && d.timedOutInLane !== undefined && d.wentAheadAt === undefined;
+  const waiting = readDecisions(stateDir).decisions.filter(parked);
+  if (!waiting.length) return;
+  const seen = await activities();
+  for (const { id } of waiting) {
+    // Judged on the row as it is now: an answer or a repeated question may have come during the read above.
+    patchOne(stateDir, id, (d) => {
+      const at = d.lane === undefined ? undefined : seen.get(d.lane)?.at;
+      if (at === undefined || !parked(d) || at <= d.timedOutInLane + TIMED_OUT_ACTIVITY_GRACE_MS) return undefined;
+      return { ...d, wentAheadAt: at };
+    });
+  }
 };
 
 /**
  * A decision card and the last waiting mark recorded for its chat place; `actionsClosed` once its buttons were locked
  * (decision-toodo-cards.ts).
  */
-export type ToodoCard = { readonly place: string; readonly message: number; readonly awaiting?: boolean; readonly actionsClosed?: boolean };
+export type ToodoCard = {
+  readonly place: string; readonly message: number; readonly awaiting?: boolean; readonly actionsClosed?: boolean;
+  /** The notice last set on the card's form, unset for none. */
+  readonly notice?: string;
+};
 
 /** Whether owner messages in this chat place may answer the decision. */
 export const answersIn = (d: Pick<OwnerDecision, "thread" | "toodo">, channel: string): boolean =>
@@ -350,7 +405,8 @@ export const sameTarget = (a: DecisionTarget, b: DecisionTarget): boolean =>
  * direct answer to it is queued or acked. Only the newest revision counts: a withdrawal (a revision without a choice)
  * opens the question again, so the lane waits again even once the withdrawal reached it. `resolvedAt` is when the lane's
  * last wait ended (a close, or a direct answer queued for it): its silence and milestone clocks count from there, not
- * from before it asked.
+ * from before it asked. A question that timed out in the lane still waits, since the lane may have parked on it, until
+ * the lane is seen working on without the answer: `wentAheadAt` then ends the wait.
  */
 export type LaneOwnerWait = { readonly waiting: ReadonlySet<string>; readonly resolvedAt: ReadonlyMap<string, number> };
 
@@ -359,14 +415,20 @@ export const directAnswer = (d: OwnerDecision): AnswerDelivery | undefined => {
   return r && hasAnswer(r) && (r.delivery.state === "queued" || r.delivery.state === "acked") ? r.delivery : undefined;
 };
 
+/** Whether `d` waits on the owner: open (the lead holds no answer) with no direct answer on its way to the lane. */
+export const waitsOnOwner = (d: OwnerDecision): boolean => d.state === "open" && directAnswer(d) === undefined;
+
 /**
  * The blocking decisions (questions or requests) among `decisions` that still wait on an answer: not closed, and no direct
  * answer to them queued or acked. Work they block neither starts nor closes: a lane's done claim and its close are
  * refused while its own wait (`d.lane`), and an autopilot or `dori launch --task` start while its task's (`d.task`).
+ * One that timed out in its lane blocks nothing: the lane got no answer and may finish without it, and closing the lane
+ * then closes the form.
  */
 export const pendingBlockingDecisions = (decisions: readonly OwnerDecision[], match: { readonly lane?: string; readonly task?: number }): OwnerDecision[] =>
   decisions.filter((d) => d.blocking && d.state !== "closed" && directAnswer(d) === undefined
-    && (match.lane === undefined || d.lane === match.lane) && (match.task === undefined || d.task === match.task));
+    && d.timedOutInLane === undefined && (match.lane === undefined || d.lane === match.lane)
+    && (match.task === undefined || d.task === match.task));
 
 /** Whether lane decision `d` was asked by `lane`'s current session (a request has no target: asked after its last recovery). */
 export const askedThisSession = (d: OwnerDecision, lane: TargetLane): boolean =>
@@ -385,6 +447,7 @@ export const laneOwnerWait = (decisions: readonly OwnerDecision[], lanes: readon
     const direct = directAnswer(d);
     if (d.state === "closed") { resolved(lane.key, d.closedAt); continue; }
     if (direct) { resolved(lane.key, direct.updatedAt); continue; }
+    if (d.wentAheadAt !== undefined) { resolved(lane.key, d.wentAheadAt); continue; }
     if (askedThisSession(d, lane)) waiting.add(lane.key);
   }
   return { waiting, resolvedAt };

@@ -95,6 +95,19 @@ test("a lane that parked again on a new ask is not resumed until that one is ans
   expect(await resumeAnsweredGoals(deps(T0 + 51 * MIN))).toEqual(["GOAL_RESUMED ask-lane d1,d2 answered: its parked goal is active again"]);
 });
 
+test("an unanswered timed-out ask holds a newer one's resume only until the lane went ahead without it", async () => {
+  await deps(T0).registry.write(lane);
+  idle();
+  world.turn = parked();
+  const old = decision({ id: "d2", timedOutInLane: T0 + 5 * MIN });
+  decisions(relayed, old);
+  expect(await resumeAnsweredGoals(deps(T0 + 40 * MIN))).toEqual([]);
+  decisions(relayed, { ...old, wentAheadAt: T0 + 9 * MIN });
+  expect(await resumeAnsweredGoals(deps(T0 + 41 * MIN)))
+    .toEqual(["GOAL_RESUMED ask-lane d1 answered: its parked goal is active again"]);
+  expect(readDecisions(state.dir).decisions[1]?.goalResume).toBeUndefined();
+});
+
 test("an unconfirmed /goal resume is reported once for the lead", async () => {
   await deps(T0).registry.write(lane);
   idle();

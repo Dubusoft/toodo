@@ -4,10 +4,12 @@ import { closeOwnerDecision, closeStaleDecisions, type DecisionContext, openLane
 import type { LaneThreadRouting } from "../src/lane-thread-inbound.ts";
 import { decisionDeliveryTick } from "../src/decision-delivery.ts";
 import { parseAnswerForm } from "../src/decision-inbound.ts";
-import { patchOne, readDecisions, type TargetLane } from "../src/decision-store.ts";
-import { SqliteLaneMessages, updateLaneMessage } from "../src/lane-messages.ts";
+import { markTimedOutInLane, markWentAhead, patchOne, readDecisions, type TargetLane } from "../src/decision-store.ts";
+import { ackLaneMessage, SqliteLaneMessages, updateLaneMessage } from "../src/lane-messages.ts";
 import { ToodoChat, type ToodoChatMessage } from "../src/messenger/toodo-chat.ts";
-import { interviewChoices, serializeDecisionText, serializeInterviewText, serializeRequestText } from "../src/runner/decision-text.ts";
+import {
+  interviewChoices, LANE_QUESTION_TOOL_DOC, serializeDecisionText, serializeInterviewText, serializeRequestText,
+} from "../src/runner/decision-text.ts";
 import { decodeFormValue } from "../src/runner/interview-form.ts";
 import {
   OWNER_REMIND_MAX_WAIT_MS, ownerRemindDueAt, remindOwnerDecisions, routeToodoOwnerMessage, toodoAnswerReceipts, toodoDecisionTick,
@@ -24,12 +26,13 @@ type Posted = { id: number; threadId: number | null; body: string; actions: { ke
 /**
  * toodo-server's chat tools as Dori calls them, in memory: task threads, posts, the waiting marks with their questions,
  * receipts. `keepsQuestion: false` is a server older than the question, which lists none and refuses one; `decided`
- * is a server whose close_chat_actions takes what the lead decided on a card.
+ * is a server whose close_chat_actions takes what the lead decided on a card, `formNotice` one with set_form_notice.
  */
-const fakeToodo = ({ keepsQuestion = true, decided = false } = {}) => {
+const fakeToodo = ({ keepsQuestion = true, decided = false, formNotice = false } = {}) => {
   const threads: { id: number; taskId: number; status: string; awaitingAt: number | null; title?: string; awaitingQuestion?: string | null }[] = [];
   const events: string[] = [];
-  const fail = { mark: false, close: false, reply: false };
+  const fail = { mark: false, close: false, reply: false, notice: false };
+  const notices: [unknown, unknown][] = [];
   const effectKeys: string[] = [];
   const closed: number[] = [];
   const closes: Record<string, unknown>[] = [];
@@ -75,6 +78,10 @@ const fakeToodo = ({ keepsQuestion = true, decided = false } = {}) => {
           return {};
         }
         case "close_chat_actions": if (fail.close) throw new Error("close failed"); closed.push(args.id as number); closes.push(args); return {};
+        case "set_form_notice":
+          if (fail.notice) throw new Error("notice failed");
+          notices.push([args.id, args.notice]);
+          return {};
         case "ack_chat": receipts.push(`ack ${String(args.ids)}`); return [];
         case "mark_chat_handled": receipts.push(`handled ${String(args.id)} reply ${String(args.reply_id)}`); return {};
         default: throw new Error(`unexpected tool ${name}`);
@@ -82,13 +89,15 @@ const fakeToodo = ({ keepsQuestion = true, decided = false } = {}) => {
     },
     uploadAttachment: async () => { throw new Error("unexpected upload"); },
     attachment: async () => { throw new Error("unexpected download"); },
-    capabilities: async () => ({ effectKey: false, statusLine: false, takeIds: false, decided, form: false }),
+    capabilities: async () => ({
+      effectKey: false, statusLine: false, takeIds: false, decided, form: false, formNotice,
+    }),
   });
-  return { chat, threads, posts, awaiting, receipts, events, fail, closed, closes, pending, effectKeys };
+  return { chat, threads, posts, awaiting, receipts, events, fail, notices, closed, closes, pending, effectKeys };
 };
 
 /** Lane decisions opened as the supervisor opens them. */
-const world = (server: { keepsQuestion?: boolean; decided?: boolean } = {}) => {
+const world = (server: { keepsQuestion?: boolean; decided?: boolean; formNotice?: boolean } = {}) => {
   const state = withState();
   cleanups.push(state.done);
   const toodo = fakeToodo(server);
@@ -105,7 +114,10 @@ const world = (server: { keepsQuestion?: boolean; decided?: boolean } = {}) => {
     return opened.decision;
   };
   const logs: string[] = [];
-  const tick = () => toodoDecisionTick({ stateDir: state.dir, chat: () => toodo.chat, home: "/home/test", log: (line) => { logs.push(line); } });
+  const tick = (language?: string) => toodoDecisionTick({
+    stateDir: state.dir, chat: () => toodo.chat, home: "/home/test", ...(language ? { language } : {}),
+    log: (line) => { logs.push(line); },
+  });
   const store = new SqliteLaneMessages(storePath(state.dir));
   const emitted: string[] = [];
   const routing: LaneThreadRouting = { stateDir: state.dir, store: () => store, lanes: async () => lanes, now: () => 2_000, emit: async (_id, line) => { emitted.push(line); }, log: () => {} };
@@ -792,4 +804,70 @@ test("the reminder is written in Korean for a Korean owner, and a request reads 
   patchOne(w.dir, w.d2.id, (x) => ({ ...x, kind: "request", question: "The signed APK" }));
   await w.remind(T0 + DAY + 5 * HOUR, { language: "Korean" });
   expect(w.reminders()[0]?.body).toBe("아직 답을 기다리는 질문이 있어요.\n- Which path? (1일째)\n- 요청: The signed APK (1일째)");
+});
+
+const toolText = serializeDecisionText({ ...choices, doc: LANE_QUESTION_TOOL_DOC });
+const TIMED_OUT_KO = "레인이 답을 기다리는 시간이 지났습니다. 지금 답해도 레인에 전달됩니다.";
+const WENT_AHEAD_KO = "레인이 답을 기다리는 시간이 지나, 답 없이 작업을 이어가고 있습니다. 지금 답하면 레인에 전달되어 그 답을 따릅니다.";
+
+test("a timed-out form gets each notice once, and none after the lane asks again", async () => {
+  const w = world({ formNotice: true });
+  await w.ask("ap-1731-1", 1731, toolText);
+  const card = w.toodo.posts[0]!.id;
+  await w.tick("ko");
+  expect(w.toodo.notices).toEqual([]);
+  markTimedOutInLane(w.dir, w.lanes[0]!, [choices.question], LANE_QUESTION_TOOL_DOC, 5);
+  w.toodo.fail.notice = true;
+  await w.tick("ko");
+  expect(w.logs.at(-1))
+    .toBe(`TOODO_DECISION_NOTICE_FAILED d1 toodo:thread/1 ${card}: notice failed; retried next round`);
+  w.toodo.fail.notice = false;
+  await w.tick("ko");
+  await w.tick("ko");
+  expect(w.toodo.notices).toEqual([[card, TIMED_OUT_KO]]);
+  await markWentAhead(w.dir, async () => new Map([["ap-1731-1", { at: 60 * 60_000 }]]));
+  await w.tick("ko");
+  await w.tick("ko");
+  expect(w.toodo.notices.slice(1)).toEqual([[card, WENT_AHEAD_KO]]);
+  await w.ask("ap-1731-1", 1731, toolText);
+  await w.tick("ko");
+  await w.tick("ko");
+  expect(w.toodo.notices.slice(2)).toEqual([[card, null]]);
+  expect(w.toodo.posts).toHaveLength(1);
+});
+
+test("a form notice follows the owner's language; a closed form or an older server gets none", async () => {
+  const w = world({ formNotice: true });
+  const d = await w.ask("ap-1731-1", 1731, toolText);
+  markTimedOutInLane(w.dir, w.lanes[0]!, [choices.question], LANE_QUESTION_TOOL_DOC, 5);
+  await w.tick("en");
+  expect(w.toodo.notices.map(([, notice]) => notice))
+    .toEqual(["The lane's wait for this answer timed out. An answer now still reaches the lane."]);
+  patchOne(w.dir, d.id, (x) => ({ ...x, wentAheadAt: 6 }));
+  await closeOwnerDecision(w.ctx, d.id, { text: "Go", choice: 1 });
+  await w.tick("en");
+  await w.tick("en");
+  expect(w.toodo.notices).toHaveLength(1);
+
+  const older = world();
+  await older.ask("ap-1731-1", 1731, toolText);
+  markTimedOutInLane(older.dir, older.lanes[0]!, [choices.question], LANE_QUESTION_TOOL_DOC, 5);
+  await older.tick("ko");
+  expect(older.toodo.notices).toEqual([]);
+  expect(older.decision("d1")?.toodo?.notice).toBeUndefined();
+  expect(older.logs.filter((line) => line.includes("NOTICE"))).toEqual([]);
+});
+
+test("a form submitted after its question timed out goes to the lane, and its ack closes the decision", async () => {
+  const w = world();
+  await w.ask("ap-1731-1", 1731, toolText);
+  markTimedOutInLane(w.dir, w.lanes[0]!, [choices.question], LANE_QUESTION_TOOL_DOC, 5);
+  expect(await w.route(w.submit(w.toodo.posts[0]!, 2))).toBe("direct");
+  const message = w.store.get("decision-d1-r1");
+  expect(message).toMatchObject({ state: "queued", refuseWhileAsking: true });
+  expect(message?.text).toContain("this answer decides it now");
+  ackLaneMessage(w.store, "ap-1731-1", "decision-d1-r1", 3_000);
+  await w.deliveryTick();
+  await w.tick();
+  expect(w.decision("d1")).toMatchObject({ state: "closed", choice: 2, toodo: { actionsClosed: true } });
 });

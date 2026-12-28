@@ -232,6 +232,14 @@ export class ToodoChat {
     });
   }
 
+  /**
+   * Sets the notice the form of Dori's message `id` shows, or clears it with null (a server whose capabilities have
+   * `formNotice`).
+   */
+  async formNotice(id: number, notice: string | null): Promise<void> {
+    await this.mcp.call("set_form_notice", { id, notice: notice === null ? null : guardText(notice).trim() });
+  }
+
   /** Uploads a file for Dori's next message; `reply` takes the returned id. */
   upload(file: ToodoFile): Promise<ToodoAttachment> {
     return this.mcp.uploadAttachment(file);

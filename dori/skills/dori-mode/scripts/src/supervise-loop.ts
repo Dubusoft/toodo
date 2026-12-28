@@ -36,7 +36,7 @@ import { writeGatewayStatus } from "./gateway-status.ts";
 import { collectStatus, type StatusDeps } from "./status.ts";
 import { recentClosedReader, STATUS_PANEL_PASS_MS, STATUS_PANEL_SCREEN_LINES, statusPanelPass } from "./status-panel.ts";
 import { leadActivityPass } from "./lead-activity.ts";
-import { readDecisions } from "./decision-store.ts";
+import { markWentAhead, readDecisions } from "./decision-store.ts";
 import { LANE_QUESTION_TOOL_DOC } from "./runner/decision-text.ts";
 import { OmoWatch } from "./runner/omo-watch.ts";
 import { RetryingDelivery, SuperviseError, Supervisor } from "./supervise.ts";
@@ -522,6 +522,8 @@ type NoticeParts = {
   readonly supervisor: Supervisor;
   readonly decisions: DecisionContext;
   readonly laneMessages: () => LaneMessageStore;
+  /** The open lanes' live activity, read per round: the runner hub that keeps it opens after the notices are made. */
+  readonly activities: () => Promise<ReturnType<SupervisorRunners["activities"]["snapshot"]>>;
 };
 
 /** Run the report and decision checks independently of lead delivery. */
@@ -556,6 +558,8 @@ const ownerNotices = (p: NoticeParts): (() => Promise<void>) => {
       const log = (line: string): void => { console.error(line); };
       for (const d of await closeDismissedDecisions(deps, decisions, log)) { const line = relayLine(d); if (line) log(line); }
     });
+    // A lane still working after its question timed out went ahead without the answer: its form's notice says so below.
+    await isolate("DECISION_WENT_AHEAD_ERROR", () => markWentAhead(deps.config.stateDir, p.activities));
     // Decisions nobody will answer any more (their lane closed or their task is done) close before the card tick below
     // locks their buttons and clears their thread's waiting mark in this same round.
     await isolate("DECISION_AUTO_CLOSE_ERROR", () => closeStaleDecisions({
@@ -564,9 +568,10 @@ const ownerNotices = (p: NoticeParts): (() => Promise<void>) => {
     }));
     // Owner decisions: a stuck post, a missing link line, a pending archive, a queued secret request.
     await isolate("OWNER_DECISION_CHECK_ERROR", () => ownerDecisionTick({ ...decisions, enqueue: (id, line) => supervisor.enqueue(id, line), log: (line) => { console.error(line); } }));
-    // Each decision's card on the Toodo chat, its close line, and its thread's waiting mark.
+    // Each decision's card on the Toodo chat, its close line, its form's notice, and its thread's waiting mark.
     await isolate("TOODO_DECISION_ERROR", () => toodoDecisionTick({
-      stateDir: deps.config.stateDir, chat: () => toodoChat(deps.tunables.toodoWriter), home: decisions.home, log: (line) => { console.error(line); },
+      stateDir: deps.config.stateDir, chat: () => toodoChat(deps.tunables.toodoWriter), home: decisions.home,
+      language: deps.config.ownerLanguage, log: (line) => { console.error(line); },
     }));
     // The owner's batched daytime reminder of the cards still waiting on them.
     await isolate("TOODO_DECISION_REMIND_ERROR", () => remindOwnerDecisions({
@@ -798,7 +803,10 @@ export const supervise = async (
       config: deps.config, toodo: chat, now: deps.clock.now, home, taskNotes: new ToodoWriter(deps.tunables.toodoWriter),
       taskInfo: (task) => new ToodoClient(deps.tunables.toodoEvents).task(task),
     } satisfies DecisionContext;
-    const notices = ownerNotices({ deps, supervisor, decisions: decisionCtx, laneMessages: laneMessageStore });
+    const notices = ownerNotices({
+      deps, supervisor, decisions: decisionCtx, laneMessages: laneMessageStore,
+      activities: async () => hub.activities.snapshot(await deps.registry.open()),
+    });
     const hub = runners = new SupervisorRunners({
       deps, home, operations: ops, boot, emit: (id, line) => { enqueueSweep(id, line); }, reports: () => reports, laneMessages: laneMessageStore,
       settleWait: (label, waitId) => { waits.settleRemote(label, waitId, enqueueWait); }, systemPost, spawnRunner, signal: AbortSignal.any([signal, stop.signal]),
@@ -894,7 +902,9 @@ export const supervise = async (
         activities: async () => hub.activities.snapshot(await deps.registry.open()),
         asking: async () => (await deps.registry.open()).filter((lane) => lane.asking).map((lane) => lane.key),
         formQuestions: () => readDecisions(deps.config.stateDir).decisions.flatMap((decision) =>
+          // A question that timed out is no longer on its lane's screen: a prompt there now is another one.
           decision.source === "lane" && decision.kind !== "request" && decision.state !== "closed" && decision.lane !== undefined
+            && decision.timedOutInLane === undefined
             && decision.doc === LANE_QUESTION_TOOL_DOC ? [decision.lane] : []),
       })),
     ]);

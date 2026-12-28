@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { askingLine, REPORTED_QUESTION } from "../ask-user.ts";
-import { markClosedInLane } from "../decision-store.ts";
+import { markClosedInLane, markTimedOutInLane } from "../decision-store.ts";
 import { ackLaneMessage, LaneMessageError, type LaneMessageStore } from "../lane-messages.ts";
 import { LANE_QUESTION_TOOL_DOC } from "./decision-text.ts";
 import { laneGeneration, type LaneReportStore } from "../lane-report-store.ts";
@@ -399,6 +399,10 @@ export const acceptLaneEvent = async (deps: LaneHubDeps, label: string, frame: A
       // The lane's question tool call closed in omo: its forms still waiting on the owner close in the next decision
       // round (owner-decisions.ts closeStaleDecisions), which also clears the thread's waiting mark.
       if (frame.body.questionClosed?.length) markClosedInLane(deps.stateDir, lane, frame.body.questionClosed, LANE_QUESTION_TOOL_DOC, deps.now());
+      // One that only timed out there keeps its forms open for a late answer.
+      if (frame.body.questionTimedOut?.length) {
+        markTimedOutInLane(deps.stateDir, lane, frame.body.questionTimedOut, LANE_QUESTION_TOOL_DOC, deps.now());
+      }
       if (frame.body.omoSession) await setOmoSession(deps, label, key, frame.body.omoSession);
       return;
     case "lane.ack": return onAck(deps, label, frame, key);

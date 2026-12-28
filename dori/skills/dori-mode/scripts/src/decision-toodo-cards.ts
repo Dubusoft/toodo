@@ -1,5 +1,5 @@
 import { answeredEventId, recordOwnerAnswer, routeFormSubmission, routeOwnerMessage } from "./decision-inbound.ts";
-import { answersIn, directAnswer, type OwnerDecision, patchOne, readDecisions } from "./decision-store.ts";
+import { answersIn, type OwnerDecision, patchOne, readDecisions, waitsOnOwner } from "./decision-store.ts";
 import {
   cut, leadDecided, relaysToLane, toodoWaitLine,
 } from "./decision-toodo.ts";
@@ -12,13 +12,12 @@ import { answeredLine } from "./owner-decisions.ts";
 import { factLanguage } from "./owner-post.ts";
 import { OwnerQuestions } from "./owner-questions.ts";
 
-/** Whether `d` waits on the owner: open (the lead holds no answer) with no direct answer on its way to the lane. */
-const waitsOnOwner = (d: OwnerDecision): boolean => d.state === "open" && directAnswer(d) === undefined;
-
 type ToodoDecisionDeps = {
   readonly stateDir: string;
   readonly chat: () => ToodoChat;
   readonly home: string;
+  /** Config ownerLanguage. */
+  readonly language?: string;
   readonly log: (line: string) => void;
 };
 
@@ -58,14 +57,52 @@ const lockSettledCards = async (deps: ToodoDecisionDeps, chat: ToodoChat): Promi
   }
 };
 
+/** What the form of a question that timed out in its lane tells the owner (Korean, else English), or undefined. */
+const formNotice = (d: OwnerDecision, language: string | undefined): string | undefined => {
+  if (d.timedOutInLane === undefined) return undefined;
+  const ko = factLanguage(language) === "ko";
+  if (d.wentAheadAt === undefined) {
+    return ko ? "레인이 답을 기다리는 시간이 지났습니다. 지금 답해도 레인에 전달됩니다."
+      : "The lane's wait for this answer timed out. An answer now still reaches the lane.";
+  }
+  return ko ? "레인이 답을 기다리는 시간이 지나, 답 없이 작업을 이어가고 있습니다. 지금 답하면 레인에 전달되어 그 답을 따릅니다."
+    : "The lane's wait timed out and it is working on without this answer. An answer now still reaches the lane, "
+      + "which then follows it.";
+};
+
 /**
- * Locks each settled card's buttons (lockSettledCards), and keeps each card thread's waiting mark in sync with its decisions, judged on the thread's real state from the server
+ * Sets or clears the notice of each open form whose wanted one (formNotice) changed, on a server that takes them; a
+ * failure is retried next round.
+ */
+const syncFormNotices = async (deps: ToodoDecisionDeps, chat: ToodoChat): Promise<void> => {
+  for (const d of readDecisions(deps.stateDir).decisions) {
+    if (!d.toodo || !d.form || d.toodo.actionsClosed || settled(d)) continue;
+    const notice = formNotice(d, deps.language);
+    if (notice === d.toodo.notice) continue;
+    const card = `${d.id} ${d.toodo.place} ${d.toodo.message}`;
+    try {
+      if (!(await chat.capabilities()).formNotice) return;
+      await chat.formNotice(d.toodo.message, notice ?? null);
+      patchOne(deps.stateDir, d.id, (x) => {
+        if (!x.toodo) return x;
+        const { notice: _last, ...posted } = x.toodo;
+        return { ...x, toodo: { ...posted, ...(notice !== undefined ? { notice } : {}) } };
+      });
+      deps.log(`TOODO_DECISION_NOTICE ${card} ${notice === undefined ? "cleared" : "set"}`);
+    } catch (e) { deps.log(`TOODO_DECISION_NOTICE_FAILED ${card}: ${toodoErrorText(e)}; retried next round`); }
+  }
+};
+
+/**
+ * Locks each settled card's buttons (lockSettledCards), syncs the open forms' notices (syncFormNotices), and keeps
+ * each card thread's waiting mark in sync with its decisions, judged on the thread's real state from the server
  * (one read per round): a mark wiped there, or a waiting thread closed there, is set again (the server reopens it). On a server that keeps
  * what a thread waits on, the mark carries the question of its newest decision waiting on the owner, so Needs attention names it.
  */
 export const toodoDecisionTick = async (deps: ToodoDecisionDeps): Promise<void> => {
   const chat = deps.chat();
   await lockSettledCards(deps, chat);
+  await syncFormNotices(deps, chat);
   const threads = new Map<string, OwnerDecision[]>();
   for (const d of readDecisions(deps.stateDir).decisions) {
     if (d.toodo?.place.startsWith("toodo:thread/")) threads.set(d.toodo.place, [...(threads.get(d.toodo.place) ?? []), d]);

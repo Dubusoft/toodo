@@ -165,6 +165,11 @@ export class RunnerClient {
   private trackAsking = false;
   /** Whether this connection's `hello.ok` said `questionClosed` (LANE_QUESTION_CLOSED_FEATURE): only then is it sent. */
   private questionClosed = false;
+  /**
+   * Whether this connection's `hello.ok` said `questionTimedOut` (LANE_QUESTION_TIMEOUT_FEATURE): otherwise a call that
+   * timed out is sent as `questionClosed`.
+   */
+  private questionTimedOut = false;
   /** Whether this connection's `hello.ok` said `laneSession` (LANE_SESSION_FEATURE): only then is `omoSession` sent. */
   private laneSession = false;
   /** Whether this connection's `hello.ok` said `githubOps` (GITHUB_OP_FEATURE): only then is `github.op` sent. */
@@ -191,6 +196,11 @@ export class RunnerClient {
     if (!this.trackAsking && frame.type === "lane.progress" && frame.body.askingCleared !== undefined) {
       const { askingCleared: _, ...body } = frame.body;
       frame = { ...frame, body };
+    }
+    // An older supervisor closes the form of a call that timed out, as it does for any other closed call.
+    if (!this.questionTimedOut && frame.type === "lane.progress" && frame.body.questionTimedOut !== undefined) {
+      const { questionTimedOut: questionClosed, ...body } = frame.body;
+      frame = { ...frame, body: { ...body, questionClosed } };
     }
     if (!this.questionClosed && frame.type === "lane.progress" && frame.body.questionClosed !== undefined) {
       const { questionClosed: _, ...body } = frame.body;
@@ -499,6 +509,7 @@ export class RunnerClient {
       case "hello.ok": {
         this.trackAsking = frame.body.trackAsking === true;
         this.questionClosed = frame.body.questionClosed === true;
+        this.questionTimedOut = frame.body.questionTimedOut === true;
         this.laneSession = frame.body.laneSession === true;
         this.githubOps = frame.body.githubOps === true;
         this.activitySender = frame.body.trackActivity === true ? (body) => this.control("lane.activity", body) : undefined;

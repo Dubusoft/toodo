@@ -467,13 +467,16 @@ export const toAttachment = (raw: unknown): ToodoAttachment | undefined =>
  * `status_line`, and `ids` on both `take_pending` and `take_deleted_chat`. A conversation lane needs all three.
  * `decided` is `close_chat_actions` `decided_key`: the lock of a card the lead settled records its choice and answer.
  * `form` is `reply_in_chat` `form`: a message can carry a chat form, so a lane's questions can be bundled into one.
+ * `formNotice` is the tool `set_form_notice`: an open form can show a notice.
  */
 export type ToodoCapabilities = {
   readonly effectKey: boolean; readonly statusLine: boolean; readonly takeIds: boolean; readonly decided: boolean;
-  readonly form: boolean;
+  readonly form: boolean; readonly formNotice: boolean;
 };
 
-export const NO_CAPABILITIES: ToodoCapabilities = { effectKey: false, statusLine: false, takeIds: false, decided: false, form: false };
+export const NO_CAPABILITIES: ToodoCapabilities = {
+  effectKey: false, statusLine: false, takeIds: false, decided: false, form: false, formNotice: false,
+};
 
 /**
  * The last probe's answer per server URL, shared by every ToodoMcp of this process (callers build one per pass). A
@@ -608,6 +611,7 @@ export class ToodoMcp {
       takeIds: argumentsOf(tools, "take_pending").includes("ids") && argumentsOf(tools, "take_deleted_chat").includes("ids"),
       decided: argumentsOf(tools, "close_chat_actions").includes("decided_key"),
       form: argumentsOf(tools, "reply_in_chat").includes("form"),
+      formNotice: tools.some((tool) => isRecord(tool) && tool.name === "set_form_notice"),
     };
     capabilityCache.set(url, found);
     return found;
