@@ -141,7 +141,14 @@ export const chat = {
   deleteChannel: "Delete channel",
   messageActions: "Message actions",
   copyMessage: "Copy",
-  copyMessageLink: "Copy link",
+  replyToMessage: "Reply",
+  /** The name of the quote above the composer, of the message the next one replies to. */
+  replyingTo: "Replying to",
+  cancelReply: "Cancel reply",
+  /** Who wrote the quoted message, when the person did. */
+  replyToYourself: "You",
+  showReplyOriginal: "Go to the original message",
+  replyOriginalDeleted: "The original message was deleted.",
   openMessage: "Open this message in the chat",
   messageNotFound: (id: number) => `Message msg:${id} could not be found.`,
   deleteMessage: "Delete message",

@@ -2470,6 +2470,7 @@ describe("LaneConversation with the task's thread", () => {
           body: "d17: Use the existing SQLite store",
           clientId: expect.any(String),
           attachments: [],
+          replyTo: null,
         },
       }),
     );
@@ -2596,7 +2597,7 @@ describe("LaneConversation with the task's thread", () => {
     await waitFor(() =>
       expect(sent).toContainEqual({
         name: "send_chat_message",
-        args: { place: { thread: THREAD }, body: "d479: Release from main", clientId: expect.any(String), attachments: [] },
+        args: { place: { thread: THREAD }, body: "d479: Release from main", clientId: expect.any(String), attachments: [], replyTo: null },
       }),
     );
   });

@@ -56,7 +56,7 @@ import { insertTask, insertWorkspace, openMemoryDatabase } from "./testing.ts";
 const GENERAL: ChatPlace = { kind: "channel", id: FIRST_CHANNEL };
 
 function say(db: Database, place: ChatPlace, body: string, clientId: string, at = 100) {
-  return postUserMessage(db, { place, body, clientId, attachments: [] }, at);
+  return postUserMessage(db, { place, body, clientId, attachments: [], replyTo: null }, at);
 }
 
 function reply(db: Database, post: Partial<AgentPost> & { body: string }, at = 100) {
@@ -182,7 +182,7 @@ describe("deleting chat messages", () => {
     const db = openMemoryDatabase();
     const thread = createChatThread(db, { channel: FIRST_CHANNEL, title: "Deploy", task: null }, 100);
     const file = createChatAttachment(db, { fileKey: "k-shot", uploader: "user", name: "shot.png", contentType: "image/png", size: 3 }, 100);
-    const shot = postUserMessage(db, { place: { kind: "thread", id: thread.id }, body: "Look", clientId: "c1", attachments: [file.id] }, 100);
+    const shot = postUserMessage(db, { place: { kind: "thread", id: thread.id }, body: "Look", clientId: "c1", attachments: [file.id], replyTo: null }, 100);
     const asked = say(db, GENERAL, "Status?", "c2");
     const answer = reply(db, { body: "Fine", handles: [asked.id] });
 
@@ -279,7 +279,7 @@ describe("chat channels and threads", () => {
     const work = createChatChannel(db, "work", 100);
     const here: ChatPlace = { kind: "channel", id: work.id };
     const file = createChatAttachment(db, { fileKey: "k-shot", uploader: "user", name: "shot.png", contentType: "image/png", size: 3 }, 100);
-    const own = postUserMessage(db, { place: here, body: "Own", clientId: "c1", attachments: [file.id] }, 100);
+    const own = postUserMessage(db, { place: here, body: "Own", clientId: "c1", attachments: [file.id], replyTo: null }, 100);
     const thread = createChatThread(db, { channel: work.id, title: "Deploy", task: ship }, 100);
     const inThread = reply(db, { place: { kind: "thread", id: thread.id }, body: "In thread", actions: yesNo() });
     chooseChatAction(db, { message: inThread.id, key: "yes", clientId: "c2" }, 100);
@@ -810,15 +810,15 @@ describe("chat actions and attachments", () => {
       kind: "chat_attachment_not_free",
       attachment: mine.id,
     });
-    const sent = postUserMessage(db, { place: GENERAL, body: "See", clientId: "c1", attachments: [mine.id] }, 100);
+    const sent = postUserMessage(db, { place: GENERAL, body: "See", clientId: "c1", attachments: [mine.id], replyTo: null }, 100);
     expect(sent.attachments.map((a) => [a.name, a.messageId])).toEqual([["shot.png", sent.id]]);
     expect(allMessages(db, GENERAL)[0]?.attachments).toEqual(sent.attachments);
     expect(
-      failure(() => postUserMessage(db, { place: GENERAL, body: "Again", clientId: "c2", attachments: [mine.id] }, 100))
+      failure(() => postUserMessage(db, { place: GENERAL, body: "Again", clientId: "c2", attachments: [mine.id], replyTo: null }, 100))
         .kind,
     ).toBe("chat_attachment_not_free");
     expect(
-      failure(() => postUserMessage(db, { place: GENERAL, body: "None", clientId: "c3", attachments: [chatAttachmentId(99)] }, 100)),
+      failure(() => postUserMessage(db, { place: GENERAL, body: "None", clientId: "c3", attachments: [chatAttachmentId(99)], replyTo: null }, 100)),
     ).toEqual({ kind: "chat_attachment_not_found", attachment: 99 });
     // The failed messages were not stored.
     expect(allMessages(db)).toHaveLength(1);

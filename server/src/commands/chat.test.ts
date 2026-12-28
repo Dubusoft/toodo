@@ -14,6 +14,7 @@ import {
   getChatMessage,
   listChat,
   reorderChatChannels,
+  deleteChatMessage,
   sendChatMessage,
   updateChatChannel,
 } from "./chat.ts";
@@ -30,7 +31,7 @@ describe("chat commands", () => {
     const storage = memoryStorage();
     const chat = state();
     for (let n = 0; n <= PAGE; n += 1) {
-      sendChatMessage(storage, GENERAL, `m${n}`, `c${n}`, []);
+      sendChatMessage(storage, GENERAL, `m${n}`, `c${n}`, [], null);
     }
     const latest = listChat(storage, chat, GENERAL, null);
     expect([latest.messages.length, latest.hasEarlier]).toEqual([PAGE, true]);
@@ -43,8 +44,8 @@ describe("chat commands", () => {
     const storage = memoryStorage();
     const task = storage.createTask(newTask(workspace(storage), "Ship"));
     const thread = createChatThread(storage, { title: "Ship", taskId: task.id });
-    const inChannel = sendChatMessage(storage, GENERAL, "Hello", "c1", []);
-    const inThread = sendChatMessage(storage, { thread: thread.id }, "Hi", "c2", []);
+    const inChannel = sendChatMessage(storage, GENERAL, "Hello", "c1", [], null);
+    const inThread = sendChatMessage(storage, { thread: thread.id }, "Hi", "c2", [], null);
 
     const first = getChatMessage(storage, inChannel.id);
     expect([first.body, first.channelId, first.threadId]).toEqual(["Hello", 1, null]);
@@ -102,18 +103,41 @@ describe("chat commands", () => {
 
   test("chat pages return the client id of a stored message", () => {
     const storage = memoryStorage();
-    sendChatMessage(storage, GENERAL, "Hello", "owner-1", []);
+    sendChatMessage(storage, GENERAL, "Hello", "owner-1", [], null);
 
     const page = listChat(storage, state(), GENERAL, null);
 
     expect(page.messages[0]).toHaveProperty("clientId", "owner-1");
   });
 
+  test("a reply carries the message it answers, and outlives it", () => {
+    const storage = memoryStorage();
+    const asked = sendChatMessage(storage, GENERAL, "Which week?", "c1", [], null);
+    const reply = sendChatMessage(storage, GENERAL, "This one", "c2", [], asked.id);
+    expect(asked.replyTo).toBeNull();
+    expect(reply.replyTo).toEqual({ messageId: asked.id, original: { author: "user", body: "Which week?" } });
+
+    deleteChatMessage(storage, asked.id);
+    const gone = { messageId: asked.id, original: null };
+    expect(getChatMessage(storage, reply.id)).toMatchObject({ body: "This one", replyTo: gone });
+    // One written while its original was being deleted is stored all the same.
+    expect(sendChatMessage(storage, GENERAL, "Late", "c3", [], asked.id).replyTo).toEqual(gone);
+  });
+
+  test("a reply to a message of another place or to none yet is refused and stores nothing", () => {
+    const storage = memoryStorage();
+    const work = createChatChannel(storage, "work");
+    const elsewhere = sendChatMessage(storage, { channel: work.id }, "Hello", "c1", [], null);
+    expect(failure(() => sendChatMessage(storage, GENERAL, "Hi", "c2", [], elsewhere.id)).code).toBe("invalidInput");
+    expect(failure(() => sendChatMessage(storage, GENERAL, "Hi", "c3", [], 9999)).code).toBe("chatMessageNotFound");
+    expect(listChat(storage, state(), GENERAL, null).messages).toEqual([]);
+  });
+
   test("blank messages and bad client ids are refused", () => {
     const storage = memoryStorage();
-    expect(failure(() => sendChatMessage(storage, GENERAL, " ", "c1", [])).code).toBe("invalidInput");
-    expect(failure(() => sendChatMessage(storage, GENERAL, "Hi", "", [])).code).toBe("invalidInput");
-    expect(sendChatMessage(storage, GENERAL, " Hi ", "c1", []).body).toBe("Hi");
+    expect(failure(() => sendChatMessage(storage, GENERAL, " ", "c1", [], null)).code).toBe("invalidInput");
+    expect(failure(() => sendChatMessage(storage, GENERAL, "Hi", "", [], null)).code).toBe("invalidInput");
+    expect(sendChatMessage(storage, GENERAL, " Hi ", "c1", [], null).body).toBe("Hi");
   });
 
   test("channels and threads are named on one line, a task's thread opens in the default room, and threads close", () => {
@@ -126,7 +150,7 @@ describe("chat commands", () => {
     expect([thread.title, thread.channelId, thread.taskId]).toEqual(["Deploy", 1, task.id]);
     const closed = updateChatThread(storage.db, chatThreadId(thread.id), { status: "closed" }, storage.now());
     expect(closed.status).toBe("closed");
-    const refused = failure(() => sendChatMessage(storage, { thread: thread.id }, "Hi", "c1", []));
+    const refused = failure(() => sendChatMessage(storage, { thread: thread.id }, "Hi", "c1", [], null));
     expect(refused.code).toBe("rejected");
     const quiet = updateChatChannel(storage, work.id, { name: null, push: false });
     expect(quiet.push).toBe(false);

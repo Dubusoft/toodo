@@ -9,6 +9,7 @@ import { trim } from "../domain/rust.ts";
 import { chatAttachment } from "../storage/chat-attachments.ts";
 import * as channels from "../storage/chat-channels.ts";
 import { findMessage, listChatMessages } from "../storage/chat-messages.ts";
+import { messagePlace } from "../storage/chat-places.ts";
 import * as chatSearch from "../storage/chat-search.ts";
 import * as threads from "../storage/chat-threads.ts";
 import * as posts from "../storage/chat.ts";
@@ -32,7 +33,7 @@ import {
   threadFilter,
   threadTitle,
 } from "./chat-types.ts";
-import { command } from "./errors.ts";
+import { command, invalidInput } from "./errors.ts";
 import type { Args, Command, Reply } from "./types.ts";
 
 /** How many messages the app loads at a time. */
@@ -136,14 +137,24 @@ export function bodyWithFiles(storage: Storage, body: string, attachments: reado
 
 /** Sends a person's message to the agent in `place`, a channel or an open thread, with the
  * files uploaded for it (`POST /api/chat/attachments`); `body` may be blank when there are
- * files. `clientId` names it, so sending it again after a lost answer stores it once. */
-export const sendChatMessage: Command<"sendChatMessage"> = command((storage, at, body, client, files) => {
+ * files. `clientId` names it, so sending it again after a lost answer stores it once.
+ * `replyTo` names the message in the same place it replies to; one deleted by now is no
+ * reason to refuse the reply. */
+export const sendChatMessage: Command<"sendChatMessage"> = command((storage, at, body, client, files, replyTo) => {
   const id = clientId(client);
   const attachments = attachmentIds(files);
   const text = bodyWithFiles(storage, body, attachments);
+  const to = place(at);
+  const original = replyTo === null ? null : findMessage(storage.db, chatMessageId(replyTo));
+  if (original !== null) {
+    const where = messagePlace(original);
+    if (where.kind !== to.kind || where.id !== to.id) {
+      throw invalidInput(`message ${original.id} is in ${where.kind} ${where.id}; a reply goes where the message it replies to is`);
+    }
+  }
   const sent = posts.postUserMessage(
     storage.db,
-    { place: place(at), body: text, clientId: id, attachments },
+    { place: to, body: text, clientId: id, attachments, replyTo: replyTo === null ? null : chatMessageId(replyTo) },
     storage.now(),
   );
   return message(sent, storage.now());

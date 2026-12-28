@@ -557,10 +557,16 @@ function demoCommands(data: DemoData, now: () => Timestamp): Map<string, (args: 
         .map((message) => ({ message, channelName: data.channels.find((channel) => channel.id === message.channelId)?.name ?? "", threadTitle: null }));
     },
     send_chat_message: (args) => {
-      const { place, body, clientId } = args as { place: ChatPlace; body: string; clientId: string };
+      const { place, body, clientId, replyTo } = args as {
+        place: ChatPlace;
+        body: string;
+        clientId: string;
+        replyTo: number | null;
+      };
       if (place.channel === undefined) refuse("notFound", "chatThreadNotFound", `thread ${place.thread} not found`);
       const sent = data.messages.find((message) => message.clientId === clientId);
       if (sent !== undefined) return sent;
+      const original = data.messages.find((message) => message.id === replyTo);
       const message: ChatMessage = {
         id: next.message++,
         clientId,
@@ -583,6 +589,10 @@ function demoCommands(data: DemoData, now: () => Timestamp): Map<string, (args: 
         form: null,
         formOf: null,
         choiceOf: null,
+        replyTo:
+          original === undefined
+            ? null
+            : { messageId: original.id, original: { author: original.author, body: original.body } },
         attachments: [],
       };
       data.messages.push(message);

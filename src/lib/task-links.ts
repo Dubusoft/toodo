@@ -50,7 +50,7 @@ export function taskTextParts(text: string): TaskTextPart[] {
 }
 
 /**
- * The message `href` links to when it is this app's own address of one, as Copy link writes it: the page's
+ * The message `href` links to when it is this app's own address of one, as links copied from the chat were: the page's
  * address, whatever its hash (where the relay app names its host), with a query naming a chat message (see
  * `chatTargetAt`). Null for any other address. Scheme and host are compared rather than `origin`, which is
  * opaque for the native shells' own schemes.

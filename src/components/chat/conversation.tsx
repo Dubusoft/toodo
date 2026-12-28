@@ -1,5 +1,6 @@
 import {
   createContext,
+  useCallback,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -9,7 +10,7 @@ import {
   type RefObject,
 } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { Plus, SendHorizontal, Settings2 } from "lucide-react";
+import { Plus, SendHorizontal, Settings2, X } from "lucide-react";
 import { CheckboxInput } from "@astryxdesign/core/CheckboxInput";
 import { Popover } from "@astryxdesign/core/Popover";
 import { Spinner } from "@astryxdesign/core/Spinner";
@@ -36,6 +37,7 @@ import {
   useTypingReply,
   type Size,
 } from "@/components/chat/messages";
+import { ReplyQuote } from "@/components/chat/reply-quote";
 import { storeDraft, storedDraft } from "@/components/chat/storage";
 import { DeleteMessageDialog } from "@/components/chat/dialogs";
 import {
@@ -52,6 +54,7 @@ import {
   type ChatMessage,
   type ChatMessageId,
   type ChatPlace,
+  type ChatReplyTo,
   type ChatThread,
   type Task,
   type TaskId,
@@ -97,8 +100,9 @@ export const ShowTask = createContext<((id: TaskId) => void) | null>(null);
 export const earlierPrefetchMargin = "400px 0px 0px 0px";
 
 /**
- * A message a conversation is asked to show, by a link to it or a search result (both count as a link below): a new
- * one for each time it is asked, the same message too. `missing` when looking the message up found it gone already.
+ * A message a conversation is asked to show, by a link to it, a search result, or the quote of a reply to it (all count
+ * as a link below): a new one for each time it is asked, the same message too. `missing` when looking the message up
+ * found it gone already.
  */
 export type MessageJump = { message: ChatMessageId; missing: boolean };
 
@@ -254,6 +258,18 @@ export function Conversation({
   const outbox = useSyncExternalStore(subscribeChatOutbox, chatOutbox);
   // The person's own message whose deletion waits on their confirmation.
   const [deleting, setDeleting] = useState<ChatMessage | null>(null);
+  // The message the next one sent here replies to, a new object for each time Reply is chosen.
+  const [replyTo, setReplyTo] = useState<ChatReplyTo | null>(null);
+  const startReply = useCallback(
+    (message: ChatMessage) => setReplyTo({ messageId: message.id, original: { author: message.author, body: message.body } }),
+    [],
+  );
+  // The message to show: the one `jump` asks for or, chosen after it, the one a reply here answers.
+  const [shown, setShown] = useState(jump);
+  useEffect(() => {
+    if (jump !== null) setShown(jump);
+  }, [jump]);
+  const showMessage = useCallback((message: ChatMessageId) => setShown({ message, missing: false }), []);
   // What was typed here and not sent stays for when the place opens again; an empty draft is not kept.
   const [draft, setDraft] = useState(() => storedDraft(place));
   useEffect(() => {
@@ -277,6 +293,9 @@ export function Conversation({
   useEffect(() => {
     if (focused) input.current?.focus();
   }, []);
+  useEffect(() => {
+    if (replyTo !== null) input.current?.focus();
+  }, [replyTo]);
   const messages = useMemo(() => (chat.data === undefined ? [] : chatMessages(chat.data)), [chat.data]);
   const storedClientIds = new Set(messages.map((message) => message.clientId));
   const outgoing = outbox.filter((message) => samePlace(message.place, place) && !storedClientIds.has(message.clientId));
@@ -308,12 +327,13 @@ export function Conversation({
   );
 
   // It follows new messages while it is scrolled to the bottom, as it opens.
-  useLayoutEffect(followBottom, [newest, outgoing.length, dots]);
+  // The quote of a reply takes its height from the conversation, which stays at the bottom then too.
+  useLayoutEffect(followBottom, [newest, outgoing.length, dots, replyTo]);
 
   const loadEarlier = useLoadEarlier(scroller, chat);
 
   // The message a link asked for shows, which stops the conversation following its end (`useMessageJump`).
-  const { highlighted, missing } = useMessageJump(jump, {
+  const { highlighted, missing } = useMessageJump(shown, {
     scroller,
     chat,
     oldest: messages[0]?.id,
@@ -384,8 +404,9 @@ export function Conversation({
     // Speech still being recognized would land in the emptied draft.
     voice.speech.abort();
     atBottom.current = true;
-    void queueChatMessage({ clientId: randomId(), place, body, attachments }, refreshChat);
+    void queueChatMessage({ clientId: randomId(), place, body, attachments, replyTo }, refreshChat);
     setDraft("");
+    setReplyTo(null);
     for (const upload of uploads) if (upload.preview) URL.revokeObjectURL(upload.preview);
     heldDigests.current.clear();
     setUploads([]);
@@ -453,10 +474,18 @@ export function Conversation({
                 growReply={growReply}
                 highlighted={highlighted}
                 onShowTask={onShowTask}
+                onShowMessage={showMessage}
+                onReply={startReply}
                 onDelete={setDeleting}
               />
               {outgoing.map((item) => (
-                <OutgoingMessage key={item.clientId} message={item} refresh={refreshChat} />
+                <OutgoingMessage
+                  key={item.clientId}
+                  message={item}
+                  agent={agent}
+                  refresh={refreshChat}
+                  onShowMessage={showMessage}
+                />
               ))}
               {dots && <TypingMessage agent={agent} activity={activity} bubbleRef={measureDots} />}
             </ChatMessageList>
@@ -482,6 +511,19 @@ export function Conversation({
                 event.currentTarget.value = "";
               }}
             />
+            {replyTo !== null && (
+              <div role="group" aria-label={m.chat.replyingTo} className="flex items-center gap-2 px-1 pb-2">
+                <ReplyQuote replyTo={replyTo} agent={agent} onShow={showMessage} className="flex-1" />
+                <IconButton
+                  variant="ghost"
+                  size="sm"
+                  className="pointer-coarse:min-h-11 pointer-coarse:min-w-11"
+                  label={m.chat.cancelReply}
+                  icon={<X />}
+                  onClick={() => setReplyTo(null)}
+                />
+              </div>
+            )}
             {uploads.length > 0 && (
               <ul aria-label={m.chat.filesToSend} className="flex flex-wrap items-center gap-1.5 px-1 pb-2">
                 {uploads.map((upload) => (

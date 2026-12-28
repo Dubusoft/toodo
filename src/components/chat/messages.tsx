@@ -19,6 +19,7 @@ import { DecisionPanel, decisionOf, requestOf } from "@/components/chat/decision
 import { FormContent } from "@/components/chat/form-dialog";
 import { activityLine } from "@/components/machine-tree";
 import { MessageMenu, useMessageMenu } from "@/components/chat/message-menu";
+import { ReplyQuote } from "@/components/chat/reply-quote";
 import { Markdown } from "@/components/task-common";
 import { PlainTaskText } from "@/components/task-links";
 import { TypingDots } from "@/components/typing-dots";
@@ -94,9 +95,20 @@ function OutboxNote({ message, refresh }: { message: OutboxMessage; refresh: () 
 
 /**
  * A message the person sent that the outbox holds until the server stores it: sending, then, once sending it failed,
- * waiting for the server or refused, with what its note offers (`OutboxNote`). `refresh` reloads the chat.
+ * waiting for the server or refused, with what its note offers (`OutboxNote`). `refresh` reloads the chat, and
+ * `onShowMessage` shows the message it replies to.
  */
-export function OutgoingMessage({ message, refresh }: { message: OutboxMessage; refresh: () => Promise<unknown> }) {
+export function OutgoingMessage({
+  message,
+  agent,
+  refresh,
+  onShowMessage,
+}: {
+  message: OutboxMessage;
+  agent: ChatAgent;
+  refresh: () => Promise<unknown>;
+  onShowMessage: (id: ChatMessageId) => void;
+}) {
   return (
     <Message sender="user">
       <ChatMessageBubble
@@ -109,6 +121,9 @@ export function OutgoingMessage({ message, refresh }: { message: OutboxMessage; 
           />
         }
       >
+        {message.replyTo != null && (
+          <ReplyQuote replyTo={message.replyTo} agent={agent} onShow={onShowMessage} className="mb-1" />
+        )}
         <span className="whitespace-pre-wrap break-words-keep">{breakAtHyphens(message.body)}</span>
         {message.attachments.length > 0 && (
           <p className="text-xs opacity-80">{message.attachments.map((attachment) => attachment.name).join(", ")}</p>
@@ -464,23 +479,29 @@ export function TypingMessage({
 }
 
 /**
- * A message the person sent, with a menu to copy it or a link to it, and to delete it unless it records a choice or a
- * form's answers, which stay as the agent's message shows them. The menu opens from its "More" button, a right-click,
- * or a long-press. In a lane's conversation (`inLane`), a choice is no bubble but one muted line on the agent's side,
- * as the lane draws its agent's tool calls, and the person's other answers take the muted bubble of their messages to
- * the lane.
+ * A message the person sent, under the message it replies to, which `onShowMessage` shows, with a menu to copy it, to
+ * reply to it, and to delete it unless it records a choice or a form's answers, which stay as the agent's message shows
+ * them. The menu opens from its "More" button, a right-click, or a long-press. In a lane's conversation (`inLane`), a
+ * choice is no bubble but one muted line on the agent's side, as the lane draws its agent's tool calls, and the
+ * person's other answers take the muted bubble of their messages to the lane.
  */
 function UserMessage({
   message,
+  agent,
   highlighted,
   inLane,
   onShowTask,
+  onShowMessage,
+  onReply,
   onDelete,
 }: {
   message: ChatMessage;
+  agent: ChatAgent;
   highlighted: boolean;
   inLane?: boolean;
   onShowTask?: (id: TaskId) => void;
+  onShowMessage?: (id: ChatMessageId) => void;
+  onReply?: (message: ChatMessage) => void;
   onDelete?: (message: ChatMessage) => void;
 }) {
   const m = useMessages();
@@ -513,6 +534,11 @@ function UserMessage({
   );
   const text = copyText(message);
   const deletable = message.choiceOf === null;
+  const words = text === null ? null : (
+    <span className="whitespace-pre-wrap break-words-keep [&_button]:text-inherit">
+      <PlainTaskText text={text} onShowTask={onShowTask} />
+    </span>
+  );
   return (
     <Message
       sender="user"
@@ -527,10 +553,13 @@ function UserMessage({
             <span className="whitespace-pre-wrap break-words-keep">
               {fill(m.chat.chose, { choice: <strong>{message.body}</strong> })}
             </span>
-          ) : text === null ? null : (
-            <span className="whitespace-pre-wrap break-words-keep [&_button]:text-inherit">
-              <PlainTaskText text={text} onShowTask={onShowTask} />
-            </span>
+          ) : message.replyTo != null ? (
+            <>
+              <ReplyQuote replyTo={message.replyTo} agent={agent} onShow={onShowMessage} className="mb-1 last:mb-0" />
+              {words}
+            </>
+          ) : (
+            words
           )
         }
         attachments={message.attachments}
@@ -538,7 +567,7 @@ function UserMessage({
         className={inLane ? "bg-muted" : undefined}
         metadata={
           <span className="flex items-center justify-end gap-1">
-            <MessageMenu message={message} text={text} menu={menu} onDelete={deletable ? onDelete : undefined} />
+            <MessageMenu message={message} text={text} menu={menu} onReply={onReply} onDelete={deletable ? onDelete : undefined} />
             {metadata}
           </span>
         }
@@ -548,7 +577,7 @@ function UserMessage({
 }
 
 /**
- * A message of the agent. A plain one has a menu to copy it or a link to it, opened as the person's own messages' is.
+ * A message of the agent. A plain one has a menu to copy it or reply to it, opened as the person's own messages' is.
  * A card that asks for the person's answer has no menu: its bubbles are ghosts the column wide, as a lane draws its
  * agent's text, under a line in the attention tone that names it a decision, or with a form or no choices a request,
  * as the prompt a lane waits on is headed. A form shows its content inline (`FormContent`), Dori's decision the
@@ -568,6 +597,7 @@ function AgentMessage({
   place,
   open,
   onShowTask,
+  onReply,
 }: {
   message: ChatMessage;
   agent: ChatAgent | null;
@@ -577,6 +607,7 @@ function AgentMessage({
   place: ChatPlace | null;
   open: boolean;
   onShowTask?: (id: TaskId) => void;
+  onReply?: (message: ChatMessage) => void;
 }) {
   const m = useMessages();
   const menu = useMessageMenu();
@@ -640,7 +671,7 @@ function AgentMessage({
           ) : (
             <span className="flex items-center gap-1">
               {timestamp}
-              <MessageMenu message={message} text={copyText(message)} menu={menu} />
+              <MessageMenu message={message} text={copyText(message)} menu={menu} onReply={onReply} />
             </span>
           )
         }
@@ -668,6 +699,8 @@ export const ConversationMessage = memo(function ConversationMessage({
   place,
   open,
   onShowTask,
+  onShowMessage,
+  onReply,
   onDelete,
 }: {
   message: ChatMessage;
@@ -689,6 +722,10 @@ export const ConversationMessage = memo(function ConversationMessage({
   /** Whether a decision card takes answers here, as an open thread's or lane's does. */
   open: boolean;
   onShowTask?: (id: TaskId) => void;
+  /** Shows the message a reply answers; its quote is plain text without it. */
+  onShowMessage?: (id: ChatMessageId) => void;
+  /** Starts a reply to the message, where one can be sent. */
+  onReply?: (message: ChatMessage) => void;
   /** Asks before deleting the person's own message. */
   onDelete?: (message: ChatMessage) => void;
 }) {
@@ -713,15 +750,19 @@ export const ConversationMessage = memo(function ConversationMessage({
           place={place}
           open={open}
           onShowTask={onShowTask}
+          onReply={onReply}
         />
       );
     case "user":
       return (
         <UserMessage
           message={message}
+          agent={agent ?? defaultAgent}
           highlighted={highlighted}
           inLane={inLane}
           onShowTask={onShowTask}
+          onShowMessage={onShowMessage}
+          onReply={onReply}
           onDelete={onDelete}
         />
       );
@@ -731,8 +772,10 @@ export const ConversationMessage = memo(function ConversationMessage({
 /**
  * The messages, the `reply` among them taking the typing dots' place: `growReply` gets its first bubble.
  * The `highlighted` one is the one a link jumped to. With `onShowTask`, the task numbers in their text link to
- * their tasks. `onDelete` asks before deleting one of the person's own messages. Dori's decision cards take their
- * answers in `place` while it is `open`.
+ * their tasks. `onShowMessage` shows the message a reply answers, `onReply` starts a reply to one while the place is
+ * `open`, and `onDelete` asks before deleting one of the person's own messages; the three stay the same functions from
+ * one render to the next so that the messages' memo holds. Dori's decision cards take their answers in `place` while it
+ * is `open`.
  */
 export function Messages({
   agent,
@@ -743,6 +786,8 @@ export function Messages({
   growReply,
   highlighted,
   onShowTask,
+  onShowMessage,
+  onReply,
   onDelete,
 }: {
   agent: ChatAgent;
@@ -753,6 +798,8 @@ export function Messages({
   growReply: Ref<HTMLDivElement>;
   highlighted: ChatMessageId | null;
   onShowTask?: (id: TaskId) => void;
+  onShowMessage: (id: ChatMessageId) => void;
+  onReply: (message: ChatMessage) => void;
   onDelete: (message: ChatMessage) => void;
 }) {
   // One object while the place stays the same, which the messages' memo compares.
@@ -768,6 +815,8 @@ export function Messages({
       highlighted={message.id === highlighted}
       growReply={message.id === reply ? growReply : undefined}
       onShowTask={onShowTask}
+      onShowMessage={onShowMessage}
+      onReply={open ? onReply : undefined}
       onDelete={onDelete}
     />
   ));

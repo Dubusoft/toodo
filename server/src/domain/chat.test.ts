@@ -86,6 +86,7 @@ describe("chat", () => {
       form: null,
       formOf: null,
       choiceOf: null,
+      replyTo: null,
       attachments: [],
     };
     expect(isOverdue(message, 9)).toBe(false);

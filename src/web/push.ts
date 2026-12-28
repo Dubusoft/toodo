@@ -602,8 +602,8 @@ function chatTarget(channel: unknown, thread: unknown, task: unknown = null): Ch
 /**
  * The place in the chat that the address of a page the service worker opened names, as
  * `?chat=<channel>&thread=<thread>`, the task whose thread it is with `&task=<id>` (only read together with a
- * thread), and the message there that a link to one names with `&message=<id>` (see `chatAddress`); null for a
- * bare `?chat` or no chat at all.
+ * thread), and the message there that a link to one names with `&message=<id>`; null for a bare `?chat` or no chat at
+ * all.
  */
 export function chatTargetAt(search: string): ChatTarget | null {
   const params = new URLSearchParams(search);
@@ -614,20 +614,6 @@ export function chatTargetAt(search: string): ChatTarget | null {
   const target = chatTarget(number("chat"), number("thread"), number("task"));
   const message = number("message");
   return target && { ...target, message: isId(message) ? message : null };
-}
-
-/**
- * The address that opens this page's chat at `target`, which `chatTargetAt` reads: the page's own address, its
- * hash too (where the relay app names the host it reaches), with the chat's query in place of its own.
- */
-export function chatAddress(target: ChatTarget): string {
-  const params = new URLSearchParams({ chat: String(target.channel) });
-  if (target.thread !== null) params.set("thread", String(target.thread));
-  if (target.thread !== null && target.task != null) params.set("task", String(target.task));
-  if (target.message != null) params.set("message", String(target.message));
-  const address = new URL(location.href);
-  address.search = `?${params}`;
-  return address.href;
 }
 
 /**

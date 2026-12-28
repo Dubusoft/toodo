@@ -1,8 +1,7 @@
-import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ChatPlace } from "@/lib/api";
 import { readChatNotification } from "@/web/chat-notifications";
 import {
-  chatAddress,
   chatTargetAt,
   decodeBase64Url,
   listenForOpenChat,
@@ -993,21 +992,6 @@ describe("chatTargetAt", () => {
     { search: "", target: null },
   ])("reads $search", ({ search, target }) => {
     expect(chatTargetAt(search)).toEqual(target);
-  });
-
-  it("reads the address chatAddress writes, which keeps the page's path and hash in place of its query", () => {
-    const before = location.href;
-    history.replaceState(null, "", "/app/?view=list&task=4#host=abc");
-    onTestFinished(() => history.replaceState(null, "", before));
-
-    const address = chatAddress({ channel: 2, thread: 5, message: 9 });
-    expect(address).toBe(`${location.origin}/app/?chat=2&thread=5&message=9#host=abc`);
-    expect(chatTargetAt(new URL(address).search)).toEqual({ channel: 2, thread: 5, message: 9 });
-
-    const forTask = chatAddress({ channel: 2, thread: 5, task: 4 });
-    expect(forTask).toBe(`${location.origin}/app/?chat=2&thread=5&task=4#host=abc`);
-    expect(chatTargetAt(new URL(forTask).search)).toEqual({ channel: 2, thread: 5, task: 4, message: null });
-    expect(chatAddress({ channel: 3, thread: null, message: 7 })).toBe(`${location.origin}/app/?chat=3&message=7#host=abc`);
   });
 });
 

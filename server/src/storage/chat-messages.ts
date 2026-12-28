@@ -6,6 +6,7 @@ import type { Database } from "bun:sqlite";
 import {
   type ChatAction,
   type ChatAttachment,
+  type ChatAuthor,
   type ChatChoice,
   type ChatForm,
   type ChatFormAnswer,
@@ -14,6 +15,7 @@ import {
   type ChatMessage,
   type ChatMessageId,
   type ChatPlace,
+  type ChatReplyTo,
   type ChatThreadId,
   type ChoiceOf,
   chatChannelId,
@@ -29,7 +31,7 @@ import { StorageError } from "./errors.ts";
 
 const COLUMNS = `id, author, body, at, delivered_at, acked_at, handled_at,
   handled_reply_id, handled_task_id, due_at, channel_id, thread_id, client_id, changeable, actions_closed_at,
-  decided_key, decided_note`;
+  decided_key, decided_note, reply_to_id`;
 
 /** The most messages one page of the chat holds. */
 export const CHAT_PAGE_LIMIT = 200;
@@ -52,13 +54,19 @@ interface MessageRow {
   actions_closed_at: number | null;
   decided_key: string | null;
   decided_note: string | null;
+  reply_to_id: number | null;
+}
+
+function storedAuthor(stored: string): ChatAuthor {
+  const author = parseChatAuthor(stored);
+  if (author === null) {
+    throw new StorageError({ kind: "invalid_data", reason: `unknown chat author ${debugString(stored)}` });
+  }
+  return author;
 }
 
 function message(row: MessageRow): ChatMessage {
-  const author = parseChatAuthor(row.author);
-  if (author === null) {
-    throw new StorageError({ kind: "invalid_data", reason: `unknown chat author ${debugString(row.author)}` });
-  }
+  const author = storedAuthor(row.author);
   return {
     id: chatMessageId(row.id),
     clientId: row.client_id,
@@ -84,6 +92,7 @@ function message(row: MessageRow): ChatMessage {
     form: null,
     formOf: null,
     choiceOf: null,
+    replyTo: row.reply_to_id === null ? null : { messageId: chatMessageId(row.reply_to_id), original: null },
     attachments: [],
   };
 }
@@ -108,7 +117,7 @@ function stored<T>(json: string, what: string): T {
   }
 }
 
-/** `messages` with their actions, choices, forms, and attachments filled in. */
+/** `messages` with their actions, choices, forms, attachments, and the messages they reply to filled in. */
 function decorate(db: Database, messages: ChatMessage[]): ChatMessage[] {
   if (messages.length === 0) {
     return messages;
@@ -213,7 +222,20 @@ function decorate(db: Database, messages: ChatMessage[]): ChatMessage[] {
       decorations.get(attachment.messageId)?.attachments.push(attachment);
     }
   }
-  return messages.map((m) => ({ ...m, ...decorations.get(m.id) }));
+  const originals = new Map<number, ChatReplyTo["original"]>();
+  const answered = JSON.stringify(messages.flatMap((m) => (m.replyTo === null ? [] : [m.replyTo.messageId])));
+  for (const row of db
+    .query<{ id: number; author: string; body: string }, [string]>(
+      "SELECT id, author, body FROM chat_messages WHERE id IN (SELECT value FROM json_each(?1))",
+    )
+    .all(answered)) {
+    originals.set(row.id, { author: storedAuthor(row.author), body: row.body });
+  }
+  return messages.map((m) => ({
+    ...m,
+    ...decorations.get(m.id),
+    replyTo: m.replyTo === null ? null : { ...m.replyTo, original: originals.get(m.replyTo.messageId) ?? null },
+  }));
 }
 
 function messageRow(db: Database, id: ChatMessageId): MessageRow | null {

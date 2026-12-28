@@ -270,8 +270,9 @@ export function makeCommands(invoke: Invoke) {
 		 *  Sends a person's message to the agent in `place`, a channel or an open thread, with the
 		 *  files uploaded for it (`POST /api/chat/attachments`); `body` may be blank when there are
 		 *  files. `client_id` names it, so sending it again after a lost answer stores it once.
+		 *  `reply_to` names the message in the same place it replies to, which may be deleted by now.
 		 */
-		sendChatMessage: (place: ChatPlace, body: string, clientId: string, attachments: ChatAttachmentId[]) => typedError<ChatMessage, CommandError>(invoke("send_chat_message", { place, body, clientId, attachments })),
+		sendChatMessage: (place: ChatPlace, body: string, clientId: string, attachments: ChatAttachmentId[], replyTo: ChatMessageId | null) => typedError<ChatMessage, CommandError>(invoke("send_chat_message", { place, body, clientId, attachments, replyTo })),
 		/**
 		 *  Chooses the action `key` on the agent's message `message_id`: the agent gets the choice
 		 *  as a person's message with the action's label. A message takes one choice. `client_id`
@@ -632,6 +633,12 @@ export type ChatChoiceOf = {
 	key: string,
 };
 
+/**  The message a person's message replies to, with what it says; `original` is `null` once it was deleted. */
+export type ChatReplyTo = {
+	messageId: ChatMessageId,
+	original: { author: ChatAuthor, body: string } | null,
+};
+
 /**
  *  A chat message. The receipts are set only on a person's messages: when the agent
  *  received it, acknowledged it, and handled it with a reply or a task.
@@ -677,6 +684,8 @@ export type ChatMessage = {
 	formOf: ChatFormOf | null,
 	/**  On a person's message that records a choice: the agent's message and the action. */
 	choiceOf: ChatChoiceOf | null,
+	/**  On a person's message that replies to another: that message. A server older than replies leaves it out. */
+	readonly replyTo?: ChatReplyTo | null,
 	attachments: ChatAttachment[],
 };
 

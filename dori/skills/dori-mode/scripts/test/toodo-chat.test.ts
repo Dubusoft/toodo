@@ -269,6 +269,26 @@ test("an INBOUND line without files flattens the text", () => {
   expect(toodoInbound(m)).toEqual({ id: "toodo-chat:7", line: "INBOUND toodo:thread/3 7 owner two lines" });
 });
 
+test("a reply's INBOUND line quotes the message it answers, and a reply to a deleted one is journaled all the same", async () => {
+  const journal: string[] = [];
+  const long = `Pick a plan. ${"가".repeat(600)} 1 or 2?`;
+  const reply = (id: number, body: string, original: { author: string; body: string } | null) =>
+    ({ ...message(id, body), replyTo: { messageId: 3, original } });
+  const chat = fakeChat([
+    reply(4, "the second", { author: "agent", body: "Which one?\n\n1. A\n2. B" }),
+    reply(5, "never mind", null),
+    reply(6, "1", { author: "agent", body: long }),
+  ], []);
+  await supervisorToodoChat({ chat: () => chat, enqueue: (_id, line) => { journal.push(line); }, attachmentDir: dir(), now: () => 0, pollMs: 1, log: () => {} }).tick();
+  expect(journal.slice(0, 2)).toEqual([
+    "INBOUND toodo:channel/1 4 owner the second [reply to msg:3 dori: Which one? 1. A 2. B]",
+    "INBOUND toodo:channel/1 5 owner never mind [reply to msg:3, deleted since]",
+  ]);
+  expect(journal[2]).toStartWith("INBOUND toodo:channel/1 6 owner 1 [reply to msg:3 dori: Pick a plan. 가");
+  expect(journal[2]).toEndWith("가 1 or 2?]");
+  expect(Bun.stringWidth(journal[2] ?? "")).toBeLessThan(768);
+});
+
 test("Toodo chat refs name a channel, a thread or the default room", () => {
   expect(parseToodoRef("toodo:channel/1")).toEqual({ kind: "channel", id: 1 });
   expect(parseToodoRef("toodo:thread/42")).toEqual({ kind: "thread", id: 42 });

@@ -9,7 +9,7 @@
  * `refresh` reloads the chat: it runs after the server stores a message and before the outbox
  * lets go of it, so the message never vanishes from the chat in between.
  */
-import { commands, type ChatAttachment, type ChatPlace } from "@/lib/bindings";
+import { commands, type ChatAttachment, type ChatPlace, type ChatReplyTo } from "@/lib/bindings";
 import { CommandFailure, unwrap } from "@/lib/queries";
 
 export type OutboxMessage = {
@@ -17,6 +17,8 @@ export type OutboxMessage = {
   place: ChatPlace;
   body: string;
   attachments: readonly ChatAttachment[];
+  /** The message it replies to; a message kept by a build older than replies has none. */
+  replyTo?: ChatReplyTo | null;
   /** Whether sending it could not reach the server, so it waits for the server to answer again. */
   waiting: boolean;
   /** Why the server refused it; it is not sent again until retried. */
@@ -99,6 +101,7 @@ async function deliver(clientId: string, refresh: Refresh): Promise<boolean> {
         message.body,
         message.clientId,
         message.attachments.map((attachment) => attachment.id),
+        message.replyTo?.messageId ?? null,
       ),
     );
   } catch (error) {
@@ -115,7 +118,7 @@ async function deliver(clientId: string, refresh: Refresh): Promise<boolean> {
 
 /** Keeps a new message in the outbox and sends it; resolves with whether the server stored it. */
 export function queueChatMessage(
-  message: Pick<OutboxMessage, "clientId" | "place" | "body" | "attachments">,
+  message: Pick<OutboxMessage, "clientId" | "place" | "body" | "attachments" | "replyTo">,
   refresh: Refresh,
 ): Promise<boolean> {
   save([...chatOutbox(), { ...message, waiting: false, refused: null }]);

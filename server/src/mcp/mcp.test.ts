@@ -560,8 +560,8 @@ test("A form keeps the description under each option, given one per option", asy
 test("The agent peeks and takes the messages people deleted", async () => {
   const storage = memoryStorage();
   const general = { kind: "channel", id: FIRST_CHANNEL } as const;
-  const first = postUserMessage(storage.db, { place: general, body: "Oops", clientId: "c1", attachments: [] }, storage.now());
-  const second = postUserMessage(storage.db, { place: general, body: "Typo", clientId: "c2", attachments: [] }, storage.now());
+  const first = postUserMessage(storage.db, { place: general, body: "Oops", clientId: "c1", attachments: [], replyTo: null }, storage.now());
+  const second = postUserMessage(storage.db, { place: general, body: "Typo", clientId: "c2", attachments: [], replyTo: null }, storage.now());
   deleteUserMessage(storage.db, first.id, 100);
   deleteUserMessage(storage.db, second.id, 200);
   const { served } = endpoint(storage);
@@ -579,8 +579,8 @@ test("The agent peeks and takes the messages people deleted", async () => {
 test("Chat tools take, acknowledge, and answer messages and announce each step", async () => {
   const storage = memoryStorage();
   const general = { kind: "channel", id: FIRST_CHANNEL } as const;
-  const hi = postUserMessage(storage.db, { place: general, body: "Hi", clientId: "c1", attachments: [] }, storage.now());
-  const later = postUserMessage(storage.db, { place: general, body: "Also", clientId: "c2", attachments: [] }, storage.now());
+  const hi = postUserMessage(storage.db, { place: general, body: "Hi", clientId: "c1", attachments: [], replyTo: null }, storage.now());
+  const later = postUserMessage(storage.db, { place: general, body: "Also", clientId: "c2", attachments: [], replyTo: null }, storage.now());
   const { served, chat } = endpoint(storage);
   const peeked = await value(served, "peek_pending");
   expect(peeked).toHaveLength(2);
@@ -1113,7 +1113,7 @@ test("reply_in_chat with effect_key posts once: a resend replays without a secon
   const [storage, task] = storageWithTask();
   const { served, chat } = endpoint(storage);
   const created = await value(served, "create_thread", { title: "Deploy", task_id: task.id });
-  const asked = postUserMessage(storage.db, { place: { kind: "thread", id: created.id }, body: "Which path?", clientId: "c1", attachments: [] }, storage.now());
+  const asked = postUserMessage(storage.db, { place: { kind: "thread", id: created.id }, body: "Which path?", clientId: "c1", attachments: [], replyTo: null }, storage.now());
   const args = { body: "Path A", thread_id: created.id, handles: [asked.id], effect_key: "c-answer:host:1:2:r1", actions: [{ key: "ok", label: "OK" }] };
   const first = await value(served, "reply_in_chat", args);
   expect(first.replayed).toBeUndefined();
@@ -1140,7 +1140,7 @@ test("reply_in_chat refuses an effect_key without an explicit place, a malformed
   const [storage, task] = storageWithTask();
   const { served } = endpoint(storage);
   const created = await value(served, "create_thread", { title: "Deploy", task_id: task.id });
-  const asked = postUserMessage(storage.db, { place: { kind: "thread", id: created.id }, body: "Which path?", clientId: "c1", attachments: [] }, storage.now());
+  const asked = postUserMessage(storage.db, { place: { kind: "thread", id: created.id }, body: "Which path?", clientId: "c1", attachments: [], replyTo: null }, storage.now());
   const placeless = await call(served, "reply_in_chat", { body: "Hi", handles: [asked.id], effect_key: "k" });
   expect([placeless.isError, placeless.content[0].text]).toEqual([true, expect.stringContaining("add thread_id")]);
   for (const key of ["", "has space", "x".repeat(201)]) {
@@ -1160,7 +1160,7 @@ test("take_pending and take_deleted_chat with ids take only those", async () => 
   const storage = memoryStorage();
   const { served } = endpoint(storage);
   const say = (body: string, clientId: string) =>
-    postUserMessage(storage.db, { place: { kind: "channel", id: FIRST_CHANNEL }, body, clientId, attachments: [] }, storage.now());
+    postUserMessage(storage.db, { place: { kind: "channel", id: FIRST_CHANNEL }, body, clientId, attachments: [], replyTo: null }, storage.now());
   const first = say("One", "c1");
   const later = say("Two", "c2");
   expect((await value(served, "take_pending", { ids: [first.id] })).map((m: B.ChatMessage) => m.id)).toEqual([first.id]);

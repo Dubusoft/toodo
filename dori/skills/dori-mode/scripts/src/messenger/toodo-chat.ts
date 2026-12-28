@@ -46,6 +46,12 @@ export const parseToodoRef = (ref: string): ToodoPlace => {
 
 const placeArgs = (place: ToodoPlace): Record<string, number> => (place.kind === "channel" ? { channel_id: place.id } : { thread_id: place.id });
 
+/** The message a person's message replies to, with what it says; `original` is null once it was deleted. */
+type ToodoReplyTo = {
+  readonly message: number;
+  readonly original: { readonly author: ToodoChatMessage["author"]; readonly body: string } | null;
+};
+
 /**
  * A chat message as Dori reads it: where it is, who wrote it, its text and its attached files. A person's message that
  * records a choice names the agent's message and the action key in `choiceOf`.
@@ -59,6 +65,7 @@ export type ToodoChatMessage = {
   readonly at?: number;
   readonly attachments: readonly ToodoAttachment[];
   readonly choiceOf?: { readonly message: number; readonly key: string };
+  readonly replyTo?: ToodoReplyTo;
   readonly form?: ChatFormState;
   /** A form submission: the agent's message, the answers, and the note the person added to the whole submission. */
   readonly formOf?: { readonly messageId: number; readonly answers: readonly FormAnswer[]; readonly note?: string };
@@ -97,16 +104,28 @@ const parseFormState = (raw: unknown): ChatFormState | undefined => {
     submitted: { at: raw.submitted.at, answerId: raw.submitted.answerId, answers: wireAnswers(answers), note } } : undefined;
 };
 
+const isAuthor = (v: unknown): v is ToodoChatMessage["author"] => v === "user" || v === "agent" || v === "system";
+
+/** `raw` as the message a reply answers; undefined when it is unreadable. */
+const parseReplyTo = (raw: unknown): ToodoReplyTo | undefined => {
+  if (!isRecord(raw) || !isId(raw.messageId)) return undefined;
+  const original = raw.original;
+  if (original === null) return { message: raw.messageId, original };
+  return isRecord(original) && isAuthor(original.author) && typeof original.body === "string"
+    ? { message: raw.messageId, original: { author: original.author, body: original.body } } : undefined;
+};
+
 const toMessage = (raw: unknown, tool: string): ToodoChatMessage => {
   const bad = (what: string): never => { throw new ToodoChatError(`toodo-server ${tool} returned a message with ${what}`); };
   if (!isRecord(raw) || !isId(raw.id)) return bad("no id");
   if (!isId(raw.channelId)) return bad(`no channelId (${raw.id})`);
   if (raw.threadId !== null && raw.threadId !== undefined && !isId(raw.threadId)) return bad(`an unreadable threadId (${raw.id})`);
-  if (raw.author !== "user" && raw.author !== "agent" && raw.author !== "system") return bad(`author ${JSON.stringify(raw.author)} (${raw.id})`);
+  if (!isAuthor(raw.author)) return bad(`author ${JSON.stringify(raw.author)} (${raw.id})`);
   if (typeof raw.body !== "string") return bad(`no body (${raw.id})`);
   const files = Array.isArray(raw.attachments) ? raw.attachments : [];
   const choice = raw.choiceOf;
   if (choice !== null && choice !== undefined && !(isRecord(choice) && isId(choice.messageId) && typeof choice.key === "string")) return bad(`an unreadable choiceOf (${raw.id})`);
+  const replyTo = raw.replyTo == null ? undefined : parseReplyTo(raw.replyTo) ?? bad(`an unreadable replyTo (${raw.id})`);
   const form = raw.form == null ? undefined : parseFormState(raw.form) ?? bad(`an unreadable form (${raw.id})`);
   const formOf = raw.formOf;
   const note = isRecord(formOf) ? parseNote(formOf.note) : undefined;
@@ -120,7 +139,7 @@ const toMessage = (raw: unknown, tool: string): ToodoChatMessage => {
     ...(typeof raw.at === "number" ? { at: raw.at } : {}),
     attachments: files.map((f) => toAttachment(f) ?? bad(`an unreadable attachment (${raw.id})`)),
     ...(isRecord(choice) ? { choiceOf: { message: choice.messageId as number, key: choice.key as string } } : {}),
-    ...(form ? { form } : {}), ...(submission ? { formOf: submission } : {}),
+    ...(replyTo ? { replyTo } : {}), ...(form ? { form } : {}), ...(submission ? { formOf: submission } : {}),
   };
 };
 
@@ -382,17 +401,37 @@ const inboundFiles = (files: readonly ToodoSavedFile[]): string =>
     return ` [attachment name=${f.attachment.name.replace(/[\s\]]+/g, "_")} type=${f.attachment.contentType} ${where}]`;
   }).join("");
 
+/**
+ * The most characters of the original a reply's INBOUND line quotes: with a short answer the line stays under the 768
+ * columns omo clamps a tool's output line at, also in Korean, whose characters take two.
+ */
+const REPLY_QUOTE_CHARS = 280;
+
+/**
+ * ` [reply to msg:<id> <author>: <text>]` for a reply, ` [reply to msg:<id>, deleted since]` once its original is gone.
+ * A long original keeps its start and its end, where a question usually is; the id leads to the rest.
+ */
+const inboundReply = ({ replyTo }: ToodoChatMessage): string => {
+  if (!replyTo) return "";
+  if (!replyTo.original) return ` [reply to msg:${replyTo.message}, deleted since]`;
+  const author = { user: "owner", agent: "dori", system: "toodo" }[replyTo.original.author];
+  const text = [...replyTo.original.body.replace(/\s+/g, " ").trim()];
+  const half = REPLY_QUOTE_CHARS / 2;
+  const quote = text.length <= REPLY_QUOTE_CHARS ? text.join("") : `${text.slice(0, half).join("")} [...] ${text.slice(-half).join("")}`;
+  return ` [reply to msg:${replyTo.message} ${author}: ${quote}]`;
+};
+
 /** The journal id of a chat message's INBOUND event. */
 export const toodoChatEventId = (message: number): string => `toodo-chat:${message}`;
 
 /**
- * The journal event of an owner's chat message: `INBOUND <ref> <id> owner <text>`, with its
- * attached files as saved (saveToodoAttachments). The id `toodo-chat:<id>` differs from the removed Toodo Lead chat's
- * `toodo:chat:<n>`, whose rows an old journal may still hold.
+ * The journal event of an owner's chat message: `INBOUND <ref> <id> owner <text>`, with the message it replies to
+ * (inboundReply) and its attached files as saved (saveToodoAttachments). The id `toodo-chat:<id>` differs from the
+ * removed Toodo Lead chat's `toodo:chat:<n>`, whose rows an old journal may still hold.
  */
 export const toodoInbound = (m: ToodoChatMessage, files: readonly ToodoSavedFile[] = []): { readonly id: string; readonly line: string } => {
   const text = m.body.replace(/\s+/g, " ").trim();
-  return { id: toodoChatEventId(m.id), line: `INBOUND ${toodoRef(m.place)} ${m.id} owner ${text || "(no text)"}${inboundFiles(files)}` };
+  return { id: toodoChatEventId(m.id), line: `INBOUND ${toodoRef(m.place)} ${m.id} owner ${text || "(no text)"}${inboundReply(m)}${inboundFiles(files)}` };
 };
 
 /** The journal id of a chat message's INBOUND_DELETE event. */

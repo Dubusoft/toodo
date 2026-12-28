@@ -245,8 +245,8 @@ const ENTRIES: readonly Entry[] = [
 
   def("listChat", ["place:object:ChatPlace", "before:int?"], (s, place, before) => chat.listChat(s.reader, s.chat, place, before)),
   def("getChatMessage", ["id:int"], (s, id) => chat.getChatMessage(s.reader, id)),
-  def("sendChatMessage", ["place:object:ChatPlace", "body:string", "clientId:string", "attachments:ints"], (s, place, body, client, files) =>
-    chatChanged(s, chat.sendChatMessage(s.storage, place, body, client, files))),
+  def("sendChatMessage", ["place:object:ChatPlace", "body:string", "clientId:string", "attachments:ints", "replyTo:int?"], (s, place, body, client, files, replyTo) =>
+    chatChanged(s, chat.sendChatMessage(s.storage, place, body, client, files, replyTo))),
   def("chooseChatAction", ["messageId:int", "key:string", "clientId:string"], (s, message, key, client) =>
     chatChanged(s, chat.chooseChatAction(s.storage, message, key, client))),
   def("saveChatFormDraft", ["messageId:int", "answers:objects:ChatFormAnswer"], (s, message, answers) =>

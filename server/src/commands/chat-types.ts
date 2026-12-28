@@ -363,6 +363,10 @@ export function message(m: ChatMessage, now: number): B.ChatMessage {
       note: m.formOf.note,
     },
     choiceOf: m.choiceOf === null ? null : { messageId: m.choiceOf.messageId, key: m.choiceOf.key },
+    replyTo: m.replyTo === null ? null : {
+      messageId: m.replyTo.messageId,
+      original: m.replyTo.original === null ? null : { author: m.replyTo.original.author, body: m.replyTo.original.body },
+    },
     attachments: m.attachments.map(attachment),
   };
 }
