@@ -33,8 +33,6 @@ const USAGE = `Usage: toodo update [--dev | --main] [--force]
        toodo status [--json | --page N]
        toodo quota [--json]
        toodo doctor [--data-dir DIR]
-       toodo logs [--follow] [--lines N]
-       toodo restart
        toodo remote connect [--link CODE] | status | disconnect | forget [--data-dir DIR]
        toodo password [set | off | status] [--data-dir DIR]
        toodo review [--period week|month|quarter|year|custom] [--date DAY] [--from DAY] [--to DAY]
@@ -60,9 +58,6 @@ Commands:
   doctor           check ${UNIT}, the server's answer, the database, and the
                    healthchecks.io ping file, then run dori doctor;
                    exits 1 on a problem in either
-  logs             print the journal of ${UNIT}; --follow keeps printing new lines,
-                   --lines N starts N lines back (default 100)
-  restart          restart ${UNIT} (the core and the supervisor)
   remote           turn remote access through toodo.dev on or off from this terminal
                    (it stays on while signed in to toodo.dev): connect prints
                    the approval link and code and waits until the relay is online; status,
@@ -302,14 +297,6 @@ export const updateArgs = (args: readonly string[], branch: string): string[] =>
   return ["update", ...(dev ? ["--dev"] : []), ...(values.force ? ["--force"] : [])];
 };
 
-/** `journalctl` arguments for `toodo logs`. */
-export const logsArgs = (args: readonly string[]): string[] => {
-  const { values } = parseArgs({ args: [...args], options: { follow: { type: "boolean", short: "f" }, lines: { type: "string", short: "n" } }, strict: true });
-  const lines = values.lines ?? "100";
-  if (!/^\d+$/.test(lines)) throw new Error(`--lines takes a number of lines, got ${JSON.stringify(lines)}`);
-  return ["journalctl", "--user", "-u", UNIT, "-n", lines, ...(values.follow ? ["-f"] : [])];
-};
-
 /** Runs `argv` on this terminal (stdin, stdout, and stderr passed through) and returns its exit code. */
 const attached = async (argv: readonly string[]): Promise<number> => {
   try {
@@ -321,12 +308,6 @@ const attached = async (argv: readonly string[]): Promise<number> => {
 };
 
 const dori = (args: readonly string[]): Promise<number> => attached([process.execPath, DORI_CLI, ...args]);
-
-const systemdOnly = (command: string): boolean => {
-  if (process.platform === "linux") return true;
-  console.error(`toodo: ${command} works on ${UNIT}, a systemd user service on a Linux host`);
-  return false;
-};
 
 const realRun: Run = async (argv) => {
   try {
@@ -368,13 +349,6 @@ const main = async (args: string[]): Promise<number> => {
       console.log("\ndori doctor:");
       const doriCode = await dori(["doctor"]);
       return checks.some((c) => c.level === "FAIL") || doriCode !== 0 ? 1 : 0;
-    }
-    if (command === "logs") {
-      const argv = logsArgs(rest);
-      return systemdOnly(command) ? await attached(argv) : 1;
-    }
-    if (command === "restart" && rest.length === 0) {
-      return systemdOnly(command) ? await attached(["systemctl", "--user", "restart", UNIT]) : 1;
     }
     if (command === "remote") {
       const { values, positionals } = parseArgs({ args: rest, options: { "data-dir": { type: "string" }, link: { type: "string" } }, strict: true, allowPositionals: true });

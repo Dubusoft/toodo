@@ -39,12 +39,12 @@ test("a valid edit applies live keys in place and reports restart-only keys with
   expect(f.events[1]?.[1]).toContain("stateDir changed");
 });
 
-test("a stateDir change alone is restart-needed and names toodo restart", async () => {
+test("a stateDir change alone is restart-needed and says to restart the Toodo service", async () => {
   const f = await fixture();
   write(f.path, { ignorePanes: ["100"], stateDir: join(state.dir, "moved") });
   expect(await f.reload()).toEqual({ state: "applied", live: [], restart: ["stateDir"] });
   expect(f.events.map(([, line]) => line.split(" ")[0])).toEqual(["CONFIG_RELOAD_RESTART_NEEDED"]);
-  expect(f.events[0]?.[1]).toEndWith("(toodo restart)");
+  expect(f.events[0]?.[1]).toEndWith("until the Toodo service restarts");
 });
 
 test("a retired githubApp is neither applied nor restart-needed, alone or beside a live edit", async () => {
