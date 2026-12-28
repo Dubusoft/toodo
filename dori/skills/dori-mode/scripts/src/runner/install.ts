@@ -376,10 +376,6 @@ export const installScript = (
     '  case ":$PATH:" in *":$LB:"*) ;; *) PATH="$LB:$PATH" ;; esac',
     'fi',
     'unset NEW B',
-    // A Mac's lanes run omo under the dori-lane profile (the wrapper sets OMO_PROFILE), which keeps omo's memory
-    // reflection from nesting a sandbox-exec inside the lane's; the profile goes into ~/.omo/omo.jsonc. A failure is
-    // printed and does not stop the install: lanes then run as before, with reflection failing.
-    `if [ "$OS" = Darwin ]; then "$BUN" "$R/bin/dori.js" runner omo-profile </dev/null || printf 'OMO_LANE_PROFILE_FAILED %s\\n' "$HOME/.omo/omo.jsonc"; fi`,
     ...(viaHc ? hcModeTail(label, issue) : unitModeTail(unit, label, issue, plist, hc, body)),
   ].join("\n");
 };

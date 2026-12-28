@@ -8,6 +8,7 @@ import { preservesWork } from "../registry.ts";
 import type { Runner } from "../run.ts";
 import { sweepArtifacts } from "./cleanup-artifacts.ts";
 import { type DevCacheTarget, type Proc, sweepDevCaches } from "./cleanup-dev-caches.ts";
+import { type MemoryUpkeeps, type RepoMemory, sweepMemoryNotes } from "./cleanup-memory.ts";
 import { localGit } from "./clean-git.ts";
 import { writeRunnerFile } from "./fs-safety.ts";
 import { DAY_MS, HOUR_MS } from "../time-ms.ts";
@@ -30,7 +31,9 @@ import { errText } from "../line-text.ts";
  *   Metro's `metro-*` temp caches, each with its own age and tool-process check (cleanup-artifacts.ts; `report` by default);
  * - developer caches (cleanup-dev-caches.ts, `report` by default): macOS Xcode DerivedData and iOS DeviceSupport folders,
  *   unavailable simulators through `xcrun simctl delete unavailable`, and the bun, npm and pnpm caches through
- *   `bun pm cache rm`, `npm cache verify` and `pnpm store prune` only.
+ *   `bun pm cache rm`, `npm cache verify` and `pnpm store prune` only;
+ * - the notes and agreements inside each repo's memory, which stays: a weekly omo session takes out what contradicts or no
+ *   longer holds (memoryNotes, cleanup-memory.ts).
  * Never removed: anything outside those roots, the Toodo root's `secrets` (and a legacy `~/.dori/secrets`),
  * `~/.secrets`, an open lane's cwd, sandbox TMPDIR, session dir and memory agent, the lead's and the repos' memory
  * agents, any git checkout (a worktree, dirty or clean, stays as it is), anything a process holds open or runs in
@@ -67,7 +70,7 @@ export const CLEANUP_AGES = {
 export const CLEANUP_TARGETS = [
   "sandbox", "omoTmp", "bunChrome", "temp", "varTmp", "sessionsArchived", "emptyArtifactDirs", "memoryAgents", "worktreePrune",
   "closedNodeModules", "closedAndroidBuild", "closedExpo", "closedPods", "closedCargoTarget", "metroCache",
-  "xcodeDerivedData", "xcodeDeviceSupport", "simulatorsUnavailable", "bunCache", "npmCache", "pnpmStore",
+  "xcodeDerivedData", "xcodeDeviceSupport", "simulatorsUnavailable", "bunCache", "npmCache", "pnpmStore", "memoryNotes",
 ] as const;
 export type CleanupTarget = (typeof CLEANUP_TARGETS)[number];
 /** `on`: remove (or move, for sessions); `report`: count candidates and bytes, change nothing; `off`: skip the target. */
@@ -79,6 +82,8 @@ const CLEANUP_DEFAULT_MODES: Readonly<Record<CleanupTarget, CleanupMode>> = {
   memoryAgents: "on", worktreePrune: "on", closedNodeModules: "report",
   closedAndroidBuild: "report", closedExpo: "report", closedPods: "report", closedCargoTarget: "report", metroCache: "report",
   xcodeDerivedData: "report", xcodeDeviceSupport: "report", simulatorsUnavailable: "report", bunCache: "report", npmCache: "report", pnpmStore: "report",
+  // A report cannot show what the session would take out, and every change is a commit that git can revert.
+  memoryNotes: "on",
 };
 export type CleanupSettings = {
   /** Every target that is not `off` runs in `report`. */
@@ -310,7 +315,7 @@ export type TargetCount = {
   skipped: Partial<Record<SkipReason, number>>;
   /** Build output and Metro also: `procsFailed`, `toolRunning`. Developer caches also: `platform` (not this OS), `busy`
    * (Xcode or the package manager runs), `processesFailed` (no process list), `notInstalled` (no such tool), `notDue`
-   * (bun's cache was emptied less than 30 days ago). */
+   * (bun's cache was emptied less than 30 days ago). memoryNotes: `notInstalled` (no omo). */
   skip?: "off" | "inUseFailed" | "noRegistry" | "registryFailed" | "procsFailed" | "toolRunning" | "platform" | "busy" | "processesFailed" | "notInstalled" | "notDue";
 };
 /** A lane the registry records as closed: when, and the worktrees it used (its cwd and its recorded worktrees). */
@@ -344,6 +349,8 @@ export type CleanupReport = {
   readonly errors: readonly string[];
   /** When each developer-cache tool target last ran its command; carried from one sweep's status file to the next. */
   readonly lastRuns?: Readonly<Partial<Record<DevCacheTarget, string>>>;
+  /** Each repo memory's last upkeep, by its agent dir; carried like `lastRuns`. */
+  readonly memoryNotes?: MemoryUpkeeps;
 };
 
 export type CleanupDeps = {
@@ -373,6 +380,10 @@ export type CleanupDeps = {
   readonly processes?: () => Promise<readonly Proc[]>;
   /** The last sweep's `lastRuns` (readLastRuns of the status file). */
   readonly lastRuns?: Readonly<Partial<Record<DevCacheTarget, string>>>;
+  /** The memories lanes share, never the lead's (lane-git.ts repoMemories), and their last upkeeps (readMemoryUpkeeps). */
+  readonly memories?: readonly RepoMemory[];
+  readonly leadRepo?: string;
+  readonly memoryNotes?: MemoryUpkeeps;
 };
 
 export type Ctx = {
@@ -804,10 +815,20 @@ export const runCleanup = async (deps: CleanupDeps): Promise<CleanupReport> => {
       if (pruneMode === "report") candidates += `${r.out}\n${r.err}`.split("\n").filter((l) => l.startsWith("Removing ")).length;
     } else { failed++; if (errors.length < 20) errors.push(`git worktree prune ${repo}: ${(r.err || r.out).slice(0, 200)}`); }
   }
+
+  // Last: it waits on a model for minutes.
+  const notes = runs("memoryNotes", false);
+  const memoryNotes = notes
+    ? await sweepMemoryNotes({
+      memories: deps.memories ?? [], leadRepo: deps.leadRepo, agentsDir: paths.memoryAgents, now, run: deps.run, last: deps.memoryNotes ?? {}, count: notes,
+      failed: (path, e) => noteError(ctx, notes, path, e),
+    })
+    : deps.memoryNotes ?? {};
   return {
     at: new Date(now).toISOString(), ms: Date.now() - started, dryRun: deps.settings?.dryRun ?? false, targets,
     worktreePrune: { mode: pruneMode, ok, failed, candidates }, inUse: inUseKnown ? "ok" : "failed", skippedRoots, errors,
     ...(Object.keys(lastRuns).length ? { lastRuns } : {}),
+    ...(Object.keys(memoryNotes).length ? { memoryNotes } : {}),
   };
 };
 

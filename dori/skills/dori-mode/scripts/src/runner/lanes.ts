@@ -10,6 +10,7 @@ import type { Clock, Runner } from "../run.ts";
 import { agentArgv, argvModel, laneLaunchPrompt, manualAgentArgv, omoBridgeArgv, laneSecretPaths, powershellLaunchLine, quote, removeLegacyLaneMcp, unsandboxedRules } from "./lane-launch.ts";
 import { LANE_DAG_ENV, laneDagFile } from "../lane-dag.ts";
 import { installOmoDagBridge } from "../omo-dag-bridge.ts";
+import { OMO_LANE_PROFILE } from "./omo-profile.ts";
 import { ensureRunnerSubdir, RUNNER_PATHS, writeRunnerFile } from "./fs-safety.ts";
 import { pause, resume, resumeArgv, startupPoll } from "./lane-control.ts";
 import { SECRET_ENV_LOAD } from "./lane-cli.ts";
@@ -640,6 +641,7 @@ export class RunnerLanes {
           ...(input.fileRun ? [["DORI_LANE_OUT", laneFilePaths(this.deps.runnerDir, key).output] as const] : []),
           ...(input.heavySlots !== undefined ? [["DORI_HEAVY_SLOTS", String(input.heavySlots)] as const] : []),
           ...(input.heavyMaxLoad !== undefined ? [["DORI_HEAVY_MAX_LOAD", String(input.heavyMaxLoad)] as const] : []),
+          ["OMO_PROFILE", OMO_LANE_PROFILE],
         ], argv, input.cwd, withheld),
         sandboxPrefix: undefined,
       };
@@ -655,6 +657,8 @@ export class RunnerLanes {
       ...(input.fileRun ? [`DORI_LANE_OUT=${quote(laneFilePaths(this.deps.runnerDir, key).output)}`] : []),
       ...(input.heavySlots !== undefined ? [`DORI_HEAVY_SLOTS=${input.heavySlots}`] : []),
       ...(input.heavyMaxLoad !== undefined ? [`DORI_HEAVY_MAX_LOAD=${input.heavyMaxLoad}`] : []),
+      // The shell expands it, so a profile the host already sets is kept.
+      `OMO_PROFILE="\${OMO_PROFILE:-${OMO_LANE_PROFILE}}"`,
       // A review lane writes no worktree, repo or grant: it gets the review profile and none of the rw roots below.
       ...(review ? [`LANE_SANDBOX_PROFILE=${REVIEW_PROFILE}`] : []),
       // Where a lane started without --cwd makes its worktree; the macOS lane-sandbox makes them writable.

@@ -17,8 +17,8 @@ import { secretCommandRunner } from "./secret-run.ts";
 import { SECRET_AUDIT_FILE, secretAuditFile } from "./secret-audit.ts";
 import { SecretStore } from "../secret-store.ts";
 import { addKnownSecrets, replaceKnownSecrets } from "../redact.ts";
-import { laneGitEffect, repoMemorySources } from "./lane-git.ts";
-import { ensureOmoLaneProfile } from "./omo-profile.ts";
+import { laneGitEffect, repoMemories, repoMemorySources } from "./lane-git.ts";
+import { ensureOmoLaneProfile, omoUserConfig } from "./omo-profile.ts";
 import { runnerPolicy } from "./local-policy.ts";
 import { policyReloader } from "./policy-reload.ts";
 import { watchConfigFiles } from "../config-watch.ts";
@@ -49,6 +49,7 @@ import { selectPlatform } from "./platform.ts";
 import { processCommands } from "./cleanup-artifacts.ts";
 import { CLEANUP_STATUS_FILE, cleanupPaths, cleanupSettings, inUsePaths, runCleanup, startCleanup } from "./cleanup.ts";
 import { processList, readLastRuns } from "./cleanup-dev-caches.ts";
+import { readMemoryUpkeeps } from "./cleanup-memory.ts";
 import { HEARTBEAT_MS, RunnerClient } from "./client.ts";
 import { defaultRunnerDir, ENROLL_DIR_UNSAFE_EXIT, holdServeLock, runStartupCheck, SERVE_LOCK } from "./fs-safety.ts";
 import { probe, startHealth } from "./health.ts";
@@ -70,7 +71,7 @@ import { DEFAULT_REMOTE_SERVICE } from "../../../../../../src/lib/remote-access.
  * the CLI. Returns the process exit code.
  */
 
-const RUNNER_HOST_USAGE = "usage: runner serve [--label LABEL] [--enroll | --enroll-only] [--listen HOST:PORT] [--relay WSS_ORIGIN] | runner relay-link [--label LABEL] [--service URL] [--relay WSS_ORIGIN] [--link-code-stdin] | runner probe [--json] | runner omo-profile | runner normalize-config";
+const RUNNER_HOST_USAGE = "usage: runner serve [--label LABEL] [--enroll | --enroll-only] [--listen HOST:PORT] [--relay WSS_ORIGIN] | runner relay-link [--label LABEL] [--service URL] [--relay WSS_ORIGIN] [--link-code-stdin] | runner probe [--json] | runner normalize-config";
 
 export const laneSecretIdentity = (record: LaneRecord | undefined): ReturnType<NonNullable<LaneSocketLanes["secretLane"]>> =>
   record && { tokenHash: record.tokenHash, execAllowed: !record.adopted && record.profile !== REVIEW_PROFILE && record.mode !== "review" };
@@ -282,6 +283,10 @@ const serveMain = async (values: { label?: string; enroll?: boolean; "enroll-onl
     };
     const version = await runnerVersion(run, import.meta.dir);
     const log = (line: string): void => { console.log(line); };
+    try {
+      const profile = ensureOmoLaneProfile(homedir());
+      if (profile) log(profile);
+    } catch (e) { log(`OMO_LANE_PROFILE_FAILED ${omoUserConfig(homedir())}: ${e instanceof Error ? e.message : String(e)}`); }
     const platform = selectPlatform(process.platform, { log });
     const dataPath = remote ? homedir() : diskGuardPath(cfg);
     // On Windows one sampler run per guard tick feeds the host sample and the process table; lanes are seeded on the
@@ -442,11 +447,13 @@ const serveMain = async (values: { label?: string; enroll?: boolean; "enroll-onl
       delay: (ms, fn) => { const timer = setTimeout(fn, ms); return () => { clearTimeout(timer); }; },
       sweep: () => {
         const owned = Object.values(runnerLanes.records()).map((r) => ({ key: r.key, cwd: r.cwd }));
+        const repos = [...workspaces().workspaces, ...workspaces().detected];
         return runCleanup({
           paths: cleanupPaths(process.platform, process.env, homedir()), now: realClock.now(), run, log,
           repos: workspaces().workspaces.map((w) => w.path),
           openLanes: [...owned, ...observedOnly.map((l) => ({ key: l.key }))],
-          keepAgents: [cfg.leadCwd, ...repoMemorySources([...workspaces().workspaces, ...workspaces().detected])],
+          keepAgents: [cfg.leadCwd, ...repoMemorySources(repos)],
+          memories: repoMemories(repos, cfg.leadCwd), leadRepo: cfg.memoryCheck.repo.trim(), memoryNotes: readMemoryUpkeeps(cleanupStatus),
           inUse: () => inUsePaths(process.platform, run, process.getuid?.()),
           procs: () => processCommands(process.platform, run),
           uid: process.getuid?.(),
@@ -612,12 +619,6 @@ export const runnerHostMain = async (args: readonly string[]): Promise<number> =
     const [sub, ...extra] = parsed.positionals;
     if (extra.length) fail(RUNNER_HOST_USAGE, 2);
     if (sub === "probe") return probeMain(parsed.values.json === true);
-    if (sub === "omo-profile") {
-      // For `dori runner install` on a Mac: the omo profile its sandboxed lanes run under (omo-profile.ts).
-      const line = ensureOmoLaneProfile(homedir());
-      if (line) console.log(line);
-      return 0;
-    }
     if (sub === "normalize-config") {
       // For `dori runner install`: runner-config.json paths still under a ~/.dori that only links to the root (normalize-config.ts).
       const { normalizeRunnerConfig } = await import("./normalize-config.ts");

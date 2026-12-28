@@ -805,6 +805,7 @@ a day.
 | bun cache (`bunCache`) | the dir `bun pm cache` prints | `bun pm cache rm` (it empties the cache), at most every 30 days; `report` by default |
 | npm cache (`npmCache`) | `<npm config get cache>/_cacache` | `npm cache verify`; `report` by default |
 | pnpm store (`pnpmStore`) | the dir `pnpm store path` prints | `pnpm store prune`, after the `node_modules` target so it frees what nothing links to any more; `report` by default |
+| repo memories' content (`memoryNotes`) | the memory each repo's lanes share (`memory.agent`, else the name the runner gives its worktrees) | once a week, an omo session takes out the agreements and notes that contradict, repeat or no longer hold (below) |
 
 Age is the newest of mtime, ctime and atime, as systemd-tmpfiles counts it. A memory agent's age is its newest commit on
 any branch instead, because git maintenance touches the files of unused ones too. Without a repo or a commit its newest
@@ -847,27 +848,53 @@ count with their size, bun's cache with its whole size, npm's and pnpm's with 0 
 once they run). When a tool target runs its command, the report records the time under `lastRuns.<target>`; the next
 sweep reads it from `cleanup.json`, and `bunCache` is skipped (`notDue`) until 30 days after its last run.
 
+`memoryNotes` (`src/runner/cleanup-memory.ts`) keeps what the lanes' memories say in order; the memory itself always stays.
+A memory is due when its last upkeep is a week old and something was committed to it since, so an unused one costs nothing.
+The runner then starts one `omo -p` session on the machine's default model, with only the read, search and memory tools
+and a copy of the repo's newest fetched branch (`origin/dev`, `main` or `master`) to check the memory against. The session
+gets every note except those changed in the last 3 days. Its rules:
+
+- Agreements: of two that contradict, the one the code or `AGENTS.md` supports stays, else the newer; repeats, rules for
+  one worker, task or lane, and rules about things the code no longer has go. omo lets only a person remove a rule they
+  wrote or one with a broken count (`/agreements drop <id>`), so the session names those in its summary instead.
+- Notes: wrong lines are corrected; a note goes only when all of it is outdated, repeated or an interim record of finished
+  work. When unsure, it stays.
+
+Every change goes through omo's memory tool: it takes the lock other sessions write under, is refused when another session
+changed the note after it was read, and is one commit whose subject starts with `Memory upkeep: ` and says why. To undo
+one, `git revert <commit>` in `~/.omo/memory/agents/<name>/repo`; `git log --grep '^Memory upkeep: '` lists them. The
+lead's memory is never a candidate. `cleanup.json` keeps each memory's last upkeep under `memoryNotes.<name>`: `at`,
+`head`, `commits`, `model`, `tokens` (what the session used) and `summary` (what it changed, and the rules only a person
+can remove). A failed session is an error in the report: one that never answered runs again with the
+next day's sweep, one cut short (30 minutes at most) after its week.
+
+New clutter is kept out at its source by the `dori-lane` omo profile, which every runner adds to `~/.omo/omo.jsonc` when it
+starts (`src/runner/omo-profile.ts`) and every lane runs under (`OMO_PROFILE`, unless the host already sets one): it turns
+omo's fact extraction off, which read the instructions lanes give their workers as the owner's words and turned them into
+agreements. What a lane saves itself with the memory tool, and omo's reflection, stay on. The lead does not run under it.
+
 Each target runs in one of three modes: `on` removes (sessions are moved), `report` only counts what it would remove
 and changes nothing (a dry run; `git worktree prune --dry-run --verbose` for the worktree records), `off` skips it.
 Every target defaults to `on` except `closedNodeModules`, the build-output targets, `metroCache` and the developer-cache targets, which start at `report`; a target added later starts at
-`report` until its reports have been read. The runner's
+`report` until its reports have been read, unless a report cannot show what it would do (`memoryNotes`: it only counts the
+memories that are due). The runner's
 environment sets them, read at each sweep (on a macOS worker, in the agent plist's `EnvironmentVariables`, which a
 reinstall or upgrade keeps):
 
 | Variable | Effect |
 |---|---|
 | `DORI_CLEANUP_DRY_RUN=1` | every target that is not `off` runs in `report` (empty, `0`, `false`, `no` and `off` leave it unset) |
-| `DORI_CLEANUP_TARGETS=temp=off,memoryAgents=report` | `<target>=<on\|report\|off>` entries, split by commas or spaces; targets `sandbox`, `omoTmp`, `bunChrome`, `temp`, `varTmp`, `sessionsArchived`, `emptyArtifactDirs`, `memoryAgents`, `worktreePrune`, `closedNodeModules`, `closedAndroidBuild`, `closedExpo`, `closedPods`, `closedCargoTarget`, `metroCache`, `xcodeDerivedData`, `xcodeDeviceSupport`, `simulatorsUnavailable`, `bunCache`, `npmCache`, `pnpmStore` |
+| `DORI_CLEANUP_TARGETS=temp=off,memoryAgents=report` | `<target>=<on\|report\|off>` entries, split by commas or spaces; targets `sandbox`, `omoTmp`, `bunChrome`, `temp`, `varTmp`, `sessionsArchived`, `emptyArtifactDirs`, `memoryAgents`, `worktreePrune`, `closedNodeModules`, `closedAndroidBuild`, `closedExpo`, `closedPods`, `closedCargoTarget`, `metroCache`, `xcodeDerivedData`, `xcodeDeviceSupport`, `simulatorsUnavailable`, `bunCache`, `npmCache`, `pnpmStore`, `memoryNotes` |
 
 An entry that is not understood is ignored and logged as a `RUNNER_CLEANUP_ERROR`.
 
 Each sweep logs one line and rewrites the status file with the full report:
 
 ```text
-RUNNER_CLEANUP at=<iso> [dryRun=1] sandbox=<n> omoTmp=<n> bunChrome=<n> temp=<n> varTmp=<n> sessionsArchived=<n> emptyArtifactDirs=<n> memoryAgents=<n> closedNodeModules=<n> closedAndroidBuild=<n> closedExpo=<n> closedPods=<n> closedCargoTarget=<n> metroCache=<n> worktreePrune=<ok>/<repos> freedBytes=<n> [wouldFreeBytes=<n>] kept=<n> inUse=ok errors=<n> [skipped=<target>.<reason>:<n>,...] ms=<n>
+RUNNER_CLEANUP at=<iso> [dryRun=1] sandbox=<n> omoTmp=<n> bunChrome=<n> temp=<n> varTmp=<n> sessionsArchived=<n> emptyArtifactDirs=<n> memoryAgents=<n> closedNodeModules=<n> closedAndroidBuild=<n> closedExpo=<n> closedPods=<n> closedCargoTarget=<n> metroCache=<n> memoryNotes=<n> worktreePrune=<ok>/<repos> freedBytes=<n> [wouldFreeBytes=<n>] kept=<n> inUse=ok errors=<n> [skipped=<target>.<reason>:<n>,...] ms=<n>
 ```
 
-A target's value is the number removed in `on`, `report:<candidates>/<bytes>B` in `report` (`worktreePrune=report:<records>`),
+A target's value is the number removed in `on` (`memoryNotes`: the changes committed), `report:<candidates>/<bytes>B` in `report` (`worktreePrune=report:<records>`),
 `off`, `skip:inUseFailed` when the in-use listing failed, (closed-lane targets) `skip:noRegistry` / `skip:registryFailed`,
 (build output and Metro) `skip:procsFailed` when the process listing (Linux `/proc/*/cmdline`, macOS `ps`; none on Windows)
 failed and `skip:toolRunning` when a process of the target's tool runs, or (developer caches) `skip:platform` / `skip:busy` /
