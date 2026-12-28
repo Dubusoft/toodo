@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, writeFileSync, type Stats } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, rmSync, writeFileSync, type Stats } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { resolveToodoHome } from "../../../../../../server/src/home/root.ts";
@@ -39,6 +39,8 @@ export const RUNNER_PATHS = {
   bin: "bin",
   bun: "bun",
   lanes: "lanes",
+  /** One private git directory per call against a lane's checkout (clean-git.ts), removed when the call ends. */
+  git: "git",
   /** The relay key and toodo.dev link of a runner reached through the relay (relay-transport.ts). */
   relay: "relay",
 } as const;
@@ -102,6 +104,7 @@ type WinCheck = { readonly root: string; readonly userSid: string; readonly acl:
 const isUncPath = (path: string): boolean => /^[\\/]{2}(?![?.][\\/][A-Za-z]:)/.test(path);
 
 const DIRECTORY_ENTRIES: ReadonlySet<string> = new Set([
+  RUNNER_PATHS.git,
   RUNNER_PATHS.bodies, RUNNER_PATHS.briefs, RUNNER_PATHS.keys, RUNNER_PATHS.sock, RUNNER_PATHS.logs, RUNNER_PATHS.bin, RUNNER_PATHS.bun, RUNNER_PATHS.lanes,
 ]);
 /**
@@ -160,6 +163,20 @@ const walk = (dir: string, uid: number | undefined, top: boolean, executable = f
   if (dirname(dir) === join(root, RUNNER_PATHS.lanes)) return;
   for (const name of readdirSync(dir).sort()) {
     const path = join(dir, name);
+    /**
+     * Git creates ordinary files inside each private scratch directory. Its owner may finish during this walk,
+     * so check the shared parent alone and reap only scratch names whose process is known to have exited.
+     */
+    if (dir === join(root, RUNNER_PATHS.git)) {
+      const pid = /^call-([1-9]\d*)-[a-zA-Z0-9]+$/.exec(name)?.[1];
+      if (pid) {
+        try { process.kill(Number(pid), 0); }
+        catch (e) {
+          if (e instanceof Error && "code" in e && e.code === "ESRCH") rmSync(path, { recursive: true, force: true });
+        }
+        continue;
+      }
+    }
     // A socket left under `sock\` by a killed runner can't be lstat'd on Windows (EACCES); inspectWindows reads it.
     if (win && socketDirs(win.root).includes(dir) && lstatDenied(path)) { inspectWindows(path, win, "file"); continue; }
     const st = lstatSync(path);
@@ -237,13 +254,14 @@ const isDanglingLink = (path: string): boolean => {
 /** Creates a subdirectory of the runner directory with 0700, refusing an existing symlink in its place. */
 export const ensureRunnerSubdir = (dir: string, name: string, options: Pick<FsSafetyOptions, "platform"> = {}): string => {
   const path = join(dir, name);
-  let st: Stats | undefined;
-  try { st = lstatSync(path); } catch { st = undefined; }
-  if (!st) {
+  try {
     mkdirSync(path, { mode: RUNNER_DIR_MODE });
     if (!isWindows(options)) chmodSync(path, RUNNER_DIR_MODE);
     return path;
+  } catch (e) {
+    if (!(e instanceof Error && "code" in e && e.code === "EEXIST")) throw e;
   }
+  const st = lstatSync(path);
   if (st.isSymbolicLink()) throw new RunnerDirUnsafe(path, "symlink");
   if (!st.isDirectory()) throw new RunnerDirUnsafe(path, "not-directory");
   return path;

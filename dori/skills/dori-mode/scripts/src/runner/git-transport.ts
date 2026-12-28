@@ -1,12 +1,8 @@
 import { homedir } from "node:os";
-import type { Ran, Runner } from "../run.ts";
+import type { Runner } from "../run.ts";
 
 /** Nobody can answer a prompt of the supervisor or a runner, so git fails at once where it would ask for a sign-in. */
-const NON_INTERACTIVE = { GIT_TERMINAL_PROMPT: "0", GCM_INTERACTIVE: "never", GIT_SSH_COMMAND: "ssh -oBatchMode=yes" } as const;
-
-/** Runs a git command that reaches a remote, with this machine's own git sign-in and no prompt. */
-export const networkGit = (run: Runner, argv: readonly string[], timeoutMs: number): Promise<Ran> =>
-  run(argv, { timeoutMs, env: NON_INTERACTIVE });
+export const NON_INTERACTIVE = { GIT_TERMINAL_PROMPT: "0", GCM_INTERACTIVE: "never", GIT_SSH_COMMAND: "ssh -oBatchMode=yes" } as const;
 
 /**
  * Whether plain git on this machine has an https sign-in for github.com, which is what a lane's own git push and fetch

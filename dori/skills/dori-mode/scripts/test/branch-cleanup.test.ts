@@ -11,6 +11,7 @@ import { run as realRun, type Runner } from "../src/run.ts";
 import { SQLITE_FILE, SqliteStore } from "../src/store.ts";
 import { laneOps, type LaneOps } from "../src/lane-ops.ts";
 import type { RunnerCall } from "../src/runner/call.ts";
+import { defaultRunnerDir, RUNNER_PATHS } from "../src/runner/fs-safety.ts";
 import { laneGitEffect } from "../src/runner/lane-git.ts";
 import type { AnySupervisorControl, SupervisorCommandBodies } from "../src/runner/protocol.ts";
 import { answerQuery } from "../src/runner/queries.ts";
@@ -57,15 +58,18 @@ const runner = (): Runner => {
 /**
  * The lane facade over the runner's own code on this host: `q.lane.inspect`/`q.stat` answered by runner/queries.ts and
  * `lane.git` by runner/lane-git.ts, both running `run`, so git facts and cleanup are real; every other operation is
- * `base` (the fake World's). Each `lane.git` is recorded in `w.ops`.
+ * `base` (the fake World's). Each `lane.git` is recorded in `w.ops`. The runner directory is the test state's own.
  */
 const runnerGitOps = (run: Runner, base: LaneOps, w: World): LaneOps => {
+  const home = state.dir;
+  const runnerDir = defaultRunnerDir(home);
+  mkdirSync(runnerDir, { recursive: true });
   const call: RunnerCall = {
     query: async (_label, type, body) =>
-      (await answerQuery({ run, clock: fakeClock(T0), lane: () => undefined }, { type, body: { qid: "q", ...body } } as unknown as AnySupervisorControl)) as never,
+      (await answerQuery({ run, home, clock: fakeClock(T0), lane: () => undefined }, { type, body: { qid: "q", ...body } } as unknown as AnySupervisorControl)) as never,
     call: async (_label, type, body, opts) => {
       if (type !== "lane.git") throw new Error(`unexpected runner command ${type}`);
-      const r = await laneGitEffect(run, body as Omit<SupervisorCommandBodies["lane.git"], "cmdId">);
+      const r = await laneGitEffect({ run, dir: join(runnerDir, RUNNER_PATHS.git) }, body as Omit<SupervisorCommandBodies["lane.git"], "cmdId">);
       return { cmdId: opts?.cmdId ?? "-", state: "verified", detail: r.detail, result: r.result } as never;
     },
     connected: () => true,
@@ -89,7 +93,8 @@ const deps = (patch: Parameters<typeof depsFor>[3] = {}, run: Runner = runner())
   return { ...base, github, run, exists: undefined, ops: runnerGitOps(run, base.ops, world) };
 };
 const lane = (): Lane => ({ key: "demo-lane", title: "demo", thread: "none", pane: "w:p1", brief: "/b.md", done: "merged acme/app#7", cwd: wt, worktrees: [wt], openedAt: new Date(T0).toISOString() });
-const updateRefs = () => world.calls.filter((c) => c.includes("update-ref"));
+/** The local branch deletes; a remote delete also drops its remote-tracking ref, which is not one. */
+const updateRefs = () => world.calls.filter((c) => c.includes("update-ref") && c.includes("refs/heads/feat-x"));
 /** The close's cleanup lines, read from the registry receipt (the CLOSED line no longer carries it). */
 const receipt = async (key = "demo-lane"): Promise<string[]> => ((await deps().registry.read(key))?.receipt as { cleanup: string[] }).cleanup;
 /** The close (it queues the worktree and the branch), then one watcher pass (it removes and deletes): a lane's two cleanup stages. */
@@ -311,7 +316,7 @@ test("a sweep interrupted after the worktree went still deletes the branch on th
   expect((await closeLane(deps(), lane(), "manual")).closed).toBe(true);
   const live = runner();
   const crashing: Runner = async (argv, opts) => {
-    if (argv.includes("ls-remote")) throw new Error("killed");
+    if (argv.includes("rev-parse") && argv.at(-1) === "refs/heads/feat-x") throw new Error("killed");
     return live(argv, opts);
   };
   expect(await watchTick(deps({}, crashing))).toEqual(["LANE_WATCH_WARN demo-lane LANE_OP_FAILED runner=local killed"]);

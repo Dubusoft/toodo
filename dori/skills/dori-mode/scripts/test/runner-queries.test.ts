@@ -1,11 +1,12 @@
 import { expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
 import { LANE_DAG_MAX_BYTES, laneDagFile } from "../src/lane-dag.ts";
 
 import { run as realRun, type Ran, type Runner } from "../src/run.ts";
+import { defaultRunnerDir } from "../src/runner/fs-safety.ts";
 import type { RunnerControlBodies } from "../src/runner/protocol.ts";
 import { LaneFileError, treeDigest } from "../src/lane-file-contract.ts";
 import {
@@ -13,7 +14,7 @@ import {
   answerQuery,
 } from "../src/runner/queries.ts";
 import { sessionDirFor } from "../src/session-id.ts";
-import { fakeClock, fakeRunner, newWorld, WT } from "./fakes.ts";
+import { fakeClock, fakeRunner, newWorld } from "./fakes.ts";
 import { hcAnswer, newHcWorld } from "./runner-hc-world.ts";
 
 const T0 = 1_800_000_000_000;
@@ -128,21 +129,44 @@ test("laneInspect uses the lane identity guard before reading processes or resol
 
 test("laneInspect({git:true, done}) returns the worktrees with dirty/ahead and the Done checks", async () => {
   const w = inspectWorld();
-  const got = await laneInspect(depsOf(fakeRunner(w)), { key: "demo-lane", git: true, roots: ["/repo"], done: "merged o/r#1; closed o/r#2" });
-  expect(got.status).toBe("working");
-  expect(got.pane?.pane_id).toBe("hc:t1");
-  expect(got.cwd).toBe("/repo");
-  expect(got.cwdExists).toBe(true);
-  expect(got.git?.worktrees).toEqual([{ path: WT, branch: "demo-lane", exists: true, dirty: true, ahead: 3 }]);
-  expect(got.done).toEqual({
-    cwd: "/repo", fallback: false,
-    checks: ["merged o/r#1", "closed o/r#2"].map((signal) => ({ signal, ok: false,
-      detail: "GitHub signals are checked by the supervisor, not the runner",
-      error: "GitHub signals are checked by the supervisor, not the runner" })),
-  });
-  expect(w.calls.some((c) => c.join(" ") === `git -C ${WT} status --porcelain --untracked-files=normal`)).toBe(true);
-  expect(w.calls.some((c) => c[0] === "gh")).toBe(false);
-});
+  const home = mkdtempSync(join(realpathSync(tmpdir()), "lane-inspect-"));
+  try {
+    mkdirSync(defaultRunnerDir(home), { recursive: true });
+    const repo = join(home, "repo");
+    const wt = join(home, "demo-lane");
+    const git = async (...args: string[]) => {
+      const r = await realRun(["git", "-c", "user.name=t", "-c", "user.email=t@t", ...args]);
+      expect(r.code, r.err).toBe(0);
+      return r.out.trim();
+    };
+    await git("init", "-q", "-b", "main", repo);
+    await git("-C", repo, "commit", "-qm", "one", "--allow-empty");
+    await git("-C", repo, "worktree", "add", "-q", "-b", "demo-lane", wt);
+    for (const n of ["two", "three"]) await git("-C", wt, "commit", "-qm", n, "--allow-empty");
+    const head = await git("-C", wt, "rev-parse", "HEAD");
+    writeFileSync(join(wt, "a.ts"), "work");
+    const run: Runner = (argv, opts) => {
+      if (argv[0] !== "git") return fakeRunner(w)(argv, opts);
+      w.calls.push([...argv]);
+      return realRun(argv, opts);
+    };
+    const deps = depsOf(run, { home, lane: () => ({ pane: "hc:t1", cwd: repo }) });
+    const got = await laneInspect(deps, { key: "demo-lane", git: true, roots: [repo], done: "merged o/r#1; closed o/r#2" });
+    expect(got.status).toBe("working");
+    expect(got.pane?.pane_id).toBe("hc:t1");
+    expect(got.cwd).toBe(repo);
+    expect(got.cwdExists).toBe(true);
+    expect(got.git?.worktrees).toEqual([{ path: wt, branch: "demo-lane", head, exists: true, dirty: true, ahead: 3 }]);
+    expect(got.done).toEqual({
+      cwd: repo, fallback: false,
+      checks: ["merged o/r#1", "closed o/r#2"].map((signal) => ({ signal, ok: false,
+        detail: "GitHub signals are checked by the supervisor, not the runner",
+        error: "GitHub signals are checked by the supervisor, not the runner" })),
+    });
+    expect(w.calls.some((c) => c.includes("status") && c.includes("--untracked-files=normal"))).toBe(true);
+    expect(w.calls.some((c) => c[0] === "gh")).toBe(false);
+  } finally { rmSync(home, { recursive: true, force: true }); }
+}, 30_000);
 
 test("laneInspect runs Done checks in doneCwd when the lane cwd is gone (fallback), and with no record reads missing", async () => {
   const w = inspectWorld();

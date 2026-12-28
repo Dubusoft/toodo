@@ -2,8 +2,10 @@ import { appendFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFile
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 import { repoFromRemoteUrl } from "../git-remote.ts";
-import type { Runner } from "../run.ts";
-import { networkGit } from "./git-transport.ts";
+import type { Ran, Runner } from "../run.ts";
+import {
+  addWorktree, deleteRemoteBranch, fetchRefs, type GitPort, localGit, lsRemoteHead, readChanges, removeWorktree, restoreFile,
+} from "./clean-git.ts";
 import type { CommandResults, LaneGitOp, LaneInspection, SupervisorCommandBodies } from "./protocol.ts";
 
 /**
@@ -13,16 +15,16 @@ import type { CommandResults, LaneGitOp, LaneInspection, SupervisorCommandBodies
  * Discovery and the unpushed-work reads are copied from done-flow.ts (`discoverWorktrees`, `unpushedWorkIn`).
  * Only git reaches origin (the `ahead` read's refresh fetch, `fetch-branch` and `remote-branch-delete`); GitHub's API
  * stays with the supervisor.
+ *
+ * A lane can write its repository's config, attributes and hooks, and this git runs outside its sandbox. Whatever can
+ * run a filter or reach a remote therefore goes through clean-git.ts, which never loads that config; only reads and ref
+ * changes that do neither run in the lane's own repository (`localGit`).
  */
 
 /** `lane.git` output (`out`, `err`) is capped at this many bytes each. */
 export const GIT_OUTPUT_CAP = 4096;
-/** A single git read. */
+/** A single local git call. */
 const GIT_TIMEOUT_MS = 30_000;
-/** A `push` (remote delete). */
-const GIT_PUSH_TIMEOUT_MS = 60_000;
-/** A `git fetch` from origin. */
-const GIT_FETCH_TIMEOUT_MS = 120_000;
 
 /** `text` cut to at most `GIT_OUTPUT_CAP` UTF-8 bytes (never inside a character). */
 export const capOutput = (text: string): string => {
@@ -83,23 +85,20 @@ const withoutMigrations = (text: string): Record<string, unknown> | undefined =>
  * What omo itself left in worktree `path` when that is all of its changes, else undefined: untracked
  * `.omo/omo.jsonc.bak.*` backups (gitignored ones are not changes), and `.omo/omo.jsonc` modified in the worktree only
  * (nothing staged) while it equals HEAD's once the top-level `_migrations` key is dropped from both. Any other change, a
- * staged one, a config HEAD lacks or one that does not parse is real work, and so is any git read that fails.
+ * staged one, a config that is deleted, untracked or does not parse is real work, and so is any git read that fails.
  */
-export const omoNoise = async (run: Runner, path: string): Promise<{ readonly config: boolean; readonly backups: readonly string[] } | undefined> => {
-  const names = async (...args: string[]): Promise<string[] | undefined> => {
-    const r = await run(["git", "-C", path, ...args], { timeoutMs: GIT_TIMEOUT_MS });
-    return r.code === 0 ? r.out.split("\n").filter((line) => line !== "") : undefined;
-  };
-  const staged = await names("diff", "--cached", "--name-only");
-  if (!staged || staged.length) return undefined;
-  const changed = await names("diff", "--name-only");
-  if (!changed || changed.some((p) => p !== OMO_CONFIG)) return undefined;
-  const untracked = await names("ls-files", "--others", "--exclude-standard");
-  if (!untracked || !untracked.every((p) => OMO_BACKUP.test(p))) return undefined;
-  const config = changed.length > 0;
-  if (!config && !untracked.length) return undefined;
+export const omoNoise = async (port: GitPort, path: string): Promise<{ readonly config: boolean; readonly backups: readonly string[] } | undefined> => {
+  const changes = await readChanges(port, path, "all");
+  if (!changes.ok || !changes.entries.length) return undefined;
+  const backups: string[] = [];
+  let config = false;
+  for (const { xy, path: file } of changes.entries) {
+    if (xy === "??" && OMO_BACKUP.test(file)) backups.push(file);
+    else if (xy.startsWith(" ") && file === OMO_CONFIG) config = true;
+    else return undefined;
+  }
   if (config) {
-    const head = await run(["git", "-C", path, "show", `HEAD:${OMO_CONFIG}`], { timeoutMs: GIT_TIMEOUT_MS });
+    const head = await localGit(port.run)(["git", "-C", path, "show", `HEAD:${OMO_CONFIG}`], { timeoutMs: GIT_TIMEOUT_MS });
     if (head.code !== 0) return undefined;
     let work: string;
     try { work = readFileSync(join(path, OMO_CONFIG), "utf8"); } catch { return undefined; }
@@ -107,36 +106,36 @@ export const omoNoise = async (run: Runner, path: string): Promise<{ readonly co
     const current = withoutMigrations(work);
     if (!committed || !current || !Bun.deepEquals(committed, current)) return undefined;
   }
-  return { config, backups: untracked };
+  return { config, backups };
 };
 
 type WorktreeFacts = LaneInspection extends { readonly git?: infer G } ? G extends { readonly worktrees: readonly (infer W)[] } ? W : never : never;
 
 /**
  * One worktree's state: `dirty` (tracked changes or untracked files, gitignored ones excluded: a close would delete
- * them with the worktree; omo's own config migration and its backups (`omoNoise`) are not work) and `ahead` (commits on HEAD that no remote has: when the local remote-tracking refs claim some, origin is fetched first (no prune, so
- * it only adds reachability) and they are recounted; a failed fetch keeps the first count). A missing worktree is `exists: false`; an
- * unreadable one carries `error`.
+ * them with the worktree; omo's own config migration and its backups (`omoNoise`) are not work) and `ahead` (commits on
+ * HEAD that no remote has: when the local remote-tracking refs claim some, every branch of origin is fetched first (no
+ * prune, so it only adds reachability) and they are recounted; a failed fetch, or no origin, keeps the first count). A
+ * missing worktree is `exists: false`; an unreadable one carries `error`.
  */
-export const worktreeState = async (run: Runner, wt: ListedWorktree, exists: (path: string) => boolean): Promise<WorktreeFacts> => {
+export const worktreeState = async (port: GitPort, wt: ListedWorktree, exists: (path: string) => boolean): Promise<WorktreeFacts> => {
   const base = { path: wt.path, ...(wt.branch ? { branch: wt.branch } : {}), ...(wt.head ? { head: wt.head } : {}) };
   if (!exists(wt.path)) return { ...base, exists: false };
-  const dirty = await run(["git", "-C", wt.path, "status", "--porcelain", "--untracked-files=normal"], { timeoutMs: GIT_TIMEOUT_MS });
-  const countAhead = () => run(["git", "-C", wt.path, "rev-list", "--count", "HEAD", "--not", "--remotes"], { timeoutMs: GIT_TIMEOUT_MS });
+  const changes = await readChanges(port, wt.path, "normal");
+  const countAhead = () => localGit(port.run)(["git", "-C", wt.path, "rev-list", "--count", "HEAD", "--not", "--remotes"], { timeoutMs: GIT_TIMEOUT_MS });
   let ahead = await countAhead();
-  if (dirty.code === 0 && ahead.code === 0 && Number(ahead.out.trim()) > 0
-    && (await run(["git", "-C", wt.path, "remote", "get-url", "origin"], { timeoutMs: GIT_TIMEOUT_MS })).code === 0
-    && (await networkGit(run, ["git", "-C", wt.path, "fetch", "--quiet", "--no-tags", "origin"], GIT_FETCH_TIMEOUT_MS)).code === 0) {
+  if (changes.ok && ahead.code === 0 && Number(ahead.out.trim()) > 0
+    && (await fetchRefs(port, wt.path, "origin", ["+refs/heads/*:refs/remotes/origin/*"])).code === 0) {
     const refreshed = await countAhead();
     if (refreshed.code === 0) ahead = refreshed;
   }
   const count = Number(ahead.out.trim());
-  if (dirty.code !== 0 || ahead.code !== 0 || !Number.isSafeInteger(count)) {
-    const why = (dirty.code !== 0 ? dirty.err || dirty.out : ahead.err || ahead.out).trim().slice(0, 160) || "git state unreadable";
+  if (!changes.ok || ahead.code !== 0 || !Number.isSafeInteger(count)) {
+    const why = (!changes.ok ? changes.err : ahead.err || ahead.out).trim().slice(0, 160) || "git state unreadable";
     return { ...base, exists: true, error: why };
   }
-  const changed = dirty.out.trim() !== "" && !(await omoNoise(run, wt.path));
-  return { ...base, exists: true, dirty: changed, ahead: count };
+  const dirty = changes.entries.length > 0 && !(await omoNoise(port, wt.path));
+  return { ...base, exists: true, dirty, ahead: count };
 };
 
 const gitLine = async (run: Runner, cwd: string, args: readonly string[]): Promise<string | undefined> => {
@@ -154,14 +153,14 @@ const plainRef = (name: string): boolean => name.length > 0 && !name.startsWith(
  * ref) is local absence; any other failed read, local or remote, leaves the branch out of the answer: unknown, which the
  * supervisor keeps (never "absent", so never "already gone" or past the remote-tip gate).
  */
-export const branchPresence = async (run: Runner, cwd: string, branches: readonly string[]): Promise<Record<string, { local: boolean; remote: boolean }>> => {
+export const branchPresence = async (port: GitPort, cwd: string, branches: readonly string[]): Promise<Record<string, { local: boolean; remote: boolean }>> => {
   const out: Record<string, { local: boolean; remote: boolean }> = {};
   for (const b of branches) {
     if (!plainRef(b)) { out[b] = { local: false, remote: false }; continue; }
-    const local = await run(["git", "-C", cwd, "rev-parse", "--verify", "--quiet", `refs/heads/${b}`], { timeoutMs: GIT_TIMEOUT_MS });
+    const local = await localGit(port.run)(["git", "-C", cwd, "rev-parse", "--verify", "--quiet", `refs/heads/${b}`], { timeoutMs: GIT_TIMEOUT_MS });
     const missing = local.code === 1 && !local.timedOut && local.err.trim() === "";
     if (local.code !== 0 && !missing) continue;
-    const remote = await networkGit(run, ["git", "-C", cwd, "ls-remote", "--heads", "origin", `refs/heads/${b}`], GIT_TIMEOUT_MS);
+    const remote = await lsRemoteHead(port, cwd, b);
     if (remote.code !== 0) continue;
     out[b] = { local: local.code === 0, remote: remote.out.trim() !== "" };
   }
@@ -178,18 +177,19 @@ type GitFactsInput = {
 };
 
 /** The `git` section of a `q.lane.inspect` answer. */
-export const gitFacts = async (run: Runner, input: GitFactsInput): Promise<NonNullable<LaneInspection["git"]>> => {
+export const gitFacts = async (port: GitPort, input: GitFactsInput): Promise<NonNullable<LaneInspection["git"]>> => {
+  const run = localGit(port.run);
   const exists = input.exists ?? existsSync;
   const roots = [...(input.cwd ? [input.cwd] : []), ...(input.roots ?? [])];
   const listed = await discoverWorktrees(run, input.key, roots);
   const worktrees: WorktreeFacts[] = [];
-  for (const wt of listed) worktrees.push(await worktreeState(run, wt, exists));
+  for (const wt of listed) worktrees.push(await worktreeState(port, wt, exists));
   const cwd = input.cwd;
   const toplevel = cwd ? await gitLine(run, cwd, ["rev-parse", "--show-toplevel"]) : undefined;
   const origin = cwd ? await gitLine(run, cwd, ["remote", "get-url", "origin"]) : undefined;
   const branch = cwd ? await gitLine(run, cwd, ["symbolic-ref", "--quiet", "--short", "HEAD"]) : undefined;
   const where = cwd ?? input.roots?.[0];
-  const branches = input.branches?.length && where ? await branchPresence(run, where, input.branches) : undefined;
+  const branches = input.branches?.length && where ? await branchPresence(port, where, input.branches) : undefined;
   return {
     ...(toplevel ? { toplevel } : {}), ...(origin ? { origin } : {}), ...(branch ? { branch } : {}),
     worktrees, ...(branches ? { branches } : {}),
@@ -206,18 +206,20 @@ export class LaneGitError extends Error {
 
 type GitBody = Omit<SupervisorCommandBodies["lane.git"], "cmdId">;
 /** A `lane.git` body that runs git (every op but `leftover-remove`). */
-type GitArgvBody = GitBody & { readonly op: Exclude<LaneGitOp, "leftover-remove"> };
+type GitOpBody = GitBody & { readonly op: Exclude<LaneGitOp, "leftover-remove"> };
 
 /** A full commit id (SHA-1 or SHA-256 hex). */
 const fullSha = (sha: string): boolean => /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i.test(sha);
 
 /**
- * The argv of one `lane.git` op, run in `root`. Throws `LaneGitError` for a missing or option-like field. A branch
- * delete with `sha` is branch-cleanup.ts's compare-and-delete: `update-ref -d refs/heads/<branch> <sha>` locally and
- * `push --force-with-lease=refs/heads/<branch>:<sha> <remote> :refs/heads/<branch>` remotely, so a branch that moved
- * off `sha` is kept; without `sha` the delete is unconditional.
+ * One `lane.git` op as the call that runs it in `root`. The body is checked here, before that call and anything laneGit
+ * does ahead of it: a missing or option-like field throws `LaneGitError`. A branch delete with `sha` is
+ * branch-cleanup.ts's compare-and-delete: `update-ref -d refs/heads/<branch> <sha>` locally and a push with
+ * `--force-with-lease=refs/heads/<branch>:<sha>` remotely, so a branch that moved off `sha` is kept; without `sha` the
+ * delete is unconditional.
  */
-export const gitOpArgv = (body: GitArgvBody): string[] => {
+const gitOp = (port: GitPort, body: GitOpBody): (() => Promise<Ran>) => {
+  const local = (...args: string[]) => localGit(port.run)(["git", "-C", body.root, ...args], { timeoutMs: GIT_TIMEOUT_MS });
   const sha = (): string | undefined => {
     if (body.sha === undefined) return undefined;
     if (!fullSha(body.sha)) throw new LaneGitError(`sha ${JSON.stringify(body.sha)} is not a full commit id`);
@@ -234,24 +236,28 @@ export const gitOpArgv = (body: GitArgvBody): string[] => {
     case "fetch-branch": {
       const remote = need("remote");
       const branch = need("branch");
-      return ["git", "-C", body.root, "fetch", "--end-of-options", remote, `+refs/heads/${branch}:refs/remotes/${remote}/${branch}`];
+      return () => fetchRefs(port, body.root, remote, [`+refs/heads/${branch}:refs/remotes/${remote}/${branch}`]);
     }
-    case "worktree-add": return ["git", "-C", body.root, "worktree", "add", "--detach", need("path"), need("ref")];
-    case "worktree-prune": return ["git", "-C", body.root, "worktree", "prune"];
-    case "worktree-remove": return ["git", "-C", body.root, "worktree", "remove", need("path")];
+    case "worktree-add": {
+      const path = need("path");
+      const ref = need("ref");
+      return () => addWorktree(port, body.root, path, ref, GIT_TIMEOUT_MS);
+    }
+    case "worktree-prune": return () => local("worktree", "prune");
+    case "worktree-remove": {
+      const path = need("path");
+      return () => removeWorktree(port, body.root, path, GIT_TIMEOUT_MS);
+    }
     case "branch-delete": {
       const branch = need("branch");
       const at = sha();
-      return at ? ["git", "-C", body.root, "update-ref", "-d", `refs/heads/${branch}`, at] : ["git", "-C", body.root, "branch", "-D", branch];
+      return () => at ? local("update-ref", "-d", `refs/heads/${branch}`, at) : local("branch", "-D", branch);
     }
     case "remote-branch-delete": {
       const branch = need("branch");
       const remote = need("remote");
       const at = sha();
-      const ref = `refs/heads/${branch}`;
-      return at
-        ? ["git", "-C", body.root, "push", `--force-with-lease=${ref}:${at}`, remote, `:${ref}`]
-        : ["git", "-C", body.root, "push", remote, `:${ref}`];
+      return () => deleteRemoteBranch(port, body.root, remote, branch, at);
     }
   }
 };
@@ -276,7 +282,8 @@ const strictlyUnder = (root: string, path: string): boolean => {
 };
 
 /** A directory with its own .git may be a lane clone. Git only removes linked worktrees. */
-const removeLaneClone = async (run: Runner, path: string, worktreeRoot: string): Promise<CommandResults["lane.git"] | undefined> => {
+const removeLaneClone = async (port: GitPort, path: string, worktreeRoot: string): Promise<CommandResults["lane.git"] | undefined> => {
+  const run = localGit(port.run);
   const refuse = (why: string) => ({ code: 1, out: "", err: capOutput(`${LANE_GIT_REFUSED} ${path}: ${why}`) });
   try {
     const target = resolve(path);
@@ -303,8 +310,8 @@ const removeLaneClone = async (run: Runner, path: string, worktreeRoot: string):
     if (!await gitLine(run, real, ["for-each-ref", "--count=1", "--contains=HEAD", "--format=%(refname)", "refs/remotes/"])) {
       return refuse("HEAD is not contained in a remote-tracking ref");
     }
-    const status = await run(["git", "-C", real, "status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=none"], { timeoutMs: GIT_TIMEOUT_MS });
-    if (status.code !== 0 || status.out !== "") return refuse("dirty or unreadable working tree");
+    const changes = await readChanges(port, real, "normal");
+    if (!changes.ok || changes.entries.length) return refuse("dirty or unreadable working tree");
 
     // The Git reads yield; recheck that the same directories are still at the checked paths before deleting.
     const sameDir = (at: string, before: typeof stat): boolean => {
@@ -325,27 +332,25 @@ const removeLaneClone = async (run: Runner, path: string, worktreeRoot: string):
  * an unknown branch) is `code != 0`, not a throw, so the supervisor's read-back decides. Only an unusable body throws.
  * A branch delete (local or remote) first reads the repository's complete worktree list and is refused, as data, while
  * the branch is checked out anywhere or the list is unreadable. A configured worktree root allows removal of a safe
- * standalone clone. Otherwise a worktree remove first undoes `omoNoise` and leaves the decision to git.
+ * standalone clone. Otherwise a worktree remove first undoes `omoNoise` and leaves the decision to `removeWorktree`.
  */
-export const laneGit = async (run: Runner, body: GitBody, worktreeRoot?: string): Promise<CommandResults["lane.git"]> => {
+export const laneGit = async (port: GitPort, body: GitBody, worktreeRoot?: string): Promise<CommandResults["lane.git"]> => {
   if (body.op === "leftover-remove") return removeLeftover(body.path ?? "");
-  const argv = gitOpArgv({ ...body, op: body.op });
+  const act = gitOp(port, { ...body, op: body.op });
   if (body.op === "worktree-remove" && body.path) {
     if (worktreeRoot && isAbsolute(body.path)) {
-      const clone = await removeLaneClone(run, body.path, worktreeRoot);
+      const clone = await removeLaneClone(port, body.path, worktreeRoot);
       if (clone) return clone;
     }
-    await dropOmoNoise(run, body.path);
+    await dropOmoNoise(port, body.path);
   }
   if ((body.op === "branch-delete" || body.op === "remote-branch-delete") && body.branch) {
-    const held = await branchHeld(run, body.root, body.branch);
+    const held = await branchHeld(localGit(port.run), body.root, body.branch);
     if (held) return { code: 1, out: "", err: capOutput(held) };
   }
-  const r = body.op === "remote-branch-delete" ? await networkGit(run, argv, GIT_PUSH_TIMEOUT_MS)
-    : body.op === "fetch-branch" ? await networkGit(run, argv, GIT_FETCH_TIMEOUT_MS)
-    : await run(argv, { timeoutMs: GIT_TIMEOUT_MS });
+  const r = await act();
   if (body.op === "worktree-add" && body.path && r.code === 0) {
-    const named = await writeMemoryName(run, body.path);
+    const named = await writeMemoryName(localGit(port.run), body.path);
     return { code: 0, out: capOutput([r.out.trimEnd(), named.out].filter(Boolean).join("\n")), err: capOutput([r.err.trimEnd(), named.err].filter(Boolean).join("\n")) };
   }
   return { code: r.code, out: capOutput(r.out), err: capOutput(r.err) };
@@ -397,11 +402,11 @@ const writeMemoryName = async (run: Runner, path: string): Promise<{ readonly ou
 };
 
 /** Restores omo's migrated config to HEAD and deletes its backups in worktree `path`, when they are its only changes. */
-const dropOmoNoise = async (run: Runner, path: string): Promise<void> => {
-  const noise = await omoNoise(run, path);
+const dropOmoNoise = async (port: GitPort, path: string): Promise<void> => {
+  const noise = await omoNoise(port, path);
   if (!noise) return;
   for (const backup of noise.backups) rmSync(join(path, backup), { force: true });
-  if (noise.config) await run(["git", "-C", path, "checkout", "--", OMO_CONFIG], { timeoutMs: GIT_TIMEOUT_MS });
+  if (noise.config) await restoreFile(port, path, OMO_CONFIG);
 };
 
 /** The files omo writes in `.omo`: its config and the config's migration backups. */
@@ -438,8 +443,8 @@ export const removeLeftover = (path: string): CommandResults["lane.git"] => {
 };
 
 /** The `lane.git` effect output: the detail line for the command record, with the structured result. */
-export const laneGitEffect = async (run: Runner, body: GitBody, worktreeRoot?: string): Promise<{ readonly detail: string; readonly result: CommandResults["lane.git"] }> => {
-  const result = await laneGit(run, body, worktreeRoot);
+export const laneGitEffect = async (port: GitPort, body: GitBody, worktreeRoot?: string): Promise<{ readonly detail: string; readonly result: CommandResults["lane.git"] }> => {
+  const result = await laneGit(port, body, worktreeRoot);
   const target = body.op === "worktree-remove" || body.op === "leftover-remove" ? body.path : body.branch;
   return { detail: `git ${body.op} ${target ?? ""} exit ${result.code}`.replace(/\s+/g, " "), result };
 };

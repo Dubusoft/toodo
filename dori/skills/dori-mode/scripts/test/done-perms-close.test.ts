@@ -8,6 +8,7 @@ import { type Lane, statusOf } from "../src/registry.ts";
 import { run, type Runner } from "../src/run.ts";
 import { laneOps, type LaneOps } from "../src/lane-ops.ts";
 import type { RunnerCall } from "../src/runner/call.ts";
+import { defaultRunnerDir, RUNNER_PATHS } from "../src/runner/fs-safety.ts";
 import { laneGitEffect } from "../src/runner/lane-git.ts";
 import type { AnySupervisorControl, SupervisorCommandBodies } from "../src/runner/protocol.ts";
 import { answerQuery } from "../src/runner/queries.ts";
@@ -27,15 +28,18 @@ const removes = () => world.ops.filter((e) => e.op === "git" && (e.args as { op:
 /**
  * The lane facade over the runner's own code on this host: `q.lane.inspect`/`q.stat` answered by runner/queries.ts and
  * `lane.git` by runner/lane-git.ts, both running `run`, so git facts and cleanup are real; every other operation is
- * `base` (the fake World's). Each `lane.git` is recorded in `w.ops`.
+ * `base` (the fake World's). Each `lane.git` is recorded in `w.ops`. The runner directory is the test state's own.
  */
 const runnerGitOps = (run: Runner, base: LaneOps, w: World): LaneOps => {
+  const home = state.dir;
+  const runnerDir = defaultRunnerDir(home);
+  mkdirSync(runnerDir, { recursive: true });
   const call: RunnerCall = {
     query: async (_label, type, body) =>
-      (await answerQuery({ run, clock: fakeClock(T0), lane: () => undefined }, { type, body: { qid: "q", ...body } } as unknown as AnySupervisorControl)) as never,
+      (await answerQuery({ run, home, clock: fakeClock(T0), lane: () => undefined }, { type, body: { qid: "q", ...body } } as unknown as AnySupervisorControl)) as never,
     call: async (_label, type, body, opts) => {
       if (type !== "lane.git") throw new Error(`unexpected runner command ${type}`);
-      const r = await laneGitEffect(run, body as Omit<SupervisorCommandBodies["lane.git"], "cmdId">);
+      const r = await laneGitEffect({ run, dir: join(runnerDir, RUNNER_PATHS.git) }, body as Omit<SupervisorCommandBodies["lane.git"], "cmdId">);
       return { cmdId: opts?.cmdId ?? "-", state: "verified", detail: r.detail, result: r.result } as never;
     },
     connected: () => true,
