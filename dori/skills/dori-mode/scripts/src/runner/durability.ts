@@ -1,6 +1,7 @@
 import type {
   CommandOutcome, CommandResults, CommandStatusState, RunnerEventBodies, SupervisorCommand,
 } from "./protocol.ts";
+import { pidAlive } from "../heavy-slot.ts";
 import type { RunnerState } from "./state.ts";
 
 /**
@@ -10,7 +11,8 @@ import type { RunnerState } from "./state.ts";
  * - Runner side, after reconciling unfinished launch lines: a present start is verified and its recorded
  *   `lane.started` announced again. Only a proven absence with no record permits a start retry. Recovery can
  *   resume directly because it leaves live and starting agents alone. Both need a recent, stored command frame;
- *   a retry keeps the original intent pending until the normal dispatcher answers it.
+ *   a retry keeps the original intent pending until the normal dispatcher answers it. A `job.run` is never retried
+ *   here: it is ambiguous once its process is gone, and the supervisor decides whether to send another.
  * - Supervisor side, after its own restart: an `attempted` command is read back with `cmd.status`. A runner that holds
  *   no record of it (`unknown`) is never sent the same command again: the supervisor asks `lane.observe` and decides
  *   from that observation with the same three outcomes. `ambiguous` becomes `OPERATION_AMBIGUOUS` for the lead.
@@ -60,6 +62,8 @@ type ResolveDeps = {
   /** The pane and tab of lane `key`'s record in this runner's `lanes.json`, or undefined when it holds none. */
   readonly recorded: (key: string) => { readonly pane: string; readonly tab: string } | undefined;
   readonly publish: (body: RunnerEventBodies["cmd.result"]) => void;
+  /** Whether a command an earlier boot started still runs. */
+  readonly alive?: (pid: number) => boolean;
 };
 
 export const resolveInterrupted = async (deps: ResolveDeps): Promise<string[]> => {
@@ -68,6 +72,21 @@ export const resolveInterrupted = async (deps: ResolveDeps): Promise<string[]> =
     let outcome: CommandOutcome = "ambiguous";
     let detail = `interrupted ${row.type}; nothing to observe`;
     let result: CommandResults["lane.start"] | undefined;
+    if (row.type === "job.run" && row.job) {
+      const { pid, until } = row.job;
+      // The command may outlive the runner (macOS keeps it): an answer while it runs would let a second run overlap it.
+      const resume = (): boolean => {
+        const running = (deps.alive ?? pidAlive)(pid);
+        if (running && deps.now() < until) return false;
+        const state = running ? "failed" : "ambiguous";
+        const detail = running ? "interrupted job.run; its command still runs past its timeout" : "interrupted job.run; its command is gone";
+        deps.state.recordResult(row.cmdId, state, detail);
+        deps.publish({ cmdId: row.cmdId, cmdSeq: row.cmdSeq, state, detail });
+        return true;
+      };
+      if (!resume()) deps.waiting.add(resume);
+      continue;
+    }
     if (row.type === "lane.start" && row.key) {
       const sighting = await deps.observeLane(row.key).catch((): LaneSighting => ({ seen: "unknown" }));
       outcome = fromObservation(sighting.seen);

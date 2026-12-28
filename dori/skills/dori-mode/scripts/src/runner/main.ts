@@ -99,6 +99,8 @@ export const runnerEffects = (deps: {
   readonly worktreeRoot?: () => string | undefined;
   /** Where wait.result and job.result go; a caller that never receives those commands may omit it. */
   readonly publish?: ConstructorParameters<typeof RunnerLanes>[0]["publish"];
+  /** Ties job.run to a restart of this runner; without it an interrupted job is settled at the next boot unwatched. */
+  readonly jobs?: Pick<Parameters<typeof jobRunEffect>[0], "started" | "stopping">;
   /** Runs tool.job, tool.answer and tool.cancel; a caller that never receives those commands may omit it. */
   readonly toolJobs?: RunnerToolJobs;
   /** Runs omo.config.set; a caller that never receives it may omit it. */
@@ -146,7 +148,7 @@ export const runnerEffects = (deps: {
   },
   "lane.observe": async (command) => deps.lanes.observe(command.body.key),
   "wait.check": waitCheckEffect({ run: deps.run, publish: effectPublish }),
-  "job.run": jobRunEffect({ run: deps.run, publish: effectPublish }),
+  "job.run": jobRunEffect({ run: deps.run, publish: effectPublish, ...deps.jobs }),
   "tool.job": async (command) => toolJobs().start(command.body),
   "tool.answer": async (command) => toolJobs().answer(command.body.job, command.body.value),
   "tool.cancel": async (command) => toolJobs().cancel(command.body.job),
@@ -323,6 +325,7 @@ const serveMain = async (values: { label?: string; enroll?: boolean; "enroll-onl
       publish: (body) => { client?.publish("cmd.result", body); },
       effects: runnerEffects({
         lanes: runnerLanes, guard, run, publish, toolJobs, omoConfig, worktreeRoot: () => effectiveWorktreeRoot(policy),
+        jobs: { started: (cmdId, job) => { state.recordJob(cmdId, job); }, stopping: () => controller.signal.aborted },
         // A worker's service starts bin/dori.js again once this process exits, so the new bundle runs after the last part.
         ...(remote ? {
           upgrade: (part: Omit<SupervisorCommandBodies["runner.upgrade"], "cmdId">) => {
