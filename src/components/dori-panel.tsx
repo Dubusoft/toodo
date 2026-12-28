@@ -9,7 +9,7 @@ import { Quota, STALE_AFTER_MS, SupervisorStatusPanel, age, useNow } from "@/com
 import type { DoriConfigEntry } from "@/lib/dori-config";
 import { useMessages } from "@/lib/i18n";
 import { supervisorDown, useHostSupervisor, useRecheckHostSupervisor } from "@/web/host-status";
-import { useSupervisorStatus, workingLanes } from "@/web/supervisor-status";
+import { reopenSupervisorStatus, useSupervisorStatus, workingLanes } from "@/web/supervisor-status";
 
 /** How long the summary says it is checking before it says Dori has not reported. */
 const FIRST_REPORT_WAIT_MS = 30_000;
@@ -143,12 +143,19 @@ function BehaviorSettings() {
 export function DoriPanel({ active, onOpenChat }: { active: boolean; onOpenChat: () => void }) {
   const m = useMessages();
   const dori = useDoriConfig().data;
-  // A new key makes the summary follow Dori's status anew: the stream reopens and the wait for its first report restarts.
+  // Retry reopens the status stream, which other views share, and a new key restarts the summary's wait for a report.
   const [attempt, setAttempt] = useState(0);
   return (
     <section aria-label={m.settings.sections.dori} className="break-words-keep flex flex-col gap-6 text-sm">
       <Block title={m.settings.doriPanel.status}>
-        <StatusSummary key={attempt} active={active} onRetry={() => setAttempt((n) => n + 1)} />
+        <StatusSummary
+          key={attempt}
+          active={active}
+          onRetry={() => {
+            reopenSupervisorStatus();
+            setAttempt((n) => n + 1);
+          }}
+        />
       </Block>
       <Block title={m.settings.schedules.title}>
         <SchedulesPanel active={active} onOpenChat={onOpenChat} />
