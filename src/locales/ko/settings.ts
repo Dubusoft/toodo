@@ -18,7 +18,6 @@ export const settings: Partial<Messages["settings"]> = {
     connections: "외부 AI 연결",
     dori: "Dori",
     machines: "작업용 컴퓨터",
-    guidelines: "AI 지침",
     backups: "백업 및 복원",
     trash: "휴지통",
     advanced: "고급",
@@ -259,9 +258,6 @@ export const settings: Partial<Messages["settings"]> = {
       skipped: (count: number) => `놓친 ${count}회 건너뜀`,
     },
     resultDetail: (raw: string) => `자세한 내용: ${raw}`,
-  },
-  guidelinesPanel: {
-    intro: "연결한 AI 에이전트를 위한 규칙과 기록입니다. 에이전트는 태스크를 시작하기 전에 그 워크스페이스의 지침과 함께 이것을 읽습니다. 에이전트는 읽기만 할 수 있고, 바꾸는 것은 여기에서만 할 수 있습니다.",
   },
   archivePanel: {
     intro: "삭제한 워크스페이스와 태스크는 기록과 함께 이곳에 남아 있고, 리뷰 화면의 완료 기록과 통계에도 계속 포함됩니다. 복원하거나 영구 삭제할 수 있습니다.",

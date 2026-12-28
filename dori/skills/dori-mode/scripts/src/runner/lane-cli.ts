@@ -21,7 +21,7 @@ import type { Connector, Transport } from "./transport.ts";
 /**
  * The `dori` a lane runs on a worker machine (design 3.4): the runner bundle in lane mode, set by `DORI_LANE_KEY`. It
  * takes only `report` (and `report ack <id>`), `claim-done`, `lane status`, `heavy`, `secret names|env|exec|run`
- * (run alias `host <op>`) and the read-only `toodo get|search|guidelines`, and only for the lane's own key; any other
+ * (run alias `host <op>`) and the read-only `toodo get|search`, and only for the lane's own key; any other
  * subcommand exits 2 with `DORI_CLI_LANE_ONLY <cmd>`, a removed one with `DORI_CLI_REMOVED` and what replaces it
  * (REMOVED_COMMANDS). A report goes to the runner's lane socket with the lane's token, read from the file
  * `DORI_LANE_TOKEN_FILE` names (or, for a lane an older runner started, `DORI_LANE_TOKEN` itself), so the runner
@@ -216,10 +216,10 @@ const checkedGrant = async (deps: LaneCliDeps, key: string, exec: boolean, comma
   }
 };
 
-const LANE_ONLY_TEXT = "inside a lane dori takes only report, claim-done, report ack, lane status and heavy, plus secret names|env|exec|run (run alias host <op>) and toodo get|search|guidelines";
+const LANE_ONLY_TEXT = "inside a lane dori takes only report, claim-done, report ack, lane status and heavy, plus secret names|env|exec|run (run alias host <op>) and toodo get|search";
 const SECRET_EXEC_USAGE = "usage: dori secret exec -- <command> [<arg> ...]";
 
-const TOODO_USAGE = "usage: dori toodo get [<task id>] | dori toodo search <query> | dori toodo guidelines (read-only: Toodo writes go through dori report)";
+const TOODO_USAGE = "usage: dori toodo get [<task id>] | dori toodo search <query> (read-only: Toodo writes go through dori report)";
 
 const REPORT_USAGE = "usage: dori report <key> <progress|blocked|milestone|done> --text \"...\" [--evidence \"...\"] | dori report <key> reply --to <message id> --token <token> --text \"<answer>\" | dori report <key> blocked --to <message id> --token <token> --text \"<why the lead should answer>\" | dori report <key> request --text \"<what you need from the owner>\" --reason \"<why>\" [--file <path>] [--waiting \"<what is paused>\"] [--nonblocking]";
 const CLAIM_DONE_USAGE = "usage: dori claim-done <key> --evidence \"<merge SHA, ...>\"";
@@ -310,7 +310,6 @@ const LANE_HELP: Record<(typeof LANE_CLI_COMMANDS)[number], string> = {
     TOODO_USAGE,
     "  get without an id shows this lane's own task (description, criteria, notes, refs) with its dependencies and related tasks",
     "  search looks through the titles, descriptions and refs of the tasks in the lane task's workspace",
-    "  guidelines lists that workspace's rules and memories",
     "  A lane reads its own task, the tasks it depends on or is related to, and its workspace; anything else is refused.",
   ].join("\n"),
 };
@@ -369,8 +368,7 @@ export const laneCliMain = async (args: readonly string[], deps: LaneCliDeps): P
     const [op, ...args] = rest;
     const query = args.join(" ").trim();
     let verb: object | undefined;
-    if (op === "guidelines" && !args.length) verb = { op };
-    else if (op === "get" && args.length <= 1) {
+    if (op === "get" && args.length <= 1) {
       const id = args[0] === undefined ? undefined : Number(args[0].replace(/^#/, ""));
       if (id === undefined || (Number.isSafeInteger(id) && id >= 0)) verb = id === undefined ? { op } : { op, id };
     } else if (op === "search" && query) verb = { op, query };

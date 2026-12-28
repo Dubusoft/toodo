@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Selector } from "@astryxdesign/core/Selector";
-import { Activity, Bell, ChevronDown, ChevronLeft, ChevronRight, DatabaseBackup, Plug, ScrollText, SlidersHorizontal, Trash2, UserRound, Wrench, X } from "lucide-react";
+import { Activity, Bell, ChevronDown, ChevronLeft, ChevronRight, DatabaseBackup, Plug, SlidersHorizontal, Trash2, UserRound, Wrench, X } from "lucide-react";
 import { AdvancedSettings } from "@/components/advanced-settings";
 import { AiConnectionsPanel } from "@/components/ai-connections-panel";
 import { useAppLanguageChoice } from "@/components/app-language-setting";
@@ -17,9 +17,8 @@ import { IconButton } from "@/components/button";
 import { ServerUpdate } from "@/components/server-update";
 import { useServerDown } from "@/components/task-common";
 import { ThemeToggle } from "@/components/theme-toggle";
-import { Guidelines } from "@/components/workspace-guidelines";
 import { commands } from "@/lib/bindings";
-import { useGuidelines, useMcpServerInfo } from "@/lib/queries";
+import { useMcpServerInfo } from "@/lib/queries";
 import { DORI_TIME_ZONE_KEY, type DoriConfigView } from "@/lib/dori-config";
 import { displayTimeZoneKey, useDisplayTimeZone, useI18n, useMessages } from "@/lib/i18n";
 import { unwrap } from "@/lib/queries/command";
@@ -38,7 +37,6 @@ export type SettingsSection =
   | "devices"
   | "connections"
   | "dori"
-  | "guidelines"
   | "backups"
   | "trash"
   | "advanced";
@@ -58,7 +56,6 @@ const SECTIONS = {
   devices: { id: "devices", icon: <UserRound />, status: <DevicesStatus /> },
   connections: { id: "connections", icon: <Plug /> },
   dori: { id: "dori", icon: <Activity /> },
-  guidelines: { id: "guidelines", icon: <ScrollText /> },
   backups: { id: "backups", icon: <DatabaseBackup />, status: <BackupStatusLabel /> },
   trash: { id: "trash", icon: <Trash2 /> },
   advanced: { id: "advanced", icon: <Wrench /> },
@@ -67,11 +64,11 @@ const SECTIONS = {
 /**
  * The sections in three groups, most used first: My settings; Data; and Advanced, which holds the
  * connections, Dori's section only once the server has Dori (Advanced says how to turn it on once
- * it is known not to), the AI guidelines only once an agent is connected, and Advanced. My settings
- * holds General, which ends with the app's and the server's versions, and Account & devices, which in the app
- * built for the relay also carries the toodo.dev account and its deletion.
+ * it is known not to), and Advanced. My settings holds General, which ends with the app's and the
+ * server's versions, and Account & devices, which in the app built for the relay also carries the
+ * toodo.dev account and its deletion.
  */
-function groupsFor(doriConnected: boolean | null, agentConnected: boolean): Group[] {
+function groupsFor(doriConnected: boolean | null): Group[] {
   return [
     {
       id: "mine",
@@ -83,7 +80,6 @@ function groupsFor(doriConnected: boolean | null, agentConnected: boolean): Grou
       sections: [
         SECTIONS.connections,
         ...(doriConnected ? [SECTIONS.dori] : []),
-        ...(agentConnected ? [SECTIONS.guidelines] : []),
         SECTIONS.advanced,
       ],
     },
@@ -91,16 +87,6 @@ function groupsFor(doriConnected: boolean | null, agentConnected: boolean): Grou
 }
 
 const sectionLabel = (id: SettingsSection, m: Messages) => m.settings.sections[id];
-
-/**
- * Whether an AI agent reads the AI guidelines, which only agents read, through MCP: Dori is set up,
- * an agent has reached the MCP server, or guidelines were already written, so they stay reachable.
- */
-function useAgentConnected(doriConnected: boolean | null) {
-  const lastAgentAt = useMcpServerInfo().data?.lastAgentAt;
-  const guidelines = useGuidelines(null).data;
-  return doriConnected === true || lastAgentAt != null || (guidelines?.length ?? 0) > 0;
-}
 
 /** How old the server's version or update check may be when the Version section is shown before it is read again. */
 const VERSION_FRESH_MS = 60 * 1000;
@@ -286,11 +272,9 @@ export function SettingsDialog({
       setAdvancedOpen(false);
     }
   }
-  const doriConnected = useDoriConnected();
-  const groups = groupsFor(doriConnected, useAgentConnected(doriConnected));
+  const groups = groupsFor(useDoriConnected());
   const sections = groups.flatMap((group) => group.sections);
-  // A section that went away (Dori's, once the server turns out to have none) or is not listed
-  // (the AI guidelines while no agent is connected) shows General.
+  // A section that is not listed (Dori's, once the server turns out to have none) shows General.
   const shown = sections.some((item) => item.id === section) ? (section ?? "general") : "general";
   // The Advanced group lists its sections while opened, and always while the shown one is its own.
   const expanded = (group: Group) => group.id !== "advanced" || advancedOpen || group.sections.some((item) => item.id === shown);
@@ -495,8 +479,6 @@ export function SettingsDialog({
                     <AiConnectionsPanel />
                   ) : item.id === "dori" ? (
                     <DoriPanel active={open && shown === "dori"} onOpenChat={onOpenChat} />
-                  ) : item.id === "guidelines" ? (
-                    <Guidelines scope="global" />
                   ) : item.id === "backups" ? (
                     <BackupPanel />
                   ) : item.id === "trash" ? (

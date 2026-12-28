@@ -26,7 +26,6 @@ function codeKind(code: CommandErrorCode): CommandErrorKind {
     case "dependencyNotFound":
     case "relationNotFound":
     case "runNotFound":
-    case "guidelineNotFound":
     case "chatMessageNotFound":
     case "chatChannelNotFound":
     case "chatThreadNotFound":
@@ -104,8 +103,6 @@ function storageCode(failure: StorageFailure): CommandErrorCode {
       return "dependencyNotFound";
     case "relation_not_found":
       return "relationNotFound";
-    case "guideline_not_found":
-      return "guidelineNotFound";
     case "chat_message_not_found":
       return "chatMessageNotFound";
     case "chat_message_not_deletable":

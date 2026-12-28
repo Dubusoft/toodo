@@ -102,7 +102,6 @@ const autopilot = (h: World, count: number) => {
       task: async (id) => tasks.get(id),
       tasksByIds: async (ids) => ids.map((id) => tasks.get(id)).filter((t): t is ToodoTask => t !== undefined),
       flaggedTasks: async () => [...tasks.values()],
-      guidelines: async () => [],
       workspaceRepository: async () => "acme/app",
       ownerRefFailures: async () => new Map(),
     }),

@@ -290,7 +290,7 @@ const cli = async (args: string[], held = false) => {
   const [out, err, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
   return { out, err, code };
 };
-const READS = ["get_task", "list_tasks", "list_guidelines", "get_workspace"];
+const READS = ["get_task", "list_tasks", "get_workspace"];
 
 test("dori hold list prints the queue and dori hold drop removes one item", async () => {
   enqueueLaunch(state.dir, queued("lane-a"));

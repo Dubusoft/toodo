@@ -391,13 +391,13 @@ toodo-server import FILE
 adds the data of another Toodo database, such as a Windows desktop app's (see
 [migrate-desktop-data.md](migrate-desktop-data.md)), to the data in `TOODO_DATA_DIR`, then
 exits. It imports workspaces, tasks (with dependencies, status history, commit records,
-notes, related links, criteria, pull request snapshots, and workspace guidelines) in one
+notes, related links, criteria, and pull request snapshots) in one
 transaction, after writing a pre-restore backup into `<data>/backups/`. Devices, push
-subscriptions, connected OAuth apps, settings, saved reviews, review summaries, chat messages, and
-global guidelines (those with no workspace) are not imported, so the other server's global
-guidelines never mix with this one's. A full backup and restore keeps them. Records of the removed execution backend (herdr workspaces, runs, machine
-settings) are not imported either. The file is checked and migrated to the latest
-schema in memory first; a newer schema than the server's is refused, as is a file whose
+subscriptions, connected OAuth apps, settings, saved reviews, review summaries, and chat messages
+are not imported. Records of the removed execution backend (herdr workspaces, runs, machine
+settings) are not imported either. The import also leaves out the rows of the unused
+`workspace_guidelines` table, while a full backup and restore keeps them. The file is checked and
+migrated to the latest schema in memory first; a newer schema than the server's is refused, as is a file whose
 live tasks have dependencies that loop, and the file itself is never modified.
 
 Imported IDs go after every ID the server has used: task #N becomes #(N + offset), and the
@@ -719,7 +719,7 @@ names the instance in `serverInfo.title`.
 
 ### Agent MCP Tools
 
-The MCP server has 57 tools:
+The MCP server has 53 tools:
 
 - Skill: `read_toodo_skill`.
 - Workspaces: `list_workspaces`, `create_workspace`, `update_workspace`,
@@ -739,14 +739,6 @@ The MCP server has 57 tools:
 - Recording work: `start_task`, `add_progress_note`, `report_blocker`, `check_criterion`,
   `pause_task`, `resume_task`, `wait_task`, `end_wait`, `complete_task`, `conclude_task`,
   `reopen_task`, `delete_task`, `delete_done_tasks`.
-- Guidelines: `get_guidelines`, `add_guideline`, `update_guideline`, `remove_guideline`.
-  `get_guidelines` takes exactly one of `{"scope": "global"}`, which replies
-  `{ "workspace": null, "guidelines": [...] }` with the global guidelines, and
-  `{"workspace_id": N}`, which replies with the workspace and its effective list: the
-  global guidelines with `workspaceId: null`, then the workspace's own. Sending both or
-  neither is refused. Agents can't write global guidelines: `add_guideline` needs a
-  `workspace_id`, and `update_guideline` or `remove_guideline` on a global guideline's id
-  is refused with code `rejected`. The owner edits them in Settings > AI guidelines.
 - Review: `review_report`, `get_review_summary`, `save_review_summary`.
 - Chat (see [Chat](#chat)): `peek_pending`, `take_pending`, `peek_deleted_chat`,
   `take_deleted_chat`, `ack_chat`, `reply_in_chat`, `close_chat_actions`,
@@ -774,8 +766,8 @@ it, plus what the call changed:
   oldest first).
 - `add_criterion`, `check_criterion`: `criterionId` and `state` of the new or checked
   criterion; `remove_criterion`: `criterionId` of the removed one.
-- `update_task`, `pause_task`, `end_wait`, `resume_task`: nothing more; `wait_task` adds
-  `wait`, `complete_task` adds `resolution`, and `start_task` adds `guidelines`.
+- `update_task`, `start_task`, `pause_task`, `end_wait`, `resume_task`: nothing more;
+  `wait_task` adds `wait`, and `complete_task` adds `resolution`.
 - `update_task`, `add_criterion`, `remove_criterion` also add `notice`, a string, when the
   call changed the task's criteria but not its description. It tells the agent to reread the
   description and drop the instructions, comparisons, and output paths the new criteria no
@@ -1012,13 +1004,12 @@ on loopback as before and still see every tool.
 **What a chat app can do.** An app gets one or both scopes:
 
 - `toodo.read`: `read_toodo_skill`, `list_workspaces`, `list_tasks`, `search_tasks`,
-  `get_task`, `get_guidelines`, `review_report`, `get_review_summary`, and the
+  `get_task`, `review_report`, `get_review_summary`, and the
   [task resources](#task-resources).
 - `toodo.write`: the read tools, plus `create_workspace`, `create_task`, `create_plan`,
   `update_task`, `move_task`, `add_dependency`, `remove_dependency`, `add_related`,
   `remove_related`, `add_criterion`, `remove_criterion`, `check_criterion`, `add_progress_note`,
-  `report_blocker`, `pause_task`, `wait_task`, `add_guideline`, `update_guideline`,
-  `remove_guideline`, and `save_review_summary`.
+  `report_blocker`, `pause_task`, `wait_task`, and `save_review_summary`.
 
 The other tools stay local: `current_task`, `start_task`, `resume_task`, `end_wait`,
 `complete_task`, `conclude_task`, `delete_task`, `delete_done_tasks`, `reopen_task`,
@@ -1187,8 +1178,7 @@ data: {"taskId":13,"workspaceId":2,"unblockedBy":12,"at":1794190000}
 ```
 
 The stream also carries the events the web app uses (`tasks-changed`,
-`workspaces-changed`, `guidelines-changed`, whose `{ "workspaceId" }` is `null` when a
-global guideline changed); skip the names you do not handle. To resume
+`workspaces-changed`); skip the names you do not handle. To resume
 after a disconnect, send the id of the last event you handled as `Last-Event-ID`: the
 server replays the events after it. A `resync` event instead means some were lost (the
 server restarted or more than 256 events went by); read the current state with
@@ -1264,14 +1254,10 @@ Settings > Account & devices shows them under GitHub, with the button that insta
   `unknownCommand` and malformed arguments `400` with code `invalidArguments`. A command
   that panics is `500` with code `commandPanicked`; the panic text goes only to the
   server log.
-  Guidelines: a `Guideline`'s `workspaceId` is `null` for a global guideline.
-  `list_guidelines` and `add_guideline` cover one workspace's own guidelines.
-  `list_effective_guidelines` (`{ "workspaceId"? }`) returns a workspace's effective list
-  (global guidelines, then its own) or, with no `workspaceId`, the global ones only.
-  `add_global_guideline` (`{ "guideline": { "kind", "body" } }`) adds a global guideline;
-  `update_guideline` and `delete_guideline` change either kind by id.
+  `list_guidelines` and `list_effective_guidelines` answer an empty list, for older Dori and app versions that
+  still call them.
 - `GET /api/events`: server-sent events `tasks-changed`, `workspaces-changed`,
-  `guidelines-changed`, `task-status-changed`, `task-ready`, `chat-changed`,
+  `task-status-changed`, `task-ready`, `chat-changed`,
   `chat-typing`, `app-language-changed`, and `review-summary-changed`
   with the payloads of the events in
   `src/lib/bindings.ts` (see [Task Events for Other

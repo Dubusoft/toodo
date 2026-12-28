@@ -109,27 +109,26 @@ export type JudgeDeps = {
   readonly contracts?: ContractDeps;
 };
 
-/** What checking a contract reads beyond the tasks: each workspace's guidelines and repository, and the lead's state dir. */
+/** What checking a contract reads beyond the tasks: each workspace's repository, and the lead's state dir. */
 export type ContractDeps = {
   readonly stateDir: string;
-  readonly toodo: () => Pick<ToodoClient, "guidelines" | "workspaceRepository">;
+  readonly toodo: () => Pick<ToodoClient, "workspaceRepository">;
 };
 
 /**
  * What the launch of each marked planned task in `ids` would refuse in its contract, read as the executor plans it
  * (planTask) but without the repo's facts: its review reasons (approval-stale left out: re-approving is the lead's
  * review, not a broken contract), or `files-missing: <paths>` for the lead files its brief names that do not exist.
- * Reads each workspace's guidelines and repository once; tasks with nothing to tell are left out.
+ * Reads each workspace's repository once; tasks with nothing to tell are left out.
  */
 const contractFindings = async (deps: ContractDeps, config: AutopilotConfig, tasks: ReadonlyMap<number, ToodoTask>, ids: readonly number[]): Promise<NonNullable<CandidatesReport["contracts"]>> => {
   const marked = ids.map((id) => tasks.get(id)).filter((t): t is ToodoTask => t !== undefined && t.autopilot && t.status === "planned");
   const reader = deps.toodo();
-  const workspaces = new Map(await Promise.all([...new Set(marked.map((t) => t.workspaceId))].map(async (id) =>
-    [id, await Promise.all([reader.guidelines(id), reader.workspaceRepository(id)])] as const)));
+  const repositories = new Map(await Promise.all([...new Set(marked.map((t) => t.workspaceId))].map(async (id) =>
+    [id, await reader.workspaceRepository(id)] as const)));
   return marked.flatMap((task) => {
-    const [guidelines, workspaceRepository] = workspaces.get(task.workspaceId)!;
     const reportFile = laneReportFile(deps.stateDir, autopilotLaneKey(task.id, 1));
-    const planned = planTask({ task, tasks, guidelines, config, workspaceRepository, reportFile });
+    const planned = planTask({ task, tasks, config, workspaceRepository: repositories.get(task.workspaceId), reportFile });
     const missing = planned.kind === "ready" ? missingLaneFiles(deps.stateDir, planned.brief, reportFile) : [];
     const findings = planned.kind === "review" ? planned.reasons.filter((r) => r !== "approval-stale")
       : missing.length ? [`files-missing: ${missing.join(" ")}`] : [];

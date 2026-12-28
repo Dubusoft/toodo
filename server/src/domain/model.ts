@@ -7,7 +7,6 @@ import type { TaskEvent } from "./timeline.ts";
 
 export type WorkspaceId = number & { readonly __brand: "WorkspaceId" };
 export type TaskId = number & { readonly __brand: "TaskId" };
-export type GuidelineId = number & { readonly __brand: "GuidelineId" };
 
 export function workspaceId(id: number): WorkspaceId {
   return id as WorkspaceId;
@@ -15,10 +14,6 @@ export function workspaceId(id: number): WorkspaceId {
 
 export function taskId(id: number): TaskId {
   return id as TaskId;
-}
-
-export function guidelineId(id: number): GuidelineId {
-  return id as GuidelineId;
 }
 
 export type Workspace = {
@@ -29,41 +24,6 @@ export type Workspace = {
   /** The Dori runner the workspace lives on (`local` for the server's host), `null` when unset. */
   readonly machine: string | null;
   readonly archivedAt: number | null;
-};
-
-/** What a workspace guideline records: a `rule` the workspace's owner sets, which agents
- * working on its tasks follow, or a `memory`, a durable lesson or fact recorded for the
- * workspace, often by an agent. */
-export type GuidelineKind = "rule" | "memory";
-
-export const GUIDELINE_KINDS: readonly GuidelineKind[] = ["rule", "memory"];
-
-/** How a memory bore on the work it was handed with, as an agent rated it; `unrated` until
- * then, and always for a rule. A memory rated `no_effect` or `harmful` is pruned: no longer
- * handed to agents with their tasks. */
-export type GuidelineEffect = "unrated" | "helped" | "no_effect" | "harmful";
-
-export const GUIDELINE_EFFECTS: readonly GuidelineEffect[] = ["unrated", "helped", "no_effect", "harmful"];
-
-/** Whether `g` is a memory rated `no_effect` or `harmful`, which agents are no longer handed
- * with their tasks. */
-export function isPrunedGuideline(g: Pick<Guideline, "kind" | "effect">): boolean {
-  return g.kind === "memory" && (g.effect === "no_effect" || g.effect === "harmful");
-}
-
-/** A guideline of a workspace, or a global one that every workspace follows, read before
- * working on a task. */
-export type Guideline = {
-  readonly id: GuidelineId;
-  /** The workspace it belongs to; `null` for a global guideline, which only the owner sets. */
-  readonly workspaceId: WorkspaceId | null;
-  readonly kind: GuidelineKind;
-  readonly effect: GuidelineEffect;
-  /** Non-empty Markdown. */
-  readonly body: string;
-  /** Seconds since the Unix epoch. */
-  readonly createdAt: number;
-  readonly updatedAt: number;
 };
 
 /** Fixed set of task types. `rnd` is research and development: work whose conclusion may

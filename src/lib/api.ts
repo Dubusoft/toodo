@@ -62,24 +62,6 @@ export function makeCommands(invoke: Invoke) {
 		/**  The workspaces and tasks deleting archived, to restore or purge. */
 		listArchive: () => typedError<Archive, CommandError>(invoke("list_archive")),
 		/**
-		 *  The guidelines of a workspace: rules first, then memories, each in the order they were
-		 *  added.
-		 */
-		listGuidelines: (workspaceId: WorkspaceId) => typedError<Guideline[], CommandError>(invoke("list_guidelines", { workspaceId })),
-		/**
-		 *  The guidelines a task of a workspace follows: global rules, the workspace's rules,
-		 *  global memories, then the workspace's memories, each in the order they were added.
-		 *  Without a workspace, the global guidelines alone.
-		 */
-		listEffectiveGuidelines: (workspaceId: WorkspaceId | null) => typedError<Guideline[], CommandError>(invoke("list_effective_guidelines", { workspaceId })),
-		addGuideline: (guideline: NewGuideline) => typedError<Guideline, CommandError>(invoke("add_guideline", { guideline })),
-		/**  Adds a global guideline, which every workspace follows. */
-		addGlobalGuideline: (guideline: NewGlobalGuideline) => typedError<Guideline, CommandError>(invoke("add_global_guideline", { guideline })),
-		/**  Replaces the kind and body of a guideline. */
-		updateGuideline: (guideline: GuidelineUpdate) => typedError<Guideline, CommandError>(invoke("update_guideline", { guideline })),
-		/**  Deletes a guideline and returns it as it was. */
-		deleteGuideline: (id: GuidelineId) => typedError<Guideline, CommandError>(invoke("delete_guideline", { id })),
-		/**
 		 *  Tasks ordered by ID, each with its dependencies, which may belong to another
 		 *  workspace: every task without a filter, else those the filter selects. With a limit,
 		 *  the matching tasks with the highest IDs; pass the lowest ID of a full page as `before`
@@ -353,7 +335,6 @@ export function makeEvents(listen: Listen) {
 	return {
 		tasksChanged: makeEvent<TasksChanged>("tasks-changed"),
 		workspacesChanged: makeEvent<WorkspacesChanged>("workspaces-changed"),
-		guidelinesChanged: makeEvent<GuidelinesChanged>("guidelines-changed"),
 		taskStatusChanged: makeEvent<TaskStatusChanged>("task-status-changed"),
 		taskReady: makeEvent<TaskReady>("task-ready"),
 		chatChanged: makeEvent<ChatChanged>("chat-changed"),
@@ -794,7 +775,7 @@ export type CommandErrorCode =
 /**  A referenced object does not exist. */
 "notFound" | 
 /**  No command or tool has this name. */
-"unknownCommand" | "workspaceNotFound" | "taskNotFound" | "criterionNotFound" | "dependencyNotFound" | "relationNotFound" | "runNotFound" | "guidelineNotFound" | "chatMessageNotFound" | "chatChannelNotFound" | "chatThreadNotFound" | 
+"unknownCommand" | "workspaceNotFound" | "taskNotFound" | "criterionNotFound" | "dependencyNotFound" | "relationNotFound" | "runNotFound" | "chatMessageNotFound" | "chatChannelNotFound" | "chatThreadNotFound" | 
 /**  The request breaks a rule. */
 "rejected" | 
 /**
@@ -939,62 +920,6 @@ export type Estimate = {
 export type EstimateUnit = "hours" | "days" | "weeks" | "months";
 
 /**
- *  A guideline of a workspace, or a global one that every workspace follows, read before
- *  working on a task.
- */
-export type Guideline = {
-	id: GuidelineId,
-	/**  The workspace it belongs to; `null` for a global guideline. */
-	workspaceId: WorkspaceId | null,
-	kind: GuidelineKind,
-	/**
-	 *  How the memory bore on the work, as an agent rated it; always `unrated` for a rule. A server
-	 *  older than effects leaves it out.
-	 */
-	effect?: GuidelineEffect,
-	/**  Markdown. */
-	body: string,
-	createdAt: Timestamp,
-	updatedAt: Timestamp,
-};
-
-/**
- *  How a memory bore on the work it was handed with, as an agent rated it: `unrated` until
- *  then, and always for a rule. A memory rated `no_effect` or `harmful` is no longer handed
- *  to agents with their tasks.
- */
-export type GuidelineEffect = "unrated" | "helped" | "no_effect" | "harmful";
-
-export type GuidelineId = number;
-
-/**
- *  What a workspace guideline records: a `rule` the owner sets for agents to follow, or
- *  a `memory`, a durable lesson or fact recorded for the workspace.
- */
-export type GuidelineKind = "rule" | "memory";
-
-/**  The new kind and body of a stored guideline, and its effect. */
-export type GuidelineUpdate = {
-	id: GuidelineId,
-	kind: GuidelineKind,
-	/**  Markdown, at most 4000 characters after trimming. */
-	body: string,
-	/**
-	 *  The memory's new effect; left out, the stored one stays. A rule is always `unrated`:
-	 *  any other effect on one is refused.
-	 */
-	effect?: GuidelineEffect,
-};
-
-/**
- *  The guidelines of a workspace were added, changed, or deleted; `workspaceId` is `null`
- *  when a global guideline changed, which every workspace follows.
- */
-export type GuidelinesChanged = {
-	workspaceId: WorkspaceId | null,
-};
-
-/**
  *  An input or resize sent on a web terminal lease
  *  (`POST /api/lanes/:key/terminal/:id/actions`), or the browser's `credit` for output it
  *  rendered, or `close`. `input` and `resize` share one sequence: the first is `seq` 1 and
@@ -1126,20 +1051,6 @@ export type McpServerInfo = {
 export type NewChatThread = {
 	title: string,
 	taskId: TaskId,
-};
-
-/**  A new global guideline. */
-export type NewGlobalGuideline = {
-	kind: GuidelineKind,
-	/**  Markdown, at most 4000 characters after trimming. */
-	body: string,
-};
-
-export type NewGuideline = {
-	workspaceId: WorkspaceId,
-	kind: GuidelineKind,
-	/**  Markdown, at most 4000 characters after trimming. */
-	body: string,
 };
 
 export type NewTask = {

@@ -26,7 +26,6 @@ const deps = (tasks: readonly ToodoTask[], repository: string | null = null, fai
   toodo: () => ({
     task: async (id) => { if (fail) throw fail; return tasks.find((t) => t.id === id); },
     tasksByIds: async (ids) => tasks.filter((t) => ids.includes(t.id)),
-    guidelines: async () => [],
     workspaceRepository: async () => repository,
   }),
 });

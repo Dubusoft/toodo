@@ -8,7 +8,6 @@ import * as chat from "../commands/chat.ts";
 import * as completion from "../commands/completion.ts";
 import { getDisplayTimeZone, setDisplayTimeZone } from "../commands/display-time-zone.ts";
 import { CommandError, commandError, panicked } from "../commands/errors.ts";
-import * as guidelines from "../commands/guidelines.ts";
 import * as review from "../commands/review.ts";
 import { getReviewSummary } from "../commands/review-summaries.ts";
 import * as snapshots from "../commands/snapshots.ts";
@@ -17,13 +16,10 @@ import * as tasks from "../commands/tasks.ts";
 import type { Args, Reply } from "../commands/types.ts";
 import { appUpdateCheck } from "../commands/updates.ts";
 import * as workspaces from "../commands/workspaces.ts";
-import { workspaceId } from "../domain/model.ts";
 import { ArgumentError, bool, i64, optional, required, string, struct, u32, vec, type Decoder } from "../mcp/args.ts";
 import {
   criterionInput,
   estimate,
-  guidelineEffect,
-  guidelineKind,
   reportFormat,
   reviewPeriodKind,
   taskStatus,
@@ -80,6 +76,10 @@ function def<N extends Name>(
   };
 }
 
+/** Commands outside the shared API that older versions of Dori and the web app still call, on
+ * every lane launch and workspace screen: each answers an empty list, whatever its arguments. */
+const EMPTY_LIST_COMMANDS: ReadonlySet<string> = new Set(["list_guidelines", "list_effective_guidelines"]);
+
 /** The commands a read-only device may run: they only read. `mcp_server_info` is left out
  * because it shows the MCP token, which can change data. */
 export const READ_COMMANDS: ReadonlySet<string> = new Set([
@@ -97,8 +97,7 @@ export const READ_COMMANDS: ReadonlySet<string> = new Set([
   "list_task_attachments",
   "review_period",
   "list_archive",
-  "list_guidelines",
-  "list_effective_guidelines",
+  ...EMPTY_LIST_COMMANDS,
   "review_report",
   "get_review_summary",
   "get_review_time_zone",
@@ -118,13 +117,6 @@ export const READ_COMMANDS: ReadonlySet<string> = new Set([
  * swallow a change an agent just made. */
 export function changesData(command: string): boolean {
   return !READ_COMMANDS.has(command) && command !== "mcp_server_info" && command !== "get_backup_status";
-}
-
-/** Announces a change of a guideline to connected clients, with its workspace, or `null`
- * for a global one. */
-function guidelineChanged(s: Services, guideline: B.Guideline): B.Guideline {
-  s.guidelinesChanged(guideline.workspaceId === null ? null : workspaceId(guideline.workspaceId));
-  return guideline;
 }
 
 /** Announces a change of the chat (a person's message, a channel, a thread, or what people
@@ -173,15 +165,6 @@ const ENTRIES: readonly Entry[] = [
   def("restoreWorkspace", ["id:int"], (s, id) => workspaces.restoreWorkspace(s.storage, id)),
   def("purgeWorkspace", ["id:int"], (s, id) => workspaces.purgeWorkspace(s.storage, id)),
   def("listArchive", [], (s) => workspaces.listArchive(s.reader)),
-  def("listGuidelines", ["workspaceId:int"], (s, id) => guidelines.listGuidelines(s.reader, id)),
-  def("listEffectiveGuidelines", ["workspaceId:int?"], (s, id) => guidelines.listEffectiveGuidelines(s.reader, id)),
-  def("addGuideline", ["guideline:object:NewGuideline"], (s, g) =>
-    guidelineChanged(s, guidelines.addGuideline(s.storage, g))),
-  def("addGlobalGuideline", ["guideline:object:NewGlobalGuideline"], (s, g) =>
-    guidelineChanged(s, guidelines.addGlobalGuideline(s.storage, g))),
-  def("updateGuideline", ["guideline:object:GuidelineUpdate"], (s, g) =>
-    guidelineChanged(s, guidelines.updateGuideline(s.storage, g))),
-  def("deleteGuideline", ["id:int"], (s, id) => guidelineChanged(s, guidelines.deleteGuideline(s.storage, id))),
   def("listTasks", ["filter:object:TaskListFilter?"], (s, filter) => tasks.listTasks(s.reader, filter)),
   def("searchTasks", ["query:string", "limit:int?"], (s, query, limit) => tasks.searchTasks(s.reader, query, limit)),
   def("listTaskRelations", [], (s) => tasks.listTaskRelations(s.reader)),
@@ -311,21 +294,6 @@ const STRUCTS: Readonly<Record<string, Decoder<unknown>>> = {
     repository: optional(string),
     machine: optional(string),
     archivedAt: optional(i64),
-  }, false),
-  NewGuideline: struct("NewGuideline", {
-    workspaceId: required(i64),
-    kind: required(guidelineKind),
-    body: required(string),
-  }, false),
-  NewGlobalGuideline: struct("NewGlobalGuideline", {
-    kind: required(guidelineKind),
-    body: required(string),
-  }, false),
-  GuidelineUpdate: struct("GuidelineUpdate", {
-    id: required(i64),
-    kind: required(guidelineKind),
-    body: required(string),
-    effect: optional(guidelineEffect),
   }, false),
   TaskListFilter: struct("TaskListFilter", {
     workspaceId: optional(i64),
@@ -508,6 +476,7 @@ export function badArguments(message: string): Response {
 
 /** Runs `command` with the JSON `args`, answering with its result or its error. */
 async function dispatch(s: Services, command: string, args: unknown): Promise<Response> {
+  if (EMPTY_LIST_COMMANDS.has(command)) return json(200, []);
   const entry = COMMANDS.get(command);
   if (entry === undefined) {
     return json(

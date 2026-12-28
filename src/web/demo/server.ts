@@ -15,12 +15,7 @@ import type {
   Criterion,
   CriterionId,
   CriterionInput,
-  Guideline,
-  GuidelineId,
-  GuidelineUpdate,
   ManualLaneStartReply,
-  NewGlobalGuideline,
-  NewGuideline,
   NewTask,
   NewWorkspace,
   ReviewEntry,
@@ -97,7 +92,6 @@ function demoCommands(data: DemoData, now: () => Timestamp): Map<string, (args: 
     workspace: Math.max(...data.workspaces.map((workspace) => workspace.id)) + 1,
     task: Math.max(...data.tasks.map((task) => task.id)) + 1,
     criterion: Math.max(0, ...data.tasks.flatMap((task) => task.criteria.map((criterion) => criterion.id))) + 1,
-    guideline: Math.max(0, ...data.guidelines.map((guideline) => guideline.id)) + 1,
     message: Math.max(0, ...data.messages.map((message) => message.id)) + 1,
   };
 
@@ -116,8 +110,6 @@ function demoCommands(data: DemoData, now: () => Timestamp): Map<string, (args: 
     if (!isLive(found)) refuse("notFound", "taskNotFound", `task ${id} not found`);
     return found;
   };
-  const guideline = (id: GuidelineId): Guideline =>
-    data.guidelines.find((candidate) => candidate.id === id) ?? refuse("notFound", "guidelineNotFound", `guideline ${id} not found`);
 
   const settled = (dependency: Task) => dependency.status === "done" && dependency.resolution !== "not_adopted";
   const ready = (target: Task) => target.dependsOn.every((id) => settled(anyTask(id)));
@@ -245,44 +237,6 @@ function demoCommands(data: DemoData, now: () => Timestamp): Map<string, (args: 
       workspaces: data.workspaces.filter((candidate) => candidate.archivedAt !== null),
       tasks: data.tasks.filter((candidate) => archivedTasks.has(candidate.id) && workspace(candidate.workspaceId).archivedAt === null),
     }),
-
-    list_guidelines: (args) => {
-      const { workspaceId } = args as { workspaceId: WorkspaceId };
-      return data.guidelines.filter((candidate) => candidate.workspaceId === workspaceId);
-    },
-    list_effective_guidelines: (args) => {
-      const { workspaceId } = args as { workspaceId: WorkspaceId | null };
-      const order = (candidate: Guideline) =>
-        (candidate.kind === "rule" ? 0 : 2) + (candidate.workspaceId === null ? 0 : 1);
-      return data.guidelines
-        .filter((candidate) => candidate.workspaceId === null || candidate.workspaceId === workspaceId)
-        .sort((a, b) => order(a) - order(b) || a.id - b.id);
-    },
-    add_guideline: (args) => {
-      const { guideline: fields } = args as { guideline: NewGuideline };
-      liveWorkspace(fields.workspaceId);
-      const added: Guideline = { id: next.guideline++, workspaceId: fields.workspaceId, kind: fields.kind, effect: "unrated", body: fields.body.trim(), createdAt: now(), updatedAt: now() };
-      data.guidelines.push(added);
-      return added;
-    },
-    add_global_guideline: (args) => {
-      const { guideline: fields } = args as { guideline: NewGlobalGuideline };
-      const added: Guideline = { id: next.guideline++, workspaceId: null, kind: fields.kind, effect: "unrated", body: fields.body.trim(), createdAt: now(), updatedAt: now() };
-      data.guidelines.push(added);
-      return added;
-    },
-    update_guideline: (args) => {
-      const { guideline: fields } = args as { guideline: GuidelineUpdate };
-      const stored = guideline(fields.id);
-      // A rule is never rated; a memory keeps its effect unless a new one is given.
-      const effect = fields.kind === "rule" ? "unrated" : (fields.effect ?? stored.effect);
-      return Object.assign(stored, { kind: fields.kind, effect, body: fields.body.trim(), updatedAt: now() });
-    },
-    delete_guideline: (args) => {
-      const deleted = guideline((args as { id: GuidelineId }).id);
-      data.guidelines = data.guidelines.filter((candidate) => candidate !== deleted);
-      return deleted;
-    },
 
     list_tasks: (args) => listTasks((args as { filter: TaskListFilter | null }).filter),
     search_tasks: (args) => {

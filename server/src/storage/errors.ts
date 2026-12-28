@@ -40,7 +40,6 @@ export type StorageFailure =
   | { readonly kind: "criteria_of_done_task"; readonly task: number }
   /** Only manual criteria are checked by hand; Toodo checks the others. */
   | { readonly kind: "automatic_criterion"; readonly task: number; readonly criterion: number; readonly checkKind: CheckKind }
-  | { readonly kind: "guideline_not_found"; readonly guideline: number }
   | { readonly kind: "chat_message_not_found"; readonly message: number }
   /** Only a person's own message is deleted, not the agent's or the system's, nor one that
    * records a choice. */
@@ -154,8 +153,6 @@ function describe(failure: StorageFailure): string {
       return `task ${failure.task} is done; its completion criteria cannot change`;
     case "automatic_criterion":
       return `criterion ${failure.criterion} of task ${failure.task} is a ${failure.checkKind} criterion, which Toodo checks on its own; only manual criteria are checked by hand`;
-    case "guideline_not_found":
-      return `guideline ${failure.guideline} does not exist; call list_effective_guidelines with the workspace id, or without one for the global guidelines, and take the guideline id from its result`;
     case "chat_message_not_found":
       return `chat message ${failure.message} does not exist; take message ids from peek_pending, take_pending or list_chat`;
     case "chat_message_not_deletable":

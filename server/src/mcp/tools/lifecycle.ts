@@ -10,7 +10,7 @@ import { debugString, trim } from "../../domain/rust.ts";
 import type { Storage } from "../../storage/storage.ts";
 import { describeLinks, Links, receipt, taskDetails, type TaskLink } from "./queries.ts";
 import type * as R from "./requests.ts";
-import { liveWorkspace, storedTask, taskGuidelines } from "./workspaces.ts";
+import { liveWorkspace, storedTask } from "./workspaces.ts";
 
 /** Pauses an `in_progress` or `in_review` task as the app's Pause does and records the
  * reason in its status history and as a progress note. References and criteria stay. */
@@ -188,16 +188,9 @@ export function reopenTask(storage: Storage, request: ReturnType<typeof R.reopen
   return { confirmed: true, task: reopened, message: `task ${id} is reopened and planned; ${next} once it is ready.` };
 }
 
-/** A started task with the guidelines it follows, as start_task returns it. */
-export type StartedTask = B.Task & {
-  /** The global guidelines and those of the task's workspace, to read before working on it. */
-  guidelines: B.Guideline[];
-};
-
 /** Records the start of a ready task. */
-export function startTask(storage: Storage, request: ReturnType<typeof R.startTask>): StartedTask {
-  const started = tasks.startTask(storage, request.id, request.reason, request.refs);
-  return { ...started, guidelines: taskGuidelines(storage, started.workspaceId) };
+export function startTask(storage: Storage, request: ReturnType<typeof R.startTask>): B.Task {
+  return tasks.startTask(storage, request.id, request.reason, request.refs);
 }
 
 /** Completes a task after checking its completion criteria. */

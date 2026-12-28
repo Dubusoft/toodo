@@ -6,7 +6,6 @@ import type {
   ChatThreadFilter,
   ReviewSnapshotId,
   TaskId,
-  WorkspaceId,
 } from "@/lib/bindings";
 
 /** The query of the Dori config, shared with the Settings page that edits it. */
@@ -30,14 +29,6 @@ export const machineAddressesKey = ["machines", "addresses"] as const;
 
 export const queryKeys = {
   workspaces: ["workspaces"] as const,
-  /**
-   * The guidelines the tasks of a workspace follow, the global ones with its own; with null, the
-   * global ones alone. Refetched on the workspace's guidelines-changed events, and with every
-   * other list on those of a global guideline (see `invalidateGuidelines`).
-   */
-  guidelines: (workspaceId: WorkspaceId | null) => ["guidelines", workspaceId] as const,
-  /** Every list of guidelines: the global one and each workspace's, which holds the global ones too. */
-  allGuidelines: ["guidelines"] as const,
   /**
    * Tasks of every workspace, loaded in pages (see `useTasks`): dependencies cross workspaces,
    * so they are loaded together. Not `["task-list"]` alone, which held one plain list before.

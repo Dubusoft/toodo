@@ -8,11 +8,10 @@ import { clearSettledNotifications } from "@/web/push";
 import { queryKeys } from "./keys";
 import { watchUnreadChat } from "./chat";
 import { invalidateTasks } from "./archive";
-import { invalidateGuidelines } from "./workspaces";
 import { cachedTasks } from "./tasks";
 
 /**
- * Applies the task, workspace, guideline, chat, and App language changes the server reports
+ * Applies the task, workspace, chat, and App language changes the server reports
  * while the app is mounted, so a change made on another device or by an agent shows here too. A change to the chat,
  * and coming back to the app, also clear the notifications of decisions that are over.
  */
@@ -38,7 +37,6 @@ export function useServerEvents() {
       events.workspacesChanged.listen(() =>
         queryClient.invalidateQueries({ queryKey: queryKeys.workspaces, exact: true }),
       ),
-      events.guidelinesChanged.listen((event) => invalidateGuidelines(queryClient, event.payload.workspaceId)),
       events.chatChanged.listen(() => {
         void clearSettledNotifications();
         return queryClient.invalidateQueries({ queryKey: queryKeys.chat });

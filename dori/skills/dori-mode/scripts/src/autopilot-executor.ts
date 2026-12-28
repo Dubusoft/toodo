@@ -98,7 +98,7 @@ export type ExecutorResult = {
 export type ExecutorDeps = Omit<AutopilotDeps, "toodo"> & {
   readonly stateDir: string;
   readonly ciMergeBase: string;
-  readonly toodo: () => Pick<ToodoClient, "task" | "tasksByIds" | "flaggedTasks" | "guidelines" | "workspaceRepository" | "ownerRefFailures">;
+  readonly toodo: () => Pick<ToodoClient, "task" | "tasksByIds" | "flaggedTasks" | "workspaceRepository" | "ownerRefFailures">;
   readonly writer: Pick<ToodoWriter, "startTask" | "read" | "reportBlocker" | "pause">;
   readonly readLane: (key: string) => Promise<Lane | null | undefined>;
   /** done requires STARTUP_OK evidence; not-done requires positive evidence nothing started, not registry absence. */
@@ -178,14 +178,14 @@ const prepare = async (deps: ExecutorDeps, taskId: number, attempt: number) => {
   const reader = deps.toodo();
   const task = await reader.task(taskId);
   if (!task) return { kind: "review" as const, reasons: ["task-missing"] };
-  const [tasks, guidelines, workspaceRepository, ownerRefFailures] = await Promise.all([
-    reader.tasksByIds(task.dependsOn), reader.guidelines(task.workspaceId), reader.workspaceRepository(task.workspaceId), reader.ownerRefFailures(task.refs),
+  const [tasks, workspaceRepository, ownerRefFailures] = await Promise.all([
+    reader.tasksByIds(task.dependsOn), reader.workspaceRepository(task.workspaceId), reader.ownerRefFailures(task.refs),
   ]);
   const reportFile = laneReportFile(deps.stateDir, autopilotLaneKey(taskId, attempt));
   const repo = taskRepo(workspaceRepository);
   const repoFacts = repo && deps.repoFacts ? await deps.repoFacts(repo) : undefined;
   const planned = planTask({
-    task, tasks: new Map(tasks.map((t) => [t.id, t])), guidelines, config: deps.config, workspaceRepository, reportFile,
+    task, tasks: new Map(tasks.map((t) => [t.id, t])), config: deps.config, workspaceRepository, reportFile,
     ...(repoFacts ? { repoFacts } : {}),
   });
   if (planned.kind === "review") return planned;
@@ -287,8 +287,7 @@ const currentContract = async (deps: ExecutorDeps, row: Operation): Promise<read
   const data = dataOf(deps.store.get(row.id)!);
   const fresh = await prepare(deps, data.taskId, Number(row.target));
   if (fresh.kind === "review") return fresh.reasons;
-  if (fresh.contract.version !== data.contract.version || fresh.contract.base !== data.contract.base
-    || fresh.contract.guidelines.hash !== data.contract.guidelines.hash) return ["contract-changed"];
+  if (fresh.contract.version !== data.contract.version || fresh.contract.base !== data.contract.base) return ["contract-changed"];
   if (fresh.task.status !== "planned" && !(fresh.task.status === "in_progress" && fresh.task.refs.includes(`lane:${data.laneKey}`))) return ["task-state-changed"];
   return [];
 };

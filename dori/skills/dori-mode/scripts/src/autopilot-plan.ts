@@ -9,12 +9,11 @@ import { LANE_MODES, type LaneMode } from "./registry.ts";
 import { type RepoFacts, repoBase } from "./repo-facts.ts";
 import { LABEL_PATTERN } from "./runner/protocol.ts";
 import { doneSyntaxErrors, parseSignal } from "./signals.ts";
-import type { ToodoGuideline } from "./toodo-client.ts";
 
 /**
  * Autopilot execution contract: what a marked toodo task must state before it can run as a lane without the lead
  * writing its brief, and the brief built from it. Pure: callers read the task, its dependencies and its workspace's
- * guidelines (ToodoClient) and pass them in; nothing here reads toodo, writes a file or launches.
+ * repository (ToodoClient) and pass them in; nothing here reads toodo, writes a file or launches.
  *
  * The contract is read from task refs, which toodo stores without interpreting them:
  * - The repository the lane works in is always the workspace's `repository`, when it names a GitHub repository
@@ -108,7 +107,7 @@ export const judgeMode = (task: Pick<ToodoTask, "title" | "description" | "crite
   const found = signals.length ? signals.map((s) => s.text).join(", ") : "no investigation, wide-scope or staged signal";
   return { mode, reason: `judged from the task: ${found}` };
 };
-/** Hex digits of a contract version and of a guideline snapshot hash. */
+/** Hex digits of a contract version. */
 const VERSION_LENGTH = 12;
 
 const REVIEW_REASONS = ["repo-missing", "repo-mismatch", "ref-invalid", "ref-conflict", "base-not-allowed", "approval-stale"] as const;
@@ -116,14 +115,6 @@ export type ReviewReason = (typeof REVIEW_REASONS)[number];
 /** What the lead does about `repo-mismatch`, shown beside the reason. */
 export const REPO_MISMATCH_FIX =
   "the task's repo: ref names a repository other than its workspace's; remove the repo: ref, or move the task to the workspace whose repository is that repo";
-
-export type GuidelineSnapshot = {
-  readonly workspaceId: number;
-  /** Ascending by id. */
-  readonly guidelines: readonly ToodoGuideline[];
-  /** sha256 (first 12 hex digits) over the guidelines' ids, kinds, effects, bodies and update times. */
-  readonly hash: string;
-};
 
 /** How a task lane is settled and reported, from the task's refs only (never its description). */
 export type LanePolicy = {
@@ -159,7 +150,6 @@ export type AutopilotContract = {
   readonly blog?: string;
   /** Whether the repository has CI, from its RepoFacts; absent when no facts were read (unknown). */
   readonly ci?: boolean;
-  readonly guidelines: GuidelineSnapshot;
   /** The version a matching `approved:` ref names, or null when the task has none. */
   readonly approvedVersion: string | null;
 };
@@ -168,8 +158,6 @@ type PlanInput = {
   readonly task: ToodoTask;
   /** Toodo tasks by id; the task's dependencies are looked up here for the brief. */
   readonly tasks: ReadonlyMap<number, ToodoTask>;
-  /** The guidelines of the task's workspace (ToodoClient.guidelines). */
-  readonly guidelines: readonly ToodoGuideline[];
   readonly config: Pick<AutopilotConfig, "mergeBase">;
   /** The task workspace's `repository` (ToodoClient.workspaceRepository): free text, used only when it names a GitHub repo. */
   readonly workspaceRepository?: string | null;
@@ -234,12 +222,6 @@ export const contractVersion = (task: ToodoTask, workspaceRepository?: string | 
     dependsOn: [...new Set(task.dependsOn)].sort((a, b) => a - b), refs,
     ...(contract.has("repo") ? {} : { workspaceRepo: workspaceRepo(workspaceRepository) ?? null }),
   });
-};
-
-export const snapshotGuidelines = (workspaceId: number, guidelines: readonly ToodoGuideline[]): GuidelineSnapshot => {
-  const pruned = (g: ToodoGuideline): boolean => g.kind === "memory" && (g.effect === "no_effect" || g.effect === "harmful");
-  const sorted = guidelines.filter((g) => g.workspaceId === workspaceId && !pruned(g)).sort((a, b) => a.id - b.id);
-  return { workspaceId, guidelines: sorted, hash: sha(sorted.map((g) => [g.id, g.kind, g.effect, g.body, g.updatedAt])) };
 };
 
 /** One value for `key`: undefined when absent, `conflict` when the task names two different ones. */
@@ -338,7 +320,7 @@ export const taskContract = (input: PlanInput, options: ContractOptions): Plan =
     taskId: task.id, version, repo, base, branch: repo === null ? null : branch, done, mode, modeReason, ...(model === undefined ? {} : { model }),
     ...(machine === undefined ? {} : { machine }), ...(repoFacts ? { ci: repoFacts.hasCi } : {}),
     ...(oracle.applies ? { oracle: oracle.reason } : {}), ...(blog.applies ? { blog: blog.reason } : {}),
-    guidelines: snapshotGuidelines(task.workspaceId, input.guidelines), approvedVersion,
+    approvedVersion,
   };
   return { kind: "ready", contract, brief: renderBrief(task, contract, input.tasks, config.mergeBase, allowedBase), policy };
 };
@@ -347,12 +329,12 @@ const bullet = (text: string): string => `- ${text.trim().replace(/\n/g, "\n  ")
 
 /**
  * The lane brief for a ready contract: the task's title and description as written, its criteria, dependencies,
- * other refs, its decision notes (an owner decision answered before the lane starts), the workspace guidelines, and the
- * execution contract (with the oracle and blog-post narrative bullets when they apply). `dori launch` appends the lane footer (reporting,
- * Done, worktree rules, or for a conversation lane a pointer to the lane skill that holds them), so the brief does not
- * repeat it. `mergeBase` is the configured one and `ownBase`
- * the repo's own base: a contract on the repo's default branch (a repo without the merge base), one on a feature base
- * (the owner merges its PR) and one without CI each get a line saying so.
+ * other refs, its decision notes (an owner decision answered before the lane starts), and the execution contract (with
+ * the oracle and blog-post narrative bullets when they apply). `dori launch` appends the lane footer (reporting, Done,
+ * worktree rules, or for a conversation lane a pointer to the lane skill that holds them), so the brief does not repeat
+ * it. `mergeBase` is the configured one and `ownBase` the repo's own base: a contract on the repo's default branch (a
+ * repo without the merge base), one on a feature base (the owner merges its PR) and one without CI each get a line
+ * saying so.
  */
 const renderBrief = (
   task: ToodoTask, contract: AutopilotContract, tasks: ReadonlyMap<number, ToodoTask>, mergeBase: string, ownBase: string = mergeBase,
@@ -375,13 +357,6 @@ const renderBrief = (
   if (other.length > 0) out.push("", "## 참조", ...other.map(bullet));
   const decisions = (task.notes ?? []).filter((n) => n.kind === "decision");
   if (decisions.length > 0) out.push("", "## 결정", ...decisions.map((n) => bullet(n.body)));
-  const rules = contract.guidelines.guidelines.filter((g) => g.kind === "rule");
-  const memories = contract.guidelines.guidelines.filter((g) => g.kind === "memory");
-  if (rules.length + memories.length > 0) {
-    out.push("", "## 워크스페이스 가이드라인", "규칙은 모두 따른다.");
-    if (rules.length > 0) out.push("", "### 규칙", ...rules.map((g) => bullet(g.body)));
-    if (memories.length > 0) out.push("", "### 메모", ...memories.map((g) => bullet(g.body)));
-  }
   out.push("", "## 실행 계약");
   if (contract.repo === null) {
     out.push(
@@ -411,7 +386,7 @@ const renderBrief = (
     bullet(`Done = ${contract.done}`),
     bullet(`모드 ${contract.mode}${contract.model ? `, 모델 ${contract.model}` : ""}${contract.modeReason ? ` (${contract.modeReason})` : ""}`),
     ...(contract.machine ? [bullet(`실행 머신 ${contract.machine}`)] : []),
-    bullet(`계약 버전 ${contract.version}, 가이드라인 스냅샷 ${contract.guidelines.hash}`),
+    bullet(`계약 버전 ${contract.version}`),
   );
   return `${out.join("\n")}\n`;
 };

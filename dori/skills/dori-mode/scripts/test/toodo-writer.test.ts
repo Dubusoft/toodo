@@ -14,7 +14,7 @@ type Call = { name: string; args: Record<string, unknown>; authorization: string
  * A fake toodo MCP endpoint: stateless `tools/call` on `/mcp` with toodo's result shape (the task as JSON text, a refusal
  * as `isError` with `structuredContent.error`). `loseReply` applies the named tool's write and answers 500, as a reply
  * lost on the way back; `ignore` answers the write without applying it. `wrapped` answers `get_task` as toodo-server's
- * MCP does, the task wrapped with its links (`{task, dependsOn, dependents, related, guidelines, ...}`).
+ * MCP does, the task wrapped with its links (`{task, dependsOn, dependents, related, ...}`).
  */
 const fakeToodo = (task: Task, opts: { loseReply?: Set<string>; ignore?: Set<string>; wrapped?: boolean } = {}) => {
   const calls: Call[] = [];
@@ -67,7 +67,7 @@ const fakeToodo = (task: Task, opts: { loseReply?: Set<string>; ignore?: Set<str
         if (a.id !== task.id) return refuse(rpc.id, "taskNotFound", "no task");
         const shown = { ...task, workspaceId: 7, title: "t", notes: task.notes };
         return ok(rpc.id, opts.wrapped ? {
-          task: shown, workspace: "w", commits: [], dependsOn: [], ready: false, blockedBy: [], dependents: [], related: [], guidelines: [],
+          task: shown, workspace: "w", commits: [], dependsOn: [], ready: false, blockedBy: [], dependents: [], related: [],
         } : shown);
       }
       if (opts.ignore?.has(name)) return ok(rpc.id, task);

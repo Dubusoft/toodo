@@ -1,9 +1,7 @@
 import { expect, test } from "bun:test";
-import { guidelineId, workspaceId } from "../domain/model.ts";
-import { memoryStorage, workspace } from "../storage/storage-fixtures.ts";
+import { memoryStorage } from "../storage/storage-fixtures.ts";
 import { commandFailure as failure } from "./command-fixtures.ts";
-import { addGuideline } from "./guidelines.ts";
-import { GUIDELINE_BODY_LIMIT, guideline, guidelineBody, MAX_TASK_PAGE, taskQuery } from "./types.ts";
+import { MAX_TASK_PAGE, taskQuery } from "./types.ts";
 import { createWorkspace } from "./workspaces.ts";
 
 test("Workspace metadata is stored without interpreting the repository", () => {
@@ -25,31 +23,4 @@ test("A task list filter bounds the page and the IDs", () => {
   expect(invalid(ids(MAX_TASK_PAGE + 1))).toBe(true);
   expect(taskQuery(ids(MAX_TASK_PAGE)).ids).toHaveLength(MAX_TASK_PAGE);
   expect(taskQuery({ statuses: [] }).statuses).toEqual([]);
-});
-
-test("Guideline bodies are trimmed and limited", () => {
-  expect(guidelineBody("  Write English \n")).toBe("Write English");
-  expect(failure(() => guidelineBody(" \n ")).message).toContain("in body");
-  const longest = "é".repeat(GUIDELINE_BODY_LIMIT);
-  expect(guidelineBody(longest)).toBe(longest);
-  const error = failure(() => guidelineBody(`${longest}x`));
-  expect(error.code).toBe("invalidInput");
-  expect(error.message).toContain("add_guideline");
-});
-
-test("Guidelines use camel case keys and snake case kinds", () => {
-  const storage = memoryStorage();
-  const ws = workspace(storage);
-  const added = addGuideline(storage, { workspaceId: ws.id, kind: "memory", body: " Lesson " });
-  expect([added.workspaceId, added.kind, added.body]).toEqual([ws.id, "memory", "Lesson"]);
-  const stored = {
-    id: guidelineId(7), workspaceId: workspaceId(3), kind: "rule" as const, effect: "unrated" as const, body: "Rule",
-    createdAt: 1, updatedAt: 2,
-  };
-  expect(guideline(stored)).toEqual({
-    id: 7, workspaceId: 3, kind: "rule", effect: "unrated", body: "Rule", createdAt: 1, updatedAt: 2,
-  });
-  expect(guideline({ ...stored, workspaceId: null })).toEqual({
-    id: 7, workspaceId: null, kind: "rule", effect: "unrated", body: "Rule", createdAt: 1, updatedAt: 2,
-  });
 });

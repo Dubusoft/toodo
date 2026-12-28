@@ -28,7 +28,7 @@ export function toolContext(storage: ReturnType<typeof memoryStorage>): ToolCont
     storage,
     reader: storage,
     notifier: {
-      tasksChanged: ignore, workspacesChanged: ignore, guidelinesChanged: ignore, chatChanged: ignore,
+      tasksChanged: ignore, workspacesChanged: ignore, chatChanged: ignore,
       reviewSummaryChanged: ignore,
       agentPosted: ignore, agentAwaiting: ignore, agentTyping: ignore,
     },

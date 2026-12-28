@@ -26,7 +26,7 @@ import { laneToodoRequest, type LaneToodoReader } from "../toodo-lane-read.ts";
  * - `{kind: "secret-run", key, token, op}`: has the host run config `secretCommands.<op>` for the lane (secret-run.ts);
  *   `{ok, exitCode, stdout, stderr, truncated}` or a refusal. The token is checked before `op`; the output is never logged.
  * - `{kind: "toodo", key, token, op, id?, query?}`: a read-only Toodo read for the lane (toodo-lane-read.ts: op `get`
- *   [id], `search` query or `guidelines`; nothing else, so no write); `{ok, text, truncated}` or a refusal.
+ *   [id] or `search` query; nothing else, so no write); `{ok, text, truncated}` or a refusal.
  * Every verb needs the key's own token (`RUNNER_LANE_AUTH_FAILED`). A failure is `{ok:false, code, detail}`;
  * `RUNNER_STOPPING` asks the lane to send the request again, once the restarted runner listens.
  * Every well-formed `secret` and `secret-run` request, allowed or refused, leaves one `audit` entry (secret-audit.ts):
@@ -122,7 +122,7 @@ export const serveLaneSocket = (listener: Listener, lanes: LaneSocketLanes, publ
           return;
         }
         const request = laneToodoRequest(req.op, req.id, req.query);
-        if (!request) { bad("toodo is read-only: op get [id], search with a query, or guidelines"); return; }
+        if (!request) { bad("toodo is read-only: op get [id] or search with a query"); return; }
         if (!lanes.toodoRead) { reply({ ok: false, code: "RUNNER_SECRET_UNSUPPORTED", detail: "this runner does not read Toodo for lanes" }); return; }
         const read = lanes.toodoRead;
         const key = req.key;

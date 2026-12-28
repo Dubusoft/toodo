@@ -3,7 +3,6 @@
 
 import type * as B from "../../../../src/lib/api.ts";
 import {
-  ArgumentError,
   aliased,
   bool,
   defaulted,
@@ -25,8 +24,6 @@ import {
 
 export const taskStatus = variants("planned", "in_progress", "in_review", "done");
 export const taskType = variants("feat", "fix", "modify", "refactor", "docs", "test", "chore", "rnd");
-export const guidelineKind = variants("rule", "memory");
-export const guidelineEffect = variants("unrated", "helped", "no_effect", "harmful");
 const checkKind = variants("manual", "url");
 const concludeOutcome = variants("not_adopted", "shipped_with");
 export const reviewPeriodKind = variants("week", "month", "quarter", "year", "custom");
@@ -297,39 +294,6 @@ export const saveReviewSummary = struct("SaveReviewSummary", {
 });
 
 export const getTask = struct("GetTask", { id: required(i64) });
-
-const guidelineScope = struct("GetGuidelines", {
-  scope: optional(variants("global")),
-  workspace_id: optional(i64),
-});
-
-/** Exactly one of `scope: "global"`, for the global guidelines, and `workspace_id`, for those
- * a task of that workspace follows. */
-export const getGuidelines: Decoder<
-  { scope: "global"; workspace_id: null } | { scope: null; workspace_id: number }
-> = (value) => {
-  const read = guidelineScope(value);
-  if (read.scope !== null && read.workspace_id === null) return { scope: read.scope, workspace_id: null };
-  if (read.scope === null && read.workspace_id !== null) return { scope: null, workspace_id: read.workspace_id };
-  throw new ArgumentError(
-    `send exactly one of scope and workspace_id: call get_guidelines {"scope": "global"} for the global guidelines, or get_guidelines {"workspace_id": 1} with the workspaceId of your task for every guideline it follows`,
-  );
-};
-
-export const addGuideline = struct("AddGuideline", {
-  workspace_id: required(i64),
-  kind: optional(guidelineKind),
-  body: required(string),
-});
-
-export const updateGuideline = struct("UpdateGuideline", {
-  id: required(i64),
-  kind: optional(guidelineKind),
-  body: optional(string),
-  effect: optional(guidelineEffect),
-});
-
-export const removeGuideline = struct("RemoveGuideline", { id: required(i64) });
 
 export const related = struct("Related", { task_id: required(i64), related_id: required(i64) });
 

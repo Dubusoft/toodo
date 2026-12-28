@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DependencyError } from "../domain/dag.ts";
-import { guidelineId, taskId } from "../domain/model.ts";
+import { taskId } from "../domain/model.ts";
 import { TransitionError } from "../domain/status.ts";
 import { StorageError, type StorageFailure } from "../storage/errors.ts";
 import { commandError, panicked, type CommandErrorCode, type CommandErrorKind } from "./errors.ts";
@@ -15,7 +15,6 @@ test("Storage errors map to error codes", () => {
     [{ kind: "dependency", error: new DependencyError({ kind: "unknown_task", id: taskId(1) }) }, "notFound", "taskNotFound"],
     [{ kind: "dependency", error: new DependencyError({ kind: "cycle", path: [taskId(1), taskId(1)] }) }, "rejected", "dependencyCycle"],
     [{ kind: "transition", error: new TransitionError("done", "in_progress") }, "rejected", "invalidTransition"],
-    [{ kind: "guideline_not_found", guideline: guidelineId(1) }, "notFound", "guidelineNotFound"],
     [{ kind: "invalid_data", reason: "bad" }, "internal", "storageFailed"],
   ];
   for (const [failure, kind, code] of cases) {

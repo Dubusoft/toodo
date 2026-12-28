@@ -741,7 +741,7 @@ test("with contracts, marked planned tasks whose launch would refuse a contract 
     hosts: async () => ({ defaultMachine: "local", machines: new Map([["local", { ok: true, slots: 0 }]]), targets: new Map() }),
     contracts: {
       stateDir: join(dir, "state"),
-      toodo: () => ({ guidelines: async (id) => { workspaces.push(id); return []; }, workspaceRepository: async () => "acme/app" }),
+      toodo: () => ({ workspaceRepository: async (id) => { workspaces.push(id); return "acme/app"; } }),
     },
   };
   const report = await judgeCandidates(deps);

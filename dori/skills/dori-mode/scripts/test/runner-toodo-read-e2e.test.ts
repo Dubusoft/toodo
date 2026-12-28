@@ -141,19 +141,16 @@ describe("lane Toodo reads end to end", () => {
     expect(s.logs).toContain(`RUNNER_FORGED_SECRET runner=${LABEL} key=ap-12-1`);
   });
 
-  test("a local lane searches its workspace and reads its guidelines", async () => {
+  test("a local lane searches its workspace", async () => {
     const s = local();
     const found = await laneRun(s.lanePath, "ap-10-1", ["search", "alpha"]);
     expect(found.code).toBe(0);
     expect((JSON.parse(found.out.join("\n")) as { tasks: { id: number }[] }).tasks.map((t) => t.id)).toEqual([12, 10]);
-    const rules = await laneRun(s.lanePath, "ap-10-1", ["guidelines"]);
-    expect(rules.code).toBe(0);
-    expect(JSON.parse(rules.out.join("\n"))).toMatchObject({ workspaceId: 1, guidelines: [{ body: "Reply in Korean" }] });
   });
 
-  test("a lane cannot write: write subcommands are usage errors and a raw write request is refused before toodo-server", async () => {
+  test("a lane cannot write: write and unknown subcommands are usage errors and a raw write request is refused before toodo-server", async () => {
     const s = local();
-    for (const args of [["complete", "10"], ["update", "10"], ["create", "x"], ["start", "10"], ["get", "10", "--status", "done"], []]) {
+    for (const args of [["complete", "10"], ["update", "10"], ["create", "x"], ["start", "10"], ["get", "10", "--status", "done"], ["guidelines"], []]) {
       const run = await laneRun(s.lanePath, "ap-10-1", args);
       expect(run.code).toBe(2);
       expect(run.err[0]).toStartWith("usage: dori toodo get");
@@ -161,7 +158,7 @@ describe("lane Toodo reads end to end", () => {
     const link = await connectUnix(s.lanePath)();
     const reply = new Promise<string>((resolve) => { link.onLine(resolve); });
     link.send(`${JSON.stringify({ kind: "toodo", key: "ap-10-1", token: TOKENS["ap-10-1"], op: "update_task", id: 10 })}\n`);
-    expect(JSON.parse(await reply)).toEqual({ ok: false, code: "RUNNER_LANE_BAD_REQUEST", detail: "toodo is read-only: op get [id], search with a query, or guidelines" });
+    expect(JSON.parse(await reply)).toEqual({ ok: false, code: "RUNNER_LANE_BAD_REQUEST", detail: "toodo is read-only: op get [id] or search with a query" });
     link.close("done");
     expect(s.toodo.paths).toEqual([]);
   });

@@ -10,7 +10,7 @@ export const USAGE = `dori <command> [options]
   quota [--json]                                                 Claude 5h/7d usage of every account with reset times
   launch <key> --task ID [--title T] [--done "merged o/r#N; closed o/r#M"] [--thread REF] [--model M] [--cwd DIR]
                 --task ID   required: the Toodo task the lane works on; its brief is rendered from the task (title, description, criteria,
-                                       dependencies, workspace guidelines, contract refs) and written to briefs/<key>.md once the key is reserved;
+                                       dependencies, contract refs) and written to briefs/<key>.md once the key is reserved;
                                        without it LAUNCH_TASK_REQUIRED (an autopilot lane gets its reservation's task); a done task is
                                        LAUNCH_TASK_CLOSED, a missing one LAUNCH_TASK_NOT_FOUND, an unreachable Toodo LAUNCH_TASK_UNREADABLE, bad refs
                                        LAUNCH_TASK_REF_INVALID, a lead file the task names that does not exist LAUNCH_FILE_MISSING; a Done repo or --worktree

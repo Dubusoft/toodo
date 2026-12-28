@@ -35,8 +35,6 @@ export function commandErrorMessage(error: CommandError, m: Messages): string {
       return copy.outOfDate;
     case "commandPanicked":
       return copy.panicked;
-    case "guidelineNotFound":
-      return copy.guidelineMissing;
     case "chatMessageNotDeletable":
       return copy.chatMessageNotDeletable;
     case "storageFailed":
