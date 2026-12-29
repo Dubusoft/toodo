@@ -13,7 +13,6 @@ import { accountGitHub, ackEvents, bindInstallation, expireGitHubEvents, pullEve
   from "./github.ts";
 import type { GitHubWebhookConfig } from "./github.ts";
 import { installationAccount, redeliverFailed } from "./github-app.ts";
-import { issueInstallationToken } from "./github-tokens.ts";
 import type { GitHubAppConfig, Send } from "./github-app.ts";
 import { adminView, assign, checkMachine, handleName, Handles, machineHandle, owned, ownedMachine } from "./handles.ts";
 import { ApiError, bearer, body, emptyBody, json, ok, origin, text } from "./http.ts";
@@ -231,8 +230,6 @@ export function worker({ send = fetch, now = () => Math.floor(Date.now() / 1000)
             return await ackEvents(store, request);
           case "GET /github/installations":
             return await serverGitHub(store, request, env, send, now());
-          case "POST /github/installation-token":
-            return await issueInstallationToken(store, request, env, send, now());
         }
 
         const auth = /^\/auth\/([^/]+)(\/callback)?$/.exec(route);

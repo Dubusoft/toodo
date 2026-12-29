@@ -196,9 +196,9 @@ export async function receiveWebhook(store: Store, request: Request, config: Git
 
 /**
  * The account whose server sent the request: only the primary machine of an active handle, which runs the account's
- * Toodo, reads its GitHub events and gets its GitHub tokens, whether remote access is on or not. A runner is refused.
+ * Toodo, reads its GitHub events and installations, whether remote access is on or not. A runner is refused.
  */
-export async function accountServer(store: Store, request: Request): Promise<number> {
+async function accountServer(store: Store, request: Request): Promise<number> {
   const { row, digest } = await machineHandle(store, bearer(request));
   if (row.status === "suspended") throw new ApiError("suspended", "Remote access for this handle is suspended.");
   if (row.user_id === null) throw new ApiError("unauthorized", "This machine's handle has no account.");
