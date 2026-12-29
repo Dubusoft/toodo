@@ -150,7 +150,7 @@ describe("CLI relay over an in-memory listener/connector", () => {
     const lane: LaneRef = { key: "far", machine: "box", runner: "box", pane: "w9:p2", tab: "w9:t2", remoteCwd: "/srv/far", mode: "ulw", model: "m" };
     expect<unknown>(await ops.conversation(lane)).toEqual(conversation);
     expect(calls.seen).toEqual([{ label: "box", type: "q.lane.conversation", body: {
-      key: "far", toolTitle: true, entryTime: true, thinkingTime: true, thinkingText: true,
+      key: "far", sessionId: true, toolTitle: true, entryTime: true, thinkingTime: true, thinkingText: true,
     } }]);
     stop();
   });
@@ -187,7 +187,7 @@ describe("CLI relay over an in-memory listener/connector", () => {
     expect<unknown>(await Array.fromAsync(reads, (read) => read())).toEqual(Object.values(answers));
     expect(calls.seen).toEqual([
       { label: "box", type: "q.lane.conversation", body: {
-        key: "far", before: 4096, toolTitle: true, entryTime: true, thinkingTime: true, thinkingText: true, olderPages: true,
+        key: "far", before: 4096, sessionId: true, toolTitle: true, entryTime: true, thinkingTime: true, thinkingText: true, olderPages: true,
       } },
       { label: "box", type: "q.lane.tool-output", body: { key: "far", entry: "0123456789abcdef", line: 7 } },
       { label: "box", type: "q.lane.dir", body: { key: "far", path: "" } },

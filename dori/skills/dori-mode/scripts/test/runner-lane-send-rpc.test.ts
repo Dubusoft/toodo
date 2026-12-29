@@ -1,8 +1,9 @@
 import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type { LaneCallResult } from "../src/lane-commands.ts";
+import { laneSessionsFile } from "../src/lane-sessions.ts";
 import type { Ran, RunOptions } from "../src/run.ts";
 import { RESUME_TEXT } from "../src/runner/lane-control.ts";
 import { laneSendRpc, RunnerLanes, type RunnerLanesDeps } from "../src/runner/lanes.ts";
@@ -68,6 +69,27 @@ test("a lane with an omo session gets the text over omo thread send, byte for by
   ]);
   expect(t.omoCalls[0]?.opts?.cwd).toBe("/repo");
   expect(sentTo(t.calls, "hc:t1").length).toBe(typedBefore);
+});
+
+test("after the lane's terminal switched sessions, the text goes to the one its agent of this launch opened last", async () => {
+  const home = mkdtempSync(join(tmpdir(), "runner-lane-send-home-"));
+  dirs.push(home);
+  const file = laneSessionsFile("lane-a", home);
+  mkdirSync(dirname(file), { recursive: true });
+  const t = await setup(() => ({ code: 0, out: OK, err: "" }), { home });
+  const opened = "0190a1b2-c3d4-7e5f-8a9b-000000000002";
+  const cases = [
+    { visits: [{ session: SESSION, at: T0 }], to: SESSION },
+    { visits: [{ session: SESSION, at: T0 }, { session: opened, at: T0 + 5_000 }], to: opened },
+    // Left by the lane's agent before this launch, or by one that ended.
+    { visits: [{ session: opened, at: T0 - 5_000 }], to: SESSION },
+    { visits: [{ session: opened, at: T0 + 5_000 }, { session: "", at: T0 + 6_000 }], to: SESSION },
+  ];
+  for (const { visits } of cases) {
+    writeFileSync(file, visits.map((visit) => `${JSON.stringify(visit)}\n`).join(""));
+    expect((await t.lanes.send("lane-a", "hello", true)).result).toEqual({ delivery: "delivered" });
+  }
+  expect(t.omoCalls.map(({ argv }) => argv[3])).toEqual(cases.map(({ to }) => to));
 });
 
 test("current omo delivery kinds are delivered without typing into the pane", async () => {

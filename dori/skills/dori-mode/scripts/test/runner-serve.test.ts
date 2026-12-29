@@ -323,6 +323,23 @@ test("an ask whether a session can be forked goes only to the live runner that a
   }
 });
 
+test("an ask for the conversation's session goes only to the live runner that announced it", async () => {
+  const w = silenceWorld();
+  const plain = { key: "lane", qid: "read" };
+  const query = { ...plain, sessionId: true };
+  const older = [LANE_CONVERSATION_FEATURE, LANE_CONVERSATION_OLDER_FEATURE];
+  for (const [gen, features, expected] of [[1, RUNNER_FEATURES, query], [2, older, plain]] as const) {
+    const link = await w.link(gen, [...features]);
+    const received: unknown[] = [];
+    link.transport.onLine((line) => received.push(decodeFrame(line, "supervisor").body));
+    expect(w.accept.laneConversationSessionSupported("box")).toBe(gen === 1);
+    w.accept.control("box", "q.lane.conversation", query);
+    link.pump();
+    expect(received).toEqual([expected]);
+    link.transport.close();
+  }
+});
+
 test("a session status ask goes only to the live runner that announced it", async () => {
   const w = silenceWorld();
   const plain = { key: "lane", qid: "read" };

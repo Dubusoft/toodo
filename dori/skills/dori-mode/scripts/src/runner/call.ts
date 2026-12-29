@@ -170,7 +170,7 @@ export type RunnerCallsDeps = {
     | "laneConversationThinkingTextSupported" | "laneConversationOlderSupported" | "lanePromptAnswerSupported"
     | "laneQuestionResponseSupported" | "laneQuestionDismissSupported" | "laneDirSupported" | "laneToolOutputSupported" | "laneCommandsSupported"
     | "laneSessionForkSupported" | "laneConversationForkSupported" | "laneKeepOutputSupported"
-    | "laneOwnerInputSupported" | "laneSessionsSupported">>;
+    | "laneOwnerInputSupported" | "laneSessionsSupported" | "laneConversationSessionSupported">>;
   readonly attempts?: AttemptLog;
   /** The proto the label said hello with (hub row), undefined when unknown. */
   readonly proto: (label: string) => number | undefined;
@@ -464,6 +464,11 @@ export class RunnerCalls implements RunnerCall {
     }
     if (type === "q.lane.conversation" && "forkSource" in sending && !this.laneConversationForkSupported(label)) {
       const { forkSource: _forkSource, ...rest } = sending;
+      sending = rest;
+    }
+    if (type === "q.lane.conversation" && "sessionId" in sending
+      && !(this.deps.accept.laneConversationSessionSupported?.(label) ?? false)) {
+      const { sessionId: _sessionId, ...rest } = sending;
       sending = rest;
     }
     this.n += 1;

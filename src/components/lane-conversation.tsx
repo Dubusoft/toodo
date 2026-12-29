@@ -677,6 +677,8 @@ export function LaneConversation(
   const shownKey = closed ? ["lane-conversation-shown", laneKey, "closed"] : ["lane-conversation-shown", laneKey];
   type Shown = {
     from: ConversationWindow | null;
+    /** The session the entries are of, as the newest read that named one said. */
+    session?: string;
     entries: readonly LaneConversationEntry[];
     // The to-do list the newest read that showed one gave, `null` while none did; left out of a `Shown` the query
     // client kept before it was, where the list is read from `entries`.
@@ -716,7 +718,10 @@ export function LaneConversation(
     const overlaps = latest.entries.some((entry) => shown.entries.some((kept) => kept.id === entry.id));
     // A window that shares no entry with those shown, and gives an offset, may lie past entries never shown: it
     // restarts them, and paging from its offset reads what lies between.
-    const restart = shown.entries.length > 0 && !overlaps && latest.older !== undefined;
+    const lost = shown.entries.length > 0 && !overlaps && latest.older !== undefined;
+    // The lane's terminal switched to another session: nothing read of the one before holds for it.
+    const switched = latest.session !== undefined && shown.session !== undefined && latest.session !== shown.session;
+    const restart = switched || lost;
     // A newer window with no offset never erases a known one, and an offset that ended paging after pages were read
     // stays ended.
     const takesOffset =
@@ -726,11 +731,13 @@ export function LaneConversation(
     setShown({
       ...shown,
       from: latest,
+      ...(latest.session === undefined ? {} : { session: latest.session }),
       entries: restart ? latest.entries : mergeEntries(shown.entries, latest.entries),
       // The merged entries can hold an older list after a newer one (`LaneTodos`), so the list is the window's own.
-      todos: windowTodos(latest) ?? shown.todos,
+      todos: windowTodos(latest) ?? (switched ? null : shown.todos),
       // A newer window holds entries after those shown, never before them, unless it restarts them.
       ...(takesOffset ? { more: latest.more, older: latest.older } : {}),
+      ...(switched ? { pages: 0 } : {}),
     });
     // The live thought's entry takes it over: the first thinking entry of the window that was not shown before. A page
     // of the entries before those shown (`readEarlier`) takes none.
@@ -902,6 +909,8 @@ export function LaneConversation(
       setShown((current) => {
         // A window restarted the entries while the page was read: it no longer adjoins what shows.
         if (current.older !== before) return current;
+        // The lane's terminal switched sessions meanwhile: the page is of a session the next window shows.
+        if (page.session !== undefined && current.session !== undefined && page.session !== current.session) return current;
         const entries = mergeEntries(page.entries, current.entries);
         return {
           ...current,

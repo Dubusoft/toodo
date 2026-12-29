@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
 import { LANE_DAG_MAX_BYTES, laneDagFile } from "../src/lane-dag.ts";
+import { laneSessionsFile } from "../src/lane-sessions.ts";
 
 import { run as realRun, type Ran, type Runner } from "../src/run.ts";
 import { laneOps, webTerminalGone } from "../src/lane-ops.ts";
@@ -246,6 +247,37 @@ test("q.lane.conversation on Windows resolves a live lane's session from Win32_P
   expect(omo?.join(" ")).toContain(session);
   expect(calls.some((c) => c[0] === "powershell.exe")).toBe(true);
   expect(calls.some((c) => c[0] === "ps")).toBe(false);
+});
+
+test("a live lane's conversation and inspection are of the session its terminal switched to, wherever its file lies", async () => {
+  const [launched, resumed] = ["11111111-2222-3333-4444-555555555555", "11111111-2222-3333-4444-666666666666"];
+  const home = mkdtempSync(join(tmpdir(), "lane-switched-"));
+  try {
+    const sessionsDir = join(home, "sessions");
+    const dir = sessionDirFor(sessionsDir, "/elsewhere");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, `2027-01-15T08-00-00-000Z_${resumed}.jsonl`), "{}\n");
+    const world = newHcWorld();
+    world.panes = [{ pane_id: "hc:t1", agent: "omo", agent_status: "idle", shellPid: 10 }];
+    const run: Runner = async (argv): Promise<Ran> => {
+      if (argv.join(" ") === "ps -A -o pid=,ppid=,command=") return { code: 0, out: `10 1 bash\n11 10 omo --session ${launched}\n`, err: "" };
+      if (argv[0] === "omo") return { code: 0, out: JSON.stringify({ kind: "ok", thread: resumed, items: [], truncated: false, state: "idle" }), err: "" };
+      return hcAnswer(world, argv) ?? { code: 1, out: "", err: `unexpected ${argv.join(" ")}` };
+    };
+    const files: string[] = [];
+    const sessionFiles: NonNullable<QueryDeps["sessionFiles"]> = { read: async (from, id) => { files.push(join(from, id)); return undefined; } };
+    const lane = () => ({ pane: "hc:t1", cwd: "/repo", startedAt: T0 });
+    const deps = depsOf(run, { home, sessionsDir, lane, sessionFiles });
+    const ask = { key: "demo-lane", sessionId: true };
+    expect((await queryLaneConversation(deps, ask)).session).toBe(launched);
+    const list = laneSessionsFile("demo-lane", home);
+    mkdirSync(dirname(list), { recursive: true });
+    writeFileSync(list, `${JSON.stringify({ session: launched, at: T0 })}\n${JSON.stringify({ session: resumed, at: T0 + 1 })}\n`);
+    expect((await queryLaneConversation(deps, ask)).session).toBe(resumed);
+    expect(await queryLaneConversation(deps, { key: "demo-lane" })).not.toHaveProperty("session");
+    expect(files.at(-1)).toBe(join(dir, resumed));
+    expect((await laneInspect(deps, { key: "demo-lane", session: true })).session).toEqual({ id: resumed, via: "lane-list" });
+  } finally { rmSync(home, { recursive: true, force: true }); }
 });
 
 test("q.screen caps lines and picks the source; q.process and q.stat", async () => {

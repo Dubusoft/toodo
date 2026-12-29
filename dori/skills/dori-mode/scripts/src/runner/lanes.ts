@@ -171,6 +171,8 @@ export type RunnerLanesDeps = {
    * resumes (default `omoSessionsDir()`).
    */
   readonly sessionsDir?: string;
+  /** The home the lanes' bridges keep their files under (lane-dag.ts laneDagFile); default the runner user's. */
+  readonly home?: string;
   /**
    * Answers open question call `call` of omo session `session` (the OmoWatch the activity pass samples); without it a
    * `send` with an answer steers the text.

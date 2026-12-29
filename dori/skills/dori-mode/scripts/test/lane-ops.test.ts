@@ -175,7 +175,7 @@ describe("laneOps: one runner call per method", () => {
     ["files", (o) => o.files(remote), { fn: "query", label: "box", type: "q.lane.files", body: { key: "far" } }, undefined],
     ["dag", (o) => o.dag(remote), { fn: "query", label: "box", type: "q.lane.dag", body: { key: "far" } }, DAG],
     ["conversation", (o) => o.conversation(remote), { fn: "query", label: "box", type: "q.lane.conversation", body: {
-      key: "far", toolTitle: true, entryTime: true, thinkingTime: true, thinkingText: true,
+      key: "far", sessionId: true, toolTitle: true, entryTime: true, thinkingTime: true, thinkingText: true,
     } }, CONVERSATION],
     ["sessions", (o) => o.sessions(remote), { fn: "query", label: "box", type: "q.lane.sessions", body: { key: "far" } }, [{ session: "01a2532f", at: 5 }]],
     ["toolOutput", (o) => o.toolOutput(remote, "0123456789abcdef", 7),
@@ -377,7 +377,7 @@ describe("laneOps routing", () => {
     expect(await laneOps(answering, clock()).toolOutput(remote, entry)).toEqual({ output: "x", truncated: true });
     expect<unknown>(await laneOps(answering, clock()).conversation(remote, undefined, undefined, true)).toEqual(ended);
     expect(answering.seen.map((s) => s.body)).toEqual([
-      { key: "far", entry }, { key: "far", toolTitle: true, entryTime: true, thinkingTime: true, thinkingText: true, outputOnDemand: true },
+      { key: "far", entry }, { key: "far", sessionId: true, toolTitle: true, entryTime: true, thinkingTime: true, thinkingText: true, outputOnDemand: true },
     ]);
     const older = recording({ queries: { "q.lane.tool-output": () => ({ output: "x" }) }, toolOutput: () => false });
     await expect(laneOps(older, clock()).toolOutput(remote, entry)).rejects.toThrow(/^RUNNER_TOOL_OUTPUT_UNSUPPORTED runner=box the runner does not announce/);
@@ -537,12 +537,13 @@ describe("laneOps routing", () => {
     await laneOps(throwing, clock()).conversation(remote, 8);
     expect([...stream.seen, ...older.seen, ...throwing.seen].map((s) => s.body)).toEqual([
       {
-        key: "far", after: 8, toolStatus: true, toolTitle: true, toolProgress: true, entryTime: true, thinkingTime: true,
+        key: "far", after: 8, sessionId: true, toolStatus: true, toolTitle: true, toolProgress: true, entryTime: true,
+        thinkingTime: true,
         thinkingText: true, sessionStatus: true, liveThought: true,
       },
-      { key: "far", toolTitle: true, entryTime: true, thinkingTime: true, thinkingText: true },
-      { key: "far", toolTitle: true, entryTime: true, thinkingTime: true, thinkingText: true },
-      { key: "far", toolTitle: true, entryTime: true, thinkingTime: true, thinkingText: true },
+      { key: "far", sessionId: true, toolTitle: true, entryTime: true, thinkingTime: true, thinkingText: true },
+      { key: "far", sessionId: true, toolTitle: true, entryTime: true, thinkingTime: true, thinkingText: true },
+      { key: "far", sessionId: true, toolTitle: true, entryTime: true, thinkingTime: true, thinkingText: true },
     ]);
     for (const value of [
       { ...CONVERSATION, version: -1 }, { ...CONVERSATION, version: 1.5 }, { ...CONVERSATION, version: "9" },
@@ -560,13 +561,14 @@ describe("laneOps routing", () => {
     expect<unknown>(await laneOps(paging, clock()).conversation(remote, 8)).toEqual(window);
     expect<unknown>(await laneOps(paging, clock()).conversation(remote, undefined, 4096)).toEqual(window);
     expect(paging.seen.map((s) => s.body)).toEqual([
-      { key: "far", toolTitle: true, entryTime: true, thinkingTime: true, thinkingText: true, olderPages: true },
+      { key: "far", sessionId: true, toolTitle: true, entryTime: true, thinkingTime: true, thinkingText: true, olderPages: true },
       {
-        key: "far", after: 8, toolStatus: true, toolTitle: true, toolProgress: true, entryTime: true, thinkingTime: true,
+        key: "far", after: 8, sessionId: true, toolStatus: true, toolTitle: true, toolProgress: true, entryTime: true,
+        thinkingTime: true,
         thinkingText: true, sessionStatus: true, liveThought: true, olderPages: true,
       },
       {
-        key: "far", before: 4096, toolTitle: true, entryTime: true, thinkingTime: true, thinkingText: true,
+        key: "far", before: 4096, sessionId: true, toolTitle: true, entryTime: true, thinkingTime: true, thinkingText: true,
         olderPages: true,
       },
     ]);

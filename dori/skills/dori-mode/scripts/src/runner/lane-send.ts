@@ -6,7 +6,8 @@ import { callLane } from "../lane-commands.ts";
 import { readScreen, sendGuarded, sendVerified } from "../panes.ts";
 import type { Runner } from "../run.ts";
 import { sessionRuntime } from "../runtime/index.ts";
-import { procTable, resolvePaneSession, type Proc as PsProc } from "../session-id.ts";
+import { resolveLaneSession } from "../lane-sessions.ts";
+import { procTable, type Proc as PsProc } from "../session-id.ts";
 import { omoCommandIndex } from "./lane-launch.ts";
 import { markToolAsk, toolAsking, type LaneQuestionContext } from "./lane-question-report.ts";
 import type { Effect, LaneRecord, RunnerLanesDeps } from "./lanes.ts";
@@ -47,7 +48,7 @@ export const webManualRefusal = (key: string, what: string): string => `RUNNER_W
  * `RUNNER_LANE_ABSENT`).
  */
 export type LaneSendContext = LaneQuestionContext & {
-  readonly deps: Pick<RunnerLanesDeps, "run" | "clock" | "callLane" | "policy" | "publish" | "sendRpc" | "sessionsDir" | "platform" | "respond" | "steer" | "log">;
+  readonly deps: Pick<RunnerLanesDeps, "run" | "clock" | "callLane" | "policy" | "publish" | "sendRpc" | "sessionsDir" | "platform" | "respond" | "steer" | "log" | "home">;
   readonly record: (key: string) => LaneRecord;
   readonly requirePane: (record: LaneRecord) => Promise<void>;
 };
@@ -91,15 +92,17 @@ export function requiresRpc(deps: Pick<RunnerLanesDeps, "policy" | "sendRpc">, r
 }
 
 /**
- * The omo session of a lane whose pane is current: the agent's below the pane's shell. On Windows, which has no
- * `ps`, that tree comes from Win32_Process, and the session file written since this launch is the fallback when the
- * agent's command line names no session (session-id.ts resolvePaneSession). "" when none is found.
+ * The omo session of a lane whose pane is current: the one the agent below the pane's shell has open now, also after
+ * its terminal switched sessions (lane-sessions.ts resolveLaneSession). On Windows, which has no `ps`, that tree comes
+ * from Win32_Process, and the session file written since this launch is the fallback when the agent's command line
+ * names no session (session-id.ts resolvePaneSession). "" when none is found.
  */
 export async function laneSession(
-  deps: Pick<RunnerLanesDeps, "sessionsDir" | "platform">, record: LaneRecord, run: Runner, table: readonly PsProc[],
+  deps: Pick<RunnerLanesDeps, "sessionsDir" | "platform" | "home">, record: LaneRecord, run: Runner, table: readonly PsProc[],
 ): Promise<string> {
-  const paneDeps = { run, sessionsDir: deps.sessionsDir ?? omoSessionsDir(), platform: deps.platform ?? process.platform };
-  return (await resolvePaneSession(record.pane, record.cwd, table, paneDeps, record.startedAt)).id;
+  const { home } = deps;
+  const paneDeps = { run, sessionsDir: deps.sessionsDir ?? omoSessionsDir(), platform: deps.platform ?? process.platform, ...(home ? { home } : {}) };
+  return (await resolveLaneSession(record, table, paneDeps)).id;
 }
 
 /**

@@ -88,7 +88,7 @@ How the session id is found for a pane, in order:
 2. `PI_SESSION_ID` in the environment of one of its child processes;
 3. the session file whose timestamp falls within three minutes after the agent process started.
 
-The id from step 1 is the session the agent was launched with. If someone switches sessions inside the agent, only steps 2 and 3 notice.
+These find the session the agent began with. For a lane, the bridge extension in its own omo lists each session it opens (`~/.cache/dori/lane-dag/<key>.json.sessions`), so once the agent is found, the last one listed since the launch is the lane's session: after `/new`, `/resume` or `/fork` in the lane's terminal, messages go to that session and the Conversation tab shows it. A lane whose omo has no bridge keeps the session found by the steps above.
 
 When the owner writes in a closed lane's thread, reopen its recorded session in a new tab, set its monitors again, and keep replying there.
 
