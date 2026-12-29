@@ -7,8 +7,10 @@ import { outcomeLane, pendingReported, recordReported, REPORTED_DIR, takeReminde
 import type { Lane } from "../src/registry.ts";
 import { renderStatus, type Status } from "../src/status.ts";
 import { REPORTED_USAGE } from "../src/message-cli.ts";
+import { laneOutputDir } from "../src/lane-files.ts";
 import { ownerPostKey } from "../src/lane-toodo.ts";
 import { renderOwnerPost } from "../src/owner-post.ts";
+import { writeOwnerPost } from "../src/owner-post-store.ts";
 import { depsFor, fakeClock, leadTake, newWorld, readJournal, withState, writeJournal } from "./fakes.ts";
 
 const cleanups: (() => void)[] = [];
@@ -695,7 +697,7 @@ test("a quiet lane's claim (reportQuietLanes) is owed nothing even after closing
   supervisor.close();
 });
 
-test("dori reported --append is --text: it posts in the Toodo task thread despite a legacy Discord ref and report, and the same fact again is a duplicate", async () => {
+test("dori reported --append with no result posted yet posts the result in the Toodo task thread despite a legacy Discord ref and report, and another --text for it is a duplicate", async () => {
   const f = fixture();
   await f.deps.registry.write(cancelledLane());
   writeFileSync(join(f.state.dir, "last-reports.json"), JSON.stringify({ alpha: { channel: "200", message: "m-1", at: T0 } }));
@@ -712,4 +714,32 @@ test("dori reported --append is --text: it posts in the Toodo task thread despit
   expect(again.err).toStartWith("REPORT_DUPLICATE_FACT alpha toodo:88");
   expect(calls(again.requests)).not.toContain("reply_in_chat");
   expect(pendingReported(f.state.dir)).toHaveLength(1);
+}, CLI_TIMEOUT);
+
+test("dori reported --append after the supervisor's result posts only the addition as a second post, and the same addition again posts nothing", async () => {
+  const state = withState();
+  cleanups.push(state.done);
+  // The lane's outputs live beside the state dir, so it is nested in the test's own directory.
+  const dir = join(state.dir, "state");
+  mkdirSync(dir);
+  const deps = depsFor(newWorld(), fakeClock(T0), dir);
+  await deps.registry.write(cancelledLane());
+  const key = ownerPostKey(7, "alpha", CANCELLED_STATE, "cancelled");
+  writeOwnerPost(dir, { key, lane: "alpha", rejected: [], posted: { id: 87, digest: "supervisor", target: "toodo:thread/7", result: true, claimAt: "claim-b", receipt: true } });
+  const out = laneOutputDir(dir, "alpha");
+  mkdirSync(out, { recursive: true });
+  writeFileSync(join(out, "summary.md"), "what: Fixed the form.\nhow: Changed the check.\nresult: The form works.\n");
+  const append = () => cli(dir, ["reported", "alpha", "--append", "The test account is new", "--owner", "Sign in once", "--next", "none"]);
+  const replies = (run: Awaited<ReturnType<typeof cli>>) => run.requests.filter(({ body }) => body?.params?.name === "reply_in_chat").map(({ body }) => body?.params?.arguments);
+
+  const added = await append();
+  expect(added.err).toBe("");
+  expect(added.out.trim()).toBe("REPORTED_RECORDED alpha toodo:88");
+  const body = renderOwnerPost({ subject: "The test account is new", form: "sentence", state: CANCELLED_STATE, links: [], owner: "Sign in once", next: null }, deps.config.ownerLanguage);
+  expect(replies(added)).toEqual([{ thread_id: 7, body, handles: [], effect_key: expect.stringContaining(`${key}-text-`) }]);
+
+  const again = await append();
+  expect(again.code).toBe(0);
+  expect(again.out.trim()).toStartWith("REPORTED_ALREADY_RECORDED alpha toodo:88");
+  expect(replies(again)).toEqual([]);
 }, CLI_TIMEOUT);

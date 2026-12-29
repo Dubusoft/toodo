@@ -158,14 +158,15 @@ export const USAGE = `dori <command> [options]
   confirm <token>                      skill-<hex>: this lead session read the whole dori-mode SKILL.md (the token on its last line); until then,
                                        and again after the skill changes, send and launch are refused with SKILL_UNREAD (exit 3).
                                        take-<hex>: the events of that inbox take were handled; publishes its take receipt
-  reported <key> --text SUBJECT --owner TEXT|none --next TEXT|none [--next-by lead|lane|auto] [--reason TEXT] [--follow-up "WHAT | WHY"]...|none [--link URL]... [--title] [--note TEXT]
+  reported <key> --text|--append SUBJECT --owner TEXT|none --next TEXT|none [--next-by lead|lane|auto] [--reason TEXT] [--follow-up "WHAT | WHY"]...|none [--link URL]... [--title] [--note TEXT]
                                        post a lane's outcome to the owner in its Toodo task thread as one checked post: SUBJECT first with the
                                        state read from the lane's records (PR, merge, task), then the conclusion, what and how as one paragraph
                                        of sentences (from the lane's summary.md when it passes),
                                        then the owner's and next step as plain sentences only when present; follow-ups have an intro sentence
                                        and numbered list, and links appear on the last line
                                        (none: nothing); a text with commands, paths, commits, event names or a deployment claim is refused
-                                       (REPORT_REFUSED, nothing posted); a duplicate fact is REPORT_DUPLICATE_FACT; a result or done claim
+                                       (REPORT_REFUSED, nothing posted); another --text for a posted result is REPORT_DUPLICATE_FACT, and
+                                       --append adds only what that result left out as a second post; a result or done claim
                                        writes a receipt (REPORTED_RECORDED). An already written receipt is REPORTED_ALREADY_RECORDED;
                                        a post with no receipt is REPORTED_POSTED_NO_RECEIPT. An open obligation sends urgent UNREPORTED
                                        <key> after reportTimeoutMin; --follow-up lists up to 3 suggested follow-up tasks (none: no

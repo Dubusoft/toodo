@@ -251,7 +251,7 @@ const sendResult = async (
   if (d.opt("owner") === undefined || d.opt("next") === undefined || !text.trim()) return die("a result needs --text SUBJECT, --owner TEXT|none and --next TEXT|none");
   try {
     const published = await publishPersonPost(flow, lane, { ...personPost(d.values ?? {}, d.opt, die, REPORTED_USAGE), subject: text });
-    if (published.kind !== "posted") return die(`SEND_DUPLICATE_FACT ${lane.key}: this fact is already posted`);
+    if (published.kind !== "posted") return die(`SEND_DUPLICATE_FACT ${lane.key}: this result is already posted; add only what it left out with dori reported ${lane.key} --append SUBJECT --owner TEXT|none --next TEXT|none`);
     console.log(`SENT ${published.message} ${published.target}`);
     return 0;
   } catch (e) {
