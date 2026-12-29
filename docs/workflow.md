@@ -149,10 +149,11 @@ While work goes on, the executor writes down what matters for later; what belong
 note is defined in [`fields.md`](../server/src/mcp/shared/fields.md):
 
 - `add_progress_note` with kind `progress` or `decision`. The review report lists decisions on their
-  own. A decision stands until another replaces it (`supersedes`) or `close_note` withdraws it.
+  own. A decision stands until another replaces it (`supersedes`) or it is withdrawn, with `close_note` or in the
+  task's details in the web app.
 - `report_blocker`. A blocker shows as a "Blocker" chip and
-  puts the task under "Needs attention" until `close_note` resolves it, the task starts or
-  resumes, or the task is done. A progress note leaves it open.
+  puts the task under "Needs attention" until it is resolved, with `close_note` or in the task's
+  details in the web app, the task starts or resumes, or the task is done. A progress note leaves it open.
 - `pause_task` with a required reason when the work stops for now, and `resume_task`
   when it can go on.
 - `wait_task` with a time when the work can only go on later, e.g. after a reply; the

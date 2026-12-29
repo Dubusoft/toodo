@@ -102,6 +102,29 @@ export const details = {
     withdrawn: "Withdrawn {when}",
     superseded: "Superseded {when}",
     supersededBy: "Superseded {when} by “{decision}”",
+    // Closing a note that stands: `actionOf` names the button with the start of the note.
+    close: {
+      blocker: {
+        action: "Resolve",
+        actionOf: (note: string) => `Resolve blocker: ${note}`,
+        description: "The blocker stays in the record as resolved. You can't reopen it.",
+        text: "How it was resolved (optional)",
+        submit: "Resolve blocker",
+        endedMeanwhile: "This blocker was already resolved elsewhere",
+      },
+      decision: {
+        action: "Withdraw",
+        actionOf: (note: string) => `Withdraw decision: ${note}`,
+        description: "The decision stays in the record as withdrawn. You can't restore it.",
+        text: "Why it no longer holds (optional)",
+        submit: "Withdraw decision",
+        endedMeanwhile: "This decision was already withdrawn or replaced elsewhere",
+      },
+      discard: "Discard what you wrote",
+      discardQuestion: "Discard what you wrote?",
+      seeLatest: "The list below shows its latest state.",
+      notSaved: "What you wrote was not saved. The list below shows its latest state.",
+    },
   },
   fields: {
     reasons: (id: number) => `Reasons of #${id}`,
