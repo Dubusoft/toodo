@@ -368,6 +368,19 @@ export function useCheckCriterion() {
   );
 }
 
+/**
+ * Resolves an open blocker or withdraws a decision in force. The tasks load again after a refusal too: the note may
+ * have been closed elsewhere first.
+ */
+export function useCloseNote() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ taskId, noteId, note }: { taskId: TaskId; noteId: number; note: string | null }) =>
+      unwrap(commands.closeNote(taskId, noteId, note)),
+    onSettled: () => invalidateTasks(queryClient),
+  });
+}
+
 /** Archives a task while keeping its history. */
 export function useDeleteTask() {
   return useArchiveMutation((id: TaskId) => unwrap(commands.deleteTask(id)));

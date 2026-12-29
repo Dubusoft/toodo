@@ -232,6 +232,12 @@ export function criterionOwner(storage: Storage, task_: number | null, criterion
   return owner;
 }
 
+/** Resolves an open blocker or withdraws a decision in force, keeping how or why; a blank `note` is none. */
+export const closeNote: Command<"closeNote"> = command((storage, task_, noteId, note) => {
+  storage.closeTaskNote(taskId(task_), noteId, trimmedOrNull(note));
+  return task(storedTask(storage, task_));
+});
+
 /** Pauses an `in_progress` or `in_review` task by returning it to `planned`. */
 export const pauseTask: Command<"pauseTask"> = command((storage, id) => pause(storage, id, null));
 

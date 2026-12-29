@@ -166,6 +166,11 @@ export function makeCommands(invoke: Invoke) {
 		 *  all met awaits completion until it is completed.
 		 */
 		checkCriterion: (taskId: TaskId, criterionId: CriterionId, met: boolean, evidence: string | null) => typedError<Task, CommandError>(invoke("check_criterion", { taskId, criterionId, met, evidence })),
+		/**
+		 *  Resolves an open blocker or withdraws a decision in force; `note` says how or why, and
+		 *  blank is none. Rejected for a note that is already closed and for a progress note.
+		 */
+		closeNote: (taskId: TaskId, noteId: number, note: string | null) => typedError<Task, CommandError>(invoke("close_note", { taskId, noteId, note })),
 		/**  Archives the task while preserving its history. */
 		deleteTask: (id: TaskId) => typedError<null, CommandError>(invoke("delete_task", { id })),
 		/**

@@ -104,6 +104,28 @@ export const details: Partial<Messages["details"]> = {
     withdrawn: "{when} 철회됨",
     superseded: "{when} 대체됨",
     supersededBy: "{when} 새 결정으로 대체됨: “{decision}”",
+    close: {
+      blocker: {
+        action: "해결",
+        actionOf: (note: string) => `차단 요인 해결: ${note}`,
+        description: "차단 요인이 해결됨으로 기록에 남습니다. 다시 열 수 없습니다.",
+        text: "해결 방법 (선택 사항)",
+        submit: "차단 요인 해결",
+        endedMeanwhile: "다른 곳에서 이미 해결된 차단 요인입니다",
+      },
+      decision: {
+        action: "철회",
+        actionOf: (note: string) => `결정 철회: ${note}`,
+        description: "결정이 철회됨으로 기록에 남습니다. 되돌릴 수 없습니다.",
+        text: "철회하는 이유 (선택 사항)",
+        submit: "결정 철회",
+        endedMeanwhile: "다른 곳에서 이미 철회되거나 대체된 결정입니다",
+      },
+      discard: "작성한 내용 버리기",
+      discardQuestion: "작성한 내용을 버릴까요?",
+      seeLatest: "아래 목록에서 최신 상태를 볼 수 있습니다.",
+      notSaved: "작성한 내용은 저장되지 않았습니다. 아래 목록에서 최신 상태를 볼 수 있습니다.",
+    },
   },
   fields: {
     reasons: (id: number) => `#${id} 상태 변경 사유`,

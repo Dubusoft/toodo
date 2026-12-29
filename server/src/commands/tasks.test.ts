@@ -3,7 +3,7 @@ import type { Task as ModelTask, Workspace } from "../domain/model.ts";
 import type { Storage } from "../storage/storage.ts";
 import { finish, memoryStorage, newTask, stored, workspace } from "../storage/storage-fixtures.ts";
 import { commandFailure } from "./command-fixtures.ts";
-import { reopenTask, searchTasks, setCompletionNote, setTaskOutcome, pauseTask, updateTask } from "./tasks.ts";
+import { closeNote, reopenTask, searchTasks, setCompletionNote, setTaskOutcome, pauseTask, updateTask } from "./tasks.ts";
 import { task } from "./types.ts";
 
 function storageWithTask(): [Storage, ModelTask, Workspace] {
@@ -35,6 +35,24 @@ test("Editing a task keeps its workflow fields", () => {
   expect(edited.taskType).toBe("fix");
   expect(edited.refs).toEqual(["branch:feat/add-commands-1"]);
   expect(task(stored(storage, original.id))).toEqual(edited);
+});
+
+test("Closing a note resolves a blocker or withdraws a decision once, keeping what was written", () => {
+  const [storage, { id }] = storageWithTask();
+  const add = (kind: "blocker" | "decision", body: string) =>
+    storage.writeTaskNote(id, { kind, body, author: "agent" }).note.id;
+  const blocker = add("blocker", "Need a test account");
+  const decision = add("decision", "Cache the token");
+
+  closeNote(storage, id, blocker, "  The provider sent one ");
+  const closed = closeNote(storage, id, decision, "  ");
+
+  expect(closed.notes.map((note) => [note.kind, typeof note.closedAt, note.closedNote])).toEqual([
+    ["blocker", "number", "The provider sent one"],
+    ["decision", "number", null],
+  ]);
+  expect(commandFailure(() => closeNote(storage, id, blocker, "Again")).code).toBe("rejected");
+  expect(task(stored(storage, id))).toEqual(closed);
 });
 
 test("Rewording a criterion without a reason records that none was given", () => {

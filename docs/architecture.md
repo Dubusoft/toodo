@@ -157,9 +157,10 @@ the notes the server words itself, `null` when it is older than authors) and whe
 stands (`closedAt`, with `closedNote` saying why). A decision closes when another one replaces
 it (`supersedes`, kept as `closedBy`) or `close_note` withdraws it. A blocker closes with
 `close_note`, when its task starts, resumes, or is done, and, for the server's own blocker on
-unfinished prerequisites, once none is left. `decidedBy` says whether the owner or an agent took
-a decision. A note sent with an `effect_key` is stored once per key in its task, so a retry adds
-nothing.
+unfinished prerequisites, once none is left. `close_note` is both the MCP tool and the command behind
+the Resolve and Withdraw buttons of a task's details; a note that is already closed is refused.
+`decidedBy` says whether the owner or an agent took a decision. A note sent with an `effect_key` is
+stored once per key in its task, so a retry adds nothing.
 
 Decisions are the task's work memory. `get_task` returns them with the other notes,
 `get_task_context` those in force, and the review report lists them, so a later task (found

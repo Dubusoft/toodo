@@ -277,6 +277,56 @@ describe("App: task status and completion", () => {
     expect(mocked.checkCriterion).toHaveBeenLastCalledWith(1, 7, false, null);
   });
 
+  describe("closing a note", () => {
+    const blocker = {
+      id: 5, kind: "blocker" as const, body: "Need a test account", at: 1760000000, author: "agent" as const,
+      decidedBy: null, closedAt: null, closedBy: null, closedNote: null,
+    };
+    const blocked = task(1, 1, "Add search", { status: "in_progress", notes: [blocker] });
+    const resolvedWith = (closedNote: string) => ({ ...blocked, notes: [{ ...blocker, closedAt: 1760000600, closedNote }] });
+
+    /** Opens the form that resolves the blocker, with `text` typed in. */
+    async function writeResolution(text: string) {
+      mocked.listWorkspaces.mockResolvedValue({ status: "ok", data: [toodo] });
+      mocked.listTasks.mockResolvedValue({ status: "ok", data: [blocked] });
+      await renderWorkspace();
+      const details = await openDetails("Add search");
+      fireEvent.click(await within(details).findByRole("button", { name: "Resolve blocker: Need a test account" }));
+      fireEvent.change(within(details).getByLabelText("How it was resolved (optional)"), { target: { value: text } });
+      return details;
+    }
+
+    it("moves a resolved blocker to the folded group with what was written", async () => {
+      const details = await writeResolution(" The provider sent one ");
+      const resolved = resolvedWith("The provider sent one");
+      mocked.closeNote.mockResolvedValue({ status: "ok", data: resolved });
+      mocked.listTasks.mockResolvedValue({ status: "ok", data: [resolved] });
+      fireEvent.click(within(details).getByRole("button", { name: "Resolve blocker" }));
+
+      const folded = await within(details).findByText("Resolved blockers (1)");
+      expect(mocked.closeNote).toHaveBeenCalledWith(1, 5, "The provider sent one");
+      expect(folded.closest("details")).toHaveTextContent("The provider sent one");
+      expect(within(details).queryByRole("button", { name: /^Resolve blocker/ })).not.toBeInTheDocument();
+      expect(within(details).queryByText(/already resolved elsewhere/)).not.toBeInTheDocument();
+    });
+
+    it("shows the latest state and says why when the blocker was resolved elsewhere first", async () => {
+      const details = await writeResolution("Mine");
+      mocked.closeNote.mockResolvedValue({
+        status: "error",
+        error: { kind: "rejected", code: "rejected", message: "note 5 is already closed; use get_task 1" },
+      });
+      mocked.listTasks.mockResolvedValue({ status: "ok", data: [resolvedWith("Theirs")] });
+      fireEvent.click(within(details).getByRole("button", { name: "Resolve blocker" }));
+
+      expect(await within(details).findByText("This blocker was already resolved elsewhere")).toBeInTheDocument();
+      expect(within(details).getByText(/^What you wrote was not saved/)).toBeInTheDocument();
+      expect(within(details).getByText("Resolved blockers (1)").closest("details")).toHaveTextContent("Theirs");
+      expect(within(details).queryByText(/get_task/)).not.toBeInTheDocument();
+      expect(within(details).queryByRole("button", { name: /^Resolve blocker/ })).not.toBeInTheDocument();
+    });
+  });
+
   it("marks a failed manual criterion as failed beside its checkbox", async () => {
     const failed = task(1, 1, "Add search", {
       status: "in_progress",

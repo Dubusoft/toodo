@@ -1,4 +1,6 @@
-import { render, screen, within } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render as renderBare, screen, within } from "@testing-library/react";
+import type { ReactElement } from "react";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { loadMarkdown } from "@/components/task-common";
 import { TaskNotes } from "@/components/task-details/activity";
@@ -6,6 +8,9 @@ import type { NoteKind, Task, TaskNote } from "@/lib/bindings";
 import { I18nProvider } from "@/lib/i18n";
 
 const at = 1_750_000_000;
+
+const render = (ui: ReactElement) =>
+  renderBare(<QueryClientProvider client={new QueryClient()}>{ui}</QueryClientProvider>);
 
 function note(id: number, kind: NoteKind, body: string, end: Partial<TaskNote> = {}): TaskNote {
   return {
@@ -64,6 +69,15 @@ describe("TaskNotes", () => {
     expect(screen.getByRole("region", { name: "Notes (6)" })).toBeInTheDocument();
   });
 
+  it("offers to close only open blockers and decisions in force", () => {
+    render(<TaskNotes task={record} />);
+
+    expect(screen.getAllByRole("button", { hidden: true }).map((button) => button.getAttribute("aria-label"))).toEqual([
+      "Withdraw decision: Cap retries at 30 s",
+      "Resolve blocker: Waiting for the API key",
+    ]);
+  });
+
   it("shows every note as standing, as before, from a server that does not tell when notes ended", () => {
     const older = withNotes([
       { kind: "decision", body: "Cap retries at 60 s", at },
@@ -74,6 +88,7 @@ describe("TaskNotes", () => {
 
     expect(kinds(screen.getByRole("list", { name: "Notes of #1" }))).toEqual(["Decision", "Blocker", "Progress"]);
     expect(container.querySelector("details")).toBeNull();
+    expect(screen.queryByRole("button")).not.toBeInTheDocument();
   });
 
   it("names a folded group by what it holds", () => {

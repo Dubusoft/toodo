@@ -73,6 +73,7 @@ export {
   useWaitTask,
   useEndWait,
   useCheckCriterion,
+  useCloseNote,
   useDeleteTask,
   useDeleteDoneTasks,
   useDoneTaskCount,
