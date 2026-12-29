@@ -1,10 +1,14 @@
 import { memo, useLayoutEffect, useRef, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { ChevronRight, CircleCheck, CircleDashed, CircleX, LoaderCircle, type LucideIcon } from "lucide-react";
 import { ChatMessage, ChatMessageBubble } from "@astryxdesign/core/Chat";
+import { Button } from "@/components/button";
+import { errorMessage } from "@/lib/error-messages";
 import { type LaneConversationEntry } from "@/lib/lane-conversation";
-import { useMessages } from "@/lib/i18n";
+import { useI18n } from "@/lib/i18n";
 import { toneText } from "@/lib/status-styles";
 import { cn } from "@/lib/utils";
+import { readLaneToolOutput } from "@/web/lane-conversation";
 
 /** How near its end, in pixels, the conversation counts as scrolled to its end, as the chat counts it. */
 export const NEAR_END_PX = 40;
@@ -23,7 +27,7 @@ type ToolStatus = "running" | "done" | "failed" | "no-result";
  */
 export function toolStatus(entry: ToolEntry, awaited: boolean): ToolStatus {
   if (entry.failed === true) return "failed";
-  if (entry.output !== null) return "done";
+  if (entry.output !== null || entry.result !== undefined) return "done";
   return awaited ? "running" : "no-result";
 }
 
@@ -58,9 +62,17 @@ export const toolHeader = "-mx-2 flex min-w-0 items-center gap-1.5 rounded-md px
  * fixed height, the same on a phone, with a scroll of its own that keeps the newest line in view as it comes; scrolled
  * up by the owner, the box stays where they put it until they scroll back to its end. Once the call ended, an opened
  * call's output runs at its full length, wrapped, in the conversation's own scroll; the runner caps a long one and
- * marks it cut. It is memoized like `Entry`, and the conversation decides its status.
+ * marks it cut. A finished call's entry says only that there is an output (`result`): it is read once the call is
+ * opened, of this call (`id`, `line`) of lane `laneKey` alone, and kept from then on. Until it comes, a call that was
+ * open as it ended keeps showing what it wrote so far, and one opened later says that it loads; a read that failed says
+ * why, with Retry. An older runner's entry holds the output itself (`output`). It is memoized like `Entry`, and the
+ * conversation decides its status.
  */
 export const ToolCall = memo(function ToolCall({
+  laneKey,
+  id,
+  line,
+  result,
   name,
   title,
   output,
@@ -68,6 +80,10 @@ export const ToolCall = memo(function ToolCall({
   truncated,
   status,
 }: {
+  laneKey: string;
+  id: string;
+  line: number | undefined;
+  result: ToolEntry["result"];
   name: string;
   title: string | undefined;
   output: string | null;
@@ -75,7 +91,8 @@ export const ToolCall = memo(function ToolCall({
   truncated: boolean;
   status: ToolStatus;
 }) {
-  const t = useMessages().details.lane.conversation;
+  const { m } = useI18n();
+  const t = m.details.lane.conversation;
   // The owner's choice once they opened (`true`) or closed the call; until then it is open while the call runs.
   const [userOpen, setUserOpen] = useState<boolean | null>(null);
   const running = status === "running";
@@ -87,8 +104,21 @@ export const ToolCall = memo(function ToolCall({
     failed: t.toolFailed,
     "no-result": t.toolNoResult,
   }[status];
-  const body = output ?? progress;
-  const foldable = body !== undefined && body !== "";
+  const asked = output === null && result === "text";
+  const read = useQuery({
+    queryKey: ["lane-tool-output", laneKey, id],
+    queryFn: ({ signal }) => readLaneToolOutput(laneKey, id, line, { signal }),
+    enabled: asked && open,
+    // What a finished call put out no longer changes.
+    staleTime: Infinity,
+    retry: false,
+  });
+  // What the call wrote while it ran, which its entry no longer says once it ended.
+  const [written, setWritten] = useState(progress);
+  if (progress !== undefined && progress !== written) setWritten(progress);
+  const body = output ?? read.data?.output ?? (asked ? written : progress);
+  const foldable = asked || (body !== undefined && body !== "");
+  const cut = truncated || read.data?.truncated === true;
   // The box of a running call's output follows its newest line while the owner keeps it scrolled to its end.
   const box = useRef<HTMLPreElement>(null);
   const following = useRef(true);
@@ -122,7 +152,7 @@ export const ToolCall = memo(function ToolCall({
       {foldable && (
         <ChevronRight aria-hidden className="size-3 shrink-0 text-muted-foreground transition-transform group-open:rotate-90" />
       )}
-      {output === "" && (
+      {(output === "" || result === "empty") && (
         <>
           {" "}
           <span className="shrink-0 text-muted-foreground">{t.emptyOutput}</span>
@@ -164,23 +194,43 @@ export const ToolCall = memo(function ToolCall({
             >
               {header}
             </summary>
-            <pre
-              ref={box}
-              onScroll={(event) => {
-                const element = event.currentTarget;
-                following.current = element.scrollHeight - element.scrollTop - element.clientHeight < NEAR_END_PX;
-              }}
-              className={cn(
-                // The box starts under the tool's name, past the icon.
-                "ms-5 mt-0.5 rounded-md px-2 py-1.5 font-mono text-xs whitespace-pre-wrap wrap-anywhere",
-                failed ? "bg-destructive/10" : "bg-muted",
-                // A running call's output scrolls in its own box rather than growing the conversation.
-                running && "max-h-48 overflow-y-auto",
-              )}
-            >
-              {body}
-            </pre>
-            {truncated && <p className="ms-5 px-2 py-1 text-xs text-muted-foreground">{t.outputTruncated}</p>}
+            {body !== undefined && body !== "" && (
+              <pre
+                ref={box}
+                onScroll={(event) => {
+                  const element = event.currentTarget;
+                  following.current = element.scrollHeight - element.scrollTop - element.clientHeight < NEAR_END_PX;
+                }}
+                className={cn(
+                  // The box starts under the tool's name, past the icon.
+                  "ms-5 mt-0.5 rounded-md px-2 py-1.5 font-mono text-xs whitespace-pre-wrap wrap-anywhere",
+                  failed ? "bg-destructive/10" : "bg-muted",
+                  // A running call's output scrolls in its own box rather than growing the conversation.
+                  running && "max-h-48 overflow-y-auto",
+                )}
+              >
+                {body}
+              </pre>
+            )}
+            {asked && open && read.data === undefined && !read.isError && (
+              <p role="status" className="ms-5 px-2 py-1 text-xs text-muted-foreground">
+                {t.loadingOutput}
+              </p>
+            )}
+            {asked && read.isError && (
+              <div role="alert" className="ms-5 flex flex-wrap items-center gap-2 px-2 py-1">
+                <p className="text-xs break-words-keep text-destructive">{t.outputFailed(errorMessage(read.error, m))}</p>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  className="max-md:min-h-11"
+                  label={m.common.retry}
+                  isLoading={read.isFetching}
+                  onClick={() => void read.refetch()}
+                />
+              </div>
+            )}
+            {cut && <p className="ms-5 px-2 py-1 text-xs text-muted-foreground">{t.outputTruncated}</p>}
           </details>
         ) : (
           <p className={cn(toolHeader, failed && "bg-destructive/10")}>{header}</p>

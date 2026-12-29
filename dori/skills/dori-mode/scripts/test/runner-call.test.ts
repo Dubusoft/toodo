@@ -19,7 +19,7 @@ const fakeTimers = () => {
 const setup = (over: {
   connected?: boolean; proto?: number; lowRefusal?: Error; attemptFailure?: Error; conversation?: boolean; stream?: boolean; toolStatus?: boolean; toolTitle?: boolean;
   toolProgress?: boolean; entryTime?: boolean; thinkingTime?: boolean; sessionStatus?: boolean; liveThought?: boolean;
-  thinkingText?: boolean; older?: boolean; promptAnswer?: boolean; questionResponse?: boolean;
+  thinkingText?: boolean; older?: boolean; toolOutput?: boolean; promptAnswer?: boolean; questionResponse?: boolean;
   questionDismiss?: boolean;
 } = {}) => {
   const sent: { label: string; type: string; body: Record<string, unknown> }[] = [];
@@ -44,6 +44,7 @@ const setup = (over: {
       laneConversationLiveThoughtSupported: () => over.liveThought ?? false,
       laneConversationThinkingTextSupported: () => over.thinkingText ?? false,
       laneConversationOlderSupported: () => over.older ?? false,
+      laneToolOutputSupported: () => over.toolOutput ?? false,
       lanePromptAnswerSupported: () => over.promptAnswer ?? false,
       laneQuestionResponseSupported: () => over.questionResponse ?? false,
       laneQuestionDismissSupported: () => over.questionDismiss ?? false,
@@ -338,6 +339,20 @@ test("a q.lane.conversation asks for older pages only of a connection that annou
   await expect(page).rejects.toBeInstanceOf(RunnerUnavailable);
   await expect(page).rejects.toMatchObject({ why: "outdated" });
   expect(refused.controls).toEqual([]);
+});
+
+test("outputs on demand are asked, and one output read, only of a connection that announced them", async () => {
+  const ask = { key: "a", outputOnDemand: true };
+  const one = { key: "a", entry: "0123456789abcdef", line: 7 };
+  const older = setup({ conversation: true });
+  void older.calls.query("box", "q.lane.conversation", ask).catch(() => undefined);
+  await expect(older.calls.query("box", "q.lane.tool-output", one)).rejects.toMatchObject({ why: "outdated" });
+  const current = setup({ conversation: true, toolOutput: true });
+  void current.calls.query("box", "q.lane.conversation", ask).catch(() => undefined);
+  void current.calls.query("box", "q.lane.tool-output", one).catch(() => undefined);
+  expect([...older.controls, ...current.controls].map((c) => c.body)).toEqual([
+    { key: "a", qid: "q:1000:1" }, { ...ask, qid: "q:1000:1" }, { ...one, qid: "q:1000:2" },
+  ]);
 });
 
 test("a lane.send's answer reaches only a runner that announced lane-question-response-v1; any other gets the text alone", async () => {

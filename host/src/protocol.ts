@@ -6,7 +6,7 @@ import type {
 } from "../../src/lib/api.ts";
 import type {
   LaneAnswerReply, LaneAnswerRequest, LaneConversationReply, LaneConversationRequest, LaneDirReply, LaneDirRequest,
-  LaneSendReply, LaneSendRequest,
+  LaneSendReply, LaneSendRequest, LaneToolOutputReply, LaneToolOutputRequest,
 } from "../../src/lib/lane-conversation.ts";
 import type { MachineJob, MachineReply, MachineRequest } from "../../src/lib/machines.ts";
 import type { GitHubEvent } from "../../src/lib/remote-access.ts";
@@ -51,6 +51,7 @@ export type LaneHostToWorker =
   | { readonly type: "manual-end"; readonly id: number; readonly request: ManualLaneEnd }
   | { readonly type: "lane-terminal"; readonly id: number; readonly request: LaneTerminalRequest }
   | { readonly type: "lane-conversation"; readonly id: number; readonly request: LaneConversationRequest }
+  | { readonly type: "lane-tool-output"; readonly id: number; readonly request: LaneToolOutputRequest }
   | { readonly type: "lane-dir"; readonly id: number; readonly request: LaneDirRequest }
   | { readonly type: "lane-send"; readonly id: number; readonly request: LaneSendRequest }
   | { readonly type: "lane-answer"; readonly id: number; readonly request: LaneAnswerRequest };
@@ -76,6 +77,7 @@ export type WorkerToHost =
   | ManualLaneEnded
   | { readonly type: "lane-terminal"; readonly id: number; readonly reply: LaneTerminalReply }
   | { readonly type: "lane-conversation"; readonly id: number; readonly reply: LaneConversationReply }
+  | { readonly type: "lane-tool-output"; readonly id: number; readonly reply: LaneToolOutputReply }
   | { readonly type: "lane-dir"; readonly id: number; readonly reply: LaneDirReply }
   | { readonly type: "lane-send"; readonly id: number; readonly reply: LaneSendReply }
   | { readonly type: "lane-answer"; readonly id: number; readonly reply: LaneAnswerReply }

@@ -33,7 +33,7 @@ import {
 } from "./password.ts";
 import { accountSignIn, accountState, serverPlatform, SignIns, signInCommands } from "./sign-in.ts";
 import * as files from "./files.ts";
-import { conversation as laneConversation, answer as laneAnswer, dir as laneDir, LANE_SEND_BODY_LIMIT, send as laneSend } from "./lane-conversation.ts";
+import { conversation as laneConversation, answer as laneAnswer, dir as laneDir, LANE_SEND_BODY_LIMIT, send as laneSend, toolOutput as laneToolOutput } from "./lane-conversation.ts";
 import { LANE_ACTION_BODY_LIMIT, LANE_OPEN_BODY_LIMIT, type LaneBridge, LaneRoutes } from "./lane-terminal.ts";
 import * as machines from "./machines.ts";
 import { ManualLaneRoutes } from "./manual-lane.ts";
@@ -327,6 +327,9 @@ export function createHandler(options: RouterOptions): Handler {
     ["GET", /^\/api\/supervisor\/lanes\/([^/]+)\/conversation$/, (request, caller, [key], connection) =>
       lanes.refuseWatch(caller, connection)
         ?? laneKey(key!, (decoded) => laneConversation(options.lanes ?? null, decoded, request, connection.keepOpen))],
+    ["GET", /^\/api\/supervisor\/lanes\/([^/]+)\/tool-output$/, (request, caller, [key], connection) =>
+      lanes.refuseWatch(caller, connection)
+        ?? laneKey(key!, (decoded) => laneToolOutput(options.lanes ?? null, decoded, request))],
     ["GET", /^\/api\/supervisor\/lanes\/([^/]+)\/dir$/, (request, caller, [key], connection) =>
       lanes.refuseWatch(caller, connection)
         ?? laneKey(key!, (decoded) => laneDir(options.lanes ?? null, decoded, request))],

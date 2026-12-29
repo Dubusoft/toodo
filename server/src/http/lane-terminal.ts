@@ -46,7 +46,7 @@ import {
 } from "../../../src/lib/api.ts";
 import type {
   LaneAnswerReply, LaneAnswerRequest, LaneConversationReply, LaneConversationRequest, LaneDirReply, LaneDirRequest,
-  LaneSendReply, LaneSendRequest,
+  LaneSendReply, LaneSendRequest, LaneToolOutputReply, LaneToolOutputRequest,
 } from "../../../src/lib/lane-conversation.ts";
 import { isExpiredAt } from "../domain/device.ts";
 import { type Task, taskId } from "../domain/model.ts";
@@ -65,6 +65,8 @@ export type LaneBridge = {
   readonly terminal: (request: LaneTerminalRequest) => Promise<LaneTerminalReply>;
   /** The newest window of an open lane's omo conversation, read on its runner (`lane-conversation.ts`). */
   readonly conversation: (request: LaneConversationRequest) => Promise<LaneConversationReply>;
+  /** What one tool call of a lane's conversation put out, read on its runner (`lane-conversation.ts`). */
+  readonly toolOutput: (request: LaneToolOutputRequest) => Promise<LaneToolOutputReply>;
   /** One folder of an open lane's working folder, read on its runner (`lane-conversation.ts`). */
   readonly dir: (request: LaneDirRequest) => Promise<LaneDirReply>;
   /** Sends the owner's text to an open lane, as `dori lane send` does (`lane-conversation.ts`). */

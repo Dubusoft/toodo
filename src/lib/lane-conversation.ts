@@ -18,14 +18,21 @@
 // entries older than a window are read page by page from that file: a window says where in the file its oldest
 // message starts (`older`), and a read with that offset as `before` answers the entries before it, with the `older`
 // of the next page.
+//
+// What a finished tool call put out stays out of the answer to a reader that asks for it on demand (`outputs=ask`, the
+// web app): such an entry says only whether there is an output (`result`), and the app reads one call's output as its
+// row is unfolded, with `GET /api/supervisor/lanes/<key>/tool-output` (`q.lane.tool-output`).
+
+import type { LaneTodoPhase } from "./lane-todos.ts";
 
 /**
  * The route of lane `key`'s conversation: the newest window, or with `after` the one after that version, or with
- * `before` the page of entries before that byte offset of the session's file (LaneConversation `older`).
+ * `before` the page of entries before that byte offset of the session's file (LaneConversation `older`). It asks for
+ * tool outputs on demand (`LaneConversationRequest` `outputOnDemand`).
  */
 export const laneConversationPath = (key: string, after?: number, before?: number): string =>
-  `/api/supervisor/lanes/${encodeURIComponent(key)}/conversation${
-    before !== undefined ? `?before=${before}` : after === undefined ? "" : `?after=${after}`}`;
+  `/api/supervisor/lanes/${encodeURIComponent(key)}/conversation?${
+    before !== undefined ? `before=${before}&` : after === undefined ? "" : `after=${after}&`}outputs=ask`;
 
 /** How long the runner waits for a change when the reader already has the current version. */
 export const LANE_CONVERSATION_WAIT_MS = 20_000;
@@ -59,6 +66,10 @@ export const LANE_CONVERSATION_MAX_ENTRIES = 200;
  *   characters, as the tool streams it (a command's output as it runs). Only a runner that watches the session live
  *   while the call runs sees it, and it sends it only to a supervisor that asked (`toolProgress`); it is gone once the
  *   call's `output` came.
+ *   `result` is set instead of `output`, which is then `null`, on a call that ended when the reader asked for outputs
+ *   on demand: `text` when there is an output to ask for (laneToolOutputPath), `empty` when it put out nothing. `line`
+ *   is where in the session's file the call's message starts, which finds the output of a call of any age; a call the
+ *   file does not hold yet has none, and its runner finds it in the session.
  * - `thinking`: how long one assistant message thought (`ms`, the summed `endedAt - startedAt` of its thinking
  *   blocks), shown before that message's text and tool calls. Only a runner that announced thinking times sends it, and
  *   only to a supervisor that asked (`thinkingTime`). `text` is what it thought, the text of its thinking blocks
@@ -80,6 +91,8 @@ export type LaneConversationEntry =
       readonly name: string;
       readonly title?: string;
       readonly output: string | null;
+      readonly result?: "text" | "empty";
+      readonly line?: number;
       readonly progress?: string;
       readonly truncated?: true;
       readonly failed?: true;
@@ -130,6 +143,11 @@ export type LaneConversation = {
    * sends it, and only to a supervisor that asked (`olderPages`); a window with `more` and no `older` cannot be paged.
    */
   readonly older?: number;
+  /**
+   * The to-do list the lane's agent last showed among these entries (lane-todos.ts), only when the reader asked for
+   * outputs on demand: the list stands in an output, which the entries then leave out. Absent when they show none.
+   */
+  readonly todos?: readonly LaneTodoPhase[];
   /** The omo session's state when it was read (`running`, `idle`, ...); `null` when omo did not say. */
   readonly state: string | null;
 };
@@ -163,8 +181,44 @@ export type LaneSessionStatus = {
   readonly goal?: "active" | "blocked" | "paused" | "done";
 };
 
-/** A read of lane `laneKey`'s conversation; `after` and `before` (see laneConversationPath) are never both set. */
-export type LaneConversationRequest = { readonly laneKey: string; readonly after?: number; readonly before?: number };
+/**
+ * A read of lane `laneKey`'s conversation; `after` and `before` (see laneConversationPath) are never both set. With
+ * `outputOnDemand` the entries leave out what the finished tool calls put out, where the lane's runner can answer them
+ * one by one; an older app does not ask, and gets them in the entries.
+ */
+export type LaneConversationRequest = {
+  readonly laneKey: string; readonly after?: number; readonly before?: number; readonly outputOnDemand?: true;
+};
+
+/**
+ * The route of the output of one tool call of lane `key`'s conversation: the call of entry `entry`, whose message
+ * starts at byte offset `line` of the session's file, as its entry said.
+ */
+export const laneToolOutputPath = (key: string, entry: string, line?: number): string =>
+  `/api/supervisor/lanes/${encodeURIComponent(key)}/tool-output?entry=${encodeURIComponent(entry)}${
+    line === undefined ? "" : `&line=${line}`}`;
+
+export type LaneToolOutputRequest = { readonly laneKey: string; readonly entry: string; readonly line?: number };
+
+/**
+ * Whether `entry` reads as an entry's id: the hex digits a runner makes them of. The core and the runner both check it.
+ */
+export const isLaneEntryId = (entry: string): boolean => /^[0-9a-f]{16}$/.test(entry);
+
+/**
+ * What one tool call put out, up to LANE_CONVERSATION_OUTPUT_MAX characters, `truncated` when it was cut there; `null`
+ * while the call has no result.
+ */
+export type LaneToolOutput = { readonly output: string | null; readonly truncated?: true };
+
+/**
+ * The Worker's answer. `not-found`: no lane has the key, or its session holds no such call. `unsupported`: the lane's
+ * runner is not connected or cannot answer one call's output (an older runner). `unavailable`: the read failed;
+ * `error` says why.
+ */
+export type LaneToolOutputReply =
+  | ({ readonly ok: true } & LaneToolOutput)
+  | { readonly ok: false; readonly code: "not-found" | "unsupported" | "unavailable"; readonly error: string };
 
 /** How many failed tool call ids a runner keeps per watched session, the newest. */
 export const LANE_CONVERSATION_FAILED_CALLS_MAX = 500;

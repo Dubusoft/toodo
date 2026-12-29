@@ -70,6 +70,11 @@ function subscribeVisibility(onChange: () => void): () => void {
 
 const pageVisible = () => document.visibilityState === "visible";
 
+/**
+ * The to-do list a window shows: the one its runner read, or, from a runner that sends the outputs, the one in them.
+ */
+const windowTodos = (window: ConversationWindow) => window.todos ?? laneTodos(window.entries);
+
 /** The version the runner gave the last window read, while that read succeeded: the reads stream from it. */
 function streamVersion(state: QueryState<LaneConversationReply, Error>): number | undefined {
   return state.status === "success" && state.data?.ok === true ? state.data.conversation.version : undefined;
@@ -534,8 +539,9 @@ function RequestAnswer({ request, place }: { request: string; place: ChatPlace }
  * it, saying whether the call runs, failed, or got no result (a call that is done says so only to a screen reader,
  * and a failed one is tinted), whose output unfolds under it. A call runs while its result has not come, the session
  * works, and its agent wrote no message after it (one the lane received meanwhile does not end it); it shows open with
- * what the call wrote so far, and folds once the call ends (`ToolCall`). Only a runner that watches the session live
- * says that a call failed: read otherwise, it shows as done. How long its agent thought before a message shows as a
+ * what the call wrote so far, and folds once the call ends (`ToolCall`). What a finished call put out is not among the
+ * entries: it is read as its row is unfolded. An older runner sends it in them, and says that a call failed only while
+ * it watches the session live: read otherwise, it shows as done. How long its agent thought before a message shows as a
  * muted line before the message's text and calls, as the terminal shows it (`Thought`); while it thinks now, which only
  * a runner that watches the session live says (`thinking`), a line after the entries counts how long it has thought so
  * far (`ThinkingLine`). What it thought, as far as the runner sends that, unfolds under either line, folded until the
@@ -706,7 +712,7 @@ export function LaneConversation(props: { laneKey: string; thread?: ChatThread }
       from: latest,
       entries: restart ? latest.entries : mergeEntries(shown.entries, latest.entries),
       // The merged entries can hold an older list after a newer one (`LaneTodos`), so the list is the window's own.
-      todos: laneTodos(latest.entries) ?? shown.todos,
+      todos: windowTodos(latest) ?? shown.todos,
       // A newer window holds entries after those shown, never before them, unless it restarts them.
       ...(takesOffset ? { more: latest.more, older: latest.older } : {}),
     });
@@ -878,7 +884,7 @@ export function LaneConversation(props: { laneKey: string; thread?: ChatThread }
           ...current,
           entries,
           // A page can hold the first list the lane showed, when no window did.
-          todos: current.todos ?? laneTodos(entries),
+          todos: current.todos ?? page.todos ?? laneTodos(entries),
           more: page.more,
           // An offset that leads no further back ends the paging, so that no page is read over and over.
           older: page.older !== undefined && page.older < before ? page.older : undefined,
@@ -996,6 +1002,10 @@ export function LaneConversation(props: { laneKey: string; thread?: ChatThread }
     return entry.kind === "tool" ? (
       <ToolCall
         key={entry.id}
+        laneKey={laneKey}
+        id={entry.id}
+        line={entry.line}
+        result={entry.result}
         name={entry.name}
         title={entry.title}
         output={entry.output}

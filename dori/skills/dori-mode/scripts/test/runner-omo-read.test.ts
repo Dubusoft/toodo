@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { appendFile, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -9,9 +9,10 @@ import {
 } from "../../../../../src/lib/lane-conversation.ts";
 import type { Ran, RunOptions } from "../src/run.ts";
 import {
-  CONVERSATION_MAX_BYTES, OMO_READ_FALLBACK_TIMEOUT_MS, OMO_READ_MAX_BYTES, OMO_READ_TIMEOUT_MS, type OmoItem, omoThreadRead, readSessionTail, sanitizeConversation,
-  SESSION_TAIL_MAX_BYTES, sessionWindow,
+  CONVERSATION_MAX_BYTES, OMO_READ_FALLBACK_TIMEOUT_MS, OMO_READ_MAX_BYTES, OMO_READ_TIMEOUT_MS, itemOf, type LiveMessages, type OmoItem, omoThreadRead, readSessionTail, sanitizeConversation,
+  SESSION_TAIL_MAX_BYTES, SessionFiles, sessionItems, sessionWindow,
 } from "../src/runner/omo-read.ts";
+import { readToolOutput } from "../src/runner/omo-tool-output.ts";
 import { isLaneLaunchPrompt, laneLaunchPrompt } from "../src/runner/lane-launch.ts";
 import { MAX_FRAME_BYTES } from "../src/runner/protocol.ts";
 import { LANE_CONVERSATION_FIRST_READ_HOLD_MS, queryLaneConversation, SESSION_RESOLUTION_TIMEOUT_MS } from "../src/runner/queries.ts";
@@ -59,7 +60,11 @@ const bookkeeping = JSON.stringify({ type: "custom", customType: "work-custody",
 const stamped = (line: string, timestamp: string): string => JSON.stringify({ ...JSON.parse(line), timestamp });
 const file = (...lines: string[]): string => `${lines.join("\n")}\n`;
 /** A session file read from its start: `text` as a SessionSlice at offset 0. */
-const whole = (text: string) => ({ text, from: 0 });
+const slice = (text: string) => ({ text, from: 0 });
+/** The items of such a file. */
+const whole = (text: string) => sessionItems(slice(text));
+/** The items of the tail of `dir`'s session file, or of the part before a byte offset. */
+const itemsIn = async (dir: string, before?: number) => sessionItems((await readSessionTail(dir, SESSION, before))!);
 /** Reads `items` with the session file `transcript` (or a failing read), asking for entry times when `times`. */
 const readWith = (items: readonly OmoItem[], transcript: string | undefined | Error, times = false) =>
   omoThreadRead(fakeOmo(ok(items)).run, {
@@ -540,7 +545,7 @@ test("a session file's tail is read by the session id in its directory, and a mi
     await writeFile(join(dir, `2026-12-18T00-07-50-438Z_${SESSION}.jsonl.claude-sdk-oauth-binding.json`), "{}");
     expect(await readSessionTail(dir, SESSION)).toBeUndefined();
     await writeFile(join(dir, `2026-12-18T00-07-50-438Z_${SESSION}.jsonl`), file(delivery("x")));
-    expect(await readSessionTail(dir, SESSION)).toEqual(whole(file(delivery("x"))));
+    expect(await readSessionTail(dir, SESSION)).toEqual(slice(file(delivery("x"))));
     expect(await readSessionTail(join(dir, "missing"), SESSION)).toBeUndefined();
   } finally {
     await rm(dir, { recursive: true, force: true });
@@ -651,15 +656,15 @@ test("a window says where its oldest message starts, and the page before that of
     await writeFile(join(dir, `2026-12-18T00-07-50-438Z_${SESSION}.jsonl`), file(...lines));
 
     const tail = await readSessionTail(dir, SESSION);
-    expect(tail).toEqual(whole(file(...lines)));
-    const window = sessionWindow(tail!, { cwd: "/repo", older: true });
+    expect(tail).toEqual(slice(file(...lines)));
+    const window = sessionWindow(sessionItems(tail!), { cwd: "/repo", older: true });
     expect(window.entries).toHaveLength(199);
     expect(window).toMatchObject({ more: true, older: offsetOf(52), state: null });
-    expect(sessionWindow(tail!, { cwd: "/repo" })).not.toHaveProperty("older");
+    expect(sessionWindow(sessionItems(tail!), { cwd: "/repo" })).not.toHaveProperty("older");
 
-    const slice = await readSessionTail(dir, SESSION, window.older);
-    expect(slice).toEqual(whole(file(...lines.slice(0, 52))));
-    const page = sessionWindow(slice!, { cwd: "/repo", older: true });
+    const earlier = await readSessionTail(dir, SESSION, window.older);
+    expect(earlier).toEqual(slice(file(...lines.slice(0, 52))));
+    const page = sessionWindow(sessionItems(earlier!), { cwd: "/repo", older: true });
     expect(said(page)).toEqual([...Array.from({ length: 49 }, () => "user:same"), "assistant:plan", "tool:bash"]);
     expect(page.entries[50]).toMatchObject({ kind: "tool", output: "out" });
     expect(page).toEqual({ entries: page.entries, more: false, state: null });
@@ -667,10 +672,10 @@ test("a window says where its oldest message starts, and the page before that of
     // Every id is distinct across the pages, and the same line keeps its id in another read.
     const ids = [...window.entries, ...page.entries].map((e) => e.id);
     expect(new Set(ids).size).toBe(ids.length);
-    expect(sessionWindow((await readSessionTail(dir, SESSION, window.older))!, { cwd: "/repo" }).entries.map((e) => e.id))
+    expect(sessionWindow(await itemsIn(dir, window.older), { cwd: "/repo" }).entries.map((e) => e.id))
       .toEqual(page.entries.map((e) => e.id));
     // A slice that starts after the file's start has older lines before it.
-    expect(sessionWindow({ text: file(fileLine(user("late"))), from: 4096 }, { cwd: "/repo", older: true }))
+    expect(sessionWindow(sessionItems({ text: file(fileLine(user("late"))), from: 4096 }), { cwd: "/repo", older: true }))
       .toMatchObject({ more: true, older: 4096 });
   } finally {
     await rm(dir, { recursive: true, force: true });
@@ -681,7 +686,7 @@ test("a window says where its oldest message starts, and the page before that of
 const pagedBack = async (dir: string, first: ReturnType<typeof sanitizeConversation>) => {
   const pages = [first];
   for (let older = first.older; older !== undefined;) {
-    const page = sessionWindow((await readSessionTail(dir, SESSION, older))!, { cwd: "/repo", older: true });
+    const page = sessionWindow(await itemsIn(dir, older), { cwd: "/repo", older: true });
     expect(page.older ?? -1).toBeLessThan(older);
     pages.unshift(page);
     older = page.older;
@@ -703,7 +708,7 @@ test("a live window whose newest tool result alone fills the read budget is answ
     const omo = fakeOmo();
     const window = await omoThreadRead(omo.run, {
       session: SESSION, cwd: "/repo", messages: async () => messages, older: true,
-      transcript: () => readSessionTail(dir, SESSION),
+      transcript: () => itemsIn(dir),
     });
     expect(omo.calls).toEqual([]);
     expect(window.entries.length).toBeGreaterThan(0);
@@ -755,7 +760,7 @@ test("a working lane's answer says more exist only with an offset to page back f
       }));
       for (const viaTerminal of [true, false]) {
         const window = await omoThreadRead(fakeOmo(ok(items, { truncated: start > 0 })).run, {
-          session: SESSION, cwd: "/repo", older: true, transcript: () => readSessionTail(dir, SESSION),
+          session: SESSION, cwd: "/repo", older: true, transcript: () => itemsIn(dir),
           ...(viaTerminal ? { messages: async () => messages } : {}),
         });
         expect(window.more).toBe(window.older !== undefined);
@@ -767,7 +772,7 @@ test("a working lane's answer says more exist only with an offset to page back f
     }
     expect(paged).toBeGreaterThan(0);
     const last = await omoThreadRead(fakeOmo().run, {
-      session: SESSION, cwd: "/repo", older: true, messages: async () => messages, transcript: () => readSessionTail(dir, SESSION),
+      session: SESSION, cwd: "/repo", older: true, messages: async () => messages, transcript: () => itemsIn(dir),
     });
     expect(said({ entries: await pagedBack(dir, last), more: false, state: null })).toEqual(shown);
   } finally {
@@ -788,9 +793,9 @@ test("a session file whose newest line is longer than the tail read pages before
 
     const tail = await readSessionTail(dir, SESSION);
     expect(tail).toEqual({ text: "", from: start });
-    const window = sessionWindow(tail!, { cwd: "/repo", older: true });
+    const window = sessionWindow(sessionItems(tail!), { cwd: "/repo", older: true });
     expect(window).toEqual({ entries: [], more: true, older: start, state: null });
-    expect(sessionWindow(tail!, { cwd: "/repo" })).not.toHaveProperty("older");
+    expect(sessionWindow(sessionItems(tail!), { cwd: "/repo" })).not.toHaveProperty("older");
 
     const all = await pagedBack(dir, window);
     expect(said({ entries: all, more: false, state: null }))
@@ -827,7 +832,7 @@ test("a page never starts at an answer queued between a question and its result"
     ];
     await writeFile(join(dir, `2026-12-18T00-07-50-438Z_${SESSION}.jsonl`), file(...lines));
 
-    const window = sessionWindow((await readSessionTail(dir, SESSION))!, { cwd: "/repo", older: true });
+    const window = sessionWindow(await itemsIn(dir), { cwd: "/repo", older: true });
     const all = await pagedBack(dir, window);
     expect(said({ entries: all, more: false, state: null }))
       .toEqual(["user:before", "tool:ask_user_question", "user:answer", ...later.map((t) => `user:${t}`)]);
@@ -857,13 +862,13 @@ test("a page never starts between parallel calls' results when a message was del
       expect(all.slice(1, 3)).toMatchObject([{ output: "file text" }, { output: "answered" }]);
     };
 
-    const window = sessionWindow((await readSessionTail(dir, SESSION))!, { cwd: "/repo", older: true });
+    const window = sessionWindow(await itemsIn(dir), { cwd: "/repo", older: true });
     expectWhole(await pagedBack(dir, window));
 
     // A slice whose first line is the first result: its call lies before it, so no entry up to the second result may
     // start the page, the slice's first entry included.
     const from = lines.slice(0, 2).reduce((sum, line) => sum + Buffer.byteLength(line) + 1, 0);
-    const cut = sessionWindow({ text: file(...lines.slice(2)), from }, { cwd: "/repo", older: true });
+    const cut = sessionWindow(sessionItems({ text: file(...lines.slice(2)), from }), { cwd: "/repo", older: true });
     expectWhole(await pagedBack(dir, cut));
   } finally {
     await rm(dir, { recursive: true, force: true });
@@ -1024,7 +1029,7 @@ test("q.lane.conversation reads the lane's own omo session in its cwd, and says 
     sessionReads.push([dir, session]);
     return whole(file(fileLine(items[0]!), delivery("From unclassified / toodo\nhow is it going"), fileLine(items[1]!)));
   };
-  const delivered = await queryLaneConversation({ ...deps, readSession }, { key: "lane-a" });
+  const delivered = await queryLaneConversation({ ...deps, sessionFiles: { read: readSession } }, { key: "lane-a" });
   expect(said(delivered)).toEqual(["user:brief", "user:how is it going", "assistant:on it"]);
   expect(sessionReads).toEqual([["/nonexistent-sessions/--repo--", SESSION]]);
 
@@ -1034,7 +1039,7 @@ test("q.lane.conversation reads the lane's own omo session in its cwd, and says 
       ? [{ role: "user", content: "brief" }, { role: "assistant", content: [text("on it")] }] : undefined,
   };
   const callsBefore = omoCalls.length;
-  const live = await queryLaneConversation({ ...deps, readSession, omoWatch: terminal }, { key: "lane-a", after: 2 });
+  const live = await queryLaneConversation({ ...deps, sessionFiles: { read: readSession }, omoWatch: terminal }, { key: "lane-a", after: 2 });
   expect(live).toEqual({ ...delivered, state: "running", version: 3 });
   expect(omoCalls).toHaveLength(callsBefore);
 
@@ -1042,9 +1047,9 @@ test("q.lane.conversation reads the lane's own omo session in its cwd, and says 
   const timedSession = async () => whole(file(
     stamped(fileLine(items[0]!), "2026-12-18T01:00:00.000Z"), stamped(fileLine(items[1]!), "2026-12-18T01:00:07.000Z"),
   ));
-  const timed = await queryLaneConversation({ ...deps, readSession: timedSession }, { key: "lane-a", entryTime: true });
+  const timed = await queryLaneConversation({ ...deps, sessionFiles: { read: timedSession } }, { key: "lane-a", entryTime: true });
   expect(timed.entries.map((e) => e.at)).toEqual([Date.parse("2026-12-18T01:00:00.000Z"), Date.parse("2026-12-18T01:00:07.000Z")]);
-  const untimed = await queryLaneConversation({ ...deps, readSession: timedSession }, { key: "lane-a" });
+  const untimed = await queryLaneConversation({ ...deps, sessionFiles: { read: timedSession } }, { key: "lane-a" });
   expect(JSON.stringify(untimed)).not.toContain('"at"');
 
   // And only one that asks for progress gets a running call's output so far.
@@ -1112,33 +1117,17 @@ test("q.lane.conversation reads the lane's own omo session in its cwd, and says 
   expect(await queryLaneConversation({ ...deps, omoWatch: writing }, { ...frozen, thinkingText: true }))
     .toMatchObject({ liveThought: 900, thinkingText: "weighing" });
 
-  // A message that ended before or while the session was read shows as it was written until a read holds it, with
-  // nothing of a thinking run the read began with; the read that holds it settles it and shows neither.
-  const settled: [string, number][] = [];
-  const handedOff = { seq: 3, text: "The answer", thought: 900, thoughtText: `all of ${SECRET_THINKING}` };
-  const ending = {
+  // A message that ended while the session was read is over: its entry shows it, and nothing of it shows live.
+  const ending = (version: number) => ({
     wait: async () => ({
-      version: 8, live: "The ans", thinking: 50, thinkingText: "all",
+      version: 8, live: "The ans", liveThought: 900, thinkingText: "all",
       failed: new Set<string>(), progress: new Map<string, string>(),
     }),
-    ended: () => handedOff, settle: (session: string, seq: number) => { settled.push([session, seq]); },
-  };
-  const missing = await queryLaneConversation({ ...deps, omoWatch: ending }, frozen);
-  expect(missing).toMatchObject({ version: 8, live: "The answer", liveThought: 900 });
-  expect(missing).not.toHaveProperty("thinking");
-  expect(missing.entries.map((e) => e.kind)).toEqual(["assistant"]);
-  expect(await queryLaneConversation({ ...deps, omoWatch: ending }, { ...frozen, thinkingText: true }))
-    .toEqual({ ...missing, thinkingText: handedOff.thoughtText });
-  expect(settled).toEqual([]);
-  items = [assistant(text("earlier")), assistant({ ...thinking(SECRET_THINKING), startedAt: 0, endedAt: 900 }, text("The\n answer"))];
-  const holding = await queryLaneConversation({ ...deps, omoWatch: ending }, frozen);
-  expect(holding.entries.map((e) => e.kind)).toEqual(["assistant", "thinking", "assistant"]);
-  for (const key of ["live", "liveThought", "thinking"]) expect(holding).not.toHaveProperty(key);
-  expect(settled).toEqual([[SESSION, 3]]);
-  expect(JSON.stringify([missing, holding])).not.toContain(SECRET_THINKING);
-  const holdingText = await queryLaneConversation({ ...deps, omoWatch: ending }, { ...frozen, thinkingText: true });
-  expect(holdingText.entries[1]).toMatchObject({ kind: "thinking", text: SECRET_THINKING });
-  expect(holdingText).not.toHaveProperty("thinkingText");
+    live: () => ({ items: [], results: new Map(), version }),
+  });
+  expect(await queryLaneConversation({ ...deps, omoWatch: ending(8) }, frozen)).toMatchObject({ live: "The ans", liveThought: 900 });
+  const over = await queryLaneConversation({ ...deps, omoWatch: ending(9) }, { ...frozen, thinkingText: true });
+  for (const key of ["live", "liveThought", "thinkingText"]) expect(over).not.toHaveProperty(key);
 });
 
 test("q.lane.conversation with before answers the page before that offset from the session's file at once", async () => {
@@ -1171,7 +1160,7 @@ test("q.lane.conversation with before answers the page before that offset from t
   const thinker = {
     ...deps,
     readSession: async () =>
-      whole(file(fileLine(assistant({ ...thinking("plan"), startedAt: 0, endedAt: 5 }, text("reply"))))),
+      slice(file(fileLine(assistant({ ...thinking("plan"), startedAt: 0, endedAt: 5 }, text("reply"))))),
   };
   const thinkingPage = { key: "lane-a", before: 500, thinkingTime: true };
   expect((await queryLaneConversation(thinker, { ...thinkingPage, thinkingText: true })).entries[0])
@@ -1213,7 +1202,7 @@ test("q.lane.conversation reads a closed lane's newest non-empty session file wi
     expect(calls).toEqual([]);
     const thinker = {
       ...deps,
-      readSession: async () => whole(file(fileLine(assistant({ ...thinking("plan"), startedAt: 0, endedAt: 5 })))),
+      readSession: async () => slice(file(fileLine(assistant({ ...thinking("plan"), startedAt: 0, endedAt: 5 })))),
     };
     expect((await queryLaneConversation(thinker, { key: "lane-c", thinkingTime: true, thinkingText: true })).entries)
       .toEqual([{ kind: "thinking", id: expect.any(String), ms: 5, text: "plan" }]);
@@ -1262,5 +1251,139 @@ test("q.lane.conversation reads a closed lane's session from the archive the cle
     expect(calls).toEqual([]);
   } finally {
     rmSync(agentDir, { recursive: true, force: true });
+  }
+});
+
+/** A message as omo records it: `at` tells it from the others of the session. */
+const says = (at: number, content: string) => ({ role: "user", timestamp: at, content });
+const answers = (at: number, ...content: object[]) => ({ role: "assistant", timestamp: at, content });
+const results = (at: number, toolCallId: string, output: string, isError = false) =>
+  ({ role: "toolResult", timestamp: at, toolCallId, isError, content: [text(output)] });
+const recorded = (message: object) => JSON.stringify({ type: "message", timestamp: "2026-12-18T01:00:00.000Z", message });
+/** What a live watch that saw `messages` end holds. */
+const ended = (...messages: object[]): LiveMessages => ({
+  items: messages.map((message) => itemOf(message as Record<string, unknown>)!), results: new Map(), version: 1,
+});
+/** Reads a watched session whose file holds `lines`; omo is never asked. */
+const watchedRead = (lines: readonly string[], live: LiveMessages, asked: object = {}) => omoThreadRead(fakeOmo().run, {
+  session: SESSION, cwd: "/repo", busy: true, older: true, transcript: async () => whole(file(...lines)), live: () => live, ...asked,
+});
+
+test("what ended in a watched session shows before the file holds it, and stays the same entry once it does", async () => {
+  const messages = [
+    says(1, "brief"), answers(2, text("on it"), call("bash", "c1")), results(3, "c1", "built"), says(4, "and this"), answers(5, text("done")),
+  ];
+  const lines = messages.map(recorded);
+  const whole = await watchedRead(lines, ended(...messages));
+  expect(said(whole)).toEqual(["user:brief", "assistant:on it", "tool:bash", "user:and this", "assistant:done"]);
+  expect(whole.state).toBe("running");
+  // However far omo got with writing, nothing is missing, doubled or renamed.
+  for (let written = 1; written < lines.length; written += 1) {
+    expect((await watchedRead(lines.slice(0, written), ended(...messages))).entries).toEqual(whole.entries);
+    expect((await watchedRead(lines.slice(0, written), ended(...messages.slice(1)))).entries).toEqual(whole.entries);
+  }
+});
+
+test("a message omo never wrote keeps its place among those it wrote after it, also past one queued early", async () => {
+  const queued = { ...steered("queued", "d1"), role: "custom", timestamp: 6 };
+  const messages = [
+    says(1, "brief"), answers(2, call("bash", "c1")), results(3, "c1", "built"), answers(4, text("unwritten"), call("read", "c2")),
+    results(5, "c2", "text"), queued, answers(7, text("done")),
+  ];
+  const custody = JSON.stringify({ type: "custom", customType: "work-custody", data: { state: "queued", payload: { message: queued } } });
+  // The message queued behind the first call stands in the file ahead of that call's result.
+  const [brief, first, built, , , , done] = messages.map(recorded);
+  const shown = ["user:brief", "tool:bash", "user:queued", "assistant:unwritten", "tool:read", "assistant:done"];
+  const failed = await watchedRead([brief!, first!, custody, built!, done!], ended(...messages));
+  expect(said(failed)).toEqual(shown);
+  expect(failed.entries.flatMap((e) => e.kind === "tool" ? [e.output] : [])).toEqual(["built", "text"]);
+  const waiting = await watchedRead([brief!, first!, custody], ended(...messages.slice(0, 5)));
+  expect(said(waiting)).toEqual(["user:brief", "tool:bash", "assistant:unwritten", "tool:read", "user:queued"]);
+});
+
+test("a session omo compacted joins what a watch saw end to every message before the compaction", async () => {
+  const before = Array.from({ length: LANE_CONVERSATION_MAX_ENTRIES + 20 }, (_, i) => says(i + 1, `m${i}`));
+  const after = [answers(900, text("kept")), answers(901, text("newest"))];
+  const lines = [...before.map(recorded), JSON.stringify({ type: "compaction", summary: "so far" }), recorded(after[0]!)];
+  const window = await watchedRead(lines, ended(...before.slice(-3), ...after));
+  expect(said(window).slice(-4)).toEqual([`user:m${before.length - 2}`, `user:m${before.length - 1}`, "assistant:kept", "assistant:newest"]);
+  const page = sessionWindow(sessionItems({ text: file(...lines).slice(0, window.older), from: 0 }), { cwd: "/repo", older: true });
+  expect(said({ ...page, entries: [...page.entries, ...window.entries] }))
+    .toEqual([...before.map((m) => `user:${m.content}`), "assistant:kept", "assistant:newest"]);
+});
+
+test("a call that ended says so while the calls beside it still run", async () => {
+  const lines = [recorded(answers(1, call("bash", "slow"), call("read", "quick")))];
+  const quick = itemOf(results(0, "quick", "text", true))!;
+  const read = await watchedRead(lines, { ...ended(), results: new Map([["quick", quick]]) }, { onDemand: true });
+  expect(read.entries).toMatchObject([
+    { name: "bash", output: null }, { name: "read", output: null, result: "text", failed: true },
+  ]);
+  expect(read.entries[0]).not.toHaveProperty("result");
+});
+
+test("entries on demand leave outputs out, say how each call ended, and give the to-do list apart", async () => {
+  const list = "Overall: 0/1 done, 1 open.\nActive phase 1/1 \"Work\" (0/1).\n  Work:\n    - [ ] Ship it (in progress)";
+  const lines = [
+    recorded(answers(1, call("read", "a"), call("bash", "b"), call("bash", "c"), call("todo", "d"), call("bash", "e"))),
+    recorded(results(2, "c", "")), recorded(results(3, "a", SECRET_SYSTEM)), recorded(results(4, "b", "boom", true)), recorded(results(5, "d", list)),
+  ];
+  const { entries, todos } = sessionWindow(whole(file(...lines)), { cwd: "/repo", onDemand: true });
+  expect(entries.map((e) => e.kind === "tool" && [e.output, e.result, e.failed, e.line])).toEqual([
+    [null, "text", undefined, 0], [null, "text", true, 0], [null, "empty", undefined, 0], [null, "text", undefined, 0],
+    [null, undefined, undefined, 0],
+  ]);
+  expect(JSON.stringify(entries)).not.toContain(SECRET_SYSTEM);
+  expect(todos).toEqual([{ name: "Work", tasks: [{ content: "Ship it", status: "in_progress" }] }]);
+});
+
+test("one call's output is found from its entry: before the file holds it, in the file, and cut as an entry cuts it", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "omo-read-"));
+  try {
+    const long = "o".repeat(LANE_CONVERSATION_OUTPUT_MAX + 1);
+    // omo may use a call's id again later in the session.
+    const messages = [
+      says(1, "brief"), answers(2, call("bash", "c1"), call("read", "c2")), results(3, "c2", long), results(4, "c1", "first"),
+      answers(5, call("bash", "c1")), results(6, "c1", "second"), answers(7, call("bash", "c3")),
+    ];
+    const lines = messages.map(recorded);
+    await writeFile(join(dir, `2026-12-18T00-07-50-438Z_${SESSION}.jsonl`), file(...lines));
+    const { entries } = sessionWindow(await itemsIn(dir), { cwd: "/repo", onDemand: true });
+    const calls = entries.flatMap((e) => e.kind === "tool" ? [{ entry: e.id, line: e.line }] : []);
+    expect(await Promise.all(calls.map((at) => readToolOutput(dir, SESSION, at)))).toEqual([
+      { output: "first" }, { output: long.slice(0, -1), truncated: true }, { output: "second" }, { output: null },
+    ]);
+    // A call whose message or result the file does not hold yet is answered by the watch.
+    const last = calls[3]!;
+    const live = ended(messages[6]!, results(8, "c3", "third"));
+    expect(await readToolOutput(dir, SESSION, last, live)).toEqual({ output: "third" });
+    expect(await readToolOutput(dir, SESSION, { entry: last.entry }, live)).toEqual({ output: "third" });
+    expect(await readToolOutput(dir, SESSION, { entry: "0".repeat(16), line: last.line }, live)).toBeUndefined();
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("a followed session file gives the lines added since, whole ones only, and is read anew once replaced", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "omo-read-"));
+  try {
+    const path = join(dir, `2026-12-18T00-07-50-438Z_${SESSION}.jsonl`);
+    const files = new SessionFiles();
+    const read = async () => (await files.read(dir, SESSION))?.items;
+    expect(await read()).toBeUndefined();
+    const lines = [says(1, "\uD55C\uAE00"), says(2, "b"), says(3, "c")].map(recorded);
+    await writeFile(path, file(lines[0]!));
+    expect(await read()).toEqual(whole(file(lines[0]!)).items);
+    await appendFile(path, `${lines[1]!}\n${lines[2]!.slice(0, 20)}`);
+    expect(await read()).toEqual(whole(file(...lines.slice(0, 2))).items);
+    await appendFile(path, `${lines[2]!.slice(20)}\n`);
+    const [first, second] = await Promise.all([read(), read()]);
+    expect(first).toEqual(whole(file(...lines)).items);
+    expect(second).toEqual(first);
+    await writeFile(`${path}.new`, file(...lines.slice(1), recorded(says(4, "d")), recorded(says(5, "e"))));
+    await rename(`${path}.new`, path);
+    expect((await read())?.map((item) => item.content)).toEqual(["b", "c", "d", "e"].map((t) => JSON.stringify(t)));
+  } finally {
+    await rm(dir, { recursive: true, force: true });
   }
 });

@@ -1004,6 +1004,18 @@ older entries exist there (`older`), and accepts `before` (never with `after`) a
 alone, the page of entries before that offset with the next page's `older`; such a runner also answers a session too
 long for omo's live read (`message_too_large`) from the file. The supervisor asks `olderPages` of such a connection on
 every read and refuses to send `before` to any other, as an older runner would answer the newest window instead.
+While a runner watches the session, a window is what the session's rows say ended since the subscription
+(`message_end`, and `tool_execution_end` for the result of a call whose parallel calls still run), joined to the
+session file's lines before it by each message's own time and call ids, so an entry shows before omo wrote it and keeps
+its id once it did. The runner reads only the lines the file gained since the last read, and asks omo for the session's
+history (`get_messages`) only while the file gives no window. A runner announces `lane-tool-output-v1` when it accepts
+`outputOnDemand` and then leaves the outputs of finished tool calls out of the entries, which say instead whether there
+is one (`result`: `text` or `empty`), whether it is an error (`failed`), and where in the file the call's message starts
+(`line`), and gives the to-do list the outputs show apart (`todos`); such a runner answers
+`q.lane.tool-output {key, entry, line}` with one call's output (`output`, `null` while it has none, `truncated` when
+cut), a closed lane's and an older page's too, or refuses with `RUNNER_LANE_TOOL_OUTPUT_NOT_FOUND`. The supervisor asks
+`outputOnDemand` when the app did, of such a connection only, and refuses the query to any other, whose entries hold
+the outputs.
 The query `q.lane.dir {key, path}` grows the same way: a runner announces `lane-dir-v1` when it lists folder `path`
 ("" for the folder itself) of lane `key`'s working folder for the web app's `@` mention, without hidden entries and what
 git ignores there, refusing a path that leaves the working folder (`RUNNER_LANE_DIR_NOT_FOUND`, through a link too) or

@@ -14,7 +14,7 @@ import { LANE_DAG_VERSION, parseLaneDag } from "./lane-dag.ts";
 import type { SupervisorLaneDag } from "../../../../../src/lib/supervisor-status.ts";
 import {
   LANE_CONVERSATION_MAX_ENTRIES, LANE_CONVERSATION_OUTPUT_MAX, LANE_DIR_MAX_ENTRIES, LANE_CONVERSATION_TEXT_MAX, LANE_CONVERSATION_TITLE_MAX,
-  LANE_STATUS_NAMES_MAX, LANE_STATUS_TEXT_MAX, type LaneConversation, type LaneDir,
+  LANE_STATUS_NAMES_MAX, LANE_STATUS_TEXT_MAX, type LaneConversation, type LaneDir, type LaneToolOutput,
 } from "../../../../../src/lib/lane-conversation.ts";
 import { checkLaneFilesBody } from "./lane-file-contract.ts";
 import type { DecisionQuestionAnswer } from "./decision-delivery.ts";
@@ -89,10 +89,12 @@ export type LaneNotice = { readonly status: string; readonly objection?: Objecti
 
 /**
  * `RUNNER_CONVERSATION_UNSUPPORTED`: the lane's runner is not connected or lacks LANE_CONVERSATION_FEATURE;
- * `RUNNER_DIR_UNSUPPORTED` likewise for LANE_DIR_FEATURE.
+ * `RUNNER_DIR_UNSUPPORTED` likewise for LANE_DIR_FEATURE, and `RUNNER_TOOL_OUTPUT_UNSUPPORTED` for
+ * LANE_TOOL_OUTPUT_FEATURE.
  */
 type LaneOpsErrorCode =
-  | "RUNNER_UNAVAILABLE" | "RUNNER_OUTDATED" | "RUNNER_CONVERSATION_UNSUPPORTED" | "RUNNER_DIR_UNSUPPORTED" | "LANE_OP_FAILED" | "LANE_OP_AMBIGUOUS";
+  | "RUNNER_UNAVAILABLE" | "RUNNER_OUTDATED" | "RUNNER_CONVERSATION_UNSUPPORTED" | "RUNNER_DIR_UNSUPPORTED"
+  | "RUNNER_TOOL_OUTPUT_UNSUPPORTED" | "LANE_OP_FAILED" | "LANE_OP_AMBIGUOUS";
 
 export class LaneOpsError extends Error {
   readonly detail: string;
@@ -144,9 +146,16 @@ export type LaneOps = {
    * announced LANE_CONVERSATION_LIVE_THOUGHT_FEATURE), so its answer may carry `liveThought`. Every read of a
    * connection that announced LANE_CONVERSATION_OLDER_FEATURE asks where older entries start (`olderPages`), so the
    * answer may carry `older`; `before`, such an offset, reads the page of entries before it instead, sent only to such
-   * a runner (any other throws RUNNER_CONVERSATION_UNSUPPORTED) and never with `after`.
+   * a runner (any other throws RUNNER_CONVERSATION_UNSUPPORTED) and never with `after`. `outputOnDemand`, kept only for
+   * a connection that announced LANE_TOOL_OUTPUT_FEATURE, leaves what finished tool calls put out out of the entries.
    */
-  readonly conversation: (lane: LaneRef, after?: number, before?: number) => Promise<LaneConversation>;
+  readonly conversation: (lane: LaneRef, after?: number, before?: number, outputOnDemand?: boolean) => Promise<LaneConversation>;
+  /**
+   * What the tool call of conversation entry `entry` put out, its message starting at `line` of the session's file
+   * (`q.lane.tool-output`); throws RUNNER_TOOL_OUTPUT_UNSUPPORTED when the runner is not connected or its connection
+   * did not announce LANE_TOOL_OUTPUT_FEATURE, and LANE_OP_FAILED with the runner's detail when it could not answer.
+   */
+  readonly toolOutput: (lane: LaneRef, entry: string, line?: number) => Promise<LaneToolOutput>;
   /**
    * Folder `path` ("" for the folder itself) of the lane's working folder as its runner lists it (`q.lane.dir`); throws
    * RUNNER_DIR_UNSUPPORTED when the runner is not connected or its connection did not announce LANE_DIR_FEATURE, and
@@ -303,9 +312,15 @@ const isConversationEntry = (v: unknown): boolean => isObj(v) && isStr(v.id) && 
   || (v.kind === "tool" && isStr(v.name) && (v.output === null || isStr(v.output)) && (v.failed === undefined || v.failed === true)
     && (v.title === undefined || (isStr(v.title) && v.title.length <= LANE_CONVERSATION_TITLE_MAX))
     && (v.progress === undefined || (v.output === null && isStr(v.progress) && v.progress.length <= LANE_CONVERSATION_OUTPUT_MAX))
-    && onlyKeys(v, ["kind", "id", "at", "name", "title", "output", "progress", "truncated", "failed"]))
+    && (v.result === undefined || (v.output === null && v.progress === undefined && oneOf(["text", "empty"])(v.result)))
+    && (v.line === undefined || isCount(v.line))
+    && onlyKeys(v, ["kind", "id", "at", "name", "title", "output", "result", "line", "progress", "truncated", "failed"]))
   || (v.kind === "thinking" && isNonNegative(v.ms) && (v.text === undefined || isThoughtText(v.text))
     && onlyKeys(v, ["kind", "id", "at", "ms", "text", "truncated"])));
+/** One LaneTodoPhase: its name and its to-dos, with no other field. */
+const isTodoPhase = (v: unknown): boolean => isObj(v) && onlyKeys(v, ["name", "tasks"]) && isStr(v.name)
+  && listOf(v.tasks, (task) => isObj(task) && onlyKeys(task, ["content", "status"]) && isStr(task.content)
+    && oneOf(["pending", "in_progress", "completed", "dropped"])(task.status));
 /** One LaneDirEntry: a name, and `dir` for a folder, with no other field. */
 const isDirEntry = (v: unknown): boolean => isObj(v) && isStr(v.name) && (v.dir === undefined || v.dir === true) && onlyKeys(v, ["name", "dir"]);
 /** A finite number of at least 0. */
@@ -329,8 +344,9 @@ const isSessionStatus = (v: unknown): boolean => isObj(v)
 const QUERY_GUARDS: { readonly [T in QueryType]: (v: unknown) => boolean } = {
   "q.lane.conversation": (v) => isObj(v)
     && onlyKeys(v, [
-      "version", "live", "thinking", "liveThought", "thinkingText", "status", "entries", "more", "older", "state",
+      "version", "live", "thinking", "liveThought", "thinkingText", "status", "entries", "more", "older", "todos", "state",
     ])
+    && (v.todos === undefined || listOf(v.todos, isTodoPhase))
     && (v.older === undefined || isCount(v.older))
     && (v.thinking === undefined || isNonNegative(v.thinking)) && (v.liveThought === undefined || isNonNegative(v.liveThought))
     && (v.thinkingText === undefined || isThoughtText(v.thinkingText))
@@ -339,6 +355,8 @@ const QUERY_GUARDS: { readonly [T in QueryType]: (v: unknown) => boolean } = {
     && (v.state === null || isStr(v.state))
     && (v.version === undefined || (Number.isSafeInteger(v.version) && (v.version as number) >= 0))
     && (v.live === undefined || (isStr(v.live) && v.live.length <= LANE_CONVERSATION_TEXT_MAX)),
+  "q.lane.tool-output": (v) => isObj(v) && onlyKeys(v, ["output", "truncated"]) && (v.truncated === undefined || v.truncated === true)
+    && (v.output === null || (isStr(v.output) && v.output.length <= LANE_CONVERSATION_OUTPUT_MAX)),
   "q.lane.dir": (v) => isObj(v) && onlyKeys(v, ["entries", "more"]) && isBool(v.more) && listOf(v.entries, isDirEntry)
     && v.entries.length <= LANE_DIR_MAX_ENTRIES,
   "q.lane.dag": (v) => isObj(v) && Object.keys(v).every((k) => k === "dag") && (v.dag === undefined || isLaneDag(v.dag)),
@@ -474,7 +492,7 @@ export const laneOps = (call: RunnerCall, deps: { readonly now: () => number; re
         throw e;
       }
     },
-    conversation: async (lane, after, before) => {
+    conversation: async (lane, after, before, outputOnDemand) => {
       const label = runnerOf(lane);
       let supported: boolean;
       try { supported = (await call.laneConversationSupported?.(label)) ?? false; } catch { supported = false; }
@@ -491,12 +509,12 @@ export const laneOps = (call: RunnerCall, deps: { readonly now: () => number; re
       if (after !== undefined && before === undefined) {
         try { stream = (await call.laneConversationStreamSupported?.(label)) ?? false; } catch { stream = false; }
       }
-      const pages = older ? { olderPages: true } : {};
+      const pages = { ...(older ? { olderPages: true } : {}), ...(outputOnDemand ? { outputOnDemand: true } : {}) };
       try {
         return await query(label, "q.lane.conversation", before !== undefined
           ? {
             key: lane.key, before, toolTitle: true, entryTime: true, thinkingTime: true, thinkingText: true,
-            olderPages: true,
+            ...pages,
           }
           : stream
             ? {
@@ -507,6 +525,22 @@ export const laneOps = (call: RunnerCall, deps: { readonly now: () => number; re
       } catch (e) {
         // The connection changed between the check and the send (call.ts refuses the query as outdated then).
         if (e instanceof LaneOpsError && e.code === "RUNNER_OUTDATED") throw new LaneOpsError("RUNNER_CONVERSATION_UNSUPPORTED", label, e.detail);
+        throw e;
+      }
+    },
+    toolOutput: async (lane, entry, line) => {
+      const label = runnerOf(lane);
+      let supported: boolean;
+      try { supported = (await call.laneToolOutputSupported?.(label)) ?? false; } catch { supported = false; }
+      if (!supported) {
+        const why = call.connected(label) ? "the runner does not announce lane-tool-output-v1" : "the runner is not connected";
+        throw new LaneOpsError("RUNNER_TOOL_OUTPUT_UNSUPPORTED", label, why);
+      }
+      try {
+        return await query(label, "q.lane.tool-output", { key: lane.key, entry, ...(line === undefined ? {} : { line }) });
+      } catch (e) {
+        // The connection changed between the check and the send (call.ts refuses the query as outdated then).
+        if (e instanceof LaneOpsError && e.code === "RUNNER_OUTDATED") throw new LaneOpsError("RUNNER_TOOL_OUTPUT_UNSUPPORTED", label, e.detail);
         throw e;
       }
     },

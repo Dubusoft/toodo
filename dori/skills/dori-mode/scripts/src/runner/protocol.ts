@@ -24,7 +24,7 @@ import type { Pane } from "../panes.ts";
 import type { ProviderAccount, SignIn } from "../provider-login.ts";
 import type { Check } from "../signals.ts";
 import type { SupervisorLaneDag } from "../../../../../../src/lib/supervisor-status.ts";
-import type { LaneConversation, LaneDir } from "../../../../../../src/lib/lane-conversation.ts";
+import type { LaneConversation, LaneDir, LaneToolOutput } from "../../../../../../src/lib/lane-conversation.ts";
 
 export * from "./protocol-schemas.ts";
 export * from "./protocol-codec.ts";
@@ -121,6 +121,13 @@ export const LANE_CONVERSATION_THINKING_TEXT_FEATURE = "lane-conversation-thinki
  * `before` only to a connection that announced it, as an older runner would answer the newest window instead.
  */
 export const LANE_CONVERSATION_OLDER_FEATURE = "lane-conversation-older-v1";
+/**
+ * A runner that accepts `outputOnDemand` and then leaves what finished tool calls put out out of the entries, saying
+ * how each ended instead (`result`, `failed`, `line`) and giving the to-do list apart (`todos`), and that answers
+ * `q.lane.tool-output`, the output of one call (runner/omo-tool-output.ts). A supervisor asks for the first and sends
+ * the second only to a connection that announced it, as an older runner refuses both.
+ */
+export const LANE_TOOL_OUTPUT_FEATURE = "lane-tool-output-v1";
 /** The runner clears published questions when the supervisor opts in through `hello.ok`. */
 export const LANE_ASKING_FEATURE = "lane-asking-v1";
 /** Only a supervisor answering with `trackActivity` receives live, unjournaled lane activity. */
@@ -180,7 +187,8 @@ export const RUNNER_FEATURES: readonly string[] = [
   LANE_ANSWER_FEATURE, LANE_CONVERSATION_FEATURE, LANE_CONVERSATION_STREAM_FEATURE, LANE_CONVERSATION_TOOL_STATUS_FEATURE,
   LANE_CONVERSATION_TOOL_TITLE_FEATURE, LANE_CONVERSATION_TOOL_PROGRESS_FEATURE, LANE_CONVERSATION_ENTRY_TIME_FEATURE,
   LANE_CONVERSATION_THINKING_TIME_FEATURE, LANE_CONVERSATION_STATUS_FEATURE, LANE_CONVERSATION_LIVE_THOUGHT_FEATURE,
-  LANE_CONVERSATION_THINKING_TEXT_FEATURE, LANE_CONVERSATION_OLDER_FEATURE, LANE_ASKING_FEATURE,
+  LANE_CONVERSATION_THINKING_TEXT_FEATURE, LANE_CONVERSATION_OLDER_FEATURE, LANE_TOOL_OUTPUT_FEATURE,
+  LANE_ASKING_FEATURE,
   LANE_PROMPT_ANSWER_FEATURE, LANE_DIR_FEATURE, LANE_ACTIVITY_FEATURE,
   LANE_QUESTION_RESPONSE_FEATURE, LANE_QUESTION_DISMISS_FEATURE, LANE_QUESTION_CLOSED_FEATURE,
   LANE_QUESTION_TIMEOUT_FEATURE, LANE_SESSION_FEATURE, LANE_SESSION_FORK_FEATURE,
@@ -494,6 +502,8 @@ export type QueryResults = {
   readonly "q.lane.dag": { readonly dag?: SupervisorLaneDag };
   /** With LANE_CONVERSATION_FEATURE only: the newest window of the lane's omo session, sanitized. */
   readonly "q.lane.conversation": LaneConversation;
+  /** With LANE_TOOL_OUTPUT_FEATURE only: what one tool call of the lane's conversation put out. */
+  readonly "q.lane.tool-output": LaneToolOutput;
   /** With LANE_DIR_FEATURE only: one folder of the lane's working folder, without hidden or git-ignored entries. */
   readonly "q.lane.dir": LaneDir;
   readonly "q.tool.job": ToolJobView;

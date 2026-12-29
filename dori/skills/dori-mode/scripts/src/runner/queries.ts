@@ -4,7 +4,7 @@ import { platform } from "node:os";
 import { dirname, isAbsolute, join, relative, sep } from "node:path";
 
 import {
-  isLaneDirPath, LANE_DIR_MAX_ENTRIES, type LaneConversationEntry, type LaneDirEntry,
+  isLaneDirPath, isLaneEntryId, LANE_DIR_MAX_ENTRIES, type LaneDirEntry,
 } from "../../../../../../src/lib/lane-conversation.ts";
 
 import { omoSessionsDir } from "../config.ts";
@@ -23,7 +23,8 @@ import { checkDone, type SignalIo } from "../signals.ts";
 import { gitTools, toolVersions } from "../tool-versions.ts";
 import { defaultRunnerDir, RUNNER_PATHS } from "./fs-safety.ts";
 import { gitFacts } from "./lane-git.ts";
-import { omoThreadRead, readSessionTail, sessionWindow } from "./omo-read.ts";
+import { type LiveMessages, omoThreadRead, readSessionTail, SessionFiles, sessionItems, sessionWindow } from "./omo-read.ts";
+import { readToolOutput } from "./omo-tool-output.ts";
 import type { OmoWatch } from "./omo-watch.ts";
 import { checkQuery, type RunnerPolicy } from "./policy.ts";
 import type {
@@ -52,7 +53,7 @@ export const SCREEN_MAX_LINES = 400;
 export type QueryLane = { readonly pane?: string; readonly cwd?: string; readonly webManual?: true; readonly gen?: number; readonly startedAt?: number };
 
 export type QueryDeps = {
-  readonly omoWatch?: Pick<OmoWatch, "wait"> & Partial<Pick<OmoWatch, "ended" | "settle" | "messages">>;
+  readonly omoWatch?: Pick<OmoWatch, "wait"> & Partial<Pick<OmoWatch, "live" | "messages">>;
   readonly files?: (key: string) => LaneOutputFiles | undefined;
   readonly currentPane?: (key: string, panes: readonly Pane[]) => Promise<Pane | undefined>;
   readonly run: Runner;
@@ -72,10 +73,12 @@ export type QueryDeps = {
   /** The agent session directory a `session` inspection reads when the query names none. */
   readonly sessionsDir?: string;
   /**
-   * Reads the tail of a session's JSONL file, or the part before a byte offset, for `q.lane.conversation` (default
-   * omo-read.ts `readSessionTail`).
+   * Reads the tail of a closed lane's session file, or the part before a byte offset, for `q.lane.conversation`
+   * (default omo-read.ts `readSessionTail`).
    */
   readonly readSession?: typeof readSessionTail;
+  /** Follows the session files of the lanes whose conversations are read (default: one shared by every read). */
+  readonly sessionFiles?: Pick<SessionFiles, "read">;
   /** The guard thresholds runner-config.json sets (policy.ts `guard`), reported by `q.machine.observe`. */
   readonly guard?: RunnerPolicy["guard"];
   /** The agent profiles the runner's policy can start, reported by `q.machine.observe` (review placement reads `review`). */
@@ -95,6 +98,9 @@ export type QueryDeps = {
    */
   readonly toolQuestion?: (pane: string) => boolean;
 };
+
+/** The session files every conversation read of this runner follows. */
+const followedSessions = new SessionFiles();
 
 /** Default agent session directory on a host (omo's own). */
 const defaultSessionsDir = (): string => omoSessionsDir();
@@ -219,34 +225,52 @@ export const LANE_CONVERSATION_FIRST_READ_HOLD_MS = 2_000;
 export const SESSION_RESOLUTION_TIMEOUT_MS = 5_000;
 
 /**
- * `q.lane.conversation`: lane `key`'s own omo session, resolved from its pane and cwd as `lane.send` resolves it
- * (runner/lanes.ts `send`): the agent below the pane's shell, on Windows from Win32_Process, else the session file
- * written since the launch. `omoThreadRead` tries the subscribed terminal before the CLI for the session's state and
- * takes the window from the session's JSONL file (`sessionDirOf`). A closed lane (no record, no pane or no omo
- * running in its pane) reads only its file (`findSessionFile`), first in the sessions directory, then in the adjacent
- * `sessions-archive` where cleanup moves old sessions. It never waits or runs omo. With `olderPages` the window says
- * where its oldest message starts in the session's file (`older`). A `before` read answers at once the page of
- * entries before that byte offset, read from the session's file alone (omo-read.ts `sessionWindow`), with no omo read
- * and no wait. A bad key, a `before` with `after` or below 0, a closed lane without a session file, or a failed read
- * throws an error saying so.
+ * Lane `key`'s own omo session: `running`, resolved from its pane and cwd as `lane.send` resolves it (runner/lanes.ts
+ * `send`): the agent below the pane's shell, on Windows from Win32_Process, else the session file written since the
+ * launch; or a closed lane's (no record, no pane or no omo running in its pane), found by its file (`findSessionFile`),
+ * first in the sessions directory, then in the adjacent `sessions-archive` where cleanup moves old sessions. `dir`
+ * holds the session's file. A bad key, or a lane without a session, throws an error saying so.
  */
-export const queryLaneConversation = async (
-  deps: Pick<QueryDeps, "run" | "lane" | "sessionsDir" | "os" | "omoWatch" | "exists" | "readSession">,
-  body: Body<"q.lane.conversation">,
-): Promise<QueryResults["q.lane.conversation"]> => {
-  if (!LANE_KEY.test(body.key)) throw new Error(`RUNNER_LANE_KEY_INVALID ${JSON.stringify(body.key)}`);
-  if (body.before !== undefined && (body.after !== undefined || body.before < 0)) {
-    throw new Error(`RUNNER_LANE_CONVERSATION_INVALID ${body.key} takes a before of at least 0 and no after with it`);
-  }
-  const record = deps.lane(body.key);
+const laneSession = async (
+  deps: Pick<QueryDeps, "run" | "lane" | "sessionsDir" | "os">, key: string,
+): Promise<{ readonly id: string; readonly dir: string; readonly cwd: string; readonly running: boolean }> => {
+  if (!LANE_KEY.test(key)) throw new Error(`RUNNER_LANE_KEY_INVALID ${JSON.stringify(key)}`);
+  const record = deps.lane(key);
   const cwd = record?.cwd ?? "";
   const sessionsDir = deps.sessionsDir ?? defaultSessionsDir();
   const resolveRun: Runner = (argv, opts) => deps.run(argv, { ...opts, timeoutMs: opts?.timeoutMs ?? SESSION_RESOLUTION_TIMEOUT_MS });
-  const readSession = deps.readSession ?? readSessionTail;
   const os = deps.os ?? platform();
   const hit = record?.pane
     ? await resolvePaneSession(record.pane, cwd, await procTable(resolveRun, os), { run: resolveRun, sessionsDir, platform: os }, record.startedAt)
     : undefined;
+  if (hit?.id) return { id: hit.id, dir: sessionDirOf(hit, sessionsDir, cwd), cwd, running: true };
+  const lane = { key, ...(cwd ? { cwd } : {}) };
+  const closed = findSessionFile(sessionsDir, lane) ?? findSessionFile(join(dirname(sessionsDir), "sessions-archive"), lane);
+  if (!closed) {
+    throw new Error(`RUNNER_LANE_CONVERSATION ${key} ${
+      !record ? "is not a lane this runner holds" : !record.pane ? "has no pane" : "runs no omo session in its pane"}`);
+  }
+  return { id: closed.id, dir: dirname(closed.file), cwd, running: false };
+};
+
+/**
+ * `q.lane.conversation`: lane `key`'s own omo session (`laneSession`). A watched one is read from what the watch saw
+ * end and, before that, from its JSONL file; else `omoThreadRead` tries the subscribed terminal before the CLI for the
+ * session's state and takes the window from the file. A closed lane reads only its file. It never waits or runs omo.
+ * With `olderPages` the window says where its oldest message starts in the session's file (`older`). A `before` read
+ * answers at once the page of entries before that byte offset, read from the session's file alone (omo-read.ts
+ * `sessionWindow`), with no omo read and no wait. With `outputOnDemand` the entries leave out what finished tool calls
+ * put out (`q.lane.tool-output`). A bad key, a `before` with `after` or below 0, a closed lane without a session file,
+ * or a failed read throws an error saying so.
+ */
+export const queryLaneConversation = async (
+  deps: Pick<QueryDeps, "run" | "lane" | "sessionsDir" | "os" | "omoWatch" | "exists" | "readSession" | "sessionFiles">,
+  body: Body<"q.lane.conversation">,
+): Promise<QueryResults["q.lane.conversation"]> => {
+  if (body.before !== undefined && (body.after !== undefined || body.before < 0)) {
+    throw new Error(`RUNNER_LANE_CONVERSATION_INVALID ${body.key} takes a before of at least 0 and no after with it`);
+  }
+  const { id, dir, cwd, running } = await laneSession(deps, body.key);
   const titles = body.toolTitle === true ? { titles: true } : {};
   // Entries carry the times their session recorded them only for one that asks (`entryTime`), closed lanes included.
   const times = body.entryTime === true ? { times: true } : {};
@@ -255,23 +279,15 @@ export const queryLaneConversation = async (
   const askedText = body.thinkingTime === true && body.thinkingText === true;
   const thinking = body.thinkingTime === true ? { thinking: true, ...(askedText ? { thinkingText: true } : {}) } : {};
   const older = body.olderPages === true ? { older: true } : {};
-  /** Read up to `before`, or to the end of a closed session. */
-  const page = async (dir: string, session: string) => {
-    const slice = await readSession(dir, session, body.before).catch(() => undefined);
+  const onDemand = body.outputOnDemand === true ? { onDemand: true } : {};
+  // Read up to `before`, or to the end of a closed session.
+  if (body.before !== undefined || !running) {
+    const slice = await (deps.readSession ?? readSessionTail)(dir, id, body.before).catch(() => undefined);
     if (slice === undefined) {
       const entries = body.before === undefined ? "entries" : "older entries";
       throw new Error(`RUNNER_LANE_CONVERSATION ${body.key} has no session file to read ${entries} from`);
     }
-    return sessionWindow(slice, { cwd, ...titles, ...times, ...thinking, ...older });
-  };
-  if (!hit?.id) {
-    const lane = { key: body.key, ...(cwd ? { cwd } : {}) };
-    const closed = findSessionFile(sessionsDir, lane) ?? findSessionFile(join(dirname(sessionsDir), "sessions-archive"), lane);
-    if (!closed) {
-      throw new Error(`RUNNER_LANE_CONVERSATION ${body.key} ${
-        !record ? "is not a lane this runner holds" : !record.pane ? "has no pane" : "runs no omo session in its pane"}`);
-    }
-    return page(dirname(closed.file), closed.id);
+    return sessionWindow(sessionItems(slice), { cwd, ...titles, ...times, ...thinking, ...older, ...onDemand });
   }
   // Only a supervisor that streams sends `after`, and only it accepts `version` and `live` in the answer: an older
   // one refuses keys it does not know. Take the cursor before reading so a change during the read still wakes the
@@ -282,27 +298,21 @@ export const queryLaneConversation = async (
   // status line, which only the watch reads (`sessionStatus`), and how long the message being written thought, to
   // one that asks for both thinking times and that (`liveThought`). What it thought goes only with one of those two
   // times, to one that asks for thinking texts too (`thinkingText`).
-  if (body.before !== undefined) return page(sessionDirOf(hit, sessionsDir, cwd), hit.id);
   const hold = body.after === 0 ? [LANE_CONVERSATION_FIRST_READ_HOLD_MS] : [];
-  const snapshot = body.after === undefined ? undefined : await deps.omoWatch?.wait(hit.id, body.after, ...hold).catch(() => undefined);
+  const snapshot = body.after === undefined ? undefined : await deps.omoWatch?.wait(id, body.after, ...hold).catch(() => undefined);
   const failed = body.toolStatus === true ? snapshot?.failed : undefined;
   const progress = body.toolProgress === true ? snapshot?.progress : undefined;
+  let ended: LiveMessages | undefined;
   const conversation = await omoThreadRead(deps.run, {
-    session: hit.id, cwd, ...(failed ? { failed } : {}), ...titles, ...times, ...thinking, ...older, ...(progress ? { progress } : {}),
-    messages: async () => deps.omoWatch?.messages?.(hit.id), busy: snapshot?.activity !== undefined,
-    transcript: () => readSession(sessionDirOf(hit, sessionsDir, cwd), hit.id),
+    session: id, cwd, ...(failed ? { failed } : {}), ...titles, ...times, ...thinking, ...older, ...onDemand,
+    ...(progress ? { progress } : {}), ...(snapshot ? { live: () => (ended = deps.omoWatch?.live?.(id)) } : {}),
+    messages: async () => deps.omoWatch?.messages?.(id), busy: snapshot?.activity !== undefined,
+    transcript: () => (deps.sessionFiles ?? followedSessions).read(dir, id),
   });
   if (!snapshot) return conversation;
-  // The newest message may have ended before or while the session was read, and the read may not hold it yet: it
-  // shows as it was written until one does, and no longer once one does. Nothing works after it meanwhile, as the next
-  // message's start lets it go.
-  const ended = deps.omoWatch?.ended?.(hit.id);
-  const held = ended !== undefined && holds(conversation.entries, ended.text);
-  if (held) deps.omoWatch?.settle?.(hit.id, ended.seq);
-  const live = ended === undefined ? snapshot.live : held ? undefined : ended.text;
-  const liveThought = ended === undefined ? snapshot.liveThought : held ? undefined : ended.thought;
-  const thinkingNow = ended === undefined ? snapshot.thinking : undefined;
-  const thinkingText = ended === undefined ? snapshot.thinkingText : held ? undefined : ended.thoughtText;
+  // The message being written may have ended while the session was read: its entry then shows it, and never both do.
+  const written: Partial<typeof snapshot> = ended !== undefined && ended.version > snapshot.version ? {} : snapshot;
+  const { live, thinking: thinkingNow, liveThought, thinkingText } = written;
   const thoughtTimes = {
     ...(body.thinkingTime === true && thinkingNow !== undefined ? { thinking: thinkingNow } : {}),
     ...(body.thinkingTime === true && body.liveThought === true && liveThought !== undefined ? { liveThought } : {}),
@@ -316,16 +326,20 @@ export const queryLaneConversation = async (
 };
 
 /**
- * Whether the newest assistant entry of `entries` is the message written live as `text`: the same text but for its
- * whitespace, as a message's text blocks are joined; a cut entry need only start the same. An identical earlier reply
- * counts too, which costs only a read without it until the next change.
+ * `q.lane.tool-output`: what the call of entry `entry` of lane `key`'s conversation put out (omo-tool-output.ts), from
+ * what a live watch saw end, else from the session's file, in which the entry's message starts at `line`; a closed
+ * lane's too. A bad key or entry is refused, and a call the session does not hold is RUNNER_LANE_TOOL_OUTPUT_NOT_FOUND.
  */
-const holds = (entries: readonly LaneConversationEntry[], text: string): boolean => {
-  const entry = entries.findLast((e) => e.kind === "assistant");
-  if (entry?.kind !== "assistant") return false;
-  const read = entry.text.replace(/\s+/g, "");
-  const written = text.replace(/\s+/g, "");
-  return read === written || (entry.truncated === true && written.startsWith(read));
+export const queryLaneToolOutput = async (
+  deps: Pick<QueryDeps, "run" | "lane" | "sessionsDir" | "os" | "omoWatch">, body: Body<"q.lane.tool-output">,
+): Promise<QueryResults["q.lane.tool-output"]> => {
+  if (!isLaneEntryId(body.entry) || (body.line !== undefined && body.line < 0)) {
+    throw new Error(`RUNNER_LANE_TOOL_OUTPUT_INVALID ${body.key} takes an entry's id and a line of at least 0`);
+  }
+  const { id, dir, running } = await laneSession(deps, body.key);
+  const output = await readToolOutput(dir, id, body, running ? deps.omoWatch?.live?.(id) : undefined);
+  if (output === undefined) throw new Error(`RUNNER_LANE_TOOL_OUTPUT_NOT_FOUND ${body.key} holds no such tool call`);
+  return output;
 };
 
 /** The limit of the `git check-ignore` a folder listing runs; it answers in well under a second. */
@@ -449,6 +463,7 @@ export const answerQuery = async (deps: QueryDeps, query: AnySupervisorControl):
       }
       case "q.lane.dag": return queryLaneDag(deps, body as Body<"q.lane.dag">);
       case "q.lane.conversation": return queryLaneConversation(deps, body as Body<"q.lane.conversation">);
+      case "q.lane.tool-output": return queryLaneToolOutput(deps, body as Body<"q.lane.tool-output">);
       case "q.lane.dir": return queryLaneDir(deps, body as Body<"q.lane.dir">);
       case "q.panes": return queryPanes(deps);
       case "q.screen": return queryScreen(deps, body as Body<"q.screen">);

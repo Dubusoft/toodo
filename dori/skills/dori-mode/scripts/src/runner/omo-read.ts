@@ -1,11 +1,12 @@
 import { createHash } from "node:crypto";
-import { type FileHandle, open, readdir } from "node:fs/promises";
+import { type FileHandle, open, readdir, stat } from "node:fs/promises";
 import { isAbsolute, join, relative } from "node:path";
 
 import {
   LANE_CONVERSATION_MAX_ENTRIES, LANE_CONVERSATION_OUTPUT_MAX, LANE_CONVERSATION_TEXT_MAX, LANE_CONVERSATION_TITLE_MAX,
   type LaneConversation, type LaneConversationEntry,
 } from "../../../../../../src/lib/lane-conversation.ts";
+import { laneTodos, type LaneTodoPhase } from "../../../../../../src/lib/lane-todos.ts";
 import type { Runner } from "../run.ts";
 import { isLaneLaunchPrompt } from "./lane-launch.ts";
 import { MAX_FRAME_BYTES } from "./protocol.ts";
@@ -15,10 +16,13 @@ import { MAX_FRAME_BYTES } from "./protocol.ts";
  * messages or `omo thread read`, sanitized here so only the user and assistant text and each tool call's name,
  * output and, when asked, one-line title, how long each assistant message thought and what, ever leave it. The title is
  * read from a few descriptive arguments only (TITLE_KEYS); every other tool call argument, thinking signatures, and
- * system items are dropped before anything is answered. The window comes from the session's JSONL file
- * (`sessionWindow`) whenever that file can be read and gives entries: it holds every message, those delivered to the
- * session (`omo thread send`, or a `steer` on Windows: the owner's and the lead's) included, and says where each one
- * starts. The live read then gives only the session's state. Its own window is answered only while the file gives none:
+ * system items are dropped before anything is answered. While a live watch follows the session, the messages that
+ * ended under it come from the session itself (`LiveMessages`, omo-watch.ts), without waiting for omo to write them,
+ * and the session's JSONL file gives the ones before them (`withLive`): it holds every message, also those before a
+ * compaction and those delivered to the session (`omo thread send`, or a `steer` on Windows: the owner's and the
+ * lead's), and says where each one starts. The whole history is never asked of a watched session, as omo would send
+ * all of it for every read. Without a watch the file gives the window whenever it can be read and gives entries, and
+ * the live read only the session's state. Its own window is answered only while the file gives none:
  * omo counts what no entry shows (a tool result's details, its text past the cut, omo's own notes) against its byte
  * budget, so its window can be short, and call itself truncated, in a session the file holds whole. A session too long
  * for omo's live read window (`message_too_large`), read while the omo host is down (`host_unavailable`, as on an idle
@@ -56,9 +60,11 @@ export const SESSION_TAIL_MAX_BYTES = 32 * 1_048_576;
 /**
  * `failed`: the ids of the tool calls a live watch saw end in an error (omo-watch.ts), whose entries say so. `titles`:
  * whether tool entries carry their call's one-line title (`toolTitle`); without it they are as they were before titles.
- * `messages`: the subscribed terminal's raw messages, with `busy` when the watch saw work in progress.
+ * `live`: the messages a live watch saw end (`LiveMessages`), taken once the file was read so that none ends unseen
+ * between the two; undefined once the watch lost the session. `messages`: the subscribed terminal's raw messages, read
+ * only when the file cannot be, with `busy` when the watch saw work in progress.
  * `runCwd`: an alternate CLI working directory; titles stay relative to the lane's `cwd`.
- * `transcript`: the tail of the session's JSONL file (`readSessionTail`), which gives the window, or undefined when
+ * `transcript`: the newest items of the session's JSONL file (`SessionFiles`), which give the window, or undefined when
  * it cannot be read; without it the window is the live read's, with no deliveries or times, and a session omo refuses
  * as too large (or cannot read without its host) fails. `progress`: the output so far of the calls a live watch sees
  * running, by call id (omo-watch.ts), which their entries carry while they wait for their result (`toolProgress`).
@@ -67,14 +73,16 @@ export const SESSION_TAIL_MAX_BYTES = 32 * 1_048_576;
  * with how long (`thinkingTime`); without it the window has none, as before thinking times. `thinkingText`: whether
  * those entries also carry what the message thought (`thinkingText`), which does nothing without `thinking`. `older`:
  * whether the answer says where in the session's file its oldest message starts (`olderPages`); without it the answer
- * has no `older`.
+ * has no `older`. `onDemand`: whether the answer leaves out what the finished calls put out, which a reader then asks
+ * for one call at a time (`outputOnDemand`, omo-tool-output.ts), and says instead how each ended.
  */
 type OmoReadInput = {
   readonly session: string; readonly cwd: string; readonly runCwd?: string; readonly failed?: ReadonlySet<string>;
   readonly messages?: () => Promise<unknown[] | undefined>; readonly busy?: boolean;
-  readonly titles?: boolean; readonly transcript?: () => Promise<SessionSlice | undefined>;
+  readonly live?: () => LiveMessages | undefined;
+  readonly titles?: boolean; readonly transcript?: () => Promise<SessionItems | undefined>;
   readonly progress?: ReadonlyMap<string, string>; readonly times?: boolean; readonly thinking?: boolean;
-  readonly thinkingText?: boolean; readonly older?: boolean;
+  readonly thinkingText?: boolean; readonly older?: boolean; readonly onDemand?: boolean;
 };
 
 /**
@@ -83,20 +91,35 @@ type OmoReadInput = {
  */
 export type SessionSlice = { readonly text: string; readonly from: number };
 
+/** The items of a run of a session's JSONL file from byte offset `from` on (0: the file's start), oldest first. */
+export type SessionItems = { readonly items: readonly OmoItem[]; readonly from: number };
+
 /**
- * One item of `omo thread read --json`: `content` is a JSON string (a string, or an array of blocks). `timestamp`,
- * `offset` and `line` are never in omo's answer, only on an item read from the session's file (`sessionWindow`):
- * `timestamp`, when asked, is the one its line recorded, `offset` the byte offset of that line, where a page of older
- * entries would end, and `line` the same offset, which its entries' ids hash instead of how many identical items came
- * earlier, so they stay the same in every read that holds the line and never collide between pages.
+ * What a live watch saw end in the session (omo-watch.ts): `items`, the newest messages, oldest first, and `results`,
+ * by call id, those of the calls that ended while omo has not given their result messages yet, as it gives the results
+ * of parallel calls only once all of them ended. `version` is the watch's change counter as the newest assistant
+ * message ended: what a snapshot of an earlier version says of the message being written is over.
+ */
+export type LiveMessages = {
+  readonly items: readonly OmoItem[]; readonly results: ReadonlyMap<string, OmoItem>; readonly version: number;
+};
+
+/**
+ * One item of `omo thread read --json`: `content` is a JSON string (a string, or an array of blocks). The other fields
+ * are never in omo's answer, only on an item of a session's message (`itemOf`). `key` tells the message from every
+ * other of the session, the same whether it came live or from the file, and its entries' ids hash it instead of its
+ * content and how many identical items came earlier, so that they stay the same in every read and never collide between
+ * pages. `callId` is the call a tool result answers, and `failed` says that it is an error. `timestamp` is when the
+ * file recorded the message, and `offset` the byte offset of its line, where a page of older entries would end; a live
+ * one has no `offset`.
  */
 export type OmoItem = {
   readonly role: string; readonly content: string; readonly timestamp?: string; readonly offset?: number;
-  readonly line?: number;
+  readonly key?: string; readonly callId?: string; readonly failed?: true;
 };
 
 type Obj = Record<string, unknown>;
-const record = (value: unknown): Obj | undefined =>
+export const record = (value: unknown): Obj | undefined =>
   typeof value === "object" && value !== null && !Array.isArray(value) ? value as Obj : undefined;
 
 /** The first 16 hex digits of the SHA-256 of `parts` joined by NUL. */
@@ -109,8 +132,15 @@ const cut = (text: string, max: number): { readonly text: string; readonly trunc
   return { text: text.slice(0, end), truncated: true };
 };
 
+/** The id of `item`'s own entry: by its `key`, else by its content and how many identical items came before it. */
+export const itemId = (item: OmoItem, occurrence = 0): string =>
+  item.key !== undefined ? hash(item.role, item.key) : hash(item.role, item.content, String(occurrence));
+
+/** The id of the entry of the call at `index` of the assistant item whose id is `id`. */
+export const callEntryId = (id: string, index: number): string => hash(id, String(index));
+
 /** An item's content as omo stored it: parsed JSON, or the raw string when it is not JSON. */
-const parsed = (content: string): unknown => {
+export const parsed = (content: string): unknown => {
   try { return JSON.parse(content); } catch { return content; }
 };
 
@@ -196,7 +226,7 @@ export const titleOf = (args: Obj | undefined, cwd?: string): string | undefined
  * The names and ids of an assistant message's tool calls, in order, and their titles when `titles` gives the lane's
  * cwd; no other argument is read. The id only finds a call's failure and never goes into an entry.
  */
-const toolCallsOf = (
+export const toolCallsOf = (
   value: unknown, titles: { readonly cwd: string } | undefined,
 ): { readonly name: string; readonly title?: string; readonly callId?: string }[] =>
   !Array.isArray(value) ? [] : value.flatMap((block) => {
@@ -217,17 +247,19 @@ const entryBytes = (entry: LaneConversationEntry): number => Buffer.byteLength(J
  * `sessionWindow` puts among them too) give their text, except the lane's launch prompt (`isLaneLaunchPrompt`,
  * matched on its full text before any cut), which gives no entry; assistant items their joined text blocks and one
  * `tool` entry per tool call (its name, and its title when `titles` gives the lane's cwd); each tool item's text is
- * the output of the next unanswered call of the assistant message before it, in order, so a call without one yet has
+ * the output of the call it names (`callId`), or, naming none, of the next unanswered call of the assistant message
+ * before it, in order, so a call without one yet has
  * output null and carries its call's output so far from `progress`, if any. A tool entry whose output came is marked
- * `failed` when its call's id is in `failed`, and never carries progress. With `thinking`, an assistant item whose
+ * `failed` when its call's id is in `failed`, and never carries progress. With `onDemand` such an entry gives
+ * instead of its output whether there is any (`result`), and is also marked `failed` when its result is an error; each
+ * tool entry then says where in the file its message starts (`line`), if it is there, and the answer carries the
+ * to-do list the entries show (`todos`). With `thinking`, an assistant item whose
  * thinking blocks carry their start and end times first gives one `thinking` entry with how long they took
  * (`thinkingMsOf`), its id hashing the item's id and `thinking`, and with `thinkingText` what they say as well
  * (`thinkingTextOf`). System items, what the thinking blocks say otherwise, and tool call arguments other than the
- * title's are dropped. An entry's id hashes its item's role, raw content, and how many
- * identical items came earlier in the window, so the same item keeps its id in an overlapping window; a tool entry's id
- * hashes its assistant item's id and the call's index. An item with a `timestamp` gives its entries, its tool entries
- * included, that time as `at` (milliseconds since the epoch); an item without one gives none. An item read from the
- * session's file (`line`) hashes that line's offset instead of how many identical items came earlier.
+ * title's are dropped. An entry's id is its item's (`itemId`), so the same item keeps its id in an overlapping window;
+ * a tool entry's id hashes its assistant item's id and the call's index. An item with a `timestamp` gives its entries,
+ * its tool entries included, that time as `at` (milliseconds since the epoch); an item without one gives none.
  * Only the newest LANE_CONVERSATION_MAX_ENTRIES entries that fit CONVERSATION_MAX_BYTES are kept; `more` says older ones
  * exist (in the session, dropped here, or before `older`: omo may call a window whole that the file shows has more).
  * With `earlier` (whether entries may come from the session file's lines
@@ -242,10 +274,12 @@ const entryBytes = (entry: LaneConversationEntry): number => Buffer.byteLength(J
 export const sanitizeConversation = (
   items: readonly OmoItem[], truncated: boolean, state: string | null, failed: ReadonlySet<string> = new Set(),
   titles?: { readonly cwd: string }, progress: ReadonlyMap<string, string> = new Map(), thinking = false,
-  earlier?: (offset: number) => boolean, thinkingText = false,
+  earlier?: (offset: number) => boolean, thinkingText = false, onDemand = false,
 ): LaneConversation => {
   const seen = new Map<string, number>();
   const entries: LaneConversationEntry[] = [];
+  /** The newest to-do list a `todo` call answered with. */
+  let todos: readonly LaneTodoPhase[] | null = null;
   /** The `offset` of the item each entry of `entries` came from, at the same index. */
   const offsets: (number | undefined)[] = [];
   const add = (entry: LaneConversationEntry, offset: number | undefined): number => {
@@ -259,28 +293,35 @@ export const sanitizeConversation = (
    * their calls' ids.
    */
   let pending: { readonly at: number; readonly callId?: string }[] = [];
+  /** Every call still waiting for its output, by id: a result names its call, however many messages came since. */
+  const waiting = new Map<string, { readonly at: number; readonly callId?: string }>();
   for (const item of items) {
     if (item.role !== "user" && item.role !== "assistant" && item.role !== "tool") continue;
     const same = `${item.role}\0${item.content}`;
     const occurrence = seen.get(same) ?? 0;
     seen.set(same, occurrence + 1);
-    const id = item.line !== undefined
-      ? hash(item.role, item.content, `@${item.line}`) : hash(item.role, item.content, String(occurrence));
+    const id = itemId(item, occurrence);
     const value = parsed(item.content);
     const recorded = item.timestamp === undefined ? NaN : Date.parse(item.timestamp);
     const time = Number.isFinite(recorded) ? { at: recorded } : {};
     if (item.role === "tool") {
-      const call = pending.shift();
+      const call = item.callId === undefined ? pending.shift() : waiting.get(item.callId);
+      if (item.callId !== undefined) waiting.delete(item.callId);
       for (let i = call === undefined ? 0 : call.at + 1; i < entries.length; i += 1) between.add(i);
       if (call === undefined) continue;
       const entry = entries[call.at];
       if (entry?.kind !== "tool") continue;
       const output = cut(textOf(value), LANE_CONVERSATION_OUTPUT_MAX);
-      entries[call.at] = {
-        kind: "tool", id: entry.id, ...(entry.at !== undefined ? { at: entry.at } : {}), name: entry.name,
-        ...(entry.title !== undefined ? { title: entry.title } : {}), output: output.text, ...(output.truncated ? { truncated: true as const } : {}),
-        ...(call.callId !== undefined && failed.has(call.callId) ? { failed: true as const } : {}),
+      const error = (call.callId !== undefined && failed.has(call.callId)) || (onDemand && item.failed === true);
+      const { progress: _progress, ...rest } = entry;
+      const answered: LaneConversationEntry = {
+        ...rest, output: output.text, ...(output.truncated ? { truncated: true as const } : {}),
+        ...(error ? { failed: true as const } : {}),
       };
+      if (onDemand) todos = laneTodos([answered]) ?? todos;
+      entries[call.at] = onDemand
+        ? { ...rest, output: null, result: output.text === "" ? "empty" : "text", ...(error ? { failed: true as const } : {}) }
+        : answered;
       continue;
     }
     const full = textOf(value);
@@ -299,11 +340,13 @@ export const sanitizeConversation = (
     if (item.role !== "assistant") continue;
     pending = toolCallsOf(value, titles).map(({ name, title, callId }, index) => ({
       at: add({
-        kind: "tool", id: hash(id, String(index)), ...time, name, ...(title !== undefined ? { title } : {}), output: null,
+        kind: "tool", id: callEntryId(id, index), ...time, name, ...(title !== undefined ? { title } : {}), output: null,
+        ...(onDemand && item.offset !== undefined ? { line: item.offset } : {}),
         ...(callId !== undefined && progress.has(callId) ? { progress: progress.get(callId)! } : {}),
       }, item.offset),
       callId,
     }));
+    for (const call of pending) if (call.callId !== undefined) waiting.set(call.callId, call);
   }
   let kept = 0;
   let bytes = 0;
@@ -327,7 +370,7 @@ export const sanitizeConversation = (
   }
   return {
     entries: entries.slice(start), more: truncated || start > 0 || older !== undefined, ...(older !== undefined ? { older } : {}),
-    state,
+    ...(todos !== null ? { todos } : {}), state,
   };
 };
 
@@ -362,29 +405,51 @@ const deliveryText = (message: Obj): string | undefined => {
 };
 
 /**
- * The properties omo's session file keeps on the blocks of a message's content that are bookkeeping, not content (each
- * tool call block carries a `runtimeItemKey`), so an entry's id does not depend on them.
+ * A message's `content` as its item keeps it: JSON of what an entry may show, since the items of a long session stay in
+ * memory (`SessionFiles`). A tool result keeps its text up to just past the cut; a tool call only the arguments a title
+ * is read from; images, signatures and omo's bookkeeping go.
  */
-const FILE_ONLY_BLOCK_PROPERTIES: ReadonlySet<string> = new Set(["runtimeItemKey"]);
-
-/** A file message's `content` as its item carries it: JSON without FILE_ONLY_BLOCK_PROPERTIES. */
-const itemContent = (content: unknown): string =>
-  JSON.stringify(Array.isArray(content)
-    ? content.map((block) => {
-      const fields = record(block);
-      if (fields === undefined) return block;
-      return Object.fromEntries(Object.entries(fields).filter(([name]) => !FILE_ONLY_BLOCK_PROPERTIES.has(name)));
-    })
-    : content);
+const itemContent = (role: string, content: unknown): string => {
+  if (role === "tool") return JSON.stringify(textOf(content).slice(0, LANE_CONVERSATION_OUTPUT_MAX + 1));
+  if (!Array.isArray(content)) return JSON.stringify(content);
+  return JSON.stringify(content.flatMap((block): Obj[] => {
+    const b = record(block);
+    if (b?.type === "text") return [{ type: b.type, text: b.text }];
+    if (b?.type === "thinking") {
+      return [{ type: b.type, thinking: b.thinking, redacted: b.redacted, startedAt: b.startedAt, endedAt: b.endedAt }];
+    }
+    if (b?.type !== "toolCall") return [];
+    const args = record(b.arguments);
+    const kept = args && Object.fromEntries(TITLE_KEYS.flatMap((key) => typeof args[key] === "string" ? [[key, args[key]]] : []));
+    return [{ type: b.type, id: b.id, name: b.name, arguments: kept }];
+  }));
+};
 
 /**
- * One line of a session's JSONL file that may give entries, with the byte offset where it starts and the `timestamp`
- * the file recorded: a message (user, assistant and toolResult lines, by the role `omo thread read` names it, its
- * content as `itemContent`), or a message delivered to the session (`deliveriesOf`) by its text.
+ * The item of a session's message as omo records it, in its file or in a live row: a user, assistant or tool result
+ * message under the role `omo thread read` names it, or one delivered to the session (`session_control_delivery`) as a
+ * user item with its text. Undefined for any other message. Its `key` is the delivery's id, or the message's own time
+ * with what tells it from another of that time: a user's text, an assistant's call ids, or the call a result answers. A
+ * message without them has none.
  */
-type SessionLine = { readonly offset: number; readonly timestamp?: string } & (
-  | { readonly role: string; readonly content: string } | { readonly delivery: string }
-);
+export const itemOf = (message: Obj): OmoItem | undefined => {
+  if (message.customType === "session_control_delivery") {
+    const text = deliveryText(message);
+    const id = record(message.details)?.delivery_id;
+    return text === undefined ? undefined
+      : { role: "user", content: JSON.stringify(text), ...(typeof id === "string" ? { key: `delivery\0${id}` } : {}) };
+  }
+  const role = typeof message.role === "string" ? ITEM_ROLES[message.role] : undefined;
+  if (role === undefined || message.content === undefined) return undefined;
+  const callId = role === "tool" && typeof message.toolCallId === "string" ? message.toolCallId : undefined;
+  const mark = role === "user" ? hash(textOf(message.content))
+    : callId ?? toolCallsOf(message.content, undefined).map((call) => call.callId).join("\0");
+  return {
+    role, content: itemContent(role, message.content),
+    ...(typeof message.timestamp === "number" ? { key: `${message.timestamp}\0${mark}` } : {}),
+    ...(callId !== undefined ? { callId } : {}), ...(role === "tool" && message.isError === true ? { failed: true as const } : {}),
+  };
+};
 
 /**
  * The messages delivered to the session that a line of its file records: a `session_control_delivery` entry, the one a
@@ -406,12 +471,14 @@ const deliveriesOf = (entry: Obj): Obj[] => {
 };
 
 /**
- * The messages and deliveries of `slice`, oldest first; other lines (bookkeeping, other custom entries, a cut line)
- * give none. A delivery the file records more than once (`delivery_id`) is given where it came first.
+ * The items of the messages and deliveries of `slice` (`itemOf`), oldest first, each with its line's offset and time;
+ * other lines (bookkeeping, other custom entries, a cut line) give none. One the file records more than once (its
+ * `key`, also when among `known`, those of the lines before the slice) is given where it came first. One without a key
+ * takes its line's offset as one.
  */
-const sessionLines = (slice: SessionSlice): SessionLine[] => {
-  const lines: SessionLine[] = [];
-  const delivered = new Set<string>();
+export const sessionItems = (slice: SessionSlice, known: ReadonlySet<string> = new Set()): SessionItems => {
+  const items: OmoItem[] = [];
+  const seen = new Set<string>();
   let next = slice.from;
   for (const line of slice.text.split("\n")) {
     const offset = next;
@@ -420,61 +487,71 @@ const sessionLines = (slice: SessionSlice): SessionLine[] => {
     let entry: Obj | undefined;
     try { entry = record(JSON.parse(line)); } catch { continue; }
     const timestamp = typeof entry?.timestamp === "string" ? { timestamp: entry.timestamp } : {};
-    if (entry?.type === "message") {
-      const message = record(entry.message);
-      const role = typeof message?.role === "string" ? ITEM_ROLES[message.role] : undefined;
-      if (role !== undefined && message?.content !== undefined) {
-        lines.push({ offset, ...timestamp, role, content: itemContent(message.content) });
-      }
-      continue;
-    }
-    for (const message of entry === undefined ? [] : deliveriesOf(entry)) {
-      const id = record(message.details)?.delivery_id;
-      if (typeof id === "string") {
-        if (delivered.has(id)) continue;
-        delivered.add(id);
-      }
-      const text = deliveryText(message);
-      if (text !== undefined) lines.push({ offset, ...timestamp, delivery: text });
+    const message = entry?.type === "message" ? record(entry.message) : undefined;
+    for (const [index, recorded] of (message ? [message] : entry ? deliveriesOf(entry) : []).entries()) {
+      const item = itemOf(recorded);
+      if (item === undefined) continue;
+      const key = item.key ?? `@${offset}.${index}`;
+      if (known.has(key) || seen.has(key)) continue;
+      seen.add(key);
+      items.push({ ...item, ...timestamp, offset, key });
     }
   }
-  return lines;
+  return { items, from: slice.from };
 };
 
 /**
- * Whether entries may come from `lines` (of a slice starting at `from`) before byte offset `offset`: a delivery, an
- * assistant message, or a user message other than the lane's launch prompt lies before it, or the file holds lines
- * before the slice. A tool result alone gives no entry.
+ * Whether entries may come from `items` (of a slice starting at `from`) before byte offset `offset`: an assistant
+ * message, or a user message other than the lane's launch prompt lies before it, or the file holds lines before the
+ * slice. A tool result alone gives no entry.
  */
-const earlierIn = (lines: readonly SessionLine[], from: number) => (offset: number): boolean =>
-  from > 0 || lines.some((line) => line.offset < offset && ("delivery" in line || line.role === "assistant"
-    || (line.role === "user" && !isLaneLaunchPrompt(textOf(parsed(line.content))))));
+const earlierIn = ({ items, from }: SessionItems) => (offset: number): boolean =>
+  from > 0 || items.some((item) => item.offset !== undefined && item.offset < offset && (item.role === "assistant"
+    || (item.role === "user" && !isLaneLaunchPrompt(textOf(parsed(item.content))))));
 
 /**
- * The window of `slice`, read from the session's file, or a page of older entries when the slice ends before one:
- * its messages and deliveries become items at their place, each with its line's offset as
- * `line` (so their ids hash it) and, with `times`, its line's time, sanitized as an omo window is
- * (`sanitizeConversation`), with `more` when the file holds lines before the slice and `older` when `older` asks.
- * A slice that gives no entry yet starts after the file's start (it holds only bookkeeping, or nothing: its line is
- * too long to read, see `readSessionTail`) gives `slice.from` as `older` when asked, so the next page reads before it.
- * The state is unknown (`null`), as only a live read tells it.
+ * The window of `session`, the items of the session's file, or a page of older entries when they end before one,
+ * sanitized as an omo window is (`sanitizeConversation`), with their times when `times` asks, with `more` when the file
+ * holds lines before them and `older` when `older` asks. Items that give no entry yet start after the file's start (it
+ * holds only bookkeeping, or nothing: its line is too long to read, see `readSessionTail`) give their `from` as `older`
+ * when asked, so the next page reads before it. The state is unknown (`null`), as only a live read tells it.
  */
 export const sessionWindow = (
-  slice: SessionSlice,
-  input: Pick<OmoReadInput, "cwd" | "failed" | "titles" | "progress" | "times" | "thinking" | "thinkingText" | "older">,
+  session: SessionItems,
+  input: Pick<
+    OmoReadInput, "cwd" | "failed" | "titles" | "progress" | "times" | "thinking" | "thinkingText" | "older" | "onDemand"
+  >,
 ): LaneConversation => {
-  const lines = sessionLines(slice);
-  const items = lines.map((line): OmoItem => ({
-    ...("role" in line ? { role: line.role, content: line.content } : { role: "user", content: JSON.stringify(line.delivery) }),
-    ...(input.times === true && line.timestamp !== undefined ? { timestamp: line.timestamp } : {}),
-    offset: line.offset, line: line.offset,
-  }));
+  const { items, from } = session;
   const window = sanitizeConversation(
-    items, slice.from > 0, null, input.failed, input.titles === true ? { cwd: input.cwd } : undefined, input.progress,
-    input.thinking === true, input.older === true ? earlierIn(lines, slice.from) : undefined,
-    input.thinkingText === true,
+    input.times === true ? items : items.map(({ timestamp: _timestamp, ...item }) => item), from > 0, null, input.failed,
+    input.titles === true ? { cwd: input.cwd } : undefined, input.progress, input.thinking === true,
+    input.older === true ? earlierIn(session) : undefined, input.thinkingText === true, input.onDemand === true,
   );
-  return input.older === true && window.entries.length === 0 && slice.from > 0 ? { ...window, older: slice.from } : window;
+  return input.older === true && window.entries.length === 0 && from > 0 ? { ...window, older: from } : window;
+};
+
+/**
+ * `file`, the items of the session's file, with what a live watch saw end that the file does not hold, told by their
+ * `key`: each message right after the ones that ended before it, and the results of the calls whose result message has
+ * not come. omo may write a message late, or never when the write fails, so one the file lacks shows although the file
+ * holds later ones. A delivery stands in the file from when it was queued, before messages that ended ahead of it, so
+ * the place only moves forward. What ended before the first message the file holds lies before the file's items, and is
+ * left to the older pages. A compaction changes nothing: the file keeps every line, and the watch what it saw.
+ */
+const withLive = (file: SessionItems, live: LiveMessages): SessionItems => {
+  const held = new Map(file.items.map((item, index) => [item.key, index]));
+  const known = live.items.some((item) => held.has(item.key));
+  const missing = new Map<number, OmoItem[]>();
+  let place = known ? -1 : file.items.length - 1;
+  for (const item of live.items) {
+    const at = held.get(item.key);
+    if (at !== undefined) place = Math.max(place, at);
+    else if (place >= 0 || !known) missing.set(place, [...(missing.get(place) ?? []), item]);
+  }
+  const items = [...(missing.get(-1) ?? []), ...file.items.flatMap((item, index) => [item, ...(missing.get(index) ?? [])])];
+  const answered = new Set(items.map((item) => item.callId));
+  return { ...file, items: [...items, ...[...live.results.values()].filter((result) => !answered.has(result.callId))] };
 };
 
 /** How many bytes `lineStart` reads at a time while it looks back for a line's start. */
@@ -496,6 +573,12 @@ const lineStart = async (file: FileHandle, at: number): Promise<number> => {
   return 0;
 };
 
+/** The JSONL file of omo session `session` in session directory `dir`, undefined when there is none. */
+export const sessionPath = async (dir: string, session: string): Promise<string | undefined> => {
+  const name = (await readdir(dir)).find((n) => n.endsWith(`_${session}.jsonl`));
+  return name === undefined ? undefined : join(dir, name);
+};
+
 /**
  * Up to SESSION_TAIL_MAX_BYTES of omo session `session`'s JSONL file in session directory `dir`
  * (`<timestamp>_<session>.jsonl`), ending at the file's end, or at byte offset `before` for a page of older entries,
@@ -505,9 +588,9 @@ const lineStart = async (file: FileHandle, at: number): Promise<number> => {
  */
 export const readSessionTail = async (dir: string, session: string, before?: number): Promise<SessionSlice | undefined> => {
   try {
-    const name = (await readdir(dir)).find((n) => n.endsWith(`_${session}.jsonl`));
-    if (name === undefined) return undefined;
-    const file = await open(join(dir, name), "r");
+    const path = await sessionPath(dir, session);
+    if (path === undefined) return undefined;
+    const file = await open(path, "r");
     try {
       const size = (await file.stat()).size;
       const end = before === undefined ? size : Math.min(Math.max(0, before), size);
@@ -531,6 +614,90 @@ export const readSessionTail = async (dir: string, session: string, before?: num
     return undefined;
   }
 };
+
+/** The most items kept of one followed session: several windows of LANE_CONVERSATION_MAX_ENTRIES. */
+const SESSION_ITEMS_MAX = 1_000;
+/** How many sessions are followed at once; past it the one read longest ago is dropped. */
+const SESSION_FILES_MAX = 8;
+
+/**
+ * A session file followed so far: its `path` and inode, the byte offset after its last whole line read (`end`), its
+ * newest items, and the keys of all its items read.
+ */
+type Followed = SessionItems & {
+  readonly path: string; readonly ino: number; readonly end: number; readonly keys: ReadonlySet<string>;
+};
+
+/**
+ * What `known` became: the lines the file gained since are read and added. Undefined when the file is no longer the one
+ * read (replaced, shorter, or with no line end where the last line read ended), or cannot be read.
+ */
+const readOn = async (known: Followed): Promise<Followed | undefined> => {
+  if (known.end === 0) return undefined;
+  let file: FileHandle;
+  try { file = await open(known.path, "r"); } catch { return undefined; }
+  try {
+    const { ino, size } = await file.stat();
+    if (ino !== known.ino || size < known.end) return undefined;
+    if (size === known.end) return known;
+    const buffer = Buffer.alloc(size - known.end + 1);
+    const { bytesRead } = await file.read(buffer, 0, buffer.length, known.end - 1);
+    const bytes = buffer.subarray(0, bytesRead);
+    if (bytes[0] !== 0x0a) return undefined;
+    // The last line may still be on its way: it is read once it ends.
+    const added = bytes.subarray(1, bytes.lastIndexOf(0x0a) + 1);
+    if (added.length === 0) return known;
+    const { items } = sessionItems({ text: added.toString("utf8"), from: known.end }, known.keys);
+    return newest({ ...known, items: [...known.items, ...items], end: known.end + added.length, keys: keysOf(items, known.keys) });
+  } finally {
+    await file.close();
+  }
+};
+
+const keysOf = (items: readonly OmoItem[], known: ReadonlySet<string> = new Set()): ReadonlySet<string> =>
+  items.length === 0 ? known : new Set([...known, ...items.flatMap((item) => item.key ?? [])]);
+
+/** `followed` with its newest SESSION_ITEMS_MAX items alone; the ones before them are read as pages. */
+const newest = (followed: Followed): Followed => {
+  if (followed.items.length <= SESSION_ITEMS_MAX) return followed;
+  const items = followed.items.slice(-SESSION_ITEMS_MAX);
+  return { ...followed, items, from: items[0]!.offset! };
+};
+
+/** Session `session`'s file in `dir`, read from its tail (`readSessionTail`), to follow from there. */
+const follow = async (dir: string, session: string): Promise<Followed | undefined> => {
+  try {
+    const path = await sessionPath(dir, session);
+    if (path === undefined) return undefined;
+    const { ino } = await stat(path);
+    const slice = await readSessionTail(dir, session);
+    if (slice === undefined) return undefined;
+    const text = slice.text.slice(0, slice.text.lastIndexOf("\n") + 1);
+    const { items, from } = sessionItems({ text, from: slice.from });
+    return newest({ path, ino, items, from, end: slice.from + Buffer.byteLength(text, "utf8"), keys: keysOf(items) });
+  } catch {
+    return undefined;
+  }
+};
+
+/**
+ * The newest items of the session files whose conversations are read, kept between reads: a working lane's is read
+ * several times a second and only grows, so each read takes the lines added since the last one rather than the whole
+ * tail again. Reads of one session follow each other.
+ */
+export class SessionFiles {
+  private readonly files = new Map<string, Promise<Followed | undefined>>();
+
+  read(dir: string, session: string): Promise<SessionItems | undefined> {
+    const key = join(dir, session);
+    const before = this.files.get(key) ?? Promise.resolve(undefined);
+    const reading = before.then(async (known) => (known && await readOn(known)) ?? follow(dir, session));
+    this.files.delete(key);
+    this.files.set(key, reading);
+    if (this.files.size > SESSION_FILES_MAX) this.files.delete(this.files.keys().next().value!);
+    return reading;
+  }
+}
 
 /**
  * One read's ok answer, or why it failed (`scoped` when omo did not find the thread in the caller's workspace,
@@ -598,8 +765,10 @@ const once = async (run: Runner, input: OmoReadInput, allScope: boolean): Promis
 };
 
 /**
- * Reads the session from its subscribed terminal first, avoiding the CLI's discovery of unrelated endpoints.
- * If unavailable, runs `omo thread read --limit --max-bytes --json` in the lane's `cwd` (omo resolves
+ * Reads a watched session (`live`) from its file and what the watch saw end since (`withLive`), asking omo nothing: its
+ * state is `running` while the watch sees it work. Else, or while the file gives no window, reads the session from its
+ * subscribed terminal, avoiding the CLI's discovery of unrelated endpoints. If unavailable, runs
+ * `omo thread read --limit --max-bytes --json` in the lane's `cwd` (omo resolves
  * threads in the caller's workspace), retrying once with `--all-scope` when omo finds no such thread there
  * (`not_found`) or finds it outside that workspace (`scope_denied`). The read gives the session's state, and the
  * transcript the window (`sessionWindow`), whenever it is readable and gives an entry or, with `older`, an offset to
@@ -614,8 +783,16 @@ const once = async (run: Runner, input: OmoReadInput, allScope: boolean): Promis
  * readable).
  */
 export const omoThreadRead = async (run: Runner, input: OmoReadInput): Promise<LaneConversation> => {
-  const live = await terminalRead(input).catch(() => undefined);
-  let read = live ?? await once(run, input, false);
+  if (input.live !== undefined) {
+    const file = await input.transcript?.().catch(() => undefined);
+    const live = input.live();
+    if (file !== undefined && live !== undefined) {
+      const window = sessionWindow(withLive(file, live), input);
+      if (window.entries.length > 0 || window.older !== undefined) return { ...window, state: input.busy ? "running" : null };
+    }
+  }
+  const terminal = await terminalRead(input).catch(() => undefined);
+  let read = terminal ?? await once(run, input, false);
   if ("scoped" in read) read = await once(run, input, true);
   if ("error" in read) {
     const slice = read.fromFile === true ? await input.transcript?.().catch(() => undefined) : undefined;
@@ -635,6 +812,6 @@ export const omoThreadRead = async (run: Runner, input: OmoReadInput): Promise<L
   return sanitizeConversation(
     items, slice === undefined ? read.answer.truncated === true : slice.from > 0, state, input.failed,
     input.titles === true ? { cwd: input.cwd } : undefined, input.progress, input.thinking === true, undefined,
-    input.thinkingText === true,
+    input.thinkingText === true, input.onDemand === true,
   );
 };

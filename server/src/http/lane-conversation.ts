@@ -6,7 +6,12 @@
 // `?after=<version>` passes on the version the app holds, so the runner may hold the answer until the session changes
 // (`LANE_CONVERSATION_WAIT_MS`); such a request is kept open past the server's idle timeout. `?before=<offset>` asks
 // instead for the page of entries before that byte offset of the session's file (`LaneConversation.older`), which is
-// answered at once; a request never takes both.
+// answered at once; a request never takes both. `?outputs=ask` asks for entries without what finished tool calls put
+// out; an app that does not send it gets the outputs in them.
+//
+// `GET /api/supervisor/lanes/<key>/tool-output?entry=<id>&line=<offset>` answers what the tool call of one entry put
+// out (`LaneBridge.toolOutput`, read on the lane's runner), as its row is unfolded. The same watcher rule applies, and
+// nothing here logs the output.
 //
 // `GET /api/supervisor/lanes/<key>/dir?path=<folder>` lists one folder of the lane's working folder for the composer's
 // "@" picker (`LaneBridge.dir`, read on the lane's runner). The same watcher rule applies; a path that is no folder
@@ -22,8 +27,8 @@
 // that has changed meanwhile (409). The same caller rule as the message route applies, and nothing here logs the text.
 
 import {
-  type LaneAnswerReply, type LaneAnswerRequest, isLaneDirPath, LANE_SEND_TEXT_MAX, type LaneConversationReply,
-  type LaneDirReply, type LaneSendReply, type LaneSendRequest,
+  type LaneAnswerReply, type LaneAnswerRequest, isLaneDirPath, isLaneEntryId, LANE_SEND_TEXT_MAX, type LaneConversationReply,
+  type LaneDirReply, type LaneSendReply, type LaneSendRequest, type LaneToolOutputReply,
 } from "../../../src/lib/lane-conversation.ts";
 import { json } from "../surface/auth.ts";
 import type { LaneBridge } from "./lane-terminal.ts";
@@ -39,10 +44,10 @@ const failure = (status: 400 | 404 | 503, code: Extract<LaneConversationReply, {
 const STATUS = { "not-found": 404, unsupported: 503, slow: 503, unavailable: 503 } as const;
 
 /**
- * Query parameter `name` (`after` or `before`): absent, or a non-negative safe integer written in decimal digits;
- * `null` when neither.
+ * Query parameter `name` (`after`, `before` or `line`): absent, or a non-negative safe integer written in decimal
+ * digits; `null` when neither.
  */
-function numberOf(url: URL, name: "after" | "before"): number | undefined | null {
+function numberOf(url: URL, name: "after" | "before" | "line"): number | undefined | null {
   const raw = url.searchParams.get(name);
   if (raw === null) return undefined;
   const value = /^\d{1,16}$/.test(raw) ? Number(raw) : NaN;
@@ -68,13 +73,37 @@ export async function conversation(
   if (after !== undefined) keepOpen();
   let reply: LaneConversationReply;
   try {
-    reply = await bridge.conversation(
-      after !== undefined ? { laneKey: key, after } : before !== undefined ? { laneKey: key, before } : { laneKey: key },
-    );
+    reply = await bridge.conversation({
+      laneKey: key, ...(after !== undefined ? { after } : {}), ...(before !== undefined ? { before } : {}),
+      ...(url.searchParams.get("outputs") === "ask" ? { outputOnDemand: true as const } : {}),
+    });
   } catch (error) {
     return failure(503, "unavailable", error instanceof Error ? error.message : String(error));
   }
   return reply.ok ? json(200, reply, NO_STORE) : json(STATUS[reply.code], reply, NO_STORE);
+}
+
+const OUTPUT_STATUS = { "not-found": 404, unsupported: 503, unavailable: 503 } as const;
+
+const outputFailure = (code: Extract<LaneToolOutputReply, { ok: false }>["code"], error: string, status: number = OUTPUT_STATUS[code]): Response =>
+  json(status, { ok: false, code, error } satisfies LaneToolOutputReply, NO_STORE);
+
+/** `GET /api/supervisor/lanes/<key>/tool-output`, for a caller already admitted as a lane watcher. */
+export async function toolOutput(bridge: LaneBridge | null, key: string, request: Request): Promise<Response> {
+  if (!LANE_KEY.test(key)) return outputFailure("not-found", "the lane key is not a lane key", 400);
+  const url = new URL(request.url);
+  const entry = url.searchParams.get("entry") ?? "";
+  if (!isLaneEntryId(entry)) return outputFailure("not-found", "the entry is not an entry id", 400);
+  const line = numberOf(url, "line");
+  if (line === null) return outputFailure("not-found", "line is not a conversation offset", 400);
+  if (bridge === null) return outputFailure("unavailable", "the Dori supervisor does not run in this server");
+  let reply: LaneToolOutputReply;
+  try {
+    reply = await bridge.toolOutput({ laneKey: key, entry, ...(line !== undefined ? { line } : {}) });
+  } catch (error) {
+    return outputFailure("unavailable", error instanceof Error ? error.message : String(error));
+  }
+  return reply.ok ? json(200, reply, NO_STORE) : json(OUTPUT_STATUS[reply.code], reply, NO_STORE);
 }
 
 const DIR_STATUS = { "not-found": 404, unsupported: 503, unavailable: 503, invalid: 400 } as const;

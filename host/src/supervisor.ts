@@ -4,6 +4,7 @@ import type {
 } from "../../src/lib/api.ts";
 import {
   LANE_CONVERSATION_WAIT_MS, type LaneAnswerReply, type LaneAnswerRequest, type LaneConversationReply, type LaneConversationRequest, type LaneDirReply, type LaneDirRequest, type LaneSendReply, type LaneSendRequest,
+  type LaneToolOutputReply, type LaneToolOutputRequest,
 } from "../../src/lib/lane-conversation.ts";
 import type { MachineJob, MachineReply, MachineRequest } from "../../src/lib/machines.ts";
 import type { ReviewSummaryOrder, ReviewSummaryOrderReply } from "../../src/lib/review-summary-request.ts";
@@ -223,6 +224,14 @@ export class SupervisorHost {
   }
 
   /**
+   * Hands a read of what one tool call of a lane's conversation put out to the running Worker, which asks the lane's
+   * runner; same deadline as the terminal.
+   */
+  toolOutput(request: LaneToolOutputRequest): Promise<LaneToolOutputReply> {
+    return this.#request<LaneToolOutputReply>((id) => ({ type: "lane-tool-output", id, request }), this.#tune.terminalTimeoutMs);
+  }
+
+  /**
    * Hands a read of one folder of a lane's working folder to the running Worker, which asks the lane's runner; same
    * deadline as the terminal.
    */
@@ -348,7 +357,7 @@ export class SupervisorHost {
       this.#stopping.finish(false);
     } else if (message.type === "schedules" || message.type === "review-summary" || message.type === "machines" || message.type === "manual-start"
       || message.type === "manual-discard" || message.type === "manual-end" || message.type === "lane-terminal" || message.type === "lane-conversation"
-      || message.type === "lane-dir" || message.type === "lane-send" || message.type === "lane-answer" || message.type === "server-update") {
+      || message.type === "lane-tool-output" || message.type === "lane-dir" || message.type === "lane-send" || message.type === "lane-answer" || message.type === "server-update") {
       const request = this.#requests.get(message.id);
       if (request === undefined) return;
       this.#requests.delete(message.id);

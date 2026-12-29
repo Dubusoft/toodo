@@ -247,6 +247,9 @@ export const details = {
       // The row that folds two or more consecutive calls of one tool: how many it made, and how many of them failed.
       emptyOutput: "No output",
       outputTruncated: "Output truncated",
+      // Under an unfolded call that ended, while its output is read and when it could not be.
+      loadingOutput: "Loading output...",
+      outputFailed: (reason: string) => `The output could not be loaded: ${reason}`,
       // After the entries while the lane's session works with no call running and no message being written.
       working: "Working…",
       // How long the lane's agent thought before a message, the duration as omo's terminal writes it, such as `1.2s`.
