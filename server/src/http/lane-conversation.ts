@@ -17,6 +17,9 @@
 // "@" picker (`LaneBridge.dir`, read on the lane's runner). The same watcher rule applies; a path that is no folder
 // path (`isLaneDirPath`) is refused here, before it reaches a runner, and nothing here logs the path.
 //
+// `GET /api/supervisor/lanes/<key>/commands` lists the commands the lane's agent takes, for the composer's "/" menu
+// (`LaneBridge.commands`, read on the lane's runner). The same watcher rule applies.
+//
 // `POST /api/supervisor/lanes/<key>/messages` sends the owner's text to the lane (`LaneBridge.send`, delivered as
 // `dori lane send` does). Only a caller that may control a lane's terminal may send (`LaneRoutes.refuseControl`): a
 // read-only device is refused. Nothing here logs the text. `clientId`, the app's id of the text, becomes part of the
@@ -30,7 +33,7 @@
 // that has changed meanwhile (409). The same caller rule as the message route applies, and nothing here logs the text.
 
 import {
-  type LaneAnswerReply, type LaneAnswerRequest, isLaneDirPath, isLaneEntryId, LANE_SEND_TEXT_MAX, type LaneConversationReply,
+  type LaneAnswerReply, type LaneAnswerRequest, isLaneDirPath, isLaneEntryId, LANE_SEND_TEXT_MAX, type LaneCommandsReply, type LaneConversationReply,
   LANE_FILE_MAX_BYTES, type LaneDirReply, type LaneFileReply, type LaneSendReply, type LaneSendRequest, type LaneToolOutputReply,
 } from "../../../src/lib/lane-conversation.ts";
 import { json } from "../surface/auth.ts";
@@ -127,6 +130,24 @@ export async function dir(bridge: LaneBridge | null, key: string, request: Reque
     return dirFailure("unavailable", error instanceof Error ? error.message : String(error));
   }
   return reply.ok ? json(200, reply, NO_STORE) : json(DIR_STATUS[reply.code], reply, NO_STORE);
+}
+
+const COMMANDS_STATUS = { "not-found": 404, unsupported: 503, "no-bridge": 503, unavailable: 503 } as const;
+
+const commandsFailure = (code: Extract<LaneCommandsReply, { ok: false }>["code"], error: string, status: number = COMMANDS_STATUS[code]): Response =>
+  json(status, { ok: false, code, error } satisfies LaneCommandsReply, NO_STORE);
+
+/** `GET /api/supervisor/lanes/<key>/commands`, for a caller already admitted as a lane watcher. */
+export async function commands(bridge: LaneBridge | null, key: string): Promise<Response> {
+  if (!LANE_KEY.test(key)) return commandsFailure("not-found", "the lane key is not a lane key", 400);
+  if (bridge === null) return commandsFailure("unavailable", "the Dori supervisor does not run in this server");
+  let reply: LaneCommandsReply;
+  try {
+    reply = await bridge.commands({ laneKey: key });
+  } catch (error) {
+    return commandsFailure("unavailable", error instanceof Error ? error.message : String(error));
+  }
+  return reply.ok ? json(200, reply, NO_STORE) : json(COMMANDS_STATUS[reply.code], reply, NO_STORE);
 }
 
 /** The largest body of a message to a lane: `LANE_SEND_TEXT_MAX` characters, each escaped in JSON at worst. */

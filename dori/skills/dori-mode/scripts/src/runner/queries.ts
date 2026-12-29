@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { readdir, readFile, realpath, stat } from "node:fs/promises";
 import { platform } from "node:os";
@@ -10,6 +11,7 @@ import {
 import { omoSessionsDir } from "../config.ts";
 import { isRecord } from "../guards.ts";
 import { type HostSample, sampleHost } from "../host-guard.ts";
+import { readLaneCommands } from "../lane-commands.ts";
 import { LANE_DAG_MAX_BYTES, laneDagFile, parseLaneDag } from "../lane-dag.ts";
 import { LANE_SESSIONS_MAX_BYTES, laneSessionsFile, parseLaneSessions } from "../lane-sessions.ts";
 import { listPanes, type Pane, readScreen } from "../panes.ts";
@@ -434,6 +436,15 @@ export const queryLaneDir = async (deps: Pick<QueryDeps, "run" | "lane">, body: 
   return { entries: entries.slice(0, LANE_DIR_MAX_ENTRIES), more: entries.length > LANE_DIR_MAX_ENTRIES };
 };
 
+/** `q.lane.commands`: what lane `key`'s omo offers now, asked of the bridge in its process (lane-commands.ts). */
+const queryLaneCommands = async (
+  deps: Pick<QueryDeps, "clock" | "lane" | "home">, { key }: Body<"q.lane.commands">,
+): Promise<QueryResults["q.lane.commands"]> => {
+  if (!LANE_KEY.test(key)) throw new Error(`RUNNER_LANE_KEY_INVALID ${JSON.stringify(key)}`);
+  if (!deps.lane(key)) throw new Error(`RUNNER_LANE_COMMANDS ${key} is not a lane this runner holds`);
+  return { commands: await readLaneCommands(deps, key, randomUUID()) };
+};
+
 /**
  * `q.lane.web-terminal`: lane `key`'s launch generation and live hc terminal (`currentPane`: the record's hc instance and
  * terminal identity), for any lane this runner started (a web-manual lane, or one the owner takes over). Only a successful hc list proving the recorded
@@ -504,6 +515,7 @@ export const answerQuery = async (deps: QueryDeps, query: AnySupervisorControl):
       case "q.lane.sessions": return queryLaneSessions(deps, body as Body<"q.lane.sessions">);
       case "q.lane.tool-output": return queryLaneToolOutput(deps, body as Body<"q.lane.tool-output">);
       case "q.lane.dir": return queryLaneDir(deps, body as Body<"q.lane.dir">);
+      case "q.lane.commands": return queryLaneCommands(deps, body as Body<"q.lane.commands">);
       case "q.panes": return queryPanes(deps);
       case "q.screen": return queryScreen(deps, body as Body<"q.screen">);
       case "q.process": return queryProcess(deps, body as Body<"q.process">);

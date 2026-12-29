@@ -1,3 +1,4 @@
+import type { LaneCommandRun } from "../../../../../src/lib/lane-conversation.ts";
 import { deliverLaneMessage, queueSteering } from "./ci-follow.ts";
 import type { FlowDeps } from "./done-flow.ts";
 import { openLaneMessages, updateLaneMessage } from "./lane-messages.ts";
@@ -14,7 +15,8 @@ import type { Lane } from "./registry.ts";
  * refused before anything is queued.
  *
  * The owner's message from the web app's lane panel (the supervisor Worker's `lane-send`) takes the same way, but is
- * typed as the owner wrote it: no marker and no ack line. Its delivery closes it, so it is never escalated as
+ * typed as the owner wrote it: no marker and no ack line. One that names a command of the lane's omo runs as it
+ * (lane-commands.ts). Its delivery closes it, so it is never escalated as
  * unconfirmed; the lane answers it in the conversation. The app names each text with a client id and repeats it on a
  * retry: a known text is never a second message. One the lane took is answered as such, a refused one is queued again,
  * and one whose attempt a restart interrupted stays queued for the pass that finishes it (ci-follow.ts deliver). Once
@@ -30,6 +32,8 @@ export type LaneSendResult = {
   readonly ok: boolean;
   readonly line: string;
   readonly delivery?: "delivered" | "unconfirmed";
+  /** The owner's text ran as a command of the lane's omo: what became of it. */
+  readonly command?: LaneCommandRun;
   readonly refusal?: "takeover" | "asking";
 };
 
@@ -91,6 +95,7 @@ export const sendToLane = async (
       return {
         ok: true,
         delivery: sent.unconfirmed ? "unconfirmed" : "delivered",
+        ...(sent.command ? { command: sent.command } : {}),
         line: sent.unconfirmed
           ? `LANE_SEND_UNCONFIRMED ${lane.key} ${id}: typed as the owner's message, but the pane did not confirm it took the text; read the pane`
           : `LANE_SEND_DELIVERED ${lane.key} ${id}: typed as the owner's message`,

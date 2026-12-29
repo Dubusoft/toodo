@@ -11,11 +11,12 @@ import type {
 import { LOCAL_RUNNER } from "./runner/serve.ts";
 import { isLaneOutputFiles } from "./lane-files.ts";
 import { LANE_DAG_VERSION, parseLaneDag } from "./lane-dag.ts";
+import { isLaneCommandRun, isLaneCommands } from "./lane-commands.ts";
 import { isLaneSessionVisit, type LaneSessionVisit } from "./lane-sessions.ts";
 import type { SupervisorLaneDag } from "../../../../../src/lib/supervisor-status.ts";
 import {
   LANE_CONVERSATION_MAX_ENTRIES, LANE_CONVERSATION_OUTPUT_MAX, LANE_DIR_MAX_ENTRIES, LANE_CONVERSATION_TEXT_MAX, LANE_CONVERSATION_TITLE_MAX,
-  LANE_STATUS_NAMES_MAX, LANE_STATUS_TEXT_MAX, type LaneConversation, type LaneDir, type LaneToolOutput,
+  LANE_STATUS_NAMES_MAX, LANE_STATUS_TEXT_MAX, type LaneCommand, type LaneCommandRun, type LaneConversation, type LaneDir, type LaneToolOutput,
 } from "../../../../../src/lib/lane-conversation.ts";
 import { checkLaneFilesBody } from "./lane-file-contract.ts";
 import type { DecisionQuestionAnswer } from "./decision-delivery.ts";
@@ -52,6 +53,12 @@ export type SendOptions = {
    * caller may treat the answer as confirmed by the lane. The send still returns "delivered".
    */
   readonly onAnsweredOnScreen?: () => void;
+  /**
+   * The text may name a command of the lane's omo, which then runs instead of a message going (`onCommand` hears what
+   * became of it). runner/call.ts drops it for a runner without LANE_COMMANDS_FEATURE, which sends the text.
+   */
+  readonly command?: true;
+  readonly onCommand?: (run: LaneCommandRun) => void;
   /** The request went out but no verdict came back. Only the same cmdId may be sent again. */
   readonly onPending?: () => void;
   /** Hears why a "failed" send failed: the runner's refusal (input line busy, no prompt, ...) or why the runner could not be reached. */
@@ -95,12 +102,12 @@ export type LaneNotice = { readonly status: string; readonly objection?: Objecti
 
 /**
  * `RUNNER_CONVERSATION_UNSUPPORTED`: the lane's runner is not connected or lacks LANE_CONVERSATION_FEATURE;
- * `RUNNER_DIR_UNSUPPORTED` likewise for LANE_DIR_FEATURE, and `RUNNER_TOOL_OUTPUT_UNSUPPORTED` for
- * LANE_TOOL_OUTPUT_FEATURE.
+ * `RUNNER_DIR_UNSUPPORTED` likewise for LANE_DIR_FEATURE, `RUNNER_COMMANDS_UNSUPPORTED` for LANE_COMMANDS_FEATURE, and
+ * `RUNNER_TOOL_OUTPUT_UNSUPPORTED` for LANE_TOOL_OUTPUT_FEATURE.
  */
 type LaneOpsErrorCode =
   | "RUNNER_UNAVAILABLE" | "RUNNER_OUTDATED" | "RUNNER_CONVERSATION_UNSUPPORTED" | "RUNNER_DIR_UNSUPPORTED"
-  | "RUNNER_TOOL_OUTPUT_UNSUPPORTED" | "LANE_OP_FAILED" | "LANE_OP_AMBIGUOUS";
+  | "RUNNER_COMMANDS_UNSUPPORTED" | "RUNNER_TOOL_OUTPUT_UNSUPPORTED" | "LANE_OP_FAILED" | "LANE_OP_AMBIGUOUS";
 
 export class LaneOpsError extends Error {
   readonly detail: string;
@@ -180,6 +187,12 @@ export type LaneOps = {
    * LANE_OP_FAILED with the runner's detail when the listing failed or the path names no folder there.
    */
   readonly dir: (lane: LaneRef, path: string) => Promise<LaneDir>;
+  /**
+   * The commands the lane's omo offers now (`q.lane.commands`); throws RUNNER_COMMANDS_UNSUPPORTED when the runner is
+   * not connected or its connection did not announce LANE_COMMANDS_FEATURE, and LANE_OP_FAILED with the runner's detail
+   * when the lane's agent gave none.
+   */
+  readonly commands: (lane: LaneRef) => Promise<readonly LaneCommand[]>;
   // reads (q.*; throw LaneOpsError RUNNER_UNAVAILABLE / RUNNER_OUTDATED / LANE_OP_FAILED)
   readonly panes: (machine?: string) => Promise<Pane[]>;
   /** `lines` undefined: the visible screen; n: the last n lines of scrollback and screen ("recent"). */
@@ -388,6 +401,7 @@ const QUERY_GUARDS: { readonly [T in QueryType]: (v: unknown) => boolean } = {
     && (v.output === null || (isStr(v.output) && v.output.length <= LANE_CONVERSATION_OUTPUT_MAX)),
   "q.lane.dir": (v) => isObj(v) && onlyKeys(v, ["entries", "more"]) && isBool(v.more) && listOf(v.entries, isDirEntry)
     && v.entries.length <= LANE_DIR_MAX_ENTRIES,
+  "q.lane.commands": (v) => isObj(v) && onlyKeys(v, ["commands"]) && isLaneCommands(v.commands),
   "q.lane.dag": (v) => isObj(v) && Object.keys(v).every((k) => k === "dag") && (v.dag === undefined || isLaneDag(v.dag)),
   "q.lane.files": (v) => isObj(v) && Object.keys(v).every((k) => k === "files") && (v.files === undefined || isLaneOutputFiles(v.files)),
   "q.panes": (v) => isObj(v) && listOf(v.panes, isPane),
@@ -423,7 +437,8 @@ export const RESULT_GUARDS: { readonly [T in DurableCommandType]: (v: unknown) =
   "lane.pause": (v) => isObj(v) && (v.goal === undefined || GOALS(v.goal)) && optBool(v.working) && optBool(v.stopped),
   "lane.resume": (v) => isObj(v) && GOALS(v.goal),
   "lane.recover": (v) => isObj(v) && isStr(v.pane) && isStr(v.tab) && isBool(v.relaunched) && isBool(v.resumed) && (v.startup === undefined || isStartup(v.startup)) && optStr(v.model),
-  "lane.send": (v) => isObj(v) && DELIVERIES(v.delivery) && optStr(v.refusal) && (v.answeredOnScreen === undefined || v.answeredOnScreen === true),
+  "lane.send": (v) => isObj(v) && DELIVERIES(v.delivery) && optStr(v.refusal) && (v.answeredOnScreen === undefined || v.answeredOnScreen === true)
+    && (v.command === undefined || isLaneCommandRun(v.command)),
   "lane.answer": (v) => isObj(v) && isStr(v.outcome) && ["answered", "stale", "invalid", "failed"].includes(v.outcome) && optStr(v.detail),
   "lane.notify": (v) => v === undefined || isObj(v),
   "lane.attach": (v) => isObj(v) && isStr(v.dir),
@@ -605,6 +620,21 @@ export const laneOps = (call: RunnerCall, deps: { readonly now: () => number; re
         throw e;
       }
     },
+    commands: async (lane) => {
+      const label = runnerOf(lane);
+      let supported: boolean;
+      try { supported = (await call.laneCommandsSupported?.(label)) ?? false; } catch { supported = false; }
+      if (!supported) {
+        throw new LaneOpsError("RUNNER_COMMANDS_UNSUPPORTED", label, await connected(label) ? "the runner does not announce lane-commands-v1" : "the runner is not connected");
+      }
+      try {
+        return (await query(label, "q.lane.commands", { key: lane.key })).commands;
+      } catch (e) {
+        // The connection changed between the check and the send (call.ts refuses the query as outdated then).
+        if (e instanceof LaneOpsError && e.code === "RUNNER_OUTDATED") throw new LaneOpsError("RUNNER_COMMANDS_UNSUPPORTED", label, e.detail);
+        throw e;
+      }
+    },
     panes,
     screen: async (ref, lines) => {
       const label = machineRunner(ref.machine);
@@ -680,6 +710,7 @@ export const laneOps = (call: RunnerCall, deps: { readonly now: () => number; re
           ...(opts.mode ? { mode: opts.mode } : {}),
           ...(opts.refuseWhileAsking !== undefined ? { refuseWhileAsking: opts.refuseWhileAsking } : {}),
           ...(opts.owner ? { owner: true } : {}),
+          ...(opts.command ? { command: true } : {}),
           ...(opts.answer ? {
             answer: {
               questions: [...opts.answer.questions],
@@ -695,6 +726,7 @@ export const laneOps = (call: RunnerCall, deps: { readonly now: () => number; re
         const sentResult = r.result as CommandResults["lane.send"];
         if (sentResult.delivery === "failed") return sendFailed(lane.key, label, sentResult.refusal ?? "not delivered", opts.onFailed);
         if (sentResult.answeredOnScreen === true) opts.onAnsweredOnScreen?.();
+        if (sentResult.command) opts.onCommand?.(sentResult.command);
         return sentResult.delivery;
       } catch (e) {
         const why = asUnavailable(e)?.why;

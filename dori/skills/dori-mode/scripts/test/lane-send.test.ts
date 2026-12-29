@@ -102,6 +102,23 @@ test("a text the lane took is not typed again when it is sent again under its cl
   expect(p.messages.list().map((m) => [m.id, m.state])).toEqual([[ID, "acked"]]);
 });
 
+test("a text shaped like a command may run as one, and what became of it is answered again to a repeated send", async () => {
+  const t = await setup();
+  const { deps } = t.boot();
+  const asked: (true | undefined)[] = [];
+  const send = async (_lane: unknown, _text: string, opts: SendOptions = {}) => {
+    asked.push(opts.command);
+    if (opts.command) opts.onCommand?.({ outcome: "ran", output: "No goal is set." });
+    return "delivered" as const;
+  };
+  const owner = (text: string, id: string) => sendToLane({ ...deps, ops: { ...deps.ops, send } }, lane, text, "owner", id);
+  const command = { outcome: "ran", output: "No goal is set." } as const;
+  expect(await owner("/goal", "text-2")).toMatchObject({ ok: true, delivery: "delivered", command });
+  expect(await owner("/goal", "text-2")).toMatchObject({ ok: true, delivery: "delivered", command });
+  expect(await owner("/repo/src/a.ts is broken", "text-3")).not.toHaveProperty("command");
+  expect(asked).toEqual([true, undefined]);
+});
+
 test("a text whose pane did not confirm it is answered unconfirmed again, never as delivered", async () => {
   const t = await setup();
   t.control.link = "unconfirmed";

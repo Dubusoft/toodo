@@ -2,6 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { LaneCallResult } from "../src/lane-commands.ts";
 import type { Ran, RunOptions } from "../src/run.ts";
 import { RESUME_TEXT } from "../src/runner/lane-control.ts";
 import { laneSendRpc, RunnerLanes, type RunnerLanesDeps } from "../src/runner/lanes.ts";
@@ -428,4 +429,28 @@ test("every attempt of one lane message carries the same idempotency key", async
     await effects!["lane.send"]!({ type: "lane.send", body: { cmdId, key: "lane-a", text: "hi", verify: true } } as never);
   }
   expect(seen).toEqual(["op:lane-a/lane-message/m1", "op:lane-a/lane-message/m1"]);
+});
+
+test("a text sent as a command goes as a message only when the lane's omo runs none for it", async () => {
+  const results: Record<string, LaneCallResult> = {
+    "/goal": { kind: "reply", reply: { run: { outcome: "ran", output: "No goal" } } },
+    "/late": { kind: "unanswered" }, "/lost": { kind: "lost" },
+    "/other": { kind: "reply", reply: { text: true } }, "/old": { kind: "absent" },
+  };
+  const ids: string[] = [];
+  const t = await setup(() => ({ code: 0, out: OK, err: "" }), {
+    callLane: async (_deps, _key, id, call) => { ids.push(id); return results["run" in call ? call.run : ""]!; },
+  });
+  const send = async (text: string, command?: true) =>
+    (await t.lanes.send("lane-a", text, true, { messageId: "m1", ...(command ? { command } : {}) })).result;
+  expect(await send("/goal", true)).toEqual({ delivery: "delivered", command: { outcome: "ran", output: "No goal" } });
+  expect(await send("/late", true)).toMatchObject({ delivery: "failed", refusal: expect.stringContaining("did not take the command") });
+  expect(await send("/lost", true)).toEqual({ delivery: "unconfirmed" });
+  expect(t.omoCalls).toEqual([]);
+  expect(await send("/other", true)).toEqual({ delivery: "delivered" });
+  expect(await send("/old", true)).toEqual({ delivery: "delivered" });
+  expect(await send("/goal")).toEqual({ delivery: "delivered" });
+  expect(t.omoCalls).toHaveLength(3);
+  expect(ids).toHaveLength(5);
+  expect(new Set(ids).size).toBe(1);
 });

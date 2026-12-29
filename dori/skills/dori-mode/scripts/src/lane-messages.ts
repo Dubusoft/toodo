@@ -1,5 +1,6 @@
 import type { Database } from "bun:sqlite";
 
+import type { LaneCommandRun } from "../../../../../src/lib/lane-conversation.ts";
 import { openStateDbFile, storeFile } from "./store.ts";
 
 /**
@@ -38,6 +39,8 @@ export type LaneMessage = {
   readonly refuseWhileAsking?: boolean;
   /** Typed, but the pane did not confirm it took the text (the runner's `unconfirmed` delivery). */
   readonly unconfirmed?: boolean;
+  /** The owner's text ran as a command of the lane's omo: what became of it, answered again to a repeated send. */
+  readonly command?: LaneCommandRun;
   readonly updatedAt: number;
 };
 

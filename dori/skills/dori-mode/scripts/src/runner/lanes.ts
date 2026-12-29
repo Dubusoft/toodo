@@ -8,6 +8,7 @@ import { ASK_SCREEN_LINES, screenQuestion } from "../ask-user.ts";
 import { listPanes, paneAlive, readScreen, type Pane } from "../panes.ts";
 import type { Clock, Runner } from "../run.ts";
 import { agentArgv, argvModel, laneLaunchPrompt, manualAgentArgv, omoBridgeArgv, laneSecretPaths, powershellLaunchLine, quote, removeLegacyLaneMcp, unsandboxedRules } from "./lane-launch.ts";
+import type { callLane } from "../lane-commands.ts";
 import { LANE_DAG_ENV, laneDagFile } from "../lane-dag.ts";
 import { endLaneSessions } from "../lane-sessions.ts";
 import { installOmoDagBridge } from "../omo-dag-bridge.ts";
@@ -147,6 +148,8 @@ export type RunnerLanesDeps = {
   /** The lane sandbox TMPDIR root (`cleanupPaths(...).laneSandbox`): `lane.close` deletes `<root>/<key>` once the pane is gone. */
   readonly laneSandboxRoot?: string;
   readonly run: Runner;
+  /** Asks the bridge in a lane's omo process (default: lane-commands.ts). */
+  readonly callLane?: typeof callLane;
   readonly clock: Clock;
   readonly policy: RunnerPolicy;
   readonly publish: Publish;

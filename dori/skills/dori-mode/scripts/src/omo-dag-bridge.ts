@@ -7,7 +7,8 @@
 // totals. The same event's tasks that no workflow node runs, the subagents the session spawned with the task tool itself,
 // are written beside the runs as `tasks`, each with its state, times, error, category, agent, model, last assistant line,
 // and turn, tool call and cost totals. The output is never omo's composite activity line, which repeats the other
-// fields. The bridge also adds a line to the lane's sessions file (lane-sessions.ts) for each session the lane opens.
+// fields. The bridge also adds a line to the lane's sessions file (lane-sessions.ts) for each session the lane opens,
+// and lists and runs the session's commands for the runner (lane-commands.ts).
 // omo loads the extension in workflow child sessions too; those write nothing. The extension never throws into omo and
 // never prints: output would garble the lane's TUI.
 import { readFileSync } from "node:fs";
@@ -21,6 +22,8 @@ import {
   LANE_DAG_OUTPUT_CHARS,
   LANE_DAG_VERSION,
 } from "./lane-dag.ts";
+import { LANE_COMMAND_DESCRIPTION_MAX, LANE_COMMAND_NAME_MAX, LANE_COMMAND_OUTPUT_MAX, LANE_COMMANDS_MAX } from "../../../../../src/lib/lane-conversation.ts";
+import { LANE_CALLS_SUFFIX } from "./lane-commands.ts";
 import { LANE_SESSIONS_SUFFIX } from "./lane-sessions.ts";
 import { ensureRunnerSubdir, RUNNER_PATHS, writeRunnerFile } from "./runner/fs-safety.ts";
 
@@ -29,8 +32,9 @@ const OMO_DAG_BRIDGE_FILE = "omo-dag-bridge.js";
 
 /** The extension's source: a plain ES module that imports only node built-ins, with lane-dag.ts's limits inlined. */
 export const OMO_DAG_BRIDGE_SOURCE = `// Written by dori (omo-dag-bridge.ts); rewritten when it changes. Writes this omo session's workflow runs to $${LANE_DAG_ENV}.
-import { appendFileSync, existsSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
-import { dirname } from "node:path";
+import { AsyncLocalStorage } from "node:async_hooks";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, watch, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 
 const VERSION = ${LANE_DAG_VERSION};
 const MAX_RUNS = ${LANE_DAG_MAX_RUNS};
@@ -138,9 +142,176 @@ const visit = (file, id, event) => {
   appendFileSync(file, visits.map((v) => JSON.stringify(v) + "\\n").join(""));
 };
 
+// How long a command that said something may stay quiet, one that said nothing may take, and any may take in all,
+// before it is answered as run. omo does not say when a command's handler ends.
+const QUIET_MS = 300;
+const SILENT_MS = 3000;
+const LONGEST_MS = 4000;
+// What a command gets for each menu it would open in the terminal, where nobody sits: what cancelling it answers.
+const MENUS = { select: undefined, input: undefined, editor: undefined, custom: undefined, confirm: false };
+
+// The command each piece of omo's work belongs to, so that only the menus and notices of a command run here are caught.
+const running = new AsyncLocalStorage();
+
+// Answers the runner's calls in \`dir\` for the session of \`ctx\` until the function it returns is called.
+const serveCalls = (pi, dir, ctx) => {
+  mkdirSync(dir, { recursive: true });
+  for (const name of readdirSync(dir)) rmSync(join(dir, name), { force: true });
+  // omo's own commands that only its terminal runs. An omo that does not export them leaves such a text a message.
+  let terminalOnly = new Set();
+  import("@code-yeongyu/senpi/extension-host").then((host) => {
+    terminalOnly = new Set(host.BUILTIN_SLASH_COMMANDS.map((command) => command.name));
+  }).catch(() => {});
+
+  const ui = ctx.ui;
+  const caught = new Map();
+  // Catches the menus and notices from the first command run here on; until then omo's own functions stay in place.
+  const catchUi = () => {
+    if (!ui || caught.size > 0) return;
+    const put = (name, make) => {
+      const was = ui[name];
+      if (typeof was !== "function") return;
+      const now = make(was);
+      ui[name] = now;
+      caught.set(name, { was, now });
+    };
+    put("notify", (was) => function (text, ...rest) {
+      const call = running.getStore();
+      if (call && !call.turned && isText(text)) call.say(text);
+      return was.call(this, text, ...rest);
+    });
+    for (const name of Object.keys(MENUS)) {
+      put(name, (was) => function (...args) {
+        const call = running.getStore();
+        // The agent's own turn may ask in the terminal as ever, one a command started too.
+        if (!call || call.turned) return was.apply(this, args);
+        call.end("terminal");
+        return Promise.resolve(MENUS[name]);
+      });
+    }
+  };
+  const turned = () => {
+    const call = running.getStore();
+    if (!call) return;
+    call.turned = true;
+    call.end("started");
+  };
+  pi.on("input", turned);
+  pi.on("agent_start", turned);
+
+  const list = () => ({
+    commands: pi.getCommands().filter((command) => command.name.length <= ${LANE_COMMAND_NAME_MAX}).slice(0, ${LANE_COMMANDS_MAX}).map((command) => {
+      const description = line(command.description, ${LANE_COMMAND_DESCRIPTION_MAX});
+      return description ? { name: command.name, description } : { name: command.name };
+    }),
+  });
+
+  const run = (text, reply) => {
+    const name = /^\\/(\\S+)/.exec(text)?.[1];
+    if (!pi.getCommands().some((command) => command.name === name)) {
+      reply(terminalOnly.has(name) ? { run: { outcome: "terminal" } } : { text: true });
+      return;
+    }
+    let said = "";
+    let ended = false;
+    let quiet;
+    const call = {
+      turned: false,
+      say: (more) => {
+        said += (said ? "\\n" : "") + more.replace(/\\x1b\\[[0-9;?]*[ -/]*[@-~]/g, "");
+        clearTimeout(quiet);
+        quiet = setTimeout(() => call.end("ran"), QUIET_MS);
+      },
+      end: (outcome) => {
+        if (ended) return;
+        ended = true;
+        clearTimeout(quiet);
+        clearTimeout(longest);
+        const output = said.trim().slice(0, ${LANE_COMMAND_OUTPUT_MAX});
+        reply({ run: output ? { outcome, output } : { outcome } });
+      },
+    };
+    quiet = setTimeout(() => call.end("ran"), SILENT_MS);
+    const longest = setTimeout(() => call.end("ran"), LONGEST_MS);
+    catchUi();
+    try {
+      running.run(call, () => pi.sendUserMessage(text, { expandPromptTemplates: true, ...(ctx.isIdle() ? {} : { deliverAs: "steer" }) }));
+    } catch (error) {
+      ended = true;
+      clearTimeout(quiet);
+      clearTimeout(longest);
+      throw error;
+    }
+  };
+
+  // The answer of each command run here by its call's id: a call the runner repeats gets it again and runs nothing.
+  const ran = new Map();
+  const answer = (id, reply) => {
+    const temp = join(dir, id + ".tmp");
+    writeFileSync(temp, JSON.stringify(reply));
+    renameSync(temp, join(dir, id + ".reply"));
+  };
+  const take = (name) => {
+    const id = name.slice(0, -".json".length);
+    const taken = join(dir, id + ".taken");
+    try {
+      renameSync(join(dir, name), taken);
+    } catch {
+      return;
+    }
+    const reply = (body) => {
+      try {
+        answer(id, body);
+      } catch {
+        // The runner then says that it is not known what became of the call.
+      }
+    };
+    try {
+      const call = JSON.parse(readFileSync(taken, "utf8"));
+      rmSync(taken, { force: true });
+      if (ran.has(id)) ran.get(id).then(reply);
+      else if (isText(call.run)) {
+        const done = Promise.withResolvers();
+        ran.set(id, done.promise);
+        done.promise.then(reply);
+        try {
+          run(call.run, done.resolve);
+        } catch (error) {
+          done.resolve({ error: String(error) });
+        }
+      } else reply(list());
+    } catch (error) {
+      reply({ error: String(error) });
+    }
+  };
+  const takeAll = () => {
+    try {
+      for (const name of readdirSync(dir)) if (name.endsWith(".json")) take(name);
+    } catch {
+      // A directory that is gone holds no calls.
+    }
+  };
+  const watcher = watch(dir, takeAll);
+  watcher.on("error", () => {});
+  takeAll();
+  return () => {
+    watcher.close();
+    for (const [name, { was, now }] of caught) if (ui[name] === now) ui[name] = was;
+  };
+};
+
 export default function doriDagBridge(pi) {
   const file = process.env[${JSON.stringify(LANE_DAG_ENV)}];
   if (!file) return;
+  let stopCalls;
+  const endCalls = () => {
+    try {
+      if (stopCalls) stopCalls();
+    } catch {
+      // The session it served is over anyway.
+    }
+    stopCalls = undefined;
+  };
   let session;
   let runs = new Map();
   let tasks = new Map();
@@ -218,12 +389,19 @@ export default function doriDagBridge(pi) {
       } catch {
         // omo goes on without the line; the lane's record then leaves this session out.
       }
+      endCalls();
+      try {
+        if (session && typeof pi.getCommands === "function") stopCalls = serveCalls(pi, file + ${JSON.stringify(LANE_CALLS_SUFFIX)}, ctx);
+      } catch {
+        // The runner then says that the lane cannot list its commands, and the owner's texts go as messages.
+      }
       try {
         apply();
       } catch {
         // A failed write keeps the last file; the next update tries again.
       }
     });
+    pi.on("session_shutdown", endCalls);
     pi.events.on("senpi:extension-rpc-event", (event) => {
       try {
         if (!event || !event.data) return;
