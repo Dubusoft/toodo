@@ -128,6 +128,12 @@ export const LANE_CONVERSATION_OLDER_FEATURE = "lane-conversation-older-v1";
  * the second only to a connection that announced it, as an older runner refuses both.
  */
 export const LANE_TOOL_OUTPUT_FEATURE = "lane-tool-output-v1";
+/**
+ * A runner that accepts `forkSource` and then says of a closed lane's conversation whether a new lane can fork its
+ * session here, and how much context it holds (`fork`, runner/queries.ts). A supervisor that does not ask never gets
+ * the field, which an older one refuses.
+ */
+export const LANE_CONVERSATION_FORK_FEATURE = "lane-conversation-fork-v1";
 /** The runner clears published questions when the supervisor opts in through `hello.ok`. */
 export const LANE_ASKING_FEATURE = "lane-asking-v1";
 /** Only a supervisor answering with `trackActivity` receives live, unjournaled lane activity. */
@@ -188,6 +194,7 @@ export const RUNNER_FEATURES: readonly string[] = [
   LANE_CONVERSATION_TOOL_TITLE_FEATURE, LANE_CONVERSATION_TOOL_PROGRESS_FEATURE, LANE_CONVERSATION_ENTRY_TIME_FEATURE,
   LANE_CONVERSATION_THINKING_TIME_FEATURE, LANE_CONVERSATION_STATUS_FEATURE, LANE_CONVERSATION_LIVE_THOUGHT_FEATURE,
   LANE_CONVERSATION_THINKING_TEXT_FEATURE, LANE_CONVERSATION_OLDER_FEATURE, LANE_TOOL_OUTPUT_FEATURE,
+  LANE_CONVERSATION_FORK_FEATURE,
   LANE_ASKING_FEATURE,
   LANE_PROMPT_ANSWER_FEATURE, LANE_DIR_FEATURE, LANE_ACTIVITY_FEATURE,
   LANE_QUESTION_RESPONSE_FEATURE, LANE_QUESTION_DISMISS_FEATURE, LANE_QUESTION_CLOSED_FEATURE,

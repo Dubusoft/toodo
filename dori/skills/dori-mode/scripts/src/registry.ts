@@ -110,6 +110,8 @@ export type Lane = {
   readonly task?: number;
   /** An internal lane's link to the task of the lane it works for (a positive integer); it reads Toodo through that task. */
   readonly parentTask?: number;
+  /** The closed lane this one continues for the owner, who wrote in its conversation (lane-continue.ts). */
+  readonly continues?: string;
   /**
    * A web-manual lane (manual-start.ts startManualLane): the owner started its task from the web app and drives the lane
    * from its web terminal. It runs no goal or prompt, takes no automatic steering, notice or goal resume, and the

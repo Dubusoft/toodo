@@ -14,14 +14,16 @@ import { cn } from "@/lib/utils";
 import { reachability, subscribeReachability } from "@/web/connection";
 
 /**
- * The composer under lane `laneKey`'s conversation sends only to the open lane.
+ * The composer under lane `laneKey`'s conversation sends to the open lane, or, under a closed lane's (`closed`), to the
+ * new lane that continues it, which its placeholder says.
  * Enter or Send sends it and Shift+Enter starts a new line, though on a touch keyboard, as in the chat, Enter starts a
  * new line and only Send sends. Its text is `draft`, which its caller keeps. Nothing is sent while the text is empty,
  * while it is longer than a lane takes (LANE_SEND_TEXT_MAX, which it says), or while the server is unreachable. A sent
  * text leaves the input for the conversation at once (`onSend`), which delivers it to the lane and says there what
  * became of it, so the next one can be typed and sent meanwhile.
  * An `@` opens a menu just above the input box that completes the path of a file or folder in the lane's working
- * folder (`laneDirTrigger`); while it lists any, Enter or Tab picks the one highlighted.
+ * folder (`laneDirTrigger`); while it lists any, Enter or Tab picks the one highlighted. A closed lane has no such
+ * folder any more, and so no menu.
  * While the lane waits on a question or approval prompt that the status lists (`question`), a card that answers it
  * takes the composer's place (`QuestionCard`). While it waits on one the status does not list (`asking` from an older
  * supervisor, or a send refused for one until the lane lists the prompt answered, `refusedAsking`), a hint to answer it
@@ -33,11 +35,13 @@ import { reachability, subscribeReachability } from "@/web/connection";
 export function Composer({
   laneKey,
   lane,
+  closed = false,
   refusedAsking,
   onSend,
 }: {
   laneKey: string;
-  lane: OpenLane;
+  lane: Omit<OpenLane, "closed" | "working">;
+  closed?: boolean;
   refusedAsking: boolean;
   onSend: (text: string) => void;
 }) {
@@ -47,7 +51,7 @@ export function Composer({
   // The `@` menu opens above the input box, as the chat's `#` menu does, and keeps the folders it read while it lasts.
   const box = useRef<HTMLDivElement>(null);
   useTriggerMenuAboveComposer(box);
-  const triggers = useMemo(() => [laneDirTrigger(laneKey, m, box)], [laneKey, m]);
+  const triggers = useMemo(() => (closed ? [] : [laneDirTrigger(laneKey, m, box)]), [closed, laneKey, m]);
   const { asking, question, questionInForm, draft, onDraftChange } = lane;
   const text = draft.trim();
   const tooLong = text.length > LANE_SEND_TEXT_MAX;
@@ -99,7 +103,7 @@ export function Composer({
       >
         <ChatComposerInput
           label={t.message(laneKey)}
-          placeholder={t.placeholder}
+          placeholder={closed ? t.continuePlaceholder : t.placeholder}
           triggers={triggers}
           // The composer is as tall on a phone as on a desktop. A phone's font size scales the input's text and line
           // height but not Astryx's fixed 22px minimum height, which would leave one line at the top of the input,

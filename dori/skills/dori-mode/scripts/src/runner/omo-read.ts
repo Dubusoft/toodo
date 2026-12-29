@@ -510,6 +510,26 @@ const earlierIn = ({ items, from }: SessionItems) => (offset: number): boolean =
     || (item.role === "user" && !isLaneLaunchPrompt(textOf(parsed(item.content))))));
 
 /**
+ * How many tokens of context the session held after its newest assistant message, as the model's usage counted them,
+ * read from the tail of its file; undefined when the tail holds no usage or a compaction came after it.
+ */
+export const contextTokens = ({ text }: SessionSlice): number | undefined => {
+  const lines = text.split("\n");
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const line = lines[i]!;
+    if (!line.includes('"usage"') && !line.includes('"compaction"')) continue;
+    const entry = record(parsed(line));
+    if (entry?.type === "compaction") return undefined;
+    const message = entry?.type === "message" ? record(entry.message) : undefined;
+    const usage = message?.role === "assistant" ? record(message.usage) : undefined;
+    const tokens = [usage?.input, usage?.cacheRead, usage?.cacheWrite, usage?.output]
+      .reduce<number>((sum, n) => sum + (typeof n === "number" && Number.isSafeInteger(n) && n > 0 ? n : 0), 0);
+    if (tokens > 0) return tokens;
+  }
+  return undefined;
+};
+
+/**
  * The window of `session`, the items of the session's file, or a page of older entries when they end before one,
  * sanitized as an omo window is (`sanitizeConversation`), with their times when `times` asks, with `more` when the file
  * holds lines before them and `older` when `older` asks. Items that give no entry yet start after the file's start (it

@@ -1018,7 +1018,10 @@ is one (`result`: `text` or `empty`), whether it is an error (`failed`), and whe
 `q.lane.tool-output {key, entry, line}` with one call's output (`output`, `null` while it has none, `truncated` when
 cut), a closed lane's and an older page's too, or refuses with `RUNNER_LANE_TOOL_OUTPUT_NOT_FOUND`. The supervisor asks
 `outputOnDemand` when the app did, of such a connection only, and refuses the query to any other, whose entries hold
-the outputs.
+the outputs. A runner announces `lane-conversation-fork-v1` when it accepts `forkSource` and then says of a closed
+lane's newest window which session a new lane can fork there and the tokens of context it ended with (`fork`:
+`session`, `tokens` where its file says), and nothing for a session in `sessions-archive`, where omo finds none. The
+supervisor asks before it continues a closed lane for the owner (`scripts/src/lane-continue.ts`).
 The query `q.lane.dir {key, path}` grows the same way: a runner announces `lane-dir-v1` when it lists folder `path`
 ("" for the folder itself) of lane `key`'s working folder for the web app's `@` mention, without hidden entries and what
 git ignores there, refusing a path that leaves the working folder (`RUNNER_LANE_DIR_NOT_FOUND`, through a link too) or

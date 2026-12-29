@@ -15,8 +15,9 @@ import { loadConfig } from "./config.ts";
 import { MachineAdmin } from "./machine-admin.ts";
 import { LaneOpsError } from "./lane-ops.ts";
 import { answerLane } from "./lane-answer.ts";
+import { laneLinks, sendReply, sendToClosedLane, withOwnerTexts } from "./lane-continue.ts";
 import { sendToLane } from "./lane-send.ts";
-import { isLaneDirPath } from "../../../../../src/lib/lane-conversation.ts";
+import { isLaneDirPath, type LaneLinks } from "../../../../../src/lib/lane-conversation.ts";
 import { errText } from "./line-text.ts";
 import { discardManualLane, endManualLane, startManualLane } from "./manual-start.ts";
 import { Registry } from "./registry.ts";
@@ -70,19 +71,26 @@ const handleLaneRequest = async (message: LaneHostToWorker): Promise<void> => {
     case "lane-conversation": {
       // Read through the lane's runner on each request, never kept. Closed lanes are read from their omo session on
       // their runner. With `after` the runner may hold the answer; the deadlines on the way allow for that. With
-      // `before` it answers the page of older entries before that offset of the session's file at once.
+      // `before` it answers the page of older entries before that offset of the session's file at once. The answer
+      // also links the lane with the one it continues and the one that continues it, a refused read's too.
       const { laneKey, after, before, outputOnDemand } = message.request;
+      const { stateDir } = deps.config;
+      let links: { readonly links?: LaneLinks } = {};
       try {
         const lane = (await deps.registry.open()).find((l) => l.key === laneKey) ?? await deps.registry.read(laneKey);
         if (!lane) { post({ type, id, reply: { ok: false, code: "not-found", error: `No lane ${laneKey}` } }); return; }
-        post({ type, id, reply: { ok: true, conversation: await deps.ops.conversation(lane, after, before, outputOnDemand) } });
+        const linked = laneLinks(stateDir, lane);
+        links = linked ? { links: linked } : {};
+        const read = await deps.ops.conversation(lane, after, before, outputOnDemand);
+        const conversation = withOwnerTexts(stateDir, lane, read, before !== undefined);
+        post({ type, id, reply: { ok: true, conversation, ...links } });
       } catch (e) {
         const error = errText(e);
         // A read that timed out: the runner's own `omo thread read timed out after` (omo-read.ts), or the supervisor's
         // deadline for a runner that never answers the query (`no q.result for q.lane.conversation`, call.ts).
         const slow = /omo thread read timed out after|no q\.result for q\.lane\.conversation .* within \d+ ms/.test(error);
         const code = e instanceof LaneOpsError && e.code === "RUNNER_CONVERSATION_UNSUPPORTED" ? "unsupported" : slow ? "slow" : "unavailable";
-        post({ type, id, reply: { ok: false, code, error } });
+        post({ type, id, reply: { ok: false, code, error, ...links } });
       }
       return;
     }
@@ -121,17 +129,16 @@ const handleLaneRequest = async (message: LaneHostToWorker): Promise<void> => {
     }
     case "lane-send": {
       // The owner's message from the lane panel, delivered as `dori lane send` delivers the lead's, but typed as the
-      // owner wrote it, with no marker and no ack line. Only an open lane gets it; a refusal says why, any other
-      // failure is unavailable with its line. The app's id of the text keeps a retry from typing it twice.
+      // owner wrote it, with no marker and no ack line. A closed lane's starts the one lane that continues it, or goes
+      // to that lane (lane-continue.ts). A refusal says why, any other failure is unavailable with its line. The app's
+      // id of the text keeps a retry from typing it twice.
       const { laneKey, text, clientId } = message.request;
       try {
         const lane = (await deps.registry.open()).find((l) => l.key === laneKey);
-        if (!lane) { post({ type, id, reply: { ok: false, code: "not-found", error: `No open lane ${laneKey}` } }); return; }
-        const sent = await sendToLane(deps, lane, text, "owner", clientId);
-        post({
-          type, id,
-          reply: sent.ok ? { ok: true, delivery: sent.delivery ?? "delivered" } : { ok: false, code: sent.refusal ?? "unavailable", error: sent.line },
-        });
+        const closed = lane ? undefined : await deps.registry.read(laneKey);
+        if (closed) { post({ type, id, reply: await sendToClosedLane(deps, closed, text, clientId) }); return; }
+        if (!lane) { post({ type, id, reply: { ok: false, code: "not-found", error: `No lane ${laneKey}` } }); return; }
+        post({ type, id, reply: sendReply(await sendToLane(deps, lane, text, "owner", clientId)) });
       } catch (e) {
         post({ type, id, reply: { ok: false, code: "unavailable", error: errText(e) } });
       }

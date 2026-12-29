@@ -47,7 +47,9 @@ const isConversationReply = (body: unknown): body is LaneConversationReply =>
 const isSendReply = (body: unknown): body is LaneSendReply =>
   readsAs(
     body,
-    (answer) => "delivery" in answer && (answer.delivery === "delivered" || answer.delivery === "unconfirmed"),
+    (answer) =>
+      "delivery" in answer &&
+      (answer.delivery === "delivered" || answer.delivery === "unconfirmed" || answer.delivery === "starting"),
   );
 
 /** Whether `body` reads as the core's answer to an answer: taken, which carries nothing more, or a refusal. */

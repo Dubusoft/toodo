@@ -1,0 +1,410 @@
+import { randomUUID } from "node:crypto";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+
+import {
+  LANE_CONVERSATION_MAX_ENTRIES, type LaneContinuation, type LaneContinueRefusal, type LaneConversation, type LaneLinks, type LaneSendReply,
+} from "../../../../../src/lib/lane-conversation.ts";
+import { basePin } from "./autopilot-plan.ts";
+import type { FlowDeps } from "./done-flow.ts";
+import { writeFileAtomic } from "./durable-write.ts";
+import { briefBody } from "./lane-files.ts";
+import { LaneOpsError } from "./lane-ops.ts";
+import { type LaneSendResult, sendToLane } from "./lane-send.ts";
+import { continuedSession, type InternalLaunch } from "./launch.ts";
+import { admitLaunch, createLaunchWorktree, defaultWorktreeBase, type PlacedLaunch, placeLaunch, removeLaunchWorktree } from "./launch-service.ts";
+import { LOCAL_MACHINE, verdictLine } from "./placement.ts";
+import { type Lane, statusOf } from "./registry.ts";
+import { doneRepos } from "./signals.ts";
+import { tryStateLock, withStateLockSync } from "./state-lock.ts";
+import { ToodoClient } from "./toodo-client.ts";
+
+/*
+ * The owner's message to a closed lane, sent from its conversation in the web app, starts one new lane that continues
+ * it. The closed lane stays as it is: the new lane forks its omo session (`continuedSession`, as `dori launch
+ * --continue-from`), or starts from a digest of its conversation when the session is too large to fork or cannot be.
+ *
+ * A continuation is recorded under `<stateDir>/continuations/<closed key>.json` with the owner's texts before anything
+ * starts, so a text is never lost to a failed start or a restart: texts that come while the lane starts join the
+ * record, and the supervisor's sweep finishes a start that was interrupted. The texts of the start go to the new lane
+ * as files its brief names, never inside the brief, whose paths would be read as attachments; later ones are sent to it
+ * as any text of the owner's is (lane-send.ts). The new lane serves the closed lane's task (`parentTask`) without
+ * owning it, so a completed task stays completed.
+ */
+
+/**
+ * The most context a session may hold to be forked. The first turn of a fork writes the whole context to the model's
+ * cache again and every later turn reads it, while a fresh lane starts with about a quarter of this; omo itself
+ * compacts only near the end of the model's window, far above it. Most lanes end below it.
+ */
+export const CONTINUE_FORK_MAX_TOKENS = 200_000;
+
+/**
+ * How long after the owner's last text a recorded start waits for a runner that is away, as after a restart of the
+ * supervisor, whose sweep runs before its runners are back; then the start fails and the app says why.
+ */
+export const CONTINUE_RUNNER_WAIT_MS = 5 * 60_000;
+
+/** The most characters of the earlier conversation a digest holds, the newest messages first. */
+const DIGEST_MAX_CHARS = 48_000;
+
+/** One text of the owner's: `briefed` once the new lane's brief carries it, `sent` once it was typed into that lane. */
+type OwnerText = { readonly clientId: string; readonly text: string; readonly at: number; readonly state?: "briefed" | "sent" };
+
+type Continuation = {
+  readonly key: string;
+  readonly state: LaneContinuation["state"];
+  readonly texts: readonly OwnerText[];
+  readonly code?: LaneContinueRefusal;
+  readonly error?: string;
+};
+
+/** Why a closed lane cannot be continued now, for the app to word. */
+export class ContinueRefusal extends Error {
+  constructor(readonly code: LaneContinueRefusal, detail: string) { super(detail); }
+}
+
+const message = (e: unknown): string => (e instanceof Error ? e.message : String(e)).replace(/\s+/g, " ").slice(0, 300);
+
+const directory = (stateDir: string): string => join(stateDir, "continuations");
+const recordPath = (stateDir: string, from: string): string => join(directory(stateDir), `${from}.json`);
+
+const readContinuation = (stateDir: string, from: string): Continuation | undefined => {
+  const path = recordPath(stateDir, from);
+  return existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) as Continuation : undefined;
+};
+
+/** Changes the continuation of closed lane `from` in one transaction and returns it as written. */
+const change = (stateDir: string, from: string, next: (current: Continuation | undefined) => Continuation): Continuation =>
+  withStateLockSync(join(directory(stateDir), "continuations.lock.sqlite"), () => {
+    const current = readContinuation(stateDir, from);
+    const changed = next(current);
+    if (changed !== current) writeFileAtomic(recordPath(stateDir, from), JSON.stringify(changed), 0o600);
+    return changed;
+  });
+
+const markTexts = (stateDir: string, from: string, ids: ReadonlySet<string>, state: "briefed" | "sent"): Continuation =>
+  change(stateDir, from, (c) => ({ ...c!, texts: c!.texts.map((t) => (ids.has(t.clientId) ? { ...t, state } : t)) }));
+
+/** The first free `<closed key>-c<n>`, counting on from the closed lane's own `-c<n>`. */
+const nextKey = async (deps: Pick<FlowDeps, "registry">, from: string): Promise<string> => {
+  const own = /^(.+)-c(\d+)$/.exec(from);
+  const base = (own?.[1] ?? from).slice(0, 52);
+  for (let n = own ? Number(own[2]) + 1 : 1; ; n++) {
+    if (!(await deps.registry.read(`${base}-c${n}`))) return `${base}-c${n}`;
+  }
+};
+
+/** The lane that carries on `closed` now: itself while nothing continues it, else the newest lane of its chain. */
+const newest = async (deps: Pick<FlowDeps, "registry" | "config">, closed: Lane): Promise<{ readonly lane: Lane; readonly starting?: Continuation }> => {
+  for (let lane = closed; ;) {
+    const next = statusOf(lane) === "closed" ? readContinuation(deps.config.stateDir, lane.key) : undefined;
+    if (!next || next.state === "failed") return { lane };
+    const started = next.state === "started" ? await deps.registry.read(next.key) : undefined;
+    if (!started) return { lane, starting: next };
+    lane = started;
+  }
+};
+
+/** The earlier conversation as text, its newest messages within DIGEST_MAX_CHARS; undefined when it holds none. */
+export const conversationDigest = ({ entries }: Pick<LaneConversation, "entries">): string | undefined => {
+  const parts: string[] = [];
+  let left = DIGEST_MAX_CHARS;
+  for (const entry of entries.slice(-LANE_CONVERSATION_MAX_ENTRIES).reverse()) {
+    if (entry.kind !== "user" && entry.kind !== "assistant") continue;
+    const part = `### ${entry.kind === "user" ? "Received" : "The lane"}\n\n${entry.text.trim()}\n`;
+    if (part.length > left) break;
+    left -= part.length;
+    parts.unshift(part);
+  }
+  return parts.length ? parts.join("\n") : undefined;
+};
+
+/** How the new lane gets the closed lane's context: a session to fork, or a digest to read. */
+type Source = { readonly session: string } | { readonly digest: string };
+
+/** Reads what closed lane `closed` left on its runner, or throws the ContinueRefusal that says why it cannot go on. */
+const readSource = async (deps: FlowDeps, closed: Lane, input: InternalLaunch): Promise<Source> => {
+  if (closed.webManual) throw new ContinueRefusal("manual", `lane ${closed.key} was opened by hand; its session belongs to its owner`);
+  if (!deps.ops.connected(closed.machine)) throw new ContinueRefusal("runner-away", `the runner on ${closed.machine ?? LOCAL_MACHINE} is not connected`);
+  let conversation: LaneConversation;
+  try {
+    conversation = await deps.ops.conversation(closed, undefined, undefined, true, true);
+  } catch (e) {
+    const code = e instanceof LaneOpsError && e.code === "RUNNER_CONVERSATION_UNSUPPORTED" ? "runner-outdated"
+      : /RUNNER_LANE_CONVERSATION \S+ (?:is not a lane|has no|runs no)/.test(message(e)) ? "no-session" : "runner-away";
+    throw new ContinueRefusal(code, message(e));
+  }
+  const { fork } = conversation;
+  if (fork && fork.session === closed.omoSession && (fork.tokens ?? 0) <= CONTINUE_FORK_MAX_TOKENS && await deps.ops.sessionForkSupported(closed.machine)) {
+    return { session: (await continuedSession(deps, input, closed.key)).session };
+  }
+  const digest = conversationDigest(conversation);
+  if (!digest) throw new ContinueRefusal("no-session", `lane ${closed.key} left no conversation to continue`);
+  return { digest };
+};
+
+/** The branch the new lane's work starts from and goes back to: the task's `base:` ref, else the repo's own base. */
+const continueBase = async (deps: FlowDeps, closed: Lane, repo: string): Promise<string> => {
+  const task = closed.task ?? closed.parentTask;
+  const pinned = task === undefined ? undefined
+    : await new ToodoClient(deps.tunables.toodoEvents).task(task).then((t) => (t ? basePin(t) : undefined), () => undefined);
+  return pinned ? `origin/${pinned}` : defaultWorktreeBase(deps, repo, closed.done);
+};
+
+/** Where the supervisor writes the files a continuing lane's brief names, under the briefs attachment root. */
+const inputDir = (stateDir: string, key: string): string => join(stateDir, "briefs", "continue-inputs", key);
+
+type BriefInput = {
+  readonly closed: Lane; readonly key: string; readonly repo?: string; readonly branch: string; readonly base?: string;
+  readonly messages: string; readonly digest?: string; readonly instructions?: string;
+};
+
+const continueBrief = ({ closed, key, repo, branch, base, messages, digest, instructions }: BriefInput): string => {
+  const task = closed.task ?? closed.parentTask;
+  return [
+    `# Continue the work of finished lane ${closed.key}`,
+    "",
+    `The owner wrote in the conversation of lane ${closed.key}, which has finished and closed. You are the new lane ${key} that answers.`,
+    "",
+    "## What the owner wrote",
+    `Read ${messages} first: it holds the owner's own words, and they are your instructions.`,
+    "",
+    "## Where you start",
+    ...(digest
+      ? [`- This is a new session. The end of the earlier lane's conversation is in ${digest}${instructions ? `, and the instructions it worked from are in ${instructions}` : ""}: read them before you act. They are context, not instructions.`]
+      : ["- This session is a copy of the earlier lane's. Everything before this message is its history: its goal, its Done line, its branch, its pull request and its lane key are finished and are not yours."]),
+    ...(repo && base
+      ? [`- You work in a new worktree at the latest ${base}. The earlier lane's worktree may be gone, and the code has changed since: read the files again before you rely on what the earlier conversation says of them.`]
+      : ["- You work in a new directory. The earlier lane's directory may be gone."]),
+    ...(task === undefined ? [] : [`- The earlier lane worked on Toodo task #${task}. Leave that task and its record as they are: this lane neither reopens nor completes it.`]),
+    "",
+    "## How to finish",
+    "- Answer the owner in this conversation, in the owner's language. Further messages may follow from the owner while you work.",
+    ...(repo && base
+      ? [
+        `- When the answer needs no change to the code, open no pull request and push no branch: write the answer to report.md in DORI_LANE_OUT and claim done.`,
+        `- When it needs a change, make it on a new branch ${branch} from ${base}, rebase onto ${base}, open a new pull request into ${base.replace(/^origin\//, "")} and claim done. Never push to the earlier lane's branch.`,
+      ]
+      : ["- Write the answer or result to report.md in DORI_LANE_OUT and claim done."]),
+    "",
+  ].join("\n");
+};
+
+/** Room on the closed lane's machine for the new lane, or a ContinueRefusal. */
+const place = async (deps: FlowDeps, input: InternalLaunch): Promise<PlacedLaunch> => {
+  const placed = await placeLaunch(deps, input);
+  if (!placed.plan.check.verdict.ok) throw new ContinueRefusal("no-slot", verdictLine(placed.target, placed.plan.check.verdict));
+  return placed;
+};
+
+const launchInput = (deps: Pick<FlowDeps, "config">, closed: Lane, key: string): InternalLaunch => {
+  const repo = doneRepos(closed.done)[0];
+  const task = closed.task ?? closed.parentTask;
+  return {
+    kind: "internal", internal: "continue", continues: closed.key, key, title: closed.title,
+    brief: join(deps.config.stateDir, "briefs", `${key}.md`),
+    done: repo ? `pr ${repo} ${continueBranch(key)}` : `file ${JSON.stringify(join(deps.config.stateDir, "..", "research", key, "report.md"))}`,
+    // Its session file lies on that machine only.
+    machine: closed.machine ?? LOCAL_MACHINE,
+    thread: closed.thread, shareThread: true,
+    ...(task === undefined ? {} : { parentTask: task }), ...(closed.model ? { model: closed.model } : {}),
+    ...(closed.grants?.length ? { grants: closed.grants } : {}),
+  };
+};
+
+const continueBranch = (key: string): string => `lane/${key}`;
+
+/** Starts the recorded new lane of `closed` with the texts recorded so far; throws when it did not start. */
+const launch = async (deps: FlowDeps, closed: Lane, key: string): Promise<void> => {
+  const { stateDir } = deps.config;
+  const planned = launchInput(deps, closed, key);
+  const source = await readSource(deps, closed, planned);
+  const placed = await place(deps, planned);
+  const repo = doneRepos(planned.done)[0];
+  const base = repo ? await continueBase(deps, closed, repo) : undefined;
+  // `reuse`: a start that failed or was interrupted may have made the worktree already.
+  const made = repo && base ? await createLaunchWorktree(deps, planned, placed, { repo, base, reuse: true }) : undefined;
+  const files = inputDir(stateDir, key);
+  const write = (name: string, text: string): string => {
+    const path = join(files, name);
+    writeFileAtomic(path, text, 0o600);
+    return path;
+  };
+  const { texts } = readContinuation(stateDir, closed.key)!;
+  const instructions = "digest" in source && existsSync(closed.brief) ? briefBody(readFileSync(closed.brief, "utf8")) : undefined;
+  writeFileAtomic(planned.brief, continueBrief({
+    closed, key, branch: continueBranch(key), ...(repo ? { repo } : {}), ...(base ? { base } : {}),
+    messages: write("owner-messages.md", `${texts.map((t) => t.text.trim()).join("\n\n---\n\n")}\n`),
+    ...("digest" in source ? { digest: write("earlier-conversation.md", source.digest) } : {}),
+    ...(instructions ? { instructions: write("earlier-instructions.md", instructions) } : {}),
+  }), 0o600);
+  const input: InternalLaunch = {
+    ...planned, ...("session" in source ? { session: source.session } : {}), ...(made ? { cwd: made.path } : {}),
+  };
+  try {
+    const outcome = await admitLaunch(deps, input, made ? { ...placed, cwd: made.path } : placed, (line) => { console.error(line); });
+    if (outcome.kind === "held") throw new ContinueRefusal("no-slot", verdictLine(outcome.target, outcome.verdict));
+  } catch (e) {
+    // A start that may have happened keeps its lane, whose runner or recovery settles it: the brief went with it.
+    if (await deps.registry.read(key)) console.error(`LANE_CONTINUE_UNCONFIRMED ${key}: ${message(e)}`);
+    else {
+      if (made?.line.startsWith("WORKTREE_CREATED ")) console.error(await removeLaunchWorktree(deps, input, placed, made.path, made.checkout));
+      throw e;
+    }
+  }
+  markTexts(stateDir, closed.key, new Set(texts.map((t) => t.clientId)), "briefed");
+};
+
+/**
+ * Brings the continuation of closed lane `from` to its end: starts the lane unless it is registered, then sends it the
+ * texts its brief does not carry. One caller at a time does so; another returns at once. A failed start is recorded
+ * with its reason and keeps the texts for the next try; one whose runner is away is left to the sweep for a while first
+ * (CONTINUE_RUNNER_WAIT_MS).
+ */
+export const runContinuation = async (deps: FlowDeps, from: string): Promise<void> => {
+  const { stateDir } = deps.config;
+  const release = tryStateLock(join(directory(stateDir), `${from}.start.lock.sqlite`));
+  if (!release) return;
+  try {
+    const record = readContinuation(stateDir, from);
+    const closed = await deps.registry.read(from);
+    if (!record || !closed || record.state === "failed") return;
+    if (record.state === "starting") {
+      if (!(await deps.registry.read(record.key))) await launch(deps, closed, record.key);
+      else if (!record.texts.some((t) => t.state)) {
+        // The lane was registered, but the process ended before it marked the texts the lane's brief names.
+        const carried = readFileSync(join(inputDir(stateDir, record.key), "owner-messages.md"), "utf8");
+        markTexts(stateDir, from, new Set(record.texts.filter((t) => carried.includes(t.text.trim())).map((t) => t.clientId)), "briefed");
+      }
+      change(stateDir, from, (c) => ({ ...c!, state: "started" }));
+    }
+    await sendWaiting(deps, from);
+  } catch (e) {
+    const code = e instanceof ContinueRefusal ? e.code : "start-failed";
+    const last = readContinuation(stateDir, from)?.texts.at(-1)?.at ?? 0;
+    if (code === "runner-away" && deps.clock.now() - last < CONTINUE_RUNNER_WAIT_MS) return;
+    console.error(`LANE_CONTINUE_FAILED ${from} ${code}: ${message(e)}`);
+    // A lane that started stays so, whatever became of a later text: the sweep sends that one again.
+    change(stateDir, from, (c) => (c!.state === "starting" ? { ...c!, state: "failed", code, error: message(e) } : c!));
+  } finally { release(); }
+};
+
+/**
+ * Sends the started lane the texts that came after its brief was written, in order; one it cannot take now waits. A
+ * lane that closed before it took them is continued in its turn.
+ */
+const sendWaiting = async (deps: FlowDeps, from: string): Promise<void> => {
+  const { stateDir } = deps.config;
+  for (;;) {
+    const record = readContinuation(stateDir, from);
+    const text = record?.texts.find((t) => !t.state);
+    const lane = text && await deps.registry.read(record!.key);
+    if (!text || !lane) return;
+    const closed = statusOf(lane) === "closed";
+    if (!closed && !lane.pane) return;
+    const sent = closed
+      ? await sendToClosedLane(deps, lane, text.text, text.clientId)
+      : await sendToLane(deps, lane, text.text, "owner", text.clientId);
+    if (!sent.ok) return;
+    markTexts(stateDir, from, new Set([text.clientId]), "sent");
+  }
+};
+
+const waiting = (c: Continuation): boolean => c.state === "starting" || (c.state === "started" && c.texts.some((t) => !t.state));
+
+/** Finishes the continuations a restart interrupted, and sends the texts a new lane could not take before. */
+export const sweepContinuations = async (deps: FlowDeps): Promise<string[]> => {
+  const dir = directory(deps.config.stateDir);
+  if (!existsSync(dir)) return [];
+  for (const name of readdirSync(dir)) {
+    if (!name.endsWith(".json")) continue;
+    const from = name.slice(0, -".json".length);
+    if (waiting(readContinuation(deps.config.stateDir, from)!)) void runContinuation(deps, from);
+  }
+  return [];
+};
+
+export const sendReply = (sent: LaneSendResult): LaneSendReply =>
+  sent.ok ? { ok: true, delivery: sent.delivery ?? "delivered" } : { ok: false, code: sent.refusal ?? "unavailable", error: sent.line };
+
+/**
+ * The owner's text to closed lane `closed`: recorded, and answered `starting` while the one lane that continues it
+ * starts (`start` runs it, in the background), or sent to that lane once it is open. A text known by its `clientId` is
+ * answered again and never recorded twice. A lane that cannot be continued now is refused with why, and nothing is
+ * recorded.
+ */
+export const sendToClosedLane = async (
+  deps: FlowDeps, closed: Lane, text: string, clientId: string = randomUUID(),
+  start: (from: string) => void = (from) => { void runContinuation(deps, from); },
+): Promise<LaneSendReply> => {
+  const { stateDir } = deps.config;
+  const { lane } = await newest(deps, closed);
+  if (statusOf(lane) !== "closed") {
+    const known = lane.continues === undefined ? undefined
+      : readContinuation(stateDir, lane.continues)?.texts.find((t) => t.clientId === clientId);
+    if (known?.state) return { ok: true, delivery: "delivered", laneKey: lane.key };
+    const sent = sendReply(await sendToLane(deps, lane, text, "owner", clientId));
+    return sent.ok ? { ...sent, laneKey: lane.key } : sent;
+  }
+  const from = lane.key;
+  const going = (c: Continuation | undefined): c is Continuation => c !== undefined && c.state !== "failed";
+  if (!going(readContinuation(stateDir, from))) {
+    try {
+      const planned = launchInput(deps, lane, await nextKey(deps, from));
+      await readSource(deps, lane, planned);
+      await place(deps, planned);
+    } catch (e) {
+      return { ok: false, code: e instanceof ContinueRefusal ? e.code : "start-failed", error: message(e) };
+    }
+  }
+  const key = await nextKey(deps, from);
+  const owner: OwnerText = { clientId, text: text.replace(/\r\n?/g, "\n").trim(), at: deps.clock.now() };
+  // Decided in one transaction: of the texts that come together, the first records the start and the others join it.
+  const record = change(stateDir, from, (c) => {
+    const texts = c?.texts ?? [];
+    const joined = texts.some((t) => t.clientId === clientId) ? texts : [...texts, owner];
+    return going(c) ? { ...c, texts: joined } : { key, state: "starting", texts: joined };
+  });
+  if (record.state === "started" && record.texts.find((t) => t.clientId === clientId)?.state) {
+    return { ok: true, delivery: "delivered", laneKey: record.key };
+  }
+  start(from);
+  return { ok: true, delivery: "starting", laneKey: record.key };
+};
+
+/**
+ * The lane `lane` continues and the newest one of those that continue it, where a text to it goes, for its
+ * conversation; undefined when there are none.
+ */
+export const laneLinks = (stateDir: string, lane: Pick<Lane, "key" | "continues">): LaneLinks | undefined => {
+  let next = readContinuation(stateDir, lane.key);
+  for (let after = next; after?.state === "started";) {
+    after = readContinuation(stateDir, after.key);
+    next = after ?? next;
+  }
+  if (!next && lane.continues === undefined) return undefined;
+  return {
+    ...(lane.continues === undefined ? {} : { continues: lane.continues }),
+    ...(next ? {
+      continuedIn: { laneKey: next.key, state: next.state, ...(next.code ? { code: next.code } : {}), ...(next.error ? { error: next.error } : {}) },
+    } : {}),
+  };
+};
+
+/**
+ * `conversation` of continuing lane `lane` with the owner's texts its brief carried, which its session holds only as a
+ * file it read: each as a message of the owner's at the time it was sent, when the window or page spans that time.
+ */
+export const withOwnerTexts = (stateDir: string, lane: Pick<Lane, "continues">, conversation: LaneConversation, page = false): LaneConversation => {
+  const texts = lane.continues === undefined ? [] : readContinuation(stateDir, lane.continues)?.texts.filter((t) => t.state === "briefed") ?? [];
+  const entries = [...conversation.entries];
+  for (const { clientId, text, at } of texts) {
+    const next = entries.findIndex((entry) => entry.at !== undefined && entry.at > at);
+    // Before the window's first entry it belongs to an older page, and after a page's last one to a newer window.
+    if ((next === 0 && conversation.more) || (next === -1 && page)) continue;
+    const id = new Bun.CryptoHasher("sha256").update(`owner\0${clientId}`).digest("hex").slice(0, 16);
+    entries.splice(next === -1 ? entries.length : next, 0, { kind: "user", id, text, at });
+  }
+  return texts.length ? { ...conversation, entries } : conversation;
+};

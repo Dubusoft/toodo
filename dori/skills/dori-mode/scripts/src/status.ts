@@ -103,7 +103,7 @@ export type StatusLane = {
   /** The runner's last observation of a pending on-screen question. */
   readonly asking?: true;
   readonly key: string; readonly model?: string; readonly ageMin: number; readonly progress?: string; readonly repo?: string; readonly pr?: number;
-  /** The Toodo task the lane works on (Lane.task); absent when none was named. */
+  /** The Toodo task the lane works on (Lane.task), or a continuing lane's parent task; absent when none was named. */
   readonly task?: number;
   /** The runner the lane runs on (its owning runner, else its machine, else "local"); absent in an older status reads as "local". */
   readonly machine?: string;
@@ -424,8 +424,10 @@ export const collectStatus = async (d: StatusDeps): Promise<Status> => {
   try { repos = new Repos(d.config.stateDir).list(); } catch { /* unreadable list: show none */ }
   const reports = latestLaneReports(d.config);
   const decisions = openOwnerDecisions(d.config.stateDir);
+  // A lane that continues a closed one for the owner shows under the task that lane worked on.
+  const shownTask = (l: Lane): number | undefined => l.task ?? (l.continues === undefined ? undefined : l.parentTask);
   const statusLane = (l: Lane): StatusLane => ({
-    key: l.key, ...(l.model ? { model: l.model } : {}), ...laneRepoPr(l), ...(l.task !== undefined ? { task: l.task } : {}),
+    key: l.key, ...(l.model ? { model: l.model } : {}), ...laneRepoPr(l), ...(shownTask(l) !== undefined ? { task: shownTask(l) } : {}),
     ageMin: Math.max(0, Math.floor((now - Date.parse(l.openedAt)) / 60_000)),
     ...(l.lastProgressPost ? { progress: l.lastProgressPost } : {}),
     ...(l.recoveryPending ? { recovery: (l as RecoveryLane).recoveryExhausted ? "exhausted" as const : "pending" as const } : {}),

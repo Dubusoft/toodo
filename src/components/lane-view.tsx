@@ -983,8 +983,8 @@ function LaneFacts({
 }
 
 /**
- * A closed lane read only (`ClosedLane`), with no composer, terminal, or control of the lane: the view the Agents
- * page's lane screen shows of a finished lane, its conversation with cards and answers from `thread`, beside the
+ * A closed lane (`ClosedLane`), with no terminal or control of the lane: the view the Agents page's lane screen shows
+ * of a finished lane, its conversation with cards and answers from `thread` and a composer for a new lane, beside the
  * workflow it saved as it closed when `dag` is given. It fills its container's height. Callers key it by lane.
  */
 export function LoneLane({
@@ -1000,16 +1000,16 @@ export function LoneLane({
 }
 
 /**
- * A closed lane of the task, `laneKey`, read only: its key, a note that it is closed, and its conversation as its
- * runner reads it (`LaneConversation`, `closed`), with no terminal or composer, but with cards and answers from
- * `thread`. When the lane saved its workflow runs and the subagents its omo spawned outside them as it closed, `dag`,
- * which holds at least one of either (`useSavedLaneDag`), the view lays the conversation and the graph out as an
- * open lane's view does (`LaneView`), each at its full height: on a wide window side by side, in two halves of equal
- * width (`splitView`), the conversation on the left and the workflow on the right, with no switch; on a narrow one
- * one at a time, under a switch (`PanelSwitch`) that offers the conversation, then the workflow, and shows the
- * conversation unless the workflow was chosen last in this browser (`toodo-lane-narrow-panel`). There the
- * conversation stays mounted, hidden, while the workflow shows, which fills the room and is drawn only while it
- * shows. Without a workflow, the conversation takes the view's room, with no switch. Callers key it by lane.
+ * A closed lane of the task, `laneKey`: its key, a note that it is closed, and its conversation as its runner reads it
+ * (`LaneConversation`, `closed`), with no terminal, but with cards and answers from `thread` and a composer whose
+ * message starts a new lane that continues this one. When the lane saved its workflow runs and the subagents its omo
+ * spawned outside them as it closed, `dag`, which holds at least one of either (`useSavedLaneDag`), the view lays the
+ * conversation and the graph out as an open lane's view does (`LaneView`), each at its full height: on a wide window
+ * side by side, in two halves of equal width (`splitView`), the conversation on the left and the workflow on the right,
+ * with no switch; on a narrow one one at a time, under a switch (`PanelSwitch`) that offers the conversation, then the
+ * workflow, and shows the conversation unless the workflow was chosen last in this browser (`toodo-lane-narrow-panel`).
+ * There the conversation stays mounted, hidden, while the workflow shows, which fills the room and is drawn only while
+ * it shows. Without a workflow, the conversation takes the view's room, with no switch. Callers key it by lane.
  */
 function ClosedLane({
   laneKey,

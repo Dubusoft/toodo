@@ -129,7 +129,10 @@ export async function dir(bridge: LaneBridge | null, key: string, request: Reque
 /** The largest body of a message to a lane: `LANE_SEND_TEXT_MAX` characters, each escaped in JSON at worst. */
 export const LANE_SEND_BODY_LIMIT = 64 * 1024;
 
-const SEND_STATUS = { asking: 409, takeover: 409, "not-found": 404, invalid: 400, unavailable: 503 } as const;
+const SEND_STATUS = {
+  asking: 409, takeover: 409, "not-found": 404, invalid: 400, unavailable: 503,
+  "no-session": 409, manual: 409, "no-slot": 409, "runner-away": 503, "runner-outdated": 503, "start-failed": 503,
+} as const;
 
 const sendFailure = (code: Extract<LaneSendReply, { ok: false }>["code"], error: string, status: number = SEND_STATUS[code]): Response =>
   json(status, { ok: false, code, error } satisfies LaneSendReply, NO_STORE);
