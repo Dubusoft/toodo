@@ -221,13 +221,14 @@ export const SESSION_RESOLUTION_TIMEOUT_MS = 5_000;
 /**
  * `q.lane.conversation`: lane `key`'s own omo session, resolved from its pane and cwd as `lane.send` resolves it
  * (runner/lanes.ts `send`): the agent below the pane's shell, on Windows from Win32_Process, else the session file
- * written since the launch. `omoThreadRead` tries the subscribed terminal before the CLI and adds deliveries from
- * the session's JSONL file (`sessionDirOf`). A closed lane (no record, no pane or no omo running in its pane) reads
- * only its file (`findSessionFile`), first in the sessions directory, then in the adjacent `sessions-archive` where
- * cleanup moves old sessions. It never waits or runs omo. With `olderPages` the window says where its oldest
- * message starts in the session's file (`older`). A `before` read answers at once the page of entries before that byte
- * offset, read from the session's file alone (omo-read.ts `sessionWindow`), with no omo read and no wait. A bad key, a
- * `before` with `after` or below 0, a closed lane without a session file, or a failed read throws an error saying so.
+ * written since the launch. `omoThreadRead` tries the subscribed terminal before the CLI for the session's state and
+ * takes the window from the session's JSONL file (`sessionDirOf`). A closed lane (no record, no pane or no omo
+ * running in its pane) reads only its file (`findSessionFile`), first in the sessions directory, then in the adjacent
+ * `sessions-archive` where cleanup moves old sessions. It never waits or runs omo. With `olderPages` the window says
+ * where its oldest message starts in the session's file (`older`). A `before` read answers at once the page of
+ * entries before that byte offset, read from the session's file alone (omo-read.ts `sessionWindow`), with no omo read
+ * and no wait. A bad key, a `before` with `after` or below 0, a closed lane without a session file, or a failed read
+ * throws an error saying so.
  */
 export const queryLaneConversation = async (
   deps: Pick<QueryDeps, "run" | "lane" | "sessionsDir" | "os" | "omoWatch" | "exists" | "readSession">,
