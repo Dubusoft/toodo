@@ -1,10 +1,10 @@
-// The short pieces of a task's text and documents that search_tasks shows with a hit, so an agent sees what
-// was decided, or why the task matched, before it reads the whole task.
+// The short pieces of a task's text and documents that a search shows with a hit, so an agent or a reader of the
+// task list sees what was decided, or why the task matched, before reading the whole of it.
 
-import type { NoteKind, Task } from "../../domain/model.ts";
-import { charCount, trim } from "../../domain/rust.ts";
-import { SEARCH_FIELDS, splitWhitespace } from "../../storage/search.ts";
-import type { SearchField } from "../../storage/search.ts";
+import type { NoteKind, Task } from "../domain/model.ts";
+import { charCount, trim } from "../domain/rust.ts";
+import { SEARCH_FIELDS, splitWhitespace } from "../storage/search.ts";
+import type { SearchField } from "../storage/search.ts";
 
 /** How many characters of the text an excerpt shows, besides the `…` where it is cut. */
 export const EXCERPT_CHARS = 200;

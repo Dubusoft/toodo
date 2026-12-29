@@ -6,6 +6,7 @@ import { attachment } from "../../commands/chat-types.ts";
 import { invalidInput, rejected } from "../../commands/errors.ts";
 import { attachToTask as attachFiles } from "../../commands/task-attachments.ts";
 import { reviewReport as renderReport } from "../../commands/review.ts";
+import { excerpt, passage, textMatch, type DocumentExcerpt, type Excerpt, type TextMatch } from "../../commands/excerpt.ts";
 import { MAX_SEARCH_LIMIT, task as taskShape, taskPageLimit } from "../../commands/types.ts";
 import { blocksDependents } from "../../domain/dag.ts";
 import type { Task, TaskId } from "../../domain/model.ts";
@@ -18,7 +19,6 @@ import type { DocumentMatch } from "../../storage/search.ts";
 import type { Storage } from "../../storage/storage.ts";
 import type { TaskSummary } from "../../storage/task-query.ts";
 import { MAX_DOCUMENT_BYTES } from "../../storage/task-documents.ts";
-import { excerpt, passage, textMatch, type DocumentExcerpt, type Excerpt, type TextMatch } from "./excerpt.ts";
 import type * as R from "./requests.ts";
 import { storedTask } from "./workspaces.ts";
 
