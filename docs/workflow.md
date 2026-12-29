@@ -178,7 +178,19 @@ then `resume_task`, because `in_review` can't go straight back to `in_progress`.
 
 The owner can also work with an agent without a task: Open lane, in a workspace or on the Agents page, opens a Dori lane
 there with its folder prepared. The owner writes to it in its conversation and ends it with End lane; no task is created
-or changed.
+or changed while it is open.
+
+Once a lane the owner opened ends, by End lane or because its agent exited, Dori records it. A separate lane reads a copy
+of the conversation with its secrets masked and writes down what was done, each decision with its reason and who took it
+(the owner, the owner on the agent's proposal, or the agent), the pull requests, commits and files, and what is left. Dori
+checks that against the conversation before it writes it to Toodo:
+
+- A lane opened for a task is recorded in that task's notes. The task's status stays as the lane's end left it.
+- Work in a lane without a task gets a task of its own in the workspace, completed when it is finished and paused when
+  something is left. Work on an open task of the workspace is added to that task's notes instead.
+- A conversation in which nothing was worked on or decided makes no task.
+
+The task's `lane:<key>` ref opens the original conversation (Open work), which stays on the machine the lane ran on.
 
 ### 6. Complete
 

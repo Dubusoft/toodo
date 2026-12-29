@@ -126,7 +126,7 @@ test("a normal start logs one STARTUP_TIMINGS line for the steps up to READY=1 a
   expect(steps(label("ready"))).toEqual(["lock", "supervisor", "schedules", "waits", "github", "review-gate", "ci-follow", "lane-reports", "runners", "ready"]);
   for (const task of ["inbound", "delivery", "notices", "polling", "reports", "runners"]) expect(steps(label(`first-${task}`))).toEqual([`task:${task}`]);
   expect(steps(label("first-sweep"))).toEqual([
-    "loop:sweep:snapshot", "loop:sweep:watch", "loop:sweep:guard", "loop:sweep:dead-panes", "loop:sweep:recover", "loop:sweep:manual-ended", "loop:sweep:lane-continue", "loop:sweep:decision-resume",
+    "loop:sweep:snapshot", "loop:sweep:watch", "loop:sweep:guard", "loop:sweep:dead-panes", "loop:sweep:recover", "loop:sweep:manual-ended", "loop:sweep:lane-continue", "loop:sweep:session-record", "loop:sweep:decision-resume",
     "loop:sweep:freshness", "loop:sweep:drift", "loop:sweep:memory-size", "loop:sweep:memory", "loop:sweep:memory-receipts", "loop:sweep:auto-update",
     "loop:sweep:lead-commands",
     "loop:sweep:machine-guard",

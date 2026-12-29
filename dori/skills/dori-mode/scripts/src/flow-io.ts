@@ -6,6 +6,7 @@ import type { FlowDeps } from "./done-flow.ts";
 import { openOperations, operationId, type OperationState, type OperationStore, perform, type ReadBack } from "./operations.ts";
 import { type Lane, laneCheckout } from "./registry.ts";
 import type { Ran } from "./run.ts";
+import { RECORD_FILE } from "./session-record-result.ts";
 import { checkSignal, githubSignal, splitDone, type Check } from "./signals.ts";
 
 /** What the lane's runner read of a lane's checkout: its worktrees, Done checks, and where its git ran (design A17, D10). */
@@ -42,7 +43,7 @@ export const probeWorktree = async (deps: FlowDeps, lane: Lane, path: string): P
 export const readLane = async (deps: FlowDeps, lane: Lane, want: { readonly done?: boolean } = {}): Promise<LaneRead> => {
   // Generated file signals predate collection, so their final collision-free name is only known now.
   const root = laneOutputDir(deps.config.stateDir, lane.key);
-  const name = lane.review ? "review-result.json" : LANE_REPORT_NAME;
+  const name = lane.review ? "review-result.json" : lane.records !== undefined ? RECORD_FILE : LANE_REPORT_NAME;
   const plain = join(root, name);
   const signal = want.done && (lane.done === `file ${plain}` || lane.done === `file ${JSON.stringify(plain)}`)
     ? `file ${JSON.stringify(installedLaneFile(root, lane.key, name))}` : lane.done;

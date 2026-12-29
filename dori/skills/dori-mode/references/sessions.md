@@ -116,6 +116,10 @@ The owner can open any lane's terminal in the web app: watch-only for anyone, an
 
 The owner can open a lane in a workspace without a task (Open lane in the web app). Its key is `ws-<workspace>-<hex10>`, its record has `workspace` and no `task`, and it is web-manual: leave it alone. `dori lane send` and `dori lane answer` are refused, its questions raise no `LANE_ASKING`, and only its owner ends it. Never create a task for it or adopt its work unless the owner asks.
 
+### Records of lanes the owner opened
+
+A web-manual lane, with or without a task, is recorded in Toodo once it closed (`scripts/src/session-record.ts`). The supervisor starts a lane `rec-<key>-<n>` that turns the session into `record.json`, checks it against the conversation, writes the tasks and notes itself, and closes that lane. Leave `rec-` lanes alone and do not read the session yourself: when the owner asks what was done in such a lane, read its task (`current_task` with ref `lane:<key>`, or `search_tasks`). `LANE_RECORD_RETRY <key> ...` (digest) is a failed try the supervisor makes again after 10 minutes, 1 hour, 6 hours and 24 hours. `LANE_RECORD_FAILED <key> ...` (urgent) means it gave up: tell the owner which lane has no record and why, clear the cause, then run `dori lane record <key>`.
+
 ### Owner end
 
 The owner can end any open lane from its view in the web app (End lane), whatever its status and whether or not its agent still runs. The supervisor closes it at once and sends you no event. Its receipt reads `cancelled` with `by: "owner"`, and its worktree, branch, output directory and open PRs stay; nothing merges them. The Toodo server pauses the lane's task and takes it off autopilot, so leave the task alone until the owner asks for it: do not launch it, flag it again or merge its PR. An autopilot lane's attempt settles failed with no `AUTOPILOT_LANE_FAILED` and no `AUTOPILOT_TASK_UNFINISHED`. A lane that claimed done and whose PRs are merged already closes as after any merge (`LANE_CLOSED ... toodo=done`), and its task is finished as usual.

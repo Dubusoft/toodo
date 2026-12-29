@@ -29,6 +29,8 @@ const URGENT_KINDS = [
   "IDLE-ESCALATE",
   // A working lane that drifted: its PR failing CI again and again (drift.ts). No periodic summaries.
   "LANE_DRIFT",
+  // The session of a lane its owner opened could not be recorded in Toodo after every retry (session-record.ts).
+  "LANE_RECORD_FAILED",
   "HOST_GUARD ALERT", "HOST_GUARD CLEAR", "HOST_GUARD OFFLINE", "LAUNCH_READY", "WORKING-WHILE-PAUSED",
   // The supervisor killed or paused something because memory ran critically low; the lead relays it to the owner.
   "HOST_GUARD CRITICAL",
@@ -183,6 +185,8 @@ const ENGINE_KINDS = [
   "GH_PR * opened", "GH_PR * updated", "GH_PR * checks_green", "GH_PR * merged", "MERGE_VERIFIED",
   "RUNNER_STALE", "RUNNER_UNREACHABLE", "RUNNER_UNAVAILABLE", "RUNNER_OFFLINE",
   "GOAL_RESUMED",
+  // The session of a lane its owner opened was recorded in Toodo (session-record.ts).
+  "LANE_RECORDED",
   "TOODO_TASK_STATUS * new->planned", "TOODO_TASK_STATUS * planned->in_progress",
   "LANE_FINISH_NOTICE", "NUDGED",
   // A met wait registered with --on-success silent (waits.ts).

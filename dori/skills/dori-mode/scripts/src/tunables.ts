@@ -29,6 +29,8 @@ export type Tunables = {
   readonly toodoWriter: ToodoClientConfig;
   /** Opening keywords of a `--mode ulw` lane (the default): clear, contained work. */
   readonly launchKeywords: string;
+  /** The opening words of a lane that records a session (session-record.ts), which needs none of ulw's work. */
+  readonly recordKeywords: string;
   /** Opening keywords of a `--mode mass-ulw` lane: wide changes or vague instructions that need investigation first. */
   readonly massLaunchKeywords: string;
   /** `--thinking` level for lanes; absent or blank keeps whatever `agentCommand` carries. The lead never reads it. */
@@ -108,6 +110,7 @@ export const builtInTunables = (home = homedir(), data = resolveToodoHome(home).
   toodoEvents: { enabled: true, url: server?.url ?? DEFAULT_SERVER_URL, tokenFile: serverTokenFile(home, data, server, "web-token") },
   toodoWriter: { url: server?.url ?? DEFAULT_SERVER_URL, tokenFile: serverTokenFile(home, data, server, "mcp-token") },
   launchKeywords: "ulw set goal and work",
+  recordKeywords: "Set goal and work",
   massLaunchKeywords: "/mass-ulw set goal and work",
   laneThinking: "medium",
   sessionsDir: omoSessionsDir(home),

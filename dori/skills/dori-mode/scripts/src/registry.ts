@@ -112,6 +112,8 @@ export type Lane = {
   readonly parentTask?: number;
   /** The closed lane this one continues for the owner, who wrote in its conversation (lane-continue.ts). */
   readonly continues?: string;
+  /** The closed web-manual lane whose session this lane records for Toodo; session-record.ts takes its claim in. */
+  readonly records?: string;
   /**
    * A web-manual lane (manual-start.ts startManualLane): the owner opened it from the web app, for a task or in a
    * workspace, and drives it. It runs no goal or prompt, takes no automatic steering, notice or goal resume, and the
