@@ -151,6 +151,11 @@ export type LaneConversation = {
    */
   readonly todos?: readonly LaneTodoPhase[];
   /**
+   * The omo session these entries are of. It changes when the lane's terminal switches to another session, whose
+   * entries then replace those shown. Only from a runner that announced it.
+   */
+  readonly session?: string;
+  /**
    * The closed session a new lane can fork on the runner's machine, and the `tokens` of context it ended with, where
    * its file says so. Only the supervisor asks for it, before it continues a closed lane; absent when omo cannot fork
    * it, and never in an answer to the app.

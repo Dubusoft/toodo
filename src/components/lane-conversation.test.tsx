@@ -796,6 +796,30 @@ describe("LaneConversation", () => {
     expect(conversation).toHaveTextContent(/Add the Conversation tab\..*Reading lane-view\.tsx first\..*grep.*bash/);
   });
 
+  it("shows only the new session's entries once the lane's terminal switched sessions, though some are in both", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const view = watchIntersections();
+    const window = { more: false, state: "idle" } as const;
+    const reads = servePaged(
+      (): LaneConversationReply => ({ ok: true, conversation: { entries: [], more: false, state: null } }),
+      { ok: true, conversation: { ...window, session: "s1", entries: [plan, search], more: true, older: 2048 } },
+      { ok: true, conversation: { ...window, session: "s2", entries: [] } },
+      { ok: true, conversation: { ...window, session: "s3", entries: [plan, build] } },
+    );
+    const { queryClient } = renderConversation();
+    const conversation = await screen.findByRole("region", { name: "Conversation of ap-7-1" });
+    expect(await within(conversation).findByText("grep")).toBeInTheDocument();
+
+    await act(() => queryClient.refetchQueries());
+    await waitFor(() => expect(within(conversation).queryByText("grep")).toBeNull());
+    await act(() => queryClient.refetchQueries());
+    expect(await within(conversation).findByText("bash")).toBeInTheDocument();
+    expect(within(conversation).queryByText("grep")).toBeNull();
+    // The offset of the first session's older entries means nothing in the new one's file.
+    act(() => view.see());
+    expect(reads.filter((path) => path.includes("?before="))).toEqual([]);
+  });
+
   it("reads earlier pages by itself, one at a time, while the entries do not fill the view, though no more is said", async () => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
     // A view 400px high, and 100px for each entry it shows: four fit without scrolling.

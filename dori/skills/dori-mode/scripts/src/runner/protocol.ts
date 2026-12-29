@@ -141,6 +141,12 @@ export const LANE_CONVERSATION_FORK_FEATURE = "lane-conversation-fork-v1";
  * to a connection that announced it, as an older runner refuses both.
  */
 export const LANE_SESSIONS_FEATURE = "lane-sessions-v1";
+/**
+ * A runner that accepts `sessionId` and then names the session a conversation was read from (`session`), which
+ * changes when the lane's terminal switches sessions. A supervisor that does not ask never gets it, which an older one
+ * refuses.
+ */
+export const LANE_CONVERSATION_SESSION_FEATURE = "lane-conversation-session-v1";
 /** The runner clears published questions when the supervisor opts in through `hello.ok`. */
 export const LANE_ASKING_FEATURE = "lane-asking-v1";
 /** Only a supervisor answering with `trackActivity` receives live, unjournaled lane activity. */
@@ -221,7 +227,7 @@ export const RUNNER_FEATURES: readonly string[] = [
   LANE_CONVERSATION_TOOL_TITLE_FEATURE, LANE_CONVERSATION_TOOL_PROGRESS_FEATURE, LANE_CONVERSATION_ENTRY_TIME_FEATURE,
   LANE_CONVERSATION_THINKING_TIME_FEATURE, LANE_CONVERSATION_STATUS_FEATURE, LANE_CONVERSATION_LIVE_THOUGHT_FEATURE,
   LANE_CONVERSATION_THINKING_TEXT_FEATURE, LANE_CONVERSATION_OLDER_FEATURE, LANE_TOOL_OUTPUT_FEATURE,
-  LANE_CONVERSATION_FORK_FEATURE, LANE_SESSIONS_FEATURE,
+  LANE_CONVERSATION_FORK_FEATURE, LANE_SESSIONS_FEATURE, LANE_CONVERSATION_SESSION_FEATURE,
   LANE_ASKING_FEATURE,
   LANE_PROMPT_ANSWER_FEATURE, LANE_DIR_FEATURE, LANE_ACTIVITY_FEATURE,
   LANE_QUESTION_RESPONSE_FEATURE, LANE_QUESTION_DISMISS_FEATURE, LANE_QUESTION_CLOSED_FEATURE,

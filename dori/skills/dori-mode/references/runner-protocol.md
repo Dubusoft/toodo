@@ -107,7 +107,7 @@ with `LANE_ATTACH_UNMANAGED`.
 A verified `cmd.result` carries `result` per command type: `lane.start` and `lane.recover` `{pane, tab, startup?:
 {verdict, detail}}` (plus `relaunched`, `resumed` for recover), `lane.adopt` `{pane, tab, tokenFile}`, `lane.stop` and
 `lane.close` `{closed: pane|none, gone}` (with `keepOutput`, sent only to a runner that announced `lane-keep-output-v1`, the lane's output directory stays), `lane.pause` `{goal?, working?, stopped?}`, `lane.resume` `{goal, execution?}` (`/goal resume`, then `/resume` when the pane shows omo's Esc-paused footer, then the turn read back: `running` or `held`),
-`lane.send` `{delivery, refusal?}` (omo lanes use `omo thread send --mode auto` in the lane's cwd, unchanged byte for byte and keyed by `cmdId` less its `:<attempt>` for retries. Acceptance means `delivered`; a missing session, error or timeout returns `{delivery: failed, refusal: "RUNNER_LANE_RPC_ONLY <key> not typed: <reason>"}`. Only a known non-omo command or `DORI_LANE_SEND_RPC=off` permits pane delivery), `lane.notify` `{}`, `lane.attach` `{dir}`, `lane.git` `{code, out, err}` (each capped at 4 KiB),
+`lane.send` `{delivery, refusal?}` (omo lanes use `omo thread send --mode auto` in the lane's cwd, to the session the lane has open now, unchanged byte for byte and keyed by `cmdId` less its `:<attempt>` for retries; a key omo took for another session of the lane is replaced by one of this session. Acceptance means `delivered`; a missing session, error or timeout returns `{delivery: failed, refusal: "RUNNER_LANE_RPC_ONLY <key> not typed: <reason>"}`. Only a known non-omo command or `DORI_LANE_SEND_RPC=off` permits pane delivery), `lane.notify` `{}`, `lane.attach` `{dir}`, `lane.git` `{code, out, err}` (each capped at 4 KiB),
 `lane.answer` `{outcome, detail?}` (`answered`: the prompt's keys were pressed and it left the screen; `stale`: no prompt, or another one, shows, so nothing was pressed; `invalid`: the prompt cannot take the answer, or the lane is web-manual and the answer not its owner's; `failed`: the pane refused the keys, or the prompt still shows after them),
 `lane.observe` `{status}`, `guard.kill` `{killed [{pid, lane?, comm, rssKb}]}`. A runner effect that only returns a
 detail sends no `result`.
@@ -1030,6 +1030,9 @@ supervisor asks before it continues a closed lane for the owner (`scripts/src/la
 own omo process listed them (`scripts/src/lane-sessions.ts`), and accepts `session` on `q.lane.conversation`, one of
 those, to read its file. The supervisor records a closed lane from them (`scripts/src/session-record.ts`) and sends
 neither to any other connection; such a lane, or one without a list, is recorded from its newest session alone.
+A runner announces `lane-conversation-session-v1` when it accepts `sessionId` and then names the omo session the answer
+was read from (`session`). It is the one the lane has open now, also after its terminal switched sessions, and the app
+starts over with the new session's entries when it changes. The supervisor asks on every read of such a connection only.
 The query `q.lane.dir {key, path}` grows the same way: a runner announces `lane-dir-v1` when it lists folder `path`
 ("" for the folder itself) of lane `key`'s working folder for the web app's `@` mention, without hidden entries and what
 git ignores there, refusing a path that leaves the working folder (`RUNNER_LANE_DIR_NOT_FOUND`, through a link too) or

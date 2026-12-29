@@ -383,8 +383,9 @@ const QUERY_GUARDS: { readonly [T in QueryType]: (v: unknown) => boolean } = {
   "q.lane.conversation": (v) => isObj(v)
     && onlyKeys(v, [
       "version", "live", "thinking", "liveThought", "thinkingText", "status", "entries", "more", "older", "todos", "state",
-      "fork",
+      "fork", "session",
     ])
+    && optStr(v.session)
     && (v.fork === undefined || (isObj(v.fork) && onlyKeys(v.fork, ["session", "tokens"]) && isStr(v.fork.session)
       && (v.fork.tokens === undefined || isCount(v.fork.tokens))))
     && (v.todos === undefined || listOf(v.todos, isTodoPhase))
@@ -566,7 +567,7 @@ export const laneOps = (call: RunnerCall, deps: { readonly now: () => number; re
         try { stream = (await call.laneConversationStreamSupported?.(label)) ?? false; } catch { stream = false; }
       }
       const pages = {
-        ...(older ? { olderPages: true } : {}), ...(outputOnDemand ? { outputOnDemand: true } : {}), ...(session === undefined ? {} : { session }),
+        sessionId: true, ...(older ? { olderPages: true } : {}), ...(outputOnDemand ? { outputOnDemand: true } : {}), ...(session === undefined ? {} : { session }),
       };
       try {
         return await query(label, "q.lane.conversation", before !== undefined

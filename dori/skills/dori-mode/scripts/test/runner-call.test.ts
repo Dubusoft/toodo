@@ -21,7 +21,7 @@ const setup = (over: {
   toolProgress?: boolean; entryTime?: boolean; thinkingTime?: boolean; sessionStatus?: boolean; liveThought?: boolean;
   thinkingText?: boolean; older?: boolean; toolOutput?: boolean; promptAnswer?: boolean; questionResponse?: boolean;
   questionDismiss?: boolean;
-  keepOutput?: boolean; ownerInput?: boolean; sessions?: boolean;
+  keepOutput?: boolean; ownerInput?: boolean; sessions?: boolean; sessionId?: boolean;
 } = {}) => {
   const sent: { label: string; type: string; body: Record<string, unknown> }[] = [];
   const controls: { label: string; type: string; body: Record<string, unknown> }[] = [];
@@ -47,6 +47,7 @@ const setup = (over: {
       laneConversationOlderSupported: () => over.older ?? false,
       laneToolOutputSupported: () => over.toolOutput ?? false,
       laneSessionsSupported: () => over.sessions ?? false,
+      laneConversationSessionSupported: () => over.sessionId ?? false,
       lanePromptAnswerSupported: () => over.promptAnswer ?? false,
       laneQuestionResponseSupported: () => over.questionResponse ?? false,
       laneQuestionDismissSupported: () => over.questionDismiss ?? false,
@@ -369,6 +370,17 @@ test("a lane's sessions are listed, and one of them read, only over a connection
   void current.calls.query("box", "q.lane.sessions", { key: "a" }).catch(() => undefined);
   void current.calls.query("box", "q.lane.conversation", one).catch(() => undefined);
   expect(current.controls.map((c) => c.body)).toEqual([{ key: "a", qid: "q:1000:1" }, { ...one, qid: "q:1000:2" }]);
+});
+
+test("a q.lane.conversation asks which session it reads only of a connection that announced it", async () => {
+  const ask = { key: "a", sessionId: true };
+  const older = setup({ conversation: true });
+  void older.calls.query("box", "q.lane.conversation", ask).catch(() => undefined);
+  const current = setup({ conversation: true, sessionId: true });
+  void current.calls.query("box", "q.lane.conversation", ask).catch(() => undefined);
+  expect([...older.controls, ...current.controls].map((c) => c.body)).toEqual([
+    { key: "a", qid: "q:1000:1" }, { ...ask, qid: "q:1000:1" },
+  ]);
 });
 
 test("a lane.close's keepOutput reaches only a runner that announced lane-keep-output-v1; any other still closes the lane", async () => {

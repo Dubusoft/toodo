@@ -7,7 +7,7 @@ import { infoOf, sessionRuntime } from "./runtime/index.ts";
 
 export type Proc = { readonly pid: number; readonly ppid: number; readonly cmd: string };
 export type SessionHit = {
-  readonly id: string; readonly via: "argv" | "child-env" | "start-time" | "session-file" | "none"; readonly pid?: number; readonly dir?: string;
+  readonly id: string; readonly via: "argv" | "child-env" | "start-time" | "session-file" | "lane-list" | "none"; readonly pid?: number; readonly dir?: string;
 };
 
 const AGENT = /senpi\/dist\/bundle\/cli\.js|(^|\/)omo(\s|$)/;
@@ -148,7 +148,7 @@ export const sessionFileHome = (sessionsDir: string, id: string, cwd: string, fs
  * What `resolveSession` reads through. `platform` is the host OS of the process table; only win32 changes anything (a
  * Windows command line, and no `ps`), and callers that do not pass it are resolved as on POSIX.
  */
-type SessionDeps = {
+export type SessionDeps = {
   readonly run: Runner; readonly sessionsDir: string; readonly listDir?: (dir: string) => readonly string[]; readonly platform?: string;
 };
 
