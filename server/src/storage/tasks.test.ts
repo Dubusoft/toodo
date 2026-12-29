@@ -64,9 +64,10 @@ test("Notes are kept in order with their time and deleted with their task", () =
   storage.addTaskNote(task, "progress", "Chose PKCE");
   storage.setClock(() => 300);
   const noted = storage.addTaskNote(task, "blocker", "No test account");
+  const open = { decidedBy: null, closedAt: null, closedBy: null, closedNote: null };
   const expected = [
-    { kind: "progress", body: "Chose PKCE", at: 200 },
-    { kind: "blocker", body: "No test account", at: 300 },
+    { ...open, id: 1, author: "toodo", kind: "progress", body: "Chose PKCE", at: 200 },
+    { ...open, id: 2, author: "agent", kind: "blocker", body: "No test account", at: 300 },
   ] as const;
   expect(noted.notes).toEqual(expected);
   expect(storage.listAllTasks()[0].notes).toEqual(expected);

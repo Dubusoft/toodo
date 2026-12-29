@@ -50,8 +50,17 @@ export type NoteKind = "progress" | "blocker" | "decision";
 
 export const NOTE_KINDS: readonly NoteKind[] = ["progress", "blocker", "decision"];
 
-/** A note an agent left on a task while working on it. */
+export type NoteAuthor = "user" | "agent" | "toodo";
+export type DecidedBy = "owner" | "agent";
+
 export type TaskNote = {
+  readonly id: number;
+  readonly author: NoteAuthor | null;
+  readonly decidedBy: DecidedBy | null;
+  readonly closedAt: number | null;
+  /** The replacement decision's note id; null for a withdrawal or resolution. */
+  readonly closedBy: number | null;
+  readonly closedNote: string | null;
   readonly kind: NoteKind;
   /** Non-empty Markdown. */
   readonly body: string;

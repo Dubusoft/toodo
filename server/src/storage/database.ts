@@ -509,6 +509,37 @@ export const MIGRATIONS: readonly string[] = [
   CREATE TRIGGER task_document_search_deleted AFTER DELETE ON task_documents BEGIN
     DELETE FROM task_document_search WHERE rowid = OLD.id;
   END;`,
+  // 92: leave old authors unknown. Preserve openBlocker's old verdict, including note order by id,
+  // strict resume times and the latest pause after work started, regardless of its reason.
+  `ALTER TABLE task_notes ADD COLUMN author TEXT CHECK (author IN ('user', 'agent', 'toodo'));
+  ALTER TABLE task_notes ADD COLUMN decided_by TEXT
+    CHECK (decided_by IS NULL OR (kind = 'decision' AND decided_by IN ('owner', 'agent')));
+  ALTER TABLE task_notes ADD COLUMN closed_at INTEGER CHECK (closed_at IS NULL OR kind <> 'progress');
+  ALTER TABLE task_notes ADD COLUMN closed_by INTEGER REFERENCES task_notes (id) ON DELETE SET NULL
+    CHECK (closed_by IS NULL OR (kind = 'decision' AND closed_at IS NOT NULL));
+  ALTER TABLE task_notes ADD COLUMN closed_note TEXT CHECK (closed_note IS NULL OR closed_at IS NOT NULL);
+  ALTER TABLE task_notes ADD COLUMN effect_key TEXT;
+  CREATE UNIQUE INDEX task_notes_effect_key ON task_notes (task_id, effect_key) WHERE effect_key IS NOT NULL;
+
+  UPDATE task_notes AS b SET closed_at = (
+    SELECT max(b.at, min(at)) FROM (
+      SELECT n.at FROM task_notes n WHERE n.task_id = b.task_id AND n.id > b.id
+      UNION ALL
+      SELECT e.at FROM task_events e WHERE e.task_id = b.task_id AND e.at > b.at
+        AND (e.status = 'in_progress' OR (e.status = 'done' AND
+          EXISTS (SELECT 1 FROM tasks t WHERE t.id = b.task_id AND t.status = 'done')))
+    )
+  ) WHERE kind = 'blocker';
+  UPDATE task_notes AS b SET closed_at = at WHERE kind = 'blocker' AND closed_at IS NULL
+    AND EXISTS (SELECT 1 FROM tasks t WHERE t.id = b.task_id AND t.status = 'done');
+  UPDATE task_notes AS b SET closed_at = at WHERE kind = 'blocker' AND closed_at IS NULL
+    AND EXISTS (SELECT 1 FROM tasks t WHERE t.id = b.task_id AND t.status = 'planned')
+    AND b.at = (SELECT CASE WHEN e.status = 'planned' THEN e.at END FROM task_events e
+      WHERE e.task_id = b.task_id AND e.status <> 'done' ORDER BY e.id DESC LIMIT 1)
+    AND EXISTS (SELECT 1 FROM task_events e WHERE e.task_id = b.task_id AND e.status = 'in_progress')
+    AND NOT EXISTS (SELECT 1 FROM task_dependencies d JOIN tasks p ON p.id = d.depends_on_id
+      JOIN workspaces w ON w.id = p.workspace_id WHERE d.task_id = b.task_id AND p.status <> 'done'
+        AND p.archived_at IS NULL AND w.archived_at IS NULL);`,
 ];
 
 /** The schema version this server reads and writes. */

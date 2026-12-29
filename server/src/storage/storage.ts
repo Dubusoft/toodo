@@ -69,6 +69,8 @@ export class Storage {
   readonly setTaskLabels = tasks.setTaskLabels.bind(null, this);
   readonly setTaskRefs = tasks.setTaskRefs.bind(null, this);
   readonly addTaskNote = tasks.addTaskNote.bind(null, this);
+  readonly writeTaskNote = tasks.writeTaskNote.bind(null, this);
+  readonly closeTaskNote = tasks.closeTaskNote.bind(null, this);
 
   readonly putDocument = documents.putDocument.bind(null, this);
   readonly readDocument = documents.readDocument.bind(null, this);

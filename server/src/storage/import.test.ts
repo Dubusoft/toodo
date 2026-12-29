@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { exportTo, stageBackup } from "./backup.ts";
+import { exportTo, restore, stageBackup } from "./backup.ts";
 import { IMPORTED_TABLES, SKIPPED_TABLES, importBackup } from "./import.ts";
 import { insertTask, insertWorkspace, openMemoryDatabase } from "./testing.ts";
 
@@ -102,6 +102,26 @@ test("imports next to the data here with ids after every used one", () => {
   ).toEqual([{ rowid: 3 }]);
   expect(count(server, "SELECT count(*) FROM devices")).toBe(0);
   expect(insertTask(server, site, "Next task")).toBe(5);
+});
+
+test("replacement decisions keep their links across import and restore, including gaps in note ids", () => {
+  using server = openMemoryDatabase();
+  insertTask(server, insertWorkspace(server, "Existing"), "Local");
+  server.run("INSERT INTO task_notes (id, task_id, kind, body, at) VALUES (7, 1, 'progress', 'Draft', 0)");
+  const backup = staged((other) => {
+    desktopData(other);
+    other.run(`INSERT INTO task_notes (id, task_id, kind, body, at, closed_at, closed_by, effect_key) VALUES
+      (3, 1, 'decision', 'Use blue', 1, 2, 7, 'first'), (7, 1, 'decision', 'Use green', 2, NULL, NULL, 'next')`);
+  });
+  const links = () => server.query(
+    "SELECT id, task_id, closed_by, effect_key FROM task_notes WHERE kind = 'decision' ORDER BY id",
+  ).values();
+  importBackup(server, backup);
+  expect(links()).toEqual([[10, 2, 14, "first"], [14, 2, null, "next"]]);
+  expect(server.query("PRAGMA foreign_key_check").all()).toEqual([]);
+  restore(server, backup);
+  expect(links()).toEqual([[3, 1, 7, "first"], [7, 1, null, "next"]]);
+  expect(server.query("PRAGMA foreign_key_check").all()).toEqual([]);
 });
 
 test("documents move along with their task, get new ids, and can be searched", () => {

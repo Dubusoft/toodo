@@ -6,6 +6,7 @@ import type { TaskStatus } from "../domain/status.ts";
 import type { Storage } from "./storage.ts";
 import { allTasks, withDependencyErrors } from "./task-query.ts";
 import { invalidData, parseTaskStatus } from "./task-rows.ts";
+import { LIVE_PREREQUISITE } from "./task-sql.ts";
 
 export type StatusCursor = { readonly statusChange: number; readonly adoption: number };
 export type StatusChange = {
@@ -28,6 +29,28 @@ export function recordEvent(db: Database, event: {
     [event.task, event.status, event.resolution ?? null, event.at, event.reason ?? null]);
   db.run("UPDATE tasks SET wait_until = NULL, wait_status = NULL WHERE id = ?1 AND wait_until IS NOT NULL",
     [event.task]);
+  if (event.status === "in_progress" || event.status === "done") {
+    db.run("UPDATE task_notes SET closed_at = ? WHERE task_id = ? AND kind = 'blocker' AND closed_at IS NULL",
+      [event.at, event.task]);
+  }
+  if (event.status === "done") closeDependencyBlockers(db, { prerequisite: event.task }, event.at);
+}
+
+/** A server blocker records unmet prerequisites, including after a wait. For pre-92 notes require
+ * the matching pause event as well as its text: a person could have written the same words. */
+export function closeDependencyBlockers(
+  db: Database, affected: { prerequisite: TaskId } | { task: TaskId }, at: number,
+): void {
+  const [condition, id] = "task" in affected
+    ? ["b.task_id = ?1", affected.task]
+    : ["b.task_id IN (SELECT task_id FROM task_dependencies WHERE depends_on_id = ?1)", affected.prerequisite];
+  db.run(`UPDATE task_notes AS b SET closed_at = ?2
+    WHERE ${condition} AND b.kind = 'blocker' AND b.closed_at IS NULL
+      AND (b.author = 'toodo' OR (b.author IS NULL AND EXISTS (
+        SELECT 1 FROM task_events e WHERE e.task_id = b.task_id AND e.at = b.at AND e.status = 'planned'
+          AND e.reason GLOB 'Waiting on *' AND b.body = 'Paused: w' || substr(e.reason, 2))))
+      AND NOT EXISTS (SELECT 1 FROM task_dependencies d JOIN tasks prerequisite ON prerequisite.id = d.depends_on_id
+        WHERE d.task_id = b.task_id AND prerequisite.status <> 'done' AND ${LIVE_PREREQUISITE})`, [id, at]);
 }
 
 export function statusCursor(storage: Storage): StatusCursor {

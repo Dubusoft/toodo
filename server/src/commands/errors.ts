@@ -117,6 +117,7 @@ function storageCode(failure: StorageFailure): CommandErrorCode {
     case "chat_form_not_found":
     case "chat_attachment_not_found":
     case "task_attachment_not_found":
+    case "document_not_found":
       return "notFound";
     case "transition":
       return "invalidTransition";
@@ -141,6 +142,8 @@ function storageCode(failure: StorageFailure): CommandErrorCode {
     case "chat_actions_closed":
     case "chat_attachment_not_free":
     case "chat_handle_refused":
+    case "documents_full":
+    case "note_rejected":
       return "rejected";
     case "self_relation":
     case "plan_link_out_of_range":
@@ -149,6 +152,7 @@ function storageCode(failure: StorageFailure): CommandErrorCode {
     case "chat_decided_invalid":
     case "chat_effect_conflict":
     case "invalid_backup":
+    case "document_invalid":
       return "invalidInput";
     case "invalid_data":
     case "backup_check_failed":

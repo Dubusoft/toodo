@@ -9,6 +9,7 @@ export type StorageFailure =
    * one of its tasks: deleting the prerequisite would make the dependent ready. */
   | { readonly kind: "workspace_has_dependents"; readonly workspace: number; readonly task: number; readonly dependsOn: number }
   | { kind: "task_not_found"; task: number }
+  | { readonly kind: "note_rejected"; readonly problem: string }
   /** Only an archived task can be restored or purged. */
   | { readonly kind: "task_not_archived"; readonly task: number }
   /** Only an archived workspace can be restored or purged. */
@@ -125,6 +126,8 @@ function describe(failure: StorageFailure): string {
     }
     case "task_not_found":
       return `task ${failure.task} does not exist`;
+    case "note_rejected":
+      return failure.problem;
     case "task_not_archived":
       return `task ${failure.task} is not archived; delete it first (deleting archives it), then restore or purge it from the archive`;
     case "workspace_not_archived":

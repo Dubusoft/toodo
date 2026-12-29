@@ -1,7 +1,7 @@
 import type { Database } from "bun:sqlite";
 import type { NewCriterion } from "../domain/criteria.ts";
 import { taskId } from "../domain/model.ts";
-import type { NoteKind, Task, TaskId } from "../domain/model.ts";
+import type { DecidedBy, NoteAuthor, NoteKind, Task, TaskId, TaskNote } from "../domain/model.ts";
 import { insertCriteria } from "./criteria.ts";
 import { StorageError } from "./errors.ts";
 import { linkRelated } from "./search.ts";
@@ -125,16 +125,84 @@ export function setTaskRefs(storage: Storage, id: TaskId, refs: readonly string[
   }, "deferred");
 }
 
-export function addNote(db: Database, id: TaskId, note: { readonly kind: NoteKind; readonly body: string; readonly at: number }): void {
-  const { changes } = db.run(`INSERT INTO task_notes (task_id, kind, body, at)
-    SELECT id, ?2, ?3, ?4 FROM tasks WHERE id = ?1`, [id, note.kind, note.body, note.at]);
+export type NewNote = {
+  readonly kind: NoteKind;
+  readonly body: string;
+  readonly author: NoteAuthor;
+  readonly decidedBy?: DecidedBy | null;
+  readonly supersedes?: number | null;
+  readonly effectKey?: string | null;
+};
+
+function insertNote(db: Database, id: TaskId, note: NewNote, at: number): number {
+  const { changes, lastInsertRowid } = db.run(`INSERT INTO task_notes
+    (task_id, kind, body, at, author, decided_by, effect_key)
+    SELECT id, ?2, ?3, ?4, ?5, ?6, ?7 FROM tasks WHERE id = ?1`,
+    [id, note.kind, note.body, at, note.author, note.decidedBy ?? null, note.effectKey ?? null]);
   if (changes === 0) throw new StorageError({ kind: "task_not_found", task: id });
+  return Number(lastInsertRowid);
+}
+
+/** Automatic note in the transaction that recorded the corresponding task change. */
+export function addNote(db: Database, id: TaskId, note: Pick<TaskNote, "kind" | "body" | "at">): void {
+  insertNote(db, id, { ...note, author: "toodo" }, note.at);
+}
+
+export type NoteWrite = { readonly task: Task; readonly note: TaskNote; readonly changed: boolean };
+
+function noteRejected(problem: string): never {
+  throw new StorageError({ kind: "note_rejected", problem });
+}
+
+export function writeTaskNote(storage: Storage, id: TaskId, input: NewNote): NoteWrite {
+  const { db } = storage;
+  return storage.transaction(() => {
+    if (input.effectKey != null) {
+      const existing = db.query<{ id: number }, [number, string]>(
+        "SELECT id FROM task_notes WHERE task_id = ? AND effect_key = ?",
+      ).get(id, input.effectKey);
+      if (existing) {
+        const task = requireTask(db, id);
+        return { task, note: task.notes.find((n) => n.id === existing.id)!, changed: false };
+      }
+    }
+    if (input.kind !== "decision" && (input.decidedBy != null || input.supersedes != null)) {
+      noteRejected("only decisions take decided_by or supersedes; use kind decision or omit both fields");
+    }
+    const at = storage.now();
+    const next = insertNote(db, id, input, at);
+    if (input.supersedes != null) {
+      // Bun's change count can include pending writes by the search index.
+      const replaced = db.query(`UPDATE task_notes SET closed_at = ?1, closed_by = ?2
+        WHERE task_id = ?3 AND id = ?4 AND id <> ?2 AND kind = 'decision' AND closed_at IS NULL
+        RETURNING id`).get(at, next, id, input.supersedes);
+      if (!replaced) {
+        noteRejected(`note ${input.supersedes} is not an open decision of task ${id}; ` +
+          `choose an open decision from get_task ${id} or omit supersedes to add a new decision`);
+      }
+    }
+    const task = requireTask(db, id);
+    return { task, note: task.notes.at(-1)!, changed: true };
+  }, "immediate");
 }
 
 export function addTaskNote(storage: Storage, id: TaskId, kind: NoteKind, body: string): Task {
-  const at = storage.now();
+  // Automatic blockers use addNote inside their own transaction, never this legacy entry point.
+  return writeTaskNote(storage, id, { kind, body, author: kind === "blocker" ? "agent" : "toodo" }).task;
+}
+
+export function closeTaskNote(storage: Storage, id: TaskId, noteId: number, text: string | null = null): TaskNote {
   return storage.transaction(() => {
-    addNote(storage.db, id, { kind, body, at });
-    return requireTask(storage.db, id);
-  }, "deferred");
+    const note = requireTask(storage.db, id).notes.find((n) => n.id === noteId);
+    if (!note) noteRejected(`task ${id} has no note ${noteId}; choose a note from get_task ${id}`);
+    if (note.kind === "progress") {
+      noteRejected(`progress notes cannot be closed; choose an open blocker or decision from get_task ${id}`);
+    }
+    if (note.closedAt !== null) {
+      noteRejected(`note ${noteId} is already closed; use get_task ${id} to see its resolution or add a new note`);
+    }
+    const closedAt = storage.now();
+    storage.db.run("UPDATE task_notes SET closed_at = ?, closed_note = ? WHERE id = ?", [closedAt, text, noteId]);
+    return { ...note, closedAt, closedNote: text };
+  }, "immediate");
 }

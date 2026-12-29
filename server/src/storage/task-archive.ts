@@ -3,6 +3,7 @@ import { taskId } from "../domain/model.ts";
 import type { Task, TaskId, WorkspaceId } from "../domain/model.ts";
 import { StorageError } from "./errors.ts";
 import type { Storage } from "./storage.ts";
+import { closeDependencyBlockers } from "./task-events.ts";
 import { ensureAcyclic, loadTasks, requireTask } from "./task-query.ts";
 
 type ArchiveRow = { readonly archived_at: number | null };
@@ -17,6 +18,7 @@ export function archiveTask(storage: Storage, id: TaskId): void {
   storage.transaction(() => {
     requireTask(storage.db, id);
     storage.db.run("UPDATE tasks SET archived_at = ?2 WHERE id = ?1", [id, at]);
+    closeDependencyBlockers(storage.db, { prerequisite: id }, at);
   }, "deferred");
 }
 
@@ -85,7 +87,15 @@ export function reviewTasks(storage: Storage): Task[] {
 }
 
 export function deleteTask(storage: Storage, id: TaskId): void {
-  if (storage.db.run("DELETE FROM tasks WHERE id = ?1", [id]).changes === 0) {
-    throw new StorageError({ kind: "task_not_found", task: id });
-  }
+  const { db } = storage;
+  storage.transaction(() => {
+    const dependents = db.query<{ task_id: number }, [TaskId]>(
+      "SELECT task_id FROM task_dependencies WHERE depends_on_id = ?",
+    ).all(id);
+    if (db.run("DELETE FROM tasks WHERE id = ?1", [id]).changes === 0) {
+      throw new StorageError({ kind: "task_not_found", task: id });
+    }
+    const at = storage.now();
+    for (const row of dependents) closeDependencyBlockers(db, { task: taskId(row.task_id) }, at);
+  }, "deferred");
 }
