@@ -732,7 +732,10 @@ The MCP server has 53 tools:
   date among them). `order` is `id` (the default: the newest matches by ascending ID),
   `unblocks` (what to start next: work due soonest freed first, then the most tasks
   freed), or `due` (the task's own due date, none last); `brief: true` lists only the
-  fields needed to choose, with links as IDs.
+  fields needed to choose, with links as IDs. `search_tasks` replies
+  `{ "tasks": [...], "omitted": [...] }` in at most 20,000 characters: each task carries an
+  `excerpt` of its conclusion or of the text that matched, and `omitted` lists the IDs of
+  the tasks that did not fit.
 - Planning: `create_task`, `create_plan`, `update_task`, `move_task`, `add_dependency`,
   `remove_dependency`, `add_related`, `remove_related`, `add_criterion`,
   `remove_criterion`.

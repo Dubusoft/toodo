@@ -16,6 +16,7 @@ import { taskAttachments } from "../../storage/chat-attachments.ts";
 import { StorageError } from "../../storage/errors.ts";
 import type { Storage } from "../../storage/storage.ts";
 import type { TaskSummary } from "../../storage/task-query.ts";
+import { excerpt, type Excerpt } from "./excerpt.ts";
 import type * as R from "./requests.ts";
 import { storedTask } from "./workspaces.ts";
 
@@ -301,7 +302,21 @@ export type SearchHit = {
   dependents: number[];
   /** Related tasks, which neither wait on this task nor block it. */
   related: number[];
+  /** Its conclusion, or without one the part of its text that matched. */
+  excerpt: Excerpt | null;
 };
+
+/** What search_tasks replies: at most `SEARCH_REPLY_CHARS` characters as JSON. */
+export type SearchResult = {
+  /** The tasks found, best match first. */
+  tasks: SearchHit[];
+  /** The IDs of the tasks found that did not fit, best match first. */
+  omitted: number[];
+};
+
+/** How long the reply of search_tasks may be: room for the default 20 hits, which take some 600
+ * characters each. */
+export const SEARCH_REPLY_CHARS = 20_000;
 
 /** A task with its whole history and its links, as get_task returns it. */
 export type TaskDetails = {
@@ -377,24 +392,6 @@ export class Links {
     return ascending(this.#related.get(id) ?? []);
   }
 
-  /** `task`, one of the tasks asked about, as search_tasks finds it. */
-  hit(task: Task): SearchHit {
-    const { id } = task;
-    return {
-      id,
-      workspaceId: task.workspaceId,
-      workspace: this.workspace(task),
-      taskType: task.taskType,
-      title: task.title,
-      status: task.status,
-      resolution: task.resolution,
-      refs: [...task.refs],
-      dependsOn: [...task.dependsOn],
-      dependents: this.dependents(id),
-      related: this.related(id),
-    };
-  }
-
   /** The tasks `task` depends on that keep it from starting: those not done yet. */
   blockedBy(task: Task): TaskLink[] {
     return blockedByOf(this.tasks, task);
@@ -414,9 +411,25 @@ function taskNumber(query: string): TaskId | null {
   return parsed <= BigInt(Number.MAX_SAFE_INTEGER) ? taskId(Number(parsed)) : null;
 }
 
-/** Tasks matching the query, best match first, each with its links. A query that is a task
- * number puts that task first, in any workspace, ahead of the text matches. */
-export function searchTasks(storage: Storage, request: ReturnType<typeof R.searchTasks>): SearchHit[] {
+/** The hits that fit in a reply of `SEARCH_REPLY_CHARS` characters, and the IDs of the others. */
+function fitting(hits: readonly SearchHit[]): SearchResult {
+  const result: SearchResult = { tasks: [], omitted: [] };
+  let room = SEARCH_REPLY_CHARS - JSON.stringify({ tasks: [], omitted: hits.map((hit) => hit.id) }).length;
+  for (const hit of hits) {
+    const length = JSON.stringify(hit).length + 1;
+    if (length <= room) {
+      room -= length;
+      result.tasks.push(hit);
+    } else {
+      result.omitted.push(hit.id);
+    }
+  }
+  return result;
+}
+
+/** Tasks matching the query, best match first, each with its links and an excerpt. A query that
+ * is a task number puts that task first, in any workspace, ahead of the text matches. */
+export function searchTasks(storage: Storage, request: ReturnType<typeof R.searchTasks>): SearchResult {
   if (trim(request.query) === "") throw invalidInput("query must contain a word");
   if (request.workspace_id !== null && storage.getWorkspace(workspaceId(request.workspace_id)) === null) {
     throw new StorageError({ kind: "workspace_not_found", workspace: request.workspace_id });
@@ -438,11 +451,24 @@ export function searchTasks(storage: Storage, request: ReturnType<typeof R.searc
     ids = [numbered, ...ids.filter((other) => other !== numbered)].slice(0, limit);
   }
   const links = new Links(storage, ids);
-  return ids.map((id) => {
+  return fitting(ids.map((id) => {
     const task = tasks.get(id);
     if (task === undefined) throw new StorageError({ kind: "task_not_found", task: id });
-    return links.hit(task);
-  });
+    return {
+      id,
+      workspaceId: task.workspaceId,
+      workspace: links.workspace(task),
+      taskType: task.taskType,
+      title: task.title,
+      status: task.status,
+      resolution: task.resolution,
+      refs: [...task.refs],
+      dependsOn: [...task.dependsOn],
+      dependents: links.dependents(id),
+      related: links.related(id),
+      excerpt: excerpt(task, request.query),
+    };
+  }));
 }
 
 /** A task with its history and the tasks it is linked to. */

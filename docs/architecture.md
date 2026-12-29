@@ -529,7 +529,11 @@ An agent can write a short summary of a period with the MCP tool `save_review_su
     (when fewer than the limit do) tasks containing at least half of the words, those with
     more words first, and
     results come best match first with their `depends_on`, `dependents`, and `related`
-    IDs. A task number alone (`431` or `#431`) puts that task first. `get_task` returns
+    IDs. A task number alone (`431` or `#431`) puts that task first. Each result has an
+    `excerpt` of up to 200 characters (`tools/excerpt.ts`): the start of its completion note,
+    else the part of a note or the description that matches, else the start of its newest
+    note or description. The reply, `{ "tasks", "omitted" }`, is at most 20,000 characters;
+    `omitted` lists the IDs of the tasks that did not fit. `get_task` returns
     one task with its whole history and its linked tasks. Search runs on `task_search`,
     an FTS5 table with the trigram tokenizer, ranked by bm25 with the title weighted
     highest; words shorter than three characters are matched with `LIKE`.

@@ -3,11 +3,13 @@ import { taskId } from "../../domain/model.ts";
 import { workspace } from "../../storage/storage-fixtures.ts";
 import { createTask } from "./create.ts";
 import { addNote } from "./edits.ts";
+import { EXCERPT_CHARS } from "./excerpt.ts";
 import {
   addRelated,
   currentTask,
   listTasks,
   removeRelated,
+  SEARCH_REPLY_CHARS,
   searchTasks,
   taskDetails,
   type BriefTask,
@@ -35,7 +37,7 @@ test("Search hits and task details carry history and links", () => {
   addNote(storage, "progress", R.addNote({ task_id: research.id, note: "Chose FTS5 over tantivy" }));
   storage.setTaskStatus(taskId(research.id), "in_progress");
   storage.concludeTask(taskId(research.id), "Too heavy for a desktop app", null);
-  const search = (query: string) => searchTasks(storage, R.searchTasks({ query }));
+  const search = (query: string) => searchTasks(storage, R.searchTasks({ query })).tasks;
   const get = (id: number) => taskDetails(storage, R.getTask({ id }).id);
 
   const hits = search("search");
@@ -108,7 +110,7 @@ test("Task details and search hits link only live tasks", () => {
     expect(toolFailure(() => get(missing)).kind).toBe("notFound");
   }
 
-  const [hit] = searchTasks(storage, R.searchTasks({ query: "API" }));
+  const [hit] = searchTasks(storage, R.searchTasks({ query: "API" })).tasks;
   expect([hit?.id, hit?.dependsOn, hit?.dependents, hit?.related]).toEqual([api.id, [schema.id, auth.id], [ui.id], [docs.id]]);
 });
 
@@ -264,13 +266,49 @@ test("Without a limit, list_tasks lists the newest 50 matching tasks and says wh
   expect(fullList(storage, { limit: 51 }).more).toBe(false);
 });
 
+test("A search hit shows the task's conclusion, else the text that matched, else its newest note", () => {
+  const { storage, ws } = storageWithWorkspace();
+  const create = createTaskIn(storage, ws.id);
+  const excerptOf = (query: string) => searchTasks(storage, R.searchTasks({ query })).tasks[0]?.excerpt;
+  const { id } = create("Storage layer");
+  const note = (kind: "progress" | "decision", body: string) => storage.addTaskNote(taskId(id), kind, body);
+
+  expect(excerptOf("storage")).toBeNull();
+  note("decision", `${"가".repeat(300)} chose\n\nRedis over Memcached ${"나".repeat(300)}`);
+  note("progress", "Measured the hit rate");
+  const matched = excerptOf("redis chose");
+  expect(matched?.from).toBe("decision");
+  expect(matched?.text).toMatch(/^…가+ chose Redis over Memcached 나+…$/);
+  expect(matched?.text).toHaveLength(EXCERPT_CHARS + 2);
+  expect(excerptOf("storage")).toEqual({ from: "progress", text: "Measured the hit rate" });
+
+  storage.setTaskStatus(taskId(id), "in_progress");
+  storage.concludeTask(taskId(id), "Not needed: reads are fast enough", null);
+  expect(excerptOf("redis")).toEqual({ from: "completionNote", text: "Not needed: reads are fast enough" });
+});
+
+test("A search reply stays within its length and lists the tasks that did not fit", () => {
+  const { storage, ws } = storageWithWorkspace();
+  const create = createTaskIn(storage, ws.id);
+  const ids = Array.from({ length: 30 }, (_, n) => {
+    const { id } = create("Wide");
+    storage.setTaskRefs(taskId(id), Array.from({ length: 4 }, (_, ref) => `${10 + n}-${ref}-${"x".repeat(400)}`));
+    return id;
+  });
+  const { tasks, omitted } = searchTasks(storage, R.searchTasks({ query: "wide", limit: 100 }));
+  const length = JSON.stringify({ tasks, omitted }).length;
+  expect(length).toBeLessThanOrEqual(SEARCH_REPLY_CHARS);
+  expect(length + JSON.stringify(tasks[0]).length).toBeGreaterThan(SEARCH_REPLY_CHARS);
+  expect([...tasks.map((task) => task.id), ...omitted]).toEqual(ids.toReversed());
+});
+
 test("A task number finds that task first in any workspace", () => {
   const { storage, ws } = storageWithWorkspace();
   const other = workspace(storage, "server");
   const numbered = createTaskIn(storage, other.id)("Deploy server");
   const number = String(numbered.id);
   const mention = createTaskIn(storage, ws.id)(`Follow up on ${number}`);
-  const ids = (request: object) => searchTasks(storage, R.searchTasks(request)).map((hit) => hit.id);
+  const ids = (request: object) => searchTasks(storage, R.searchTasks(request)).tasks.map((hit) => hit.id);
 
   expect(ids({ query: number })).toEqual([numbered.id, mention.id]);
   expect(ids({ query: ` #${number} `, workspace_id: ws.id })).toEqual([numbered.id]);
@@ -282,7 +320,7 @@ test("A task number finds that task first in any workspace", () => {
 test("A search limit of zero returns no tasks", () => {
   const { storage, ws } = storageWithWorkspace();
   createTaskIn(storage, ws.id)("Search schema");
-  const limited = (limit: number | null) => searchTasks(storage, R.searchTasks({ query: "schema", limit }));
+  const limited = (limit: number | null) => searchTasks(storage, R.searchTasks({ query: "schema", limit })).tasks;
 
   expect(limited(0)).toHaveLength(0);
   expect(limited(null)).toHaveLength(1);
@@ -327,7 +365,7 @@ test("Search leaves out archived tasks and tasks of archived workspaces", () => 
   createTaskIn(storage, other.id)("Avatar resize");
   storage.archiveWorkspace(other.id);
 
-  const hits = searchTasks(storage, R.searchTasks({ query: "avatar" }));
+  const hits = searchTasks(storage, R.searchTasks({ query: "avatar" })).tasks;
   expect(hits.map((hit) => hit.id)).toEqual([live.id]);
   expect(hits[0]?.related).toEqual([]);
 });
