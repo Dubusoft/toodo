@@ -169,6 +169,34 @@ describe("arguments", () => {
     expect((await announced("get_task", { id }, app)).changed).toEqual([]);
   });
 
+  test("a command that changes workspaces tells the open apps so once, and that tasks changed when theirs come or go", async () => {
+    const announced = async (command: string, args: unknown, headers: Record<string, string> = { [CLIENT_HEADER]: "app-1" }) => {
+      const stream = server.services.events.stream(null);
+      stream.ready();
+      const response = await server.fetch("POST", `/api/rpc/${command}`, { token: WEB, body: JSON.stringify(args), headers });
+      const events = stream.ready();
+      stream.close();
+      return { body: await response.json() as any, events: events.map((event) => [event.name, JSON.parse(event.data)]) };
+    };
+    const workspaces = ["workspaces-changed", { client: "app-1" }];
+    const tasks = ["tasks-changed", { workspaceId: null, client: "app-1" }];
+    const created = await announced("create_workspace", { workspace: { name: "shared" } });
+    expect(created.events).toEqual([workspaces]);
+    const { id } = created.body;
+    for (const [command, args, events] of [
+      ["update_workspace", { workspace: { ...created.body, name: "renamed" } }, [workspaces]],
+      ["delete_workspace", { id }, [workspaces, tasks]],
+      ["restore_workspace", { id }, [workspaces, tasks]],
+      ["purge_workspace", { id }, []],
+      ["delete_workspace", { id }, [workspaces, tasks]],
+      ["purge_workspace", { id }, [workspaces, tasks]],
+      ["list_workspaces", {}, []],
+    ] as const) {
+      expect({ command, events: (await announced(command, args)).events as unknown }).toEqual({ command, events });
+    }
+    expect((await announced("create_workspace", { workspace: { name: "unnamed app" } }, {})).events).toEqual([["workspaces-changed", { client: null }]]);
+  });
+
   test("missing options are null and a null body is no arguments", async () => {
     expect((await rpc("list_tasks", {})).status).toBe(200);
     expect((await rpc("list_workspaces", null)).status).toBe(200);

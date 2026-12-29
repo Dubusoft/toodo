@@ -149,6 +149,11 @@ export class Services implements Notifier {
     this.emit(EVENT_NAMES.workspacesChanged, null satisfies B.WorkspacesChanged);
   }
 
+  /** Announces workspaces a person changed in the app `client` (its `CLIENT_HEADER`). */
+  workspacesChangedInApp(client: string | null): void {
+    this.emit(EVENT_NAMES.workspacesChanged, { client } satisfies B.WorkspacesChanged);
+  }
+
   reviewSummaryChanged({ workspaceId, from, to }: B.ReviewSummaryChanged): void {
     this.emit(EVENT_NAMES.reviewSummaryChanged, { workspaceId, from, to } satisfies B.ReviewSummaryChanged);
   }

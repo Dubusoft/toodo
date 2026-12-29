@@ -1601,7 +1601,11 @@ export type Workspace = {
 
 export type WorkspaceId = number;
 
-export type WorkspacesChanged = null;
+/**
+ *  Workspaces changed, through any surface. Null unless a person made the change in an app: then `client` is the id
+ *  that app sent in `CLIENT_HEADER`, or null when it sent none.
+ */
+export type WorkspacesChanged = { client: string | null } | null;
 
 /** The App language was set or unset, from any device or agent: the language now set. */
 export type AppLanguageChanged = AppLanguage | null;
@@ -1628,7 +1632,10 @@ export const LANE_TERMINAL_WINDOW_BYTES = 256 * 1024;
  */
 export const LANE_TERMINAL_SCROLLBACK_LINES = 10_000;
 
-/** The request header an open app names itself in, so that it can tell its own changes in `TasksChanged`. */
+/**
+ * The request header an open app names itself in, so that it can tell its own changes in `TasksChanged` and
+ * `WorkspacesChanged`.
+ */
 export const CLIENT_HEADER = "x-toodo-client";
 
 /** The request header that carries a `LaneTerminalLease` ticket to `GET /api/lanes/:key/terminal`. */
