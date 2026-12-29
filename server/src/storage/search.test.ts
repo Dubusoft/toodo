@@ -94,6 +94,47 @@ test("A particle match follows the original even when the stem is in the title",
   expect(search(storage, `${original} documentation missing`)).toEqual([exact.id, bare.id]);
 });
 
+test("A short Korean noun supplies title context but is never searched without its particle", () => {
+  const storage = memoryStorage();
+  const ws = workspace(storage);
+  const word = "\uac80\uc0c9";
+  const noun = "\ucc3d";
+  const adjacent = storage.createTask(newTask(ws, `${word} ${noun}`));
+  const apart = storage.createTask(newTask(ws, `${noun} ${word}`));
+  storage.createTask(newTask(ws, noun));
+  expect(search(storage, `${word} ${noun}\uc744`)).toEqual([adjacent.id, apart.id]);
+});
+
+test("Korean predicate endings and attached particles retain a searchable root", () => {
+  const storage = memoryStorage();
+  const ws = workspace(storage);
+  const paint = storage.createTask(newTask(ws, "\uc0c9\uce60"));
+  const soft = storage.createTask(newTask(ws, "\ubd80\ub4dc\ub7fd\ub2e4"));
+  const suitable = storage.createTask(newTask(ws, "\uc54c\ub9de\ub2e4"));
+  const suit = storage.createTask(newTask(ws, "\uc5b4\uc6b8\ub9ac\ub2e4"));
+  const code = storage.createTask(newTask(ws, "CLI 42"));
+  // The other hit prevents a no-results compound fallback from masking a missed inflection.
+  const other = storage.createTask(newTask(ws, "Other"));
+  for (const [root, endings, expected] of [
+    // A past question, passive, conditional honorific, polite request, connective and nominalizations.
+    ["\uc0c9\uce60", [
+      "\ud588\ub098\uc694", "\ub418\uc5c8\ub2e4", "\ud558\uc168\ub2e4\uba74", "\ud574\uc8fc\uc2dc\uaca0\uc5b4\uc694",
+      "\ud558\ub294\ub370", "\ud558\uae30\ub97c", "\ud568", "\ud588\uc744\uae4c\uc694",
+      "\ud558\uc138\uc694", "\ud574\uc8fc\uc138\uc694", "\ud569\ub2c8\ub2e4", "\ud558\uc600\uc2b5\ub2c8\ub2e4",
+    ], paint],
+    // An adjective and a verb with conditional and connective endings.
+    ["\ubd80\ub4dc\ub7fd", ["\ub2e4\uba74", "\uace0", "\uc9c0\ub9cc"], soft],
+    ["\uc54c\ub9de", ["\uc558\ub2e4", "\uc73c\uba74", "\uc74c", "\uc558\uc5b4\uc694"], suitable],
+    ["\uc5b4\uc6b8\ub9ac", ["\uba74", "\ub2c8\uae4c", "\uae30"], suit],
+    ["42", ["\uc5d0\uc11c\ubd80\ud130", "\uae4c\uc9c0\ub294"], code],
+    ["CLI", ["\ub85c\ub9cc", "\uc5d0\uc11c\ub3c4"], code],
+  ] as const) {
+    for (const ending of endings) {
+      expect(search(storage, `${root}${ending} other`)).toEqual([other.id, expected.id]);
+    }
+  }
+});
+
 test("Sentence punctuation leaves filenames, lane keys and PR URLs intact", () => {
   const storage = memoryStorage();
   const ws = workspace(storage);

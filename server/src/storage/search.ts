@@ -53,22 +53,39 @@ function unpunctuate(word: string): string {
   return word.replace(/^[([`"'“‘「『【]+|[.,!?;:)\]`"'”’」』】。！？、]+$/gu, "") || word;
 }
 
-// Korean particles and common plural, modifier and verb endings, longest first.
-const suffixes = [
-  "\uc5d0\uc11c\ub294", "\uc5d0\uc11c\ub3c4", "\uc73c\ub85c\ub294", "\uc73c\ub85c\ub3c4", "\uc5d0\uac8c\uc11c",
-  "\ud558\ub294\uc9c0", "\ud558\ub3c4\ub85d", "\ud558\ub294\ub370", "\ub410\ub294\uc9c0",
-  "\uae4c\uc9c0", "\ubd80\ud130", "\uc5d0\uc11c", "\uc5d0\uac8c", "\uc73c\ub85c", "\ubcf4\ub2e4",
-  "\ucc98\ub7fc", "\ud558\uace0", "\uc774\ub791", "\uc778\ub370", "\ud558\uba74",
-  "\ud558\ub294", "\ud558\uae30", "\ud558\ub358", "\ud588\ub358", "\ud588\ub2e4", "\ud558\ub2e4",
-  "\ub4e4\uc774", "\ub4e4\uc744", "\ub4e4\uc740", "\ub418\ub294", "\ud558\uac8c", "\ud588\ub098",
-  "\ud574\uc11c", "\ud588\uc744", "\ud560\uc9c0", "\uc778\uac00",
-  ..."\uc740\ub294\uc774\uac00\uc744\ub97c\uc5d0\ub3c4\uc640\uacfc\uc758\ub85c\ub9cc\ub791\ud615\ud55c\ub41c",
-];
+// Korean suffixes. Match the whole ending from its earliest start, not just its last particle.
+// Topic, subject, object, location, conjunction, possession, direction and focus.
+const particle = /[\uc740\ub294\uc774\uac00\uc744\ub97c\uc5d0\ub3c4\uc640\uacfc\uc758\ub85c\ub9cc\ub791]/u;
+// Location, recipient, direction and range, optionally followed by another focus particle.
+const location = /\uc5d0\uc11c|\uc5d0\uac8c|\uc73c\ub85c|\uae4c\uc9c0|\ubd80\ud130|[\uc5d0\ub85c]/u;
+const focus = /[\ub294\ub3c4\ub9cc]/u;
+// From a place/person, comparison, accompaniment, copula and type.
+const origin = /(?:\uc5d0\uc11c|\uc73c\ub85c)\ubd80\ud130|\uc5d0\uac8c\uc11c/u;
+const nominal = /\ubcf4\ub2e4|\ucc98\ub7fc|\uc774\ub791|\uc778\ub370|\uc778\uac00|\ud615/u;
+// Noun + do/become/cause, including contracted past and the "do for someone" auxiliary.
+const verbalizer = /\ud574\uc8fc|\uc2dc[\ud0a4\ucf30]|[\ud588\ud558\ud574\ub418\ub410\ub3fc]/u;
+// Honorific -(eu)si- / -(eu)syeot-, past and prospective markers.
+const inflection = /(?:\uc73c?[\uc168\uc2dc\uc2ed])?[\uc5c8\uc558\uc600]?\uaca0?/u;
+// Statements, questions and polite endings.
+const formal = /\uc2b5?\ub2c8[\ub2e4\uae4c]|\uc73c?\uc138\uc694|\uc154\uc11c/u;
+const finalEnding = /\uc744\uae4c\uc694?|[\ub098\uc5b4\uc544]\uc694|[\ub2e4\ub098\ub2c8\uc694]/u;
+// Conditionals, connectives, modifiers and nominalizations (-gi, -eum).
+const conditional = /\ub2e4\uba74|\uc73c?\uba74|\uc73c\ub2c8\uae4c/u;
+const connective = /[\uc5b4\uc544]\uc11c|\uc9c0\ub9cc|\uba74\uc11c|\ub294[\ub370\uc9c0]|\ub3c4\ub85d/u;
+const modifier = /\uae30\ub97c?|[\uace0\uc11c\ub358\uac8c\ub294\uc744\uc740\uc74c]/u;
+// Fused modifiers and nominal forms of do/become, optionally followed by a particle.
+const fused = /[\ud55c\ud560\ud568\ub41c\ub420\ub428]/u;
+const predicateEnding = [formal, finalEnding, conditional, connective, modifier].map((part) => part.source).join("|");
+const nounEnding = `${particle.source}|(?:${location.source})${focus.source}?|${origin.source}|${nominal.source}`;
+const suffix = new RegExp([
+  `\ub4e4?(?:${nounEnding})`, // Optional plural -deul.
+  `(?:${verbalizer.source})?${inflection.source}(?:${predicateEnding})`,
+  `[\ud569\ub429]\ub2c8[\ub2e4\uae4c]`, // Formal do/become with the fused -p- marker.
+  `${fused.source}(?:${particle.source}|\uc9c0)?`,
+].map((part) => `${part}$`).join("|"), "u");
 
 function stem(word: string): string {
-  const suffix = suffixes.find((ending) => word.endsWith(ending));
-  if (!suffix) return word;
-  const bare = word.slice(0, -suffix.length);
+  const bare = word.replace(suffix, "");
   return charCount(bare) >= 2 ? bare : word;
 }
 
@@ -89,7 +106,8 @@ const functionWords = new Set(
 
 /** Keep the full-match order, then fill remaining places by inverse document frequency and title hits. */
 export function searchTasks(storage: Storage, search: TaskSearch): TaskId[] {
-  const words = [...new Set(splitWhitespace(search.query).map(unpunctuate))];
+  const tokens = splitWhitespace(search.query).map(unpunctuate);
+  const words = [...new Set(tokens)];
   const indexed = words.filter((word) => charCount(word) >= TRIGRAM);
   const short = words.filter((word) => charCount(word) < TRIGRAM);
   if (words.length === 0) return [];
@@ -126,34 +144,49 @@ export function searchTasks(storage: Storage, search: TaskSearch): TaskId[] {
   `).all(...parameters).map(({ id }) => taskId(id));
   if (full.length >= search.limit) return full;
   const ranked = (candidates: string[]) =>
-    partialMatches(storage, candidates, filters, filterParameters, full, search.limit - full.length);
+    partialMatches(storage, searchTerms(candidates, tokens), filters, filterParameters, full, search.limit - full.length);
   const partial = words.length === 1 && stem(words[0]!) === words[0] ? [] : ranked(words);
   if (full.length || partial.length) return [...full, ...partial];
   const parts = [...new Set(words.flatMap(compoundParts))];
   return parts.length ? ranked(parts) : [];
 }
 
-// One posting per (word, task), even when both forms match. Separate MATCH and LIKE so
-// that SQLite can drive long words from the trigram index.
-function partialMatches(
-  storage: Storage,
-  candidates: string[],
-  filters: string[],
-  filterParameters: (number | string)[],
-  full: TaskId[],
-  limit: number,
-): TaskId[] {
-  const terms = candidates.map((word) => {
+function searchTerms(candidates: string[], tokens: string[]) {
+  // A Korean noun can be just one syllable before its particle. Never search that syllable
+  // alone; use it only as title context immediately after a longer word in the query.
+  const contexts = new Map<string, string>();
+  for (const [index, word] of tokens.entries()) {
+    const next = tokens[index + 1];
+    if (/^[\uac00-\ud7a3]{2,}$/u.test(word) && next?.length === 2 &&
+      /^[\uac00-\ud7a3]/u.test(next) && particle.test(next[1]!)) {
+      contexts.set(word, likePattern(`${word} ${next[0]}`));
+    }
+  }
+  return candidates.map((word) => {
     const bare = stem(word);
     return {
       phrase: charCount(bare) >= TRIGRAM ? ftsString(bare) : null,
       pattern: likePattern(bare),
       original: bare === word ? null : likePattern(word),
+      context: contexts.get(word),
       weight: functionWords.has(word.toLowerCase()) ? 0.05 : 1,
     };
   });
+}
+
+// One posting per (word, task), even when both forms match. Separate MATCH and LIKE so
+// that SQLite can drive long words from the trigram index.
+function partialMatches(
+  storage: Storage,
+  terms: ReturnType<typeof searchTerms>,
+  filters: string[],
+  filterParameters: (number | string)[],
+  full: TaskId[],
+  limit: number,
+): TaskId[] {
   const postings = (condition: string) => `
     SELECT term, task_search.rowid AS id, weight, task_search.title LIKE pattern ESCAPE '\\' AS in_title,
+      (CASE WHEN task_search.title LIKE context ESCAPE '\\' THEN 2.5 ELSE 1 END) AS proximity,
       (CASE WHEN original IS NULL OR ${SEARCHED_TEXT} LIKE original ESCAPE '\\' THEN 1 ELSE 0.5 END) AS boost
     FROM terms CROSS JOIN task_search WHERE ${condition}`;
   // Reward multiple subject words together in a title. A single title hit (1.8) still cannot
@@ -161,7 +194,7 @@ function partialMatches(
   return storage.db.query<{ readonly id: number }, (number | string)[]>(`
     WITH terms AS MATERIALIZED (
       SELECT key AS term, value ->> 'phrase' AS phrase, value ->> 'pattern' AS pattern,
-        value ->> 'original' AS original, value ->> 'weight' AS weight
+        value ->> 'original' AS original, value ->> 'weight' AS weight, value ->> 'context' AS context
       FROM json_each(?)
     ), hits AS (
       ${postings("phrase IS NOT NULL AND task_search MATCH phrase")}
@@ -169,7 +202,7 @@ function partialMatches(
       ${postings(`phrase IS NULL AND ${SEARCHED_TEXT} LIKE pattern ESCAPE '\\'`)}
     ), scored AS (
       SELECT id, in_title AND weight = 1 AND boost = 1 AS subject_in_title,
-        weight * boost * (CASE WHEN in_title THEN 1.8 ELSE 1 END) AS relevance,
+        weight * boost * proximity * (CASE WHEN in_title THEN 1.8 ELSE 1 END) AS relevance,
         ln(1.0 + (SELECT count(*) FROM tasks) / (1.0 + count(*) OVER (PARTITION BY term))) AS idf
       FROM hits
     )
