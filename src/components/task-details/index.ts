@@ -4,3 +4,4 @@ export { AutopilotToggle, RelatedTasks, TaskPlan, TaskTechnicalInfo, TaskTimelin
 export { TaskNotes } from "@/components/task-details/activity";
 export { TaskCriteria } from "@/components/task-details/criteria";
 export { TaskAttachments } from "@/components/task-details/attachments";
+export { TaskDocuments } from "@/components/task-details/documents";

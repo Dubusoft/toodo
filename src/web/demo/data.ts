@@ -1,12 +1,13 @@
 /**
- * The sample data the demo starts from: two workspaces whose tasks depend on each other, in every status, with notes
- * and criteria. Times are relative to `now`, so the timeline shows the work around today.
+ * The sample data the demo starts from: two workspaces whose tasks depend on each other, in every status, with notes,
+ * criteria, and a document. Times are relative to `now`, so the timeline shows the work around today.
  */
 import type {
   ChatChannel,
   ChatMessage,
   Criterion,
   Task,
+  TaskDocument,
   TaskEvent,
   TaskNote,
   TaskRelation,
@@ -17,9 +18,13 @@ import type {
 } from "@/lib/api";
 import { milestonesOf } from "@/web/demo/milestones";
 
+/** A document of a sample task with its text. */
+export type DemoDocument = { document: TaskDocument; body: string };
+
 export type DemoData = {
   workspaces: Workspace[];
   tasks: Task[];
+  documents: DemoDocument[];
   relations: TaskRelation[];
   channels: ChatChannel[];
   messages: ChatMessage[];
@@ -58,7 +63,37 @@ type Sample = {
   notes?: readonly (readonly [kind: TaskNote["kind"], daysAgo: number, body: string, end?: NoteEnd])[];
   criteria?: readonly (readonly [text: string, met: boolean])[];
   completionNote?: string;
+  documents?: readonly (readonly [name: string, source: string, daysAgo: number, body: string])[];
 };
+
+const STORAGE_REPORT = `# Offline storage for the mobile app
+
+## Question
+
+Which storage keeps the task list on the phone while it is offline, and syncs it once the connection is back?
+
+## Options compared
+
+| Option | Offline reads | Sync | Size limit |
+| --- | --- | --- | --- |
+| SQLite on the device | Yes | Written by us | None in practice |
+| IndexedDB in the web view | Yes | Written by us | Set by the system |
+| A hosted sync service | Yes | Built in | Set by the plan |
+
+## Findings
+
+- SQLite opened a sample of 5,000 tasks in 40 ms on a mid-range phone.
+- IndexedDB was as fast, but the system may clear it when the phone runs low on storage.
+- A hosted service would send the task data to another company.
+
+## Decision
+
+SQLite on the device. The server keeps its data in SQLite too, so the two can share the schema and the sync code.
+
+## Limits
+
+Only Android was measured. iOS should behave the same, but it was not checked.
+`;
 
 const SAMPLES: readonly Sample[] = [
   {
@@ -156,6 +191,7 @@ const SAMPLES: readonly Sample[] = [
       ["decision", 11, "SQLite on the device: mature, fast, and the server already uses it."],
     ],
     completionNote: "SQLite on the device keeps the task list readable offline. Only Android was measured.",
+    documents: [["report.md", "lane:storage-study", 11, STORAGE_REPORT]],
   },
   {
     id: 8,
@@ -251,6 +287,23 @@ function sampleTask(sample: Sample, now: Timestamp): Task {
   };
 }
 
+function sampleDocuments(sample: Sample, now: Timestamp): DemoDocument[] {
+  return (sample.documents ?? []).map(([name, source, daysAgo, body], index) => ({
+    document: {
+      id: sample.id * 100 + index + 1,
+      taskId: sample.id,
+      name,
+      source,
+      revision: 1,
+      // In Unicode code points, as the server counts.
+      length: [...body].length,
+      createdAt: now - daysAgo * DAY,
+      updatedAt: now - daysAgo * DAY,
+    },
+    body,
+  }));
+}
+
 /** A fresh copy of the sample data as of `now` (seconds since the epoch). */
 export function sampleData(now: Timestamp): DemoData {
   return {
@@ -273,6 +326,7 @@ export function sampleData(now: Timestamp): DemoData {
       },
     ],
     tasks: SAMPLES.map((sample) => sampleTask(sample, now)),
+    documents: SAMPLES.flatMap((sample) => sampleDocuments(sample, now)),
     relations: [{ taskId: 5, relatedId: 10 }],
     channels: [{ id: 1, name: "general", push: false, createdAt: now - 20 * DAY, unread: 0 }],
     messages: [

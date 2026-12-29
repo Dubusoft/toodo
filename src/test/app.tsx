@@ -71,6 +71,8 @@ vi.mock("@/lib/bindings", () => ({
     reorderChatChannels: vi.fn(),
     listChatThreads: vi.fn(),
     listTaskAttachments: vi.fn(),
+    listTaskDocuments: vi.fn(),
+    getTaskDocument: vi.fn(),
   },
   events: {
     tasksChanged: { listen: vi.fn() },
@@ -361,6 +363,7 @@ beforeEach(async () => {
   });
   mocked.listChatThreads.mockResolvedValue({ status: "ok", data: [] });
   mocked.listTaskAttachments.mockResolvedValue({ status: "ok", data: [] });
+  mocked.listTaskDocuments.mockResolvedValue({ status: "ok", data: [] });
   mocked.markChatRead.mockResolvedValue({ status: "ok", data: null });
 });
 }

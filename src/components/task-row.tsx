@@ -70,6 +70,7 @@ const TaskPlan = lazy(() => taskDetails().then((module) => ({ default: module.Ta
 const TaskCriteria = lazy(() => taskDetails().then((module) => ({ default: module.TaskCriteria })));
 const AutopilotToggle = lazy(() => taskDetails().then((module) => ({ default: module.AutopilotToggle })));
 const TaskAttachments = lazy(() => taskDetails().then((module) => ({ default: module.TaskAttachments })));
+const TaskDocuments = lazy(() => taskDetails().then((module) => ({ default: module.TaskDocuments })));
 const TaskWorkspace = lazy(() => taskDetails().then((module) => ({ default: module.TaskWorkspace })));
 
 /** Statuses whose task is not being worked on, so it can be deleted. */
@@ -722,6 +723,7 @@ export const TaskRow = memo(function TaskRow({
       {detailed && <Suspense fallback={null}><TaskTimeline task={task} detailed /></Suspense>}
       {detailed && <Suspense fallback={null}><TaskTechnicalInfo task={task} /></Suspense>}
       {detailed && <Suspense fallback={null}><TaskNotes task={task} /></Suspense>}
+      {detailed && <Suspense fallback={null}><TaskDocuments task={task} /></Suspense>}
       {detailed && <Suspense fallback={null}><TaskAttachments task={task} /></Suspense>}
       {final && !editing && !detailed && addingNote && (
         <CompletionNote task={task} adding onAdded={() => setAddingNote(false)} />

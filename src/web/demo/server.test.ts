@@ -92,6 +92,28 @@ describe("demoServer", () => {
     expect(new Set(reopened.data.notes.map((note) => note.id)).size).toBe(3);
   });
 
+  it("lists a task's documents and reads one in parts of code points to its end", async () => {
+    const commands = commandsOf(demoServer(() => NOW));
+    const listed = await commands.listTaskDocuments(7);
+    if (listed.status !== "ok") throw new Error("listing the documents failed");
+    const report = listed.data[0]!;
+    expect(report).toMatchObject({ taskId: 7, name: "report.md", source: "lane:storage-study", revision: 1 });
+    expect(await commands.getTask(7)).toMatchObject({ status: "ok", data: { documents: [report] } });
+
+    let text = "";
+    for (let offset: number | null = 0; offset !== null; ) {
+      const part = await commands.getTaskDocument(report.id, offset, 100);
+      if (part.status !== "ok") throw new Error("reading the document failed");
+      text += part.data.text;
+      offset = part.data.nextOffset;
+    }
+    expect(text).toMatch(/^# Offline storage for the mobile app\n[\s\S]+it was not checked\.\n$/);
+    expect([...text]).toHaveLength(report.length);
+    expect(await commands.getTaskDocument(report.id, -1, null)).toMatchObject({ status: "error", error: { code: "invalidInput" } });
+    // A word only the report holds finds its task.
+    expect(await commands.searchTasks("mid-range", null)).toEqual({ status: "ok", data: [7] });
+  });
+
   it("names the decision that replaced a sample decision", async () => {
     const listed = await commandsOf(demoServer(() => NOW)).listTasks({ ids: [7] });
     if (listed.status !== "ok") throw new Error("listing tasks failed");

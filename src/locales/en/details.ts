@@ -146,6 +146,18 @@ export const details = {
     removeFile: (name: string) => `Remove ${name}`,
     remove: "Remove",
   },
+  // Long texts agents keep with a task, such as a lane's report, read in the app.
+  documents: {
+    count: (n: number) => `Documents (${n})`,
+    ofTask: (id: number) => `Documents of #${id}`,
+    length: (n: number) => `${n.toLocaleString("en-US")} characters`,
+    // The source of a document copied from a text file attached to the task.
+    fromFile: "Copy of an attached file",
+    loading: "Loading the document...",
+    loadingRest: (percent: number) => `Loading the rest of the document... (${percent}%)`,
+    failed: (error: string) => `The document could not be read: ${error}`,
+    restFailed: (error: string) => `The rest of the document could not be read: ${error}`,
+  },
   sheet: {
     title: "Task details",
     resize: "Resize the task details",

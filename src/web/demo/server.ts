@@ -15,12 +15,14 @@ import type {
   Criterion,
   CriterionId,
   CriterionInput,
+  DocumentId,
   ManualLaneStartReply,
   NewTask,
   NewWorkspace,
   ReviewEntry,
   ReviewOutcome,
   Task,
+  TaskDocumentPart,
   TaskEdit,
   TaskId,
   TaskListFilter,
@@ -36,6 +38,9 @@ import type { Server } from "@/web/server";
 
 /** How often the event stream sends a keep-alive, as the server does: `event.ts` drops a stream quiet for 45 s. */
 const KEEP_ALIVE_MS = 15_000;
+
+/** How much of a document one `get_task_document` reads at most, as on the server. */
+const DOCUMENT_PART = 16_000;
 
 class Refused extends Error {
   constructor(readonly error: CommandError) {
@@ -111,6 +116,7 @@ function demoCommands(data: DemoData, now: () => Timestamp): Map<string, (args: 
     if (!isLive(found)) refuse("notFound", "taskNotFound", `task ${id} not found`);
     return found;
   };
+  const documentsOf = (id: TaskId) => data.documents.filter((candidate) => candidate.document.taskId === id);
 
   const settled = (dependency: Task) => dependency.status === "done" && dependency.resolution !== "not_adopted";
   const ready = (target: Task) => target.dependsOn.every((id) => settled(anyTask(id)));
@@ -247,13 +253,37 @@ function demoCommands(data: DemoData, now: () => Timestamp): Map<string, (args: 
       const { query, limit } = args as { query: string; limit: number | null };
       const words = query.toLowerCase().split(/\s+/).filter(Boolean);
       if (words.length === 0) return [];
+      // As on the server, a task is found by the text of its documents too.
       const found = data.tasks.filter(isLive).filter((candidate) => {
-        const text = `${candidate.title} ${candidate.description}`.toLowerCase();
+        const documents = documentsOf(candidate.id).map(({ body }) => body);
+        const text = [candidate.title, candidate.description, ...documents].join(" ").toLowerCase();
         return words.every((word) => text.includes(word));
       });
       return found.map((candidate) => candidate.id).sort((a, b) => b - a).slice(0, limit ?? 20);
     },
-    get_task: (args) => task((args as { id: TaskId }).id),
+    get_task: (args) => {
+      const found = task((args as { id: TaskId }).id);
+      return { ...found, documents: documentsOf(found.id).map(({ document }) => document) };
+    },
+    list_task_documents: (args) => documentsOf(task((args as { taskId: TaskId }).taskId).id).map(({ document }) => document),
+    get_task_document: (args) => {
+      const { id, offset, limit } = args as { id: DocumentId; offset: number | null; limit: number | null };
+      const found =
+        data.documents.find((candidate) => candidate.document.id === id) ?? refuse("notFound", "notFound", `document ${id} not found`);
+      task(found.document.taskId);
+      const start = offset ?? 0;
+      const size = limit ?? DOCUMENT_PART;
+      if (start < 0) refuse("invalidInput", "invalidInput", "start at offset 0 or use nextOffset from the previous part");
+      if (size < 1) refuse("invalidInput", "invalidInput", `set limit to a number of characters from 1 to ${DOCUMENT_PART}`);
+      // In Unicode code points, as the server counts, so a part never splits one.
+      const points = [...found.body];
+      const end = start + Math.min(size, DOCUMENT_PART);
+      return {
+        document: found.document,
+        text: points.slice(start, end).join(""),
+        nextOffset: end < points.length ? end : null,
+      } satisfies TaskDocumentPart;
+    },
     create_task: (args) => {
       const { task: fields } = args as { task: NewTask };
       liveWorkspace(fields.workspaceId);

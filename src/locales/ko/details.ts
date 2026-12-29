@@ -148,6 +148,16 @@ export const details: Partial<Messages["details"]> = {
     removeFile: (name: string) => `${name} 삭제`,
     remove: "삭제",
   },
+  documents: {
+    count: (n: number) => `문서 (${n}개)`,
+    ofTask: (id: number) => `#${id} 문서`,
+    length: (n: number) => `${n.toLocaleString("ko-KR")}자`,
+    fromFile: "첨부 파일 사본",
+    loading: "문서를 불러오는 중...",
+    loadingRest: (percent: number) => `문서의 나머지를 불러오는 중... (${percent}%)`,
+    failed: (error: string) => `문서를 읽지 못했습니다: ${error}`,
+    restFailed: (error: string) => `문서의 나머지를 읽지 못했습니다: ${error}`,
+  },
   sheet: {
     title: "태스크 상세",
     resize: "태스크 상세 크기 조절",
