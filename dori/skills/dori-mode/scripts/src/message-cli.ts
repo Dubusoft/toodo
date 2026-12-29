@@ -36,6 +36,7 @@ export const messageMain = async (args: string[], { flow: deps, die, flags, opt,
   }
   // `dori reported <key> --text SUBJECT --owner ... --next ...`: lane <key>'s outcome through the owner post contract
   // (lane-state.ts publishPersonPost): the state comes from the lane's records, the receipt only from a result posted.
+  // `--append SUBJECT` instead adds what a result already posted left out.
   const usage = REPORTED_USAGE;
   const subject = opt("text") ?? opt("append");
   if (!key || flags.positionals.length > 1 || Object.keys(flags.values).some((name) => !REPORTED_OPTIONS.includes(name)) || !subject?.trim()
@@ -49,12 +50,12 @@ export const messageMain = async (args: string[], { flow: deps, die, flags, opt,
   const { OwnerPostRefused } = await import("./lane-toodo.ts");
   let published;
   try {
-    published = await publishPersonPost(deps, found, { ...input, subject: subject ?? "" }, opt("note"));
+    published = await publishPersonPost(deps, found, { ...input, subject: subject ?? "", append: opt("append") !== undefined }, opt("note"));
   } catch (e) {
     if (e instanceof OwnerPostRefused) return die(`REPORT_REFUSED ${found.key}: ${e.message}; nothing posted or recorded. Fix it and run again: ${usage}\n  e.g. ${REPORTED_EXAMPLE(found.key)}`);
     throw e;
   }
-  if (published.kind !== "posted") return die(`REPORT_DUPLICATE_FACT ${found.key}${published.kind === "duplicate" && published.existing !== undefined ? ` toodo:${published.existing}` : ""}: this fact is already posted; post a new fact when there is one`);
+  if (published.kind !== "posted") return die(`REPORT_DUPLICATE_FACT ${found.key}${published.kind === "duplicate" && published.existing !== undefined ? ` toodo:${published.existing}` : ""}: this result is already posted; add only what it left out with dori reported ${found.key} --append SUBJECT --owner TEXT|none --next TEXT|none`);
   const ref = `${found.key} ${published.message}`;
   switch (published.receipt) {
     case "written": console.log(`REPORTED_RECORDED ${ref}`); break;
@@ -85,10 +86,11 @@ export const finalReportRefusal = (key: string): string =>
 export const REPORTED_OPTIONS: readonly string[] = ["text", "append", "note", "owner", "next", "next-by", "reason", "link", "title", "follow-up"];
 
 /**
- * `dori reported`'s usage: the subject and both to-do lines are required; the state is never given. The summary lines
+ * `dori reported`'s usage: the subject (--text for the result, --append for what a posted result left out) and both
+ * to-do lines are required; the state is never given. The summary lines
  * always come from the lane's summary.md. So do the follow-up suggestions, unless --follow-up gives them or `none`.
  */
-export const REPORTED_USAGE = "usage: dori reported <key> --text SUBJECT --owner TEXT|none --next TEXT|none [--next-by lead|lane|auto] [--reason TEXT] [--follow-up \"WHAT | WHY\"]...|none [--link URL]... [--title] [--note TEXT]";
+export const REPORTED_USAGE = "usage: dori reported <key> --text|--append SUBJECT --owner TEXT|none --next TEXT|none [--next-by lead|lane|auto] [--reason TEXT] [--follow-up \"WHAT | WHY\"]...|none [--link URL]... [--title] [--note TEXT]";
 const REPORTED_EXAMPLE = (key: string): string => `dori reported ${key} --text "로그인 화면의 오류 문구를 고쳤습니다" --owner none --next "병합 후 실제 화면에서 확인합니다"`;
 
 /**

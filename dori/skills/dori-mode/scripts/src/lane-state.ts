@@ -121,12 +121,17 @@ export type PersonPost = {
   readonly summary?: PostSummary;
   /** Suggested follow-up work; without it the lane's own summary.md suggestions are used, and an empty list means none. */
   readonly followUps?: readonly FollowUp[];
+  /** The post adds to a result: once that is posted, it goes out as a fact of its own (publishPersonPost). */
+  readonly append?: boolean;
 };
 
 /**
  * Publishes a person's post about lane `lane` with the state its records show (deriveLaneState), never one the writer
  * names; links default to the ones the records name, and the summary and follow-up suggestions to the ones the lane
  * wrote (lane-toodo.ts laneSummary, laneFollowUps). A state the records cannot show refuses the post (STATE_UNKNOWN).
+ * Another text for a result already posted is a duplicate, unless the writer appends to it: then the text is a second
+ * post, a fact of its own that the same text again only replays, without the summary, suggestions, links and files the
+ * result carried. An append with no result posted yet is the result.
  * Returns how it was published and how many follow-up suggestions the post carried.
  */
 export const publishPersonPost = async (deps: FlowDeps, lane: Lane, input: PersonPost, note?: string): Promise<Published & { readonly followUps: number }> => {
@@ -144,9 +149,16 @@ export const publishPersonPost = async (deps: FlowDeps, lane: Lane, input: Perso
     ...(followUps.length ? { followUps } : {}),
     links: input.links.length ? input.links : derived.links, owner: input.owner, next: input.next,
   };
-  const published = await publishOwnerPost(deps, lane, post, {
-    anchor: anchorOf(lane, derived, renderOwnerPost(post, deps.config.ownerLanguage)), keyed: "preferred",
-    shas: derived.shas, files: laneOutputFiles(deps.config.stateDir, lane.key), ...(note ? { note } : {}),
-  });
-  return { ...published, followUps: followUps.length };
+  const anchor = anchorOf(lane, derived, renderOwnerPost(post, deps.config.ownerLanguage));
+  const options = { keyed: "preferred", shas: derived.shas, ...(note ? { note } : {}) } as const;
+  const published = await publishOwnerPost(deps, lane, post, { ...options, anchor, files: laneOutputFiles(deps.config.stateDir, lane.key) });
+  if (published.kind !== "duplicate" || !input.append) return { ...published, followUps: followUps.length };
+  const { summary: _summary, followUps: _followUps, ...rest } = post;
+  const added: OwnerPost = {
+    ...rest, links: input.links,
+    ...(input.summary ? { summary: input.summary } : {}),
+    ...(input.followUps?.length ? { followUps: input.followUps } : {}),
+  };
+  const text = digestOf(renderOwnerPost(added, deps.config.ownerLanguage)).slice(0, 16);
+  return { ...(await publishOwnerPost(deps, lane, added, { ...options, anchor: `${anchor}-text-${text}` })), followUps: input.followUps?.length ?? 0 };
 };
