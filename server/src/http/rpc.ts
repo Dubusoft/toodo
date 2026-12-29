@@ -12,6 +12,7 @@ import * as review from "../commands/review.ts";
 import { getReviewSummary } from "../commands/review-summaries.ts";
 import * as snapshots from "../commands/snapshots.ts";
 import * as taskAttachments from "../commands/task-attachments.ts";
+import { getTaskContext } from "../commands/task-context.ts";
 import * as taskDocuments from "../commands/task-documents.ts";
 import * as tasks from "../commands/tasks.ts";
 import type { Args, Reply } from "../commands/types.ts";
@@ -95,6 +96,7 @@ export const READ_COMMANDS: ReadonlySet<string> = new Set([
   "search_tasks",
   "list_task_relations",
   "get_task",
+  "get_task_context",
   "list_task_attachments",
   "list_task_documents",
   "get_task_document",
@@ -216,6 +218,7 @@ const ENTRIES: readonly Entry[] = [
   def("removeTaskRelation", ["taskId:int", "relatedId:int"], (s, task, related) =>
     tasks.removeTaskRelation(s.storage, task, related)),
   def("getTask", ["id:int"], (s, id) => tasks.getTask(s.reader, id)),
+  def("getTaskContext", ["id:int", "limit:int?"], (s, id, limit) => getTaskContext(s.reader, id, limit)),
   def("listTaskDocuments", ["taskId:int"], (s, task) => taskDocuments.listTaskDocuments(s.reader, task)),
   def("getTaskDocument", ["id:int", "offset:int?", "limit:int?"], (s, id, offset, limit) =>
     taskDocuments.getTaskDocument(s.reader, id, offset, limit)),

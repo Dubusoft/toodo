@@ -1317,6 +1317,39 @@
     }
   },
   {
+    "name": "get_task_context",
+    "description": "Read what to know of a task before you work on it or rely on it, in one reply of bounded length: title, status, lane and pr refs, description, criteria with evidence (unmet first), conclusion, the decisions in force, open blockers, the conclusion and decisions in force of each task it depends on, the last progress notes, the start of its documents, and related tasks with their conclusions. Replaced or withdrawn decisions, resolved blockers, notes Toodo wrote, and the status timeline are left out: get_task has them. A cut text ends in …, and cut says what was left out, how much, and how to read it; null when nothing was.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "description": "The task, e.g. one that search_tasks found.",
+          "pattern": "^[0-9]+$",
+          "type": [
+            "integer",
+            "string"
+          ]
+        },
+        "limit": {
+          "description": "The longest reply, in characters of JSON: 2000 to 24000, 8000 when omitted.",
+          "maximum": 24000,
+          "minimum": 2000,
+          "pattern": "^[0-9]+$",
+          "type": [
+            "integer",
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    }
+  },
+  {
     "name": "get_task_document",
     "description": "Read a task document by its id from get_task. Returns {document, text, nextOffset}. Pass nextOffset as offset until null. Restart at zero if document.revision changes between parts.",
     "inputSchema": {

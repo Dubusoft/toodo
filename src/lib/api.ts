@@ -95,6 +95,11 @@ export function makeCommands(invoke: Invoke) {
 		/**  Removes the related link between two tasks, given in either order. */
 		removeTaskRelation: (taskId: TaskId, relatedId: TaskId) => typedError<null, CommandError>(invoke("remove_task_relation", { taskId, relatedId })),
 		getTask: (id: TaskId) => typedError<Task & { documents: TaskDocument[] }, CommandError>(invoke("get_task", { id })),
+		/**
+		 *  What to know of a task before working on it, in at most `limit` characters of JSON: 2,000 to
+		 *  24,000, 8,000 by default. `getTask` has its whole history.
+		 */
+		getTaskContext: (id: TaskId, limit: number | null) => typedError<TaskContext, CommandError>(invoke("get_task_context", { id, limit })),
 		listTaskDocuments: (taskId: TaskId) => typedError<TaskDocument[], CommandError>(invoke("list_task_documents", { taskId })),
 		/**  Read up to 16,000 Unicode code points, starting at zero by default. */
 		getTaskDocument: (id: DocumentId, offset: number | null, limit: number | null) => typedError<TaskDocumentPart, CommandError>(invoke("get_task_document", { id, offset, limit })),
@@ -1478,6 +1483,54 @@ export type TaskEvent = {
 export type TaskId = number;
 
 export type DocumentId = number;
+
+/**
+ *  A task as `get_task_context` returns it, each text cut to a length and each list to a number of
+ *  items; a cut text ends in `…`.
+ */
+export type TaskContext = {
+	id: TaskId,
+	workspaceId: WorkspaceId,
+	taskType: TaskType,
+	title: string,
+	status: TaskStatus,
+	resolution: TaskResolution | null,
+	wait: TaskWait | null,
+	/**  Its latest `lane:` and `pr:` refs, in the order they were added. */
+	refs: string[],
+	description: string,
+	/**  Those not met first. `target` is the URL of a URL criterion, `null` for a manual one. */
+	criteria: { id: CriterionId, state: CriterionState, text: string, target: string | null, evidence: string | null }[],
+	/**  Its completion note. */
+	conclusion: string | null,
+	/**  The decisions in force, newest first. */
+	decisions: { id: number, at: Timestamp, decidedBy: DecidedBy | null, text: string }[],
+	/**  The open blockers, newest first. */
+	blockers: { id: number, at: Timestamp, text: string }[],
+	/**  The tasks it depends on, unfinished ones first, with their decisions in force. */
+	prerequisites: {
+		id: TaskId,
+		title: string,
+		status: TaskStatus,
+		resolution: TaskResolution | null,
+		conclusion: string | null,
+		decisions: string[],
+	}[],
+	/**  The latest progress notes, newest first. */
+	progress: { id: number, at: Timestamp, text: string }[],
+	/**  The start of each document, newest first; `length` counts the characters of the whole. */
+	documents: { id: DocumentId, name: string, source: string, length: number, text: string }[],
+	/**  Related tasks, newest first. */
+	related: {
+		id: TaskId,
+		title: string,
+		status: TaskStatus,
+		resolution: TaskResolution | null,
+		conclusion: string | null,
+	}[],
+	/**  What was left out, how much of it, and how to read it; `null` when nothing was. */
+	cut: string | null,
+};
 
 /** Metadata only. A task may have documents of the same name from different sources. */
 export type TaskDocument = {

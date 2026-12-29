@@ -151,9 +151,9 @@ it (`supersedes`, kept as `closedBy`) or `close_note` withdraws it. A blocker cl
 unfinished prerequisites, once none is left. `decidedBy` says whether the owner or an agent took
 a decision.
 
-Decisions are the task's work memory. `get_task` returns them with the other notes and
-the review report lists them, so a later task (found with
-`search_tasks` and read with `get_task`) can see what was decided and why without going
+Decisions are the task's work memory. `get_task` returns them with the other notes,
+`get_task_context` those in force, and the review report lists them, so a later task (found
+with `search_tasks` and read with `get_task_context`) can see what was decided and why without going
 back to chat logs or pull requests.
 
 ### Completion Criteria
@@ -515,7 +515,8 @@ An agent can write a short summary of a period with the MCP tool `save_review_su
     hex encoded, created once in `mcp-token` in the server's data directory. rmcp also
     rejects non-loopback `Host` headers against DNS rebinding.
   - Tools: `read_toodo_skill`, `list_workspaces`, `create_workspace`, `update_workspace`,
-    `archive_workspace`, `list_tasks`, `search_tasks`, `get_task`, `get_task_document`,
+    `archive_workspace`, `list_tasks`, `search_tasks`, `get_task`,
+    `get_task_context`, `get_task_document`,
     `put_task_document`, `attach_to_task`, `add_related`,
     `remove_related`, `current_task`, `create_task`, `create_plan`, `check_criterion`,
     `add_criterion`, `remove_criterion`, `update_task`, `move_task`, `add_dependency`,
@@ -546,7 +547,9 @@ An agent can write a short summary of a period with the MCP tool `save_review_su
     lacks, `document` gives its `id`, `name`, and the matching passage as `text`; otherwise
     it is null. The reply, `{ "tasks", "omitted" }`, is at most 20,000 characters;
     `omitted` lists the IDs of the tasks that did not fit. `get_task` returns
-    one task with its whole history and its linked tasks. Search runs on `task_search`,
+    one task with its whole history and its linked tasks, and `get_task_context`
+    (`server/src/commands/task-context.ts`) what still holds of it within a length the caller
+    sets. Search runs on `task_search`,
     an FTS5 table with the trigram tokenizer, ranked by bm25 with the title weighted
     highest, and on `task_document_search`, the same for the documents;
     words shorter than three characters are matched with `LIKE`.

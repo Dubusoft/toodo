@@ -39,9 +39,8 @@ that every fragment appears in both texts and that no placeholder is left.
    `limit`. Each shows its `lane:` and `pr:` refs and an `excerpt` of its conclusion (or of
    the text that matched), without the title repeated. When a document has words that the
    task's own text lacks, `document` shows the passage with its `id` for
-   `get_task_document`. Call `get_task` on the ones that matter to read all of its refs and
-   of what was decided, including decision notes and `completionNote` for research that
-   wasn't adopted.
+   `get_task_document`. Call `get_task_context` on the ones that matter to read what was
+   concluded and decided, and `get_task` when you need a task's whole history and refs.
 
    ```json
    { "query": "push notifications" }
@@ -128,6 +127,19 @@ that every fragment appears in both texts and that no placeholder is left.
 - `list_tasks` with `status` (e.g. `["in_progress", "in_review"]`) and `limit` (50 when
   omitted) keeps the overview short; `more: true` says the limit left tasks out, and by
   ID you page back with `before_id`.
+- `get_task_context` reads what to know of a task in one reply of at most 8,000 characters
+  of JSON; `limit` sets 2,000 to 24,000. It holds the description, the criteria (unmet
+  first), the conclusion, the decisions in force, the open blockers, the conclusions and
+  decisions of its prerequisites, the last three progress notes, the start of its newest
+  five documents, and five related tasks. Each text and list has a maximum. When the reply
+  would still be too long, progress, documents, and related tasks are shortened first, then
+  prerequisites, then the description, then the rest. `cut` says what was left out, how
+  much, and where to read it.
+
+  ```json
+  { "id": 42, "limit": 4000 }
+  ```
+
 - `get_task` shows a task's notes, refs, criteria, and status history. An open
   blocker note (`closedAt` is `null`) means the worker needs someone; answer it or tell the
   user.

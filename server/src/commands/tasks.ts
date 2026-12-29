@@ -25,7 +25,7 @@ import {
   type Command,
 } from "./types.ts";
 
-function storedTask(storage: Storage, id: number): Task {
+export function storedTask(storage: Storage, id: number): Task {
   const found = storage.getTask(taskId(id));
   if (found === null) throw new StorageError({ kind: "task_not_found", task: id });
   return found;

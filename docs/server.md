@@ -725,13 +725,16 @@ names the instance in `serverInfo.title`.
 
 ### Agent MCP Tools
 
-The MCP server has 56 tools:
+The MCP server has 57 tools:
 
 - Skill: `read_toodo_skill`.
 - Workspaces: `list_workspaces`, `create_workspace`, `update_workspace`,
   `archive_workspace`.
-- Reading tasks: `list_tasks`, `search_tasks`, `get_task`, `current_task` (finds a task by
-  one of its refs, such as `lane:search`). `list_tasks` replies `{ "tasks": [...], "more" }`,
+- Reading tasks: `list_tasks`, `search_tasks`, `get_task`, `get_task_context`, `current_task`
+  (finds a task by one of its refs, such as `lane:search`). `get_task_context` replies with
+  [what still holds of a task](agents.md#following-progress) in at most `limit` characters of
+  JSON (8,000 when omitted, 2,000 to 24,000); web clients, including read-only devices, call
+  it with the same `id` and `limit`. `list_tasks` replies `{ "tasks": [...], "more" }`,
   at most `limit` tasks (50 when omitted), with `more` true when the limit left matching
   tasks out. Each task carries `ready`, `blockedBy`, `dependents`, `dependentCount` (the
   unfinished tasks waiting on it, directly or not), and `unblocksDue` (the nearest due
@@ -1041,7 +1044,8 @@ on loopback as before and still see every tool.
 **What a chat app can do.** An app gets one or both scopes:
 
 - `toodo.read`: `read_toodo_skill`, `list_workspaces`, `list_tasks`, `search_tasks`,
-  `get_task`, `get_task_document`, `review_report`, `get_review_summary`, and the
+  `get_task`, `get_task_context`, `get_task_document`, `review_report`,
+  `get_review_summary`, and the
   [task resources](#task-resources).
 - `toodo.write`: the read tools, plus `create_workspace`, `create_task`, `create_plan`,
   `update_task`, `move_task`, `add_dependency`, `remove_dependency`, `add_related`,

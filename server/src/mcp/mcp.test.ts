@@ -106,7 +106,7 @@ test("The tool list is the Rust server's, every tool of it served", async () => 
   const listed = (await rpc(served, "tools/list")).result.tools as Array<{ name: string; inputSchema: Json }>;
   expect(listed).toEqual(TOOL_LIST as never);
   expect(listed.map((tool) => tool.name).sort()).toEqual(Object.keys(TOOLS).sort());
-  expect(listed).toHaveLength(56);
+  expect(listed).toHaveLength(57);
   const start = listed.find((tool) => tool.name === "start_task");
   expect(start?.inputSchema.properties.agent_command).toBeUndefined();
 });
@@ -176,6 +176,25 @@ test("Each lane's report reads back in parts and only a changed document announc
     const error = await call(served, "get_task_document", { id: updated.document.id, ...args });
     expect(error.structuredContent.error.kind).toBe("invalidInput");
   }
+});
+
+test("get_task_context sends a task in the length asked for and refuses another", async () => {
+  const [storage, task] = storageWithTask();
+  storage.setTaskStatus(task.id, "in_progress");
+  const { served, changed } = endpoint(storage);
+  for (let n = 1; n <= 10; n++) {
+    await value(served, "add_progress_note", { task_id: task.id, kind: "decision", note: `${n} "quoted"\n`.repeat(60) });
+  }
+  const announced = changed.length;
+  for (const limit of [undefined, "2000", 24_000]) {
+    const reply = await call(served, "get_task_context", { id: String(task.id), limit });
+    const { text } = reply.content[0];
+    expect(text.length).toBeLessThanOrEqual(Number(limit ?? 8_000));
+    expect(JSON.parse(text)).toMatchObject({ id: task.id, title: "Add login", status: "in_progress" });
+  }
+  const refused = await call(served, "get_task_context", { id: task.id, limit: 1_999 });
+  expect(refused.content[0].text).toContain("from 2000 to 24000");
+  expect(changed).toHaveLength(announced);
 });
 
 test("Files the agent uploaded go onto a task, and get_task lists them", async () => {
@@ -1047,7 +1066,7 @@ test("In public mode chat apps reach the tools their OAuth grant allows from any
     new Set(((await rpcAs(token, "tools/list")).tools as Json[]).map((tool) => tool.name as string));
   const read = await names("read-access");
   const READ = ["read_toodo_skill", "list_workspaces", "list_tasks", "search_tasks", "get_task",
-    "get_task_document", "review_report", "get_review_summary"];
+    "get_task_context", "get_task_document", "review_report", "get_review_summary"];
   expect(read).toEqual(new Set(READ));
   const all = await names("secret");
   expect(all).toEqual(new Set(TOOL_LIST.map((tool) => tool.name)));

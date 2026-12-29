@@ -6,6 +6,7 @@
 
 import type * as B from "../../../../src/lib/api.ts";
 import type { Notifier } from "../../commands/events.ts";
+import { getTaskContext } from "../../commands/task-context.ts";
 import { getTaskDocument } from "../../commands/task-documents.ts";
 import { task } from "../../commands/types.ts";
 import { workspaceId } from "../../domain/model.ts";
@@ -123,6 +124,7 @@ export const TOOLS: Readonly<Record<string, Tool>> = {
   list_tasks: tool(R.listTasks, ({ reader }, args) => queries.listTasks(reader, args)),
   search_tasks: tool(R.searchTasks, ({ reader }, args) => queries.searchTasks(reader, args)),
   get_task: tool(R.getTask, ({ reader }, args) => queries.taskDetails(reader, args.id)),
+  get_task_context: tool(R.getTaskContext, ({ reader }, args) => getTaskContext(reader, args.id, args.limit)),
   get_task_document: tool(R.getTaskDocument, ({ reader }, args) =>
     getTaskDocument(reader, args.id, args.offset, args.limit)),
   put_task_document: tool(R.putTaskDocument, (context, { task_id, name, source, body }) => {

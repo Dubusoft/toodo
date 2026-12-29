@@ -308,6 +308,8 @@ export const saveReviewSummary = struct("SaveReviewSummary", {
 
 export const getTask = struct("GetTask", { id: required(i64) });
 
+export const getTaskContext = struct("GetTaskContext", { id: required(i64), limit: optional(i64) });
+
 export const getTaskDocument = struct("GetTaskDocument", {
   id: required(i64),
   offset: optional(i64),

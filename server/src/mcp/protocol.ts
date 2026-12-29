@@ -76,6 +76,7 @@ const READ_TOOLS = new Set([
   "list_tasks",
   "search_tasks",
   "get_task",
+  "get_task_context",
   "get_task_document",
   "review_report",
   "get_review_summary",

@@ -30,6 +30,7 @@ describe("devices", () => {
     };
     expect((await read("get_task", { id: task.id })).documents).toEqual([document]);
     expect(await read("list_task_documents", { taskId: task.id })).toEqual([document]);
+    expect((await read("get_task_context", { id: task.id, limit: 2_000 })).documents).toMatchObject([{ id: document.id }]);
     const id = document.id;
     const first = await read("get_task_document", { id, limit: 20_000 });
     expect(first).toEqual({ document, text: "x".repeat(16_000), nextOffset: 16_000 });
