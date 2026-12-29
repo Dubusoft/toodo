@@ -23,6 +23,7 @@ import type { FlowDeps, Emit } from "./done-flow.ts";
 import { GitHubAuthError } from "./github-types.ts";
 import { eventText, unpushedIn } from "./done-claim.ts";
 import { releaseClosedFinalReport, pushClaimClose, finishSupervisorClose } from "./done-finish.ts";
+import { claimHold } from "./owner-withdrawal.ts";
 
 /**
  * The lane's own cwd as a worktree, when it is one the lane's worktrees do not already hold. With `linked`, a main
@@ -121,7 +122,11 @@ const closeEffect = (deps: FlowDeps, lane: Lane) => async (cmdId: string): Promi
   }
 };
 
-type CloseResult = { readonly githubAuth?: string; readonly closed: boolean; readonly lines: string[]; readonly superseded?: string };
+type CloseResult = {
+  readonly githubAuth?: string; readonly closed: boolean; readonly lines: string[]; readonly superseded?: string;
+  /** The claim stands, but its lane is back at work or owed an owner message: it reads done-claimed again and waits. */
+  readonly held?: true;
+};
 
 /** A recovery may close working lanes, but a pending claim belongs to the watcher and a pause stops either close. */
 const supersededClose = (fresh: Lane, opts: CloseOptions): CloseResult | undefined => {
@@ -139,6 +144,25 @@ const supersededClose = (fresh: Lane, opts: CloseOptions): CloseResult | undefin
     : opts.finishTask && status !== "working" && status !== "verified-done") {
     return { closed: false, superseded: status, lines: [`REFUSED ${fresh.key}: the close was superseded; the lane is now ${status}`] };
   }
+};
+
+/**
+ * The last check before the runner closes the lane. A close on a verified claim also asks whether the owner replied
+ * since or the lane is back at work (owner-withdrawal.ts claimHold); a claim that only waits goes back to done-claimed,
+ * so the watcher settles it again.
+ */
+const lastCheck = async (deps: FlowDeps, lane: Lane, opts: CloseOptions): Promise<CloseResult | undefined> => {
+  const fresh = (await deps.registry.read(lane.key)) ?? lane;
+  const refused = supersededClose(fresh, opts);
+  if (refused || opts.cancelled || opts.preserveWork || opts.verifiedClaim === undefined) return refused;
+  const hold = await claimHold(deps, fresh);
+  if (!hold) return undefined;
+  if (hold !== "moved") {
+    await deps.registry.update(lane.key, (current) =>
+      (current && !supersededClose(current, opts) ? withStatus(current, "done-claimed", `close held: ${hold}`, iso(deps.clock)) : undefined));
+    return { closed: false, held: true, lines: [`REFUSED ${lane.key}: ${hold}; the claim is settled again once that is over`] };
+  }
+  return supersededClose((await deps.registry.read(lane.key)) ?? lane, opts);
 };
 
 /**
@@ -431,7 +455,7 @@ const closeSequence = async (
   // runner still has the DAG file the close retires (attachLaneDag never fails the close).
   await attachLaneDag(deps, lane);
   // Signal checks and the DAG upload can outlast a claim. Check again before touching the runner.
-  const refused = supersededClose((await deps.registry.read(lane.key)) ?? lane, opts);
+  const refused = await lastCheck(deps, lane, opts);
   if (refused) return refused;
   // The lane's thread stays open: only the owner closes it, with the button on the lead's report.
   if (lane.tab) {
@@ -503,6 +527,8 @@ export const resumeOperations = async (deps: FlowDeps, push: Emit): Promise<void
         await push(line, undefined, laneMeta(lane));
         await pushOutcomes(push, lane, result.lines);
       }
+    } else if (result.held) {
+      // The claim stands: this pass's watcher settles it, or waits on.
     } else if (result.superseded) {
       await push(settleSkipped(lane.key, result.superseded), undefined, laneMeta(lane));
     } else {

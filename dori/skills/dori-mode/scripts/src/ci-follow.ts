@@ -20,6 +20,7 @@ import {
 } from "./operations.ts";
 import { decisionDeliveryRefusal, decisionQuestionAnswer } from "./decision-delivery.ts";
 import { OwnerQuestions, questionServer, steeringQuestionId } from "./owner-questions.ts";
+import { afterDelivery, claimHold, ownerTextSubject } from "./owner-withdrawal.ts";
 import { agentRefusal } from "./pane-state.ts";
 import type { Pane } from "./panes.ts";
 import { mergePausedText, readMergePause } from "./merge-pause.ts";
@@ -269,7 +270,14 @@ export const deliverLaneMessages = async (deps: FlowDeps, ops: OperationStore, m
   }
 };
 
-const deliver = async (
+/** One delivery attempt; the owner's words, once they reached the lane, withdraw its claim (owner-withdrawal.ts). */
+const deliver = async (...args: Parameters<typeof attemptDelivery>): Promise<LaneMessage> => {
+  const message = await attemptDelivery(...args);
+  await afterDelivery(args[0], message);
+  return message;
+};
+
+const attemptDelivery = async (
   deps: FlowDeps, ops: OperationStore, messages: LaneMessageStore, lane: Lane, message: LaneMessage, panesOf: (lane: Lane) => Promise<Pane[] | Error>,
 ): Promise<LaneMessage> => {
   const now = deps.clock.now();
@@ -348,7 +356,7 @@ const deliver = async (
   if (lostQuestion) return updateLaneMessage(messages, current, { state: "superseded", blocked: lostQuestion }, deps.clock.now());
   if (op.state === "verified") {
     // Neither a choice keyed into the question tool nor the owner's own words carry an instruction to report ack.
-    const confirmed = answeredOnScreen || current.subject === `owner:${current.id}`;
+    const confirmed = answeredOnScreen || current.subject === ownerTextSubject(current.id);
     const at = deps.clock.now();
     return updateLaneMessage(messages, current, {
       state: confirmed ? "acked" : "delivered", deliveredAt: at, blocked: undefined, failingSince: undefined,
@@ -851,6 +859,15 @@ export class CiFollowUp {
       const paused = readMergePause(deps.config.stateDir);
       if (paused) {
         emit(`merge-paused:${paused.since}:${target}`, `MERGE_PAUSED ${pull.repo}#${pull.number} lane=${claimed.key} head=${short(pull.sha)} ${mergePausedText(paused)}; ${reviewed ? "approved" : "mergeable"} but not merged until dori merge resume ${pull.url}`);
+        return;
+      }
+      // The reads above can outlast the claim: right before the merge it must still stand, with no owner message on its
+      // way to the lane and the lane not back at work. Nothing on GitHub announces the end of a hold, so the next pass
+      // asks again.
+      const hold = await claimHold(deps, claimed);
+      if (hold) {
+        this.decisions.delete(target);
+        if (hold !== "moved") this.stall(fresh, pull, hold, "claimed at this head, but the supervisor merges only once the lane is idle and has every message of the owner: read its pane", emit);
         return;
       }
       claimant = claimed;

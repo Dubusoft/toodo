@@ -31,6 +31,7 @@ const world = (...lanes: Lane[]) => {
   const replies: Record<string, unknown>[] = [];
   const emitted = new Map<string, string>();
   const attempts: LaneMessage[] = [];
+  const withdrawn: string[] = [];
   const logs: string[] = [];
   const chatCalls: string[] = [];
   const fail = { reply: false, attempt: false, list: false, runner: false, ack: false, capability: false };
@@ -68,11 +69,12 @@ const world = (...lanes: Lane[]) => {
   const routing: LaneThreadRouting = {
     stateDir: state.dir, store: () => store, lanes: async () => lanes, now: deps.clock.now,
     emit: async (id, line) => { emit(id, line); }, log: (line) => { logs.push(line); },
+    withdrawForFiles: async (key) => { withdrawn.push(key); },
     attempt: async (message) => { attempts.push(message); if (fail.attempt) throw new Error("attempt failed"); },
     questions: { server, ackMs: () => 2_000, runnerSupported: () => !fail.runner },
   };
   const route = (m = owner) => routeToodoOwnerMessage(routing, () => chat, m);
-  return { deps, lanes, store, chat, route, emit, emitted, attempts, replies, logs, chatCalls, fail, questions, server };
+  return { deps, lanes, store, chat, route, emit, emitted, attempts, withdrawn, replies, logs, chatCalls, fail, questions, server };
 };
 
 /** A message the retired direct delivery stored for `lane`: the owner's text handed to the lane itself, `n` the owner message id. */
@@ -105,6 +107,23 @@ test("C task-only bindings route directly without creating or reopening a thread
   const w = world({ ...cLane, thread: "none" });
   expect(await w.route()).toBe("direct");
   expect(w.chatCalls).toEqual(["list_threads", "ack_chat"]);
+});
+
+test.each(["done-claimed", "verified-done"] as const)("a %s C lane still takes the owner's message itself", async (status) => {
+  const w = world({ ...cLane, status });
+  expect(await w.route()).toBe("direct");
+  expect(w.store.get("owner-q-50")?.state).toBe("queued");
+  expect(w.withdrawn).toEqual([]);
+});
+
+test("files for a C lane, with or without text, go to the lead and ask for the lane's claim to be withdrawn", async () => {
+  const attachments = [{ id: 12, name: "file", contentType: "text/plain", size: 1 }];
+  for (const text of ["", body]) {
+    const w = world({ ...cLane, status: "done-claimed" });
+    expect(await w.route({ ...owner, body: text, attachments })).toBe("lead");
+    expect(w.store.list()).toEqual([]);
+    expect(w.withdrawn).toEqual([cLane.key]);
+  }
 });
 
 test.each([

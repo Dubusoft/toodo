@@ -2,6 +2,7 @@ import { LANE_SEND_TEXT_MAX } from "../../../../../src/lib/lane-conversation.ts"
 import type { FlowDeps } from "./done-flow.ts";
 import { type LaneAnswerInput, LaneOpsError } from "./lane-ops.ts";
 import { errText } from "./line-text.ts";
+import { withdrawForOwner } from "./owner-withdrawal.ts";
 import type { Lane } from "./registry.ts";
 
 /*
@@ -12,7 +13,8 @@ import type { Lane } from "./registry.ts";
  * refused before anything reaches the runner.
  *
  * The owner's answer from the web app's lane panel (the supervisor Worker's `lane-answer`) takes the same way, always
- * naming the prompt's key from the status snapshot (`SupervisorLaneQuestion.key`).
+ * naming the prompt's key from the status snapshot (`SupervisorLaneQuestion.key`). It withdraws
+ * a done claim the lane made, as the owner's messages do (owner-withdrawal.ts).
  */
 
 /**
@@ -32,7 +34,7 @@ type LaneAnswerFrom = "lead" | "owner";
 const choiceText = (answer: LaneAnswerInput): string => ("option" in answer ? `option ${answer.option + 1}` : "an own answer");
 
 export const answerLane = async (
-  deps: Pick<FlowDeps, "registry" | "ops">, lane: Lane, answer: LaneAnswerInput, from: LaneAnswerFrom = "lead",
+  deps: FlowDeps, lane: Lane, answer: LaneAnswerInput, from: LaneAnswerFrom = "lead",
 ): Promise<LaneAnswerResult> => {
   const refused = (refusal: NonNullable<LaneAnswerResult["refusal"]>, why: string): LaneAnswerResult =>
     ({ ok: false, refusal, line: `LANE_ANSWER_REFUSED ${lane.key}: ${why}; nothing was pressed` });
@@ -52,6 +54,7 @@ export const answerLane = async (
   const detail = result.detail ? `: ${result.detail}` : "";
   switch (result.outcome) {
     case "answered":
+      if (from === "owner") await withdrawForOwner(deps, lane.key, "the user answered the lane's question after it");
       return { ok: true, line: `LANE_ANSWERED ${lane.key}: ${choiceText(answer)}${from === "owner" ? " (the owner's)" : ""} was given and the prompt left the screen` };
     case "stale":
       return refused("stale", `the prompt is no longer on the lane's screen${detail}`);

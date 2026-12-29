@@ -302,6 +302,8 @@ export const reconcileDecisionsAtStart = async (
 };
 
 const DECISION_MESSAGE_ID = /^decision-(d\d+)-r(\d+)$/;
+/** Whether lane message `id` is the owner's own answer to a decision, not the lead's close of one. */
+export const isDecisionAnswer = (id: string): boolean => DECISION_MESSAGE_ID.test(id);
 /** The lane message that relays a decision's close (decision-relay.ts relayMessageId). */
 const DECISION_CLOSE_MESSAGE_ID = /^decision-close-(d\d+)$/;
 

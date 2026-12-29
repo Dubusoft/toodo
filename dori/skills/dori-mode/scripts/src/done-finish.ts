@@ -1,7 +1,7 @@
 /** Finishing a closed lane (done-flow.ts): its close handoff, final report release, merges, and task follow-up. */
 import { existsSync } from "node:fs";
 
-import { type Claim, claimVersion, type Lane, statusOf } from "./registry.ts";
+import { type Claim, claimVersion, type Lane, ownerWithdrew, statusOf } from "./registry.ts";
 import { type Operation, settleOperation } from "./operations.ts";
 import { tryStateLock } from "./state-lock.ts";
 import { doneRepos } from "./signals.ts";
@@ -224,6 +224,8 @@ export const mergeConfirmed = async (deps: FlowDeps, lane: Lane): Promise<string
 export const finishedReason = async (deps: FlowDeps, lane: Lane): Promise<string | undefined> => {
   // A web-manual lane is finished only when its owner closes it.
   if (lane.webManual) return undefined;
+  // The owner's message withdrew its claim: it still has that message to answer, also when its PR is merged already.
+  if (ownerWithdrew(lane)) return undefined;
   const checks = (await readLane(deps, lane, { done: true })).checks ?? [];
   if (checks.length > 0 && checks.every((c) => c.ok)) return "every Done signal holds";
   return mergeConfirmed(deps, lane);

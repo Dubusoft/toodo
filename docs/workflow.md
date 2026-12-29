@@ -172,9 +172,9 @@ work.
 
 A Dori lane keeps its task in step with the lane. Its done claim moves the task to
 `in_review` with a `pr:<url>` ref per claimed PR, and pausing or resuming the lane pauses
-or resumes the task. When the lead objects that the lane isn't done, Dori returns the task
-to `in_progress` with `pause_task` then `resume_task`, because `in_review` can't go
-straight back to `in_progress`.
+or resumes the task. When the lead objects that the lane isn't done, or the owner writes to
+the lane after its done claim, Dori returns the task to `in_progress` with `pause_task`
+then `resume_task`, because `in_review` can't go straight back to `in_progress`.
 
 ### 6. Complete
 

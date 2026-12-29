@@ -2,6 +2,7 @@ import { deliverLaneMessage, queueSteering } from "./ci-follow.ts";
 import type { FlowDeps } from "./done-flow.ts";
 import { openLaneMessages, updateLaneMessage } from "./lane-messages.ts";
 import { openOperations, operationId } from "./operations.ts";
+import { ownerTextSubject, withdrawIfReplied } from "./owner-withdrawal.ts";
 import type { Lane } from "./registry.ts";
 
 /*
@@ -16,7 +17,8 @@ import type { Lane } from "./registry.ts";
  * typed as the owner wrote it: no marker and no ack line. Its delivery closes it, so it is never escalated as
  * unconfirmed; the lane answers it in the conversation. The app names each text with a client id and repeats it on a
  * retry: a known text is never a second message. One the lane took is answered as such, a refused one is queued again,
- * and one whose attempt a restart interrupted stays queued for the pass that finishes it (ci-follow.ts deliver).
+ * and one whose attempt a restart interrupted stays queued for the pass that finishes it (ci-follow.ts deliver). Once
+ * it reached a lane that claimed done, that claim is withdrawn (owner-withdrawal.ts).
  */
 
 /**
@@ -66,7 +68,7 @@ export const sendToLane = async (
     const typed = owner ? text.replace(/\r\n?/g, "\n").trim() : laneSendText(text);
     let queued = queueSteering(messages, now, lane, {
       // A later delivery pass must also know that the owner's words ask for no ack.
-      id, subject: owner ? `owner:${id}` : id, text: typed, refuseWhileAsking: true, confirm: !owner,
+      id, subject: owner ? ownerTextSubject(id) : id, text: typed, refuseWhileAsking: true, confirm: !owner,
     });
     // Sent again after a refusal: its delivery operation then tries it under a new attempt.
     if (queued.state === "superseded") queued = updateLaneMessage(messages, queued, { state: "queued" }, now);
@@ -84,6 +86,7 @@ export const sendToLane = async (
         const at = deps.clock.now();
         const unconfirmed = ambiguous ? { unconfirmed: true } : {};
         sent = updateLaneMessage(messages, sent, { state: "acked", ackedAt: at, ...unconfirmed }, at);
+        await withdrawIfReplied(deps, lane.key);
       }
       return {
         ok: true,

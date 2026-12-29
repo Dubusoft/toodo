@@ -124,7 +124,7 @@ const world = (server: { keepsQuestion?: boolean; decided?: boolean; formNotice?
   });
   const store = new SqliteLaneMessages(storePath(state.dir));
   const emitted: string[] = [];
-  const routing: LaneThreadRouting = { stateDir: state.dir, store: () => store, lanes: async () => lanes, now: () => 2_000, emit: async (_id, line) => { emitted.push(line); trace.push(line); }, log: (line) => { trace.push(line); } };
+  const routing: LaneThreadRouting = { stateDir: state.dir, store: () => store, lanes: async () => lanes, now: () => 2_000, withdrawForFiles: async () => {}, emit: async (_id, line) => { emitted.push(line); trace.push(line); }, log: (line) => { trace.push(line); } };
   let owner = 500;
   const say = (thread: number, body: string): ToodoChatMessage =>
     ({ id: ++owner, place: { kind: "thread", id: thread }, author: "user", body, attachments: [] });
