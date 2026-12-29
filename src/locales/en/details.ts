@@ -87,10 +87,21 @@ export const details = {
     decision: "Decision",
   },
   notes: {
-    latest: (id: number) => `Latest note of #${id}`,
     ofTask: (id: number) => `Notes of #${id}`,
-    more: (n: number) => `+${n} more`,
     count: (n: number) => `Notes (${n})`,
+    // The notes that no longer stand, folded below the others: resolved blockers, and decisions replaced or withdrawn.
+    ended: (blockers: number, decisions: number) =>
+      decisions === 0
+        ? `Resolved blockers (${blockers})`
+        : blockers === 0
+          ? `Former decisions (${decisions})`
+          : `Resolved blockers and former decisions (${blockers + decisions})`,
+    endedOf: (id: number) => `Resolved blockers and former decisions of #${id}`,
+    // What ended such a note: {when} is when, {decision} the start of the decision that replaced it.
+    resolved: "Resolved {when}",
+    withdrawn: "Withdrawn {when}",
+    superseded: "Superseded {when}",
+    supersededBy: "Superseded {when} by “{decision}”",
   },
   fields: {
     reasons: (id: number) => `Reasons of #${id}`,

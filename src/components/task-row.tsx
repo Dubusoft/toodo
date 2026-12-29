@@ -715,7 +715,7 @@ export const TaskRow = memo(function TaskRow({
       {detailed && <Suspense fallback={null}><TaskPlan task={task} /></Suspense>}
       {detailed && <Suspense fallback={null}><TaskTimeline task={task} detailed /></Suspense>}
       {detailed && <Suspense fallback={null}><TaskTechnicalInfo task={task} /></Suspense>}
-      {detailed && <Suspense fallback={null}><TaskNotes task={task} detailed /></Suspense>}
+      {detailed && <Suspense fallback={null}><TaskNotes task={task} /></Suspense>}
       {detailed && <Suspense fallback={null}><TaskAttachments task={task} /></Suspense>}
       {final && !editing && (detailed || addingNote) && (
         <CompletionNote task={task} adding={addingNote} onAdded={() => setAddingNote(false)} />

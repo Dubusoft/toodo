@@ -92,6 +92,14 @@ describe("demoServer", () => {
     expect(new Set(reopened.data.notes.map((note) => note.id)).size).toBe(3);
   });
 
+  it("names the decision that replaced a sample decision", async () => {
+    const listed = await commandsOf(demoServer(() => NOW)).listTasks({ ids: [7] });
+    if (listed.status !== "ok") throw new Error("listing tasks failed");
+    const [replaced, replacement] = listed.data[0]!.notes;
+    expect(replaced).toMatchObject({ kind: "decision", closedBy: replacement!.id, closedAt: expect.any(Number) });
+    expect(replacement).toMatchObject({ kind: "decision", closedAt: null });
+  });
+
   it("refuses to start a task whose prerequisites are not done, and a dependency that makes a cycle", async () => {
     const commands = commandsOf(demoServer(() => NOW));
     expect(await commands.startTask(4, null, null)).toMatchObject({ status: "error", error: { code: "dependenciesNotDone" } });

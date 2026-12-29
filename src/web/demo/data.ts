@@ -37,6 +37,12 @@ function dayAfter(at: Timestamp, days: number): string {
 
 type Step = readonly [status: TaskStatus, daysAgo: number, reason?: string];
 
+/**
+ * How a note stopped standing, `daysAgo`: a blocker resolved, a decision withdrawn, or one replaced by the decision at
+ * `replacedBy` in the task's notes; `note` is how or why.
+ */
+type NoteEnd = { daysAgo: number; replacedBy?: number; note?: string };
+
 type Sample = {
   id: number;
   workspaceId: number;
@@ -49,7 +55,7 @@ type Sample = {
   refs?: string[];
   dueInDays?: number;
   estimateDays?: number;
-  notes?: readonly (readonly [kind: TaskNote["kind"], daysAgo: number, body: string])[];
+  notes?: readonly (readonly [kind: TaskNote["kind"], daysAgo: number, body: string, end?: NoteEnd])[];
   criteria?: readonly (readonly [text: string, met: boolean])[];
   completionNote?: string;
 };
@@ -120,6 +126,9 @@ const SAMPLES: readonly Sample[] = [
     description: "Count visits and signups without cookies.",
     steps: [["planned", 8], ["in_progress", 3], ["in_review", 1, "Ready for a look"]],
     labels: ["launch"],
+    notes: [
+      ["blocker", 2, "No access to the analytics account yet.", { daysAgo: 1, note: "The owner shared the account." }],
+    ],
     criteria: [["Signups show on the dashboard", true]],
   },
   {
@@ -142,7 +151,10 @@ const SAMPLES: readonly Sample[] = [
     description: "Which storage keeps tasks on the phone while it is offline, and syncs when it is back?",
     steps: [["planned", 14], ["in_progress", 13], ["done", 11, "SQLite it is"]],
     labels: ["mobile"],
-    notes: [["decision", 11, "SQLite on the device: mature, fast, and the server already uses it."]],
+    notes: [
+      ["decision", 13, "Keep the tasks in IndexedDB in the web view: nothing to install.", { daysAgo: 11, replacedBy: 1 }],
+      ["decision", 11, "SQLite on the device: mature, fast, and the server already uses it."],
+    ],
     completionNote: "Chose SQLite; notes in the decision log.",
   },
   {
@@ -156,7 +168,10 @@ const SAMPLES: readonly Sample[] = [
     labels: ["mobile"],
     estimateDays: 5,
     dueInDays: 6,
-    notes: [["progress", 2, "Reading from the cache works; marking stale data is next."]],
+    notes: [
+      ["decision", 5, "Sync in the background every five minutes.", { daysAgo: 2, note: "Syncing when the app opens is enough for now." }],
+      ["progress", 2, "Reading from the cache works; marking stale data is next."],
+    ],
     criteria: [["Works in airplane mode", false]],
   },
   {
@@ -218,16 +233,16 @@ function sampleTask(sample: Sample, now: Timestamp): Task {
     completionNote: sample.completionNote ?? null,
     timeline,
     milestones: milestonesOf(timeline),
-    notes: (sample.notes ?? []).map(([kind, daysAgo, body], index) => ({
+    notes: (sample.notes ?? []).map(([kind, daysAgo, body, end], index) => ({
       id: sample.id * 100 + index + 1,
       kind,
       body,
       at: at(daysAgo),
       author: "agent",
       decidedBy: kind === "decision" ? "owner" : null,
-      closedAt: null,
-      closedBy: null,
-      closedNote: null,
+      closedAt: end === undefined ? null : at(end.daysAgo),
+      closedBy: end?.replacedBy === undefined ? null : sample.id * 100 + end.replacedBy + 1,
+      closedNote: end?.note ?? null,
     })),
     criteria,
     wait: null,
