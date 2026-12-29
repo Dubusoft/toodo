@@ -211,6 +211,10 @@ describe("SupervisorHost", () => {
     expect(await discard).toEqual({ outcome: "closed" });
     expect(await terminal).toEqual({ ok: true, gen: 2 });
     expect(await end).toEqual({ outcome: "ended" });
+    const machines = host.laneMachines({ workspaces: [] });
+    expect(latest().posted.at(-1)).toEqual({ type: "lane-machines", id: 5, request: { workspaces: [] } });
+    latest().events.message({ type: "lane-machines", id: 5, reply: { ok: true, workspaces: [] } });
+    expect(await machines).toEqual({ ok: true, workspaces: [] });
     const silent = host.terminal({ op: "close", lease: "l1" });
     timers.advance(5_000);
     await expect(silent).rejects.toThrow("the supervisor did not answer within 5000 ms");

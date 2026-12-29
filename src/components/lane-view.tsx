@@ -962,13 +962,11 @@ function LaneFacts({
           <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
             {lane.progress ?? t.ago(age(lane.ageMin * 60_000, panel))}
           </span>
-          {multipleMachines && machine && (
-            <MachineStateIcon
-              state={machine.state}
-              label={m.app.machines.states[machine.state]}
-              className="shrink-0"
-              tooltip={false}
-            />
+          {multipleMachines && (
+            <span className="flex max-w-36 shrink-0 items-center gap-1 text-xs text-muted-foreground">
+              <span className="min-w-0 truncate">{machineName(lane.machine, machine)}</span>
+              {machine && <MachineStateIcon state={machine.state} label={m.app.machines.states[machine.state]} tooltip={false} />}
+            </span>
           )}
           <ChevronDown aria-hidden className="size-4 shrink-0 text-muted-foreground" />
         </button>

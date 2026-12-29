@@ -20,7 +20,7 @@ import { sendToLane } from "./lane-send.ts";
 import { isLaneDirPath, type LaneLinks } from "../../../../../src/lib/lane-conversation.ts";
 import { errText } from "./line-text.ts";
 import { endLane } from "./lane-end.ts";
-import { discardManualLane, startManualLane } from "./manual-start.ts";
+import { discardManualLane, laneMachines, startManualLane } from "./manual-start.ts";
 import { attachOwnerFile } from "./owner-file.ts";
 import { Registry } from "./registry.ts";
 import { handleScheduleRequest } from "./schedule-admin.ts";
@@ -54,6 +54,10 @@ const handleLaneRequest = async (message: LaneHostToWorker): Promise<void> => {
     case "manual-start":
       try { post({ type, id, reply: await startManualLane(deps, message.request) }); }
       catch { post({ type, id, reply: { outcome: "failed", detail: "Manual lane start failed" } }); }
+      return;
+    case "lane-machines":
+      try { post({ type, id, reply: { ok: true, workspaces: await laneMachines(deps, message.request) } }); }
+      catch (e) { post({ type, id, reply: { ok: false, error: errText(e) } }); }
       return;
     case "manual-discard":
       try { post({ type, id, reply: await discardManualLane(deps, message.request) }); }
@@ -198,7 +202,7 @@ self.addEventListener("message", (event: MessageEvent<HostToWorker | LaneHostToW
   }
   // The Toodo web app's scheduled-jobs panel, relayed by the host: applied to sources.json, which the next pass reads.
   else if (message.type === "schedules") void configured.then((config) => { post({ type: "schedules", id: message.id, reply: handleScheduleRequest(config.stateDir, config.displayTimeZone, message.request, Date.now()) }); });
-  else if (message.type === "manual-start" || message.type === "manual-discard" || message.type === "lane-end" || message.type === "lane-terminal" || message.type === "lane-conversation"
+  else if (message.type === "manual-start" || message.type === "lane-machines" || message.type === "manual-discard" || message.type === "lane-end" || message.type === "lane-terminal" || message.type === "lane-conversation"
     || message.type === "lane-tool-output" || message.type === "lane-dir" || message.type === "lane-commands" || message.type === "lane-file" || message.type === "lane-send" || message.type === "lane-answer") {
     void handleLaneRequest(message);
   }

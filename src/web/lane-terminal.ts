@@ -25,7 +25,9 @@ import {
   type ManualLaneStartRequest,
   type TaskId,
   type WorkspaceId,
+  type WorkspaceLaneMachines,
   type WorkspaceLaneStartReply,
+  type WorkspaceLaneStartRequest,
 } from "@/lib/api";
 import { clientHeader } from "@/web/client-id";
 import { readServerSentEvents } from "@/web/event";
@@ -50,10 +52,18 @@ export async function startManualLane(task: TaskId, requestId: string): Promise<
   return (await (await post(`/api/tasks/${task}/manual-start`, body)).json()) as ManualLaneStartReply;
 }
 
-/** Opens a lane in workspace `workspace`, without a task, with its agent waiting for the owner. */
-export async function openWorkspaceLane(workspace: WorkspaceId, requestId: string): Promise<WorkspaceLaneStartReply> {
-  const body: ManualLaneStartRequest = { requestId };
+/**
+ * Opens a lane in workspace `workspace`, without a task, with its agent waiting for the owner: on `machine` alone, or
+ * where Dori places it with `null`.
+ */
+export async function openWorkspaceLane(workspace: WorkspaceId, machine: string | null, requestId: string): Promise<WorkspaceLaneStartReply> {
+  const body: WorkspaceLaneStartRequest = { requestId, ...(machine === null ? {} : { machine }) };
   return (await (await post(`/api/workspaces/${workspace}/lanes`, body)).json()) as WorkspaceLaneStartReply;
+}
+
+/** Where a lane without a task opens in each workspace, and which machines cannot open one. */
+export async function readLaneMachines(): Promise<WorkspaceLaneMachines[]> {
+  return (await (await apiRequest("/api/lane-machines")).json()) as WorkspaceLaneMachines[];
 }
 
 /**

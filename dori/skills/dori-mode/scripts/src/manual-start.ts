@@ -3,15 +3,17 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 import {
-  MANUAL_START_REQUEST_ID, type ManualLaneDiscard, type ManualLaneDiscardReply, type ManualLaneStage, type ManualLaneStageReply,
+  type LaneMachineBlock, type LaneMachinesRequest, MANUAL_START_REQUEST_ID, type ManualLaneDiscard, type ManualLaneDiscardReply, type ManualLaneStage, type ManualLaneStageReply,
+  type WorkspaceLaneMachines,
 } from "../../../../../src/lib/api.ts";
 import { workspaceRepo } from "./autopilot-plan.ts";
 import { WorktreeInstallError } from "./worktree-install.ts";
 import { closeLane, type FlowDeps } from "./done-flow.ts";
 import type { ManualLaunch } from "./launch.ts";
-import { admitLaunch, createLaunchWorktree, defaultWorktreeBase, type LaunchOutcome, type PlacedLaunch, placeLaunch, removeLaunchWorktree } from "./launch-service.ts";
-import { verdictLine } from "./placement.ts";
+import { admitLaunch, createLaunchWorktree, defaultWorktreeBase, type LaunchOutcome, type PlacedLaunch, placeLaunch, removeLaunchWorktree, WorktreePlaceError, worktreePlace } from "./launch-service.ts";
+import { LOCAL_MACHINE, verdictLine } from "./placement.ts";
 import { LANE_KEY, type Lane, statusOf } from "./registry.ts";
+import { readRunnerRows } from "./runner/hub.ts";
 import { tryStateLock } from "./state-lock.ts";
 import { ToodoClient } from "./toodo-client.ts";
 
@@ -26,7 +28,9 @@ import { ToodoClient } from "./toodo-client.ts";
  * runner's default folder. A repo-less workspace keeps that folder.
  *
  * A task has one manual lane at a time, which a later start of it finds again. A workspace may have several: each
- * request opens its own, recorded with `Lane.workspace` and no task.
+ * request opens its own, recorded with `Lane.workspace` and no task. The owner may pick the machine of such a lane: it
+ * is placed as `dori launch --machine` is, so it opens there or not at all. `laneMachines` says beforehand where a lane
+ * opens without a pick and which machines cannot open one, by the same placement.
  */
 
 /**
@@ -85,6 +89,49 @@ const message = (e: unknown): string => (e instanceof Error ? e.message : String
 export const manualLock = (deps: FlowDeps, lane: Pick<Lane, "key" | "task">): (() => void) | undefined =>
   tryStateLock(join(deps.registry.dir, `manual-${lane.task ?? lane.key}.lock.sqlite`));
 
+/**
+ * What a lane opened in a workspace without a task gives placement: the machine the owner picked, which it never
+ * leaves, else the workspace's own, which is only preferred.
+ */
+const workspacePlacement = (workspace: Pick<ManualTask, "machine" | "repository">, picked: string | undefined): Pick<ManualLaunch, "machine" | "home"> => {
+  const machine = workspace.machine?.trim();
+  return picked !== undefined ? { machine: picked } : machine ? { home: { machine, repository: workspace.repository } } : {};
+};
+
+/** Where a lane without a task opens in each workspace, and why a machine cannot open one. Starts nothing. */
+export const laneMachines = async (deps: ManualStartDeps, request: LaneMachinesRequest): Promise<WorkspaceLaneMachines[]> => {
+  const { stateDir } = deps.config;
+  // One observation of each machine serves every workspace.
+  const seen = new Map<string | undefined, ReturnType<FlowDeps["ops"]["observeMachine"]>>();
+  const observeMachine: FlowDeps["ops"]["observeMachine"] = (machine) => {
+    const observed = seen.get(machine) ?? deps.ops.observeMachine(machine);
+    seen.set(machine, observed);
+    return observed;
+  };
+  const cached = { ...deps, ops: { ...deps.ops, observeMachine } };
+  const labels = [...new Set([LOCAL_MACHINE, ...readRunnerRows(stateDir).map((row) => row.label)])];
+  return await Promise.all(request.workspaces.map(async (workspace) => {
+    const key = `ws-${workspace.id}`, repo = workspaceRepo(workspace.repository);
+    const place = (picked?: string) =>
+      placeLaunch(cached, { kind: "manual", key, title: key, brief: "", done: "", manualRequest: "", workspace: workspace.id, ...workspacePlacement(workspace, picked) });
+    const blocked = async (label: string): Promise<LaneMachineBlock | null> => {
+      const { machine, plan: { check } } = await place(label);
+      const detail = check.verdict.reasons.join(" | ");
+      // Only a machine that could not be observed has no pane cap.
+      if (!check.verdict.ok && check.paneCap === undefined) return { code: "disconnected", detail };
+      try {
+        if (repo) await worktreePlace(deps, key, machine, repo);
+      } catch (e) {
+        if (!(e instanceof WorktreePlaceError)) throw e;
+        return { code: e.missing === "checkout" ? "no-repository" : "no-worktree-root", detail: e.message };
+      }
+      return check.verdict.ok ? null : { code: "no-room", detail };
+    };
+    const [placed, machines] = await Promise.all([place(), Promise.all(labels.map(async (label) => ({ label, blocked: await blocked(label) })))]);
+    return { workspace: workspace.id, machine: placed.target, machines };
+  }));
+};
+
 /** What a manual lane is for, as its messages name it. */
 export const manualSubject = (lane: Pick<Lane, "key" | "task">): string => lane.task === undefined ? `lane ${lane.key}` : `task #${lane.task}`;
 
@@ -118,6 +165,7 @@ export const startManualLane = async (deps: ManualStartDeps, stage: ManualLaneSt
   // The host stops waiting after 150s. Leave 55s for the 45s startup probe and reply.
   const installBy = deps.clock.now() + 95_000;
   const { requestId } = stage;
+  const picked = "machine" in stage ? stage.machine : undefined;
   const [task, workspace] = "task" in stage ? [stage.task, undefined] : [undefined, stage.workspace];
   const id = task ?? workspace;
   const subject = task === undefined ? "workspace" : "task";
@@ -149,18 +197,24 @@ export const startManualLane = async (deps: ManualStartDeps, stage: ManualLaneSt
     const brief = join(deps.config.stateDir, "manual", key, "brief.md");
     mkdirSync(dirname(brief), { recursive: true });
     writeFileSync(brief, task === undefined ? workspaceBrief(id, wanted.title) : manualBrief(task, wanted.title), { mode: 0o600 });
-    const machine = wanted.machine?.trim();
     const input: ManualLaunch = {
       kind: "manual", title: wanted.title, brief, done: "", thread: "none", manualRequest: requestId, ...target,
       // A task launch reads its workspace's machine itself (placeLaunch).
-      ...(task === undefined && machine ? { home: { machine, repository: wanted.repository } } : {}),
+      ...(task === undefined ? workspacePlacement(wanted, picked) : {}),
     };
     const repo = workspaceRepo(wanted.repository);
     let outcome: LaunchOutcome;
     let made: { readonly path: string; readonly checkout: string; readonly line: string } | undefined;
     let placed: PlacedLaunch | undefined;
+    // A worktree made by this call (not a reused one) goes when no lane was registered to own it.
+    const removeMade = async (): Promise<void> => {
+      if (placed && made?.line.startsWith("WORKTREE_CREATED ")) await removeLaunchWorktree(deps, input, placed, made.path, made.checkout);
+    };
     try {
       placed = await placeLaunch({ ...deps, workspaceLookup: async () => wanted }, input);
+      const { verdict } = placed.plan.check;
+      // A machine without room gets no worktree.
+      if (!verdict.ok) return { outcome: "held", detail: verdictLine(placed.target, verdict) };
       if (repo) {
         try {
           // reuse: a retried request of this key may already have made the worktree.
@@ -175,11 +229,14 @@ export const startManualLane = async (deps: ManualStartDeps, stage: ManualLaneSt
     } catch (e) {
       // A launch that may have started keeps its reservation (launch.ts startFailure): the key is reconciled, not reused.
       const left = await deps.registry.read(key);
-      // A worktree made by this call (not a reused one) goes when no lane was registered to own it.
-      if (!left && placed && made?.line.startsWith("WORKTREE_CREATED ")) await removeLaunchWorktree(deps, input, placed, made.path, made.checkout);
+      if (!left) await removeMade();
       return left && statusOf(left) !== "closed" ? { outcome: "unconfirmed", laneKey: key, detail: message(e) } : { outcome: "failed", detail: message(e) };
     }
-    if (outcome.kind === "held") return { outcome: "held", detail: verdictLine(outcome.target, outcome.verdict) };
+    if (outcome.kind === "held") {
+      // The last slot went to another launch while the worktree was made.
+      await removeMade();
+      return { outcome: "held", detail: verdictLine(outcome.target, outcome.verdict) };
+    }
     if (outcome.startup.startsWith("STARTUP_OK ")) return { outcome: "staged", laneKey: key };
     return await closeCandidate(deps, outcome.lane, `its agent did not start idle (${outcome.startup})`);
   } finally { release(); }

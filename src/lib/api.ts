@@ -996,8 +996,35 @@ export type ManualLaneStartRequest = {
 };
 
 /**
- *  The answer to `POST /api/workspaces/:id/lanes`, whose body is a `ManualLaneStartRequest`: the
- *  same outcomes for a lane the owner works in without a task, which leaves no task behind.
+ *  The body of `POST /api/workspaces/:id/lanes`. With `machine`, a label `GET /api/lane-machines`
+ *  lists, the lane opens on that machine or not at all; without it, Dori places the lane.
+ */
+export type WorkspaceLaneStartRequest = ManualLaneStartRequest & { machine?: string };
+
+/**
+ *  Why a machine cannot open a lane in a workspace now: its runner is not connected
+ *  (`disconnected`), it has no checkout of the workspace's repository (`no-repository`) or no
+ *  folder set for new worktrees (`no-worktree-root`), or it has no room (`no-room`). `detail` is
+ *  Dori's own wording.
+ */
+export type LaneMachineBlock = {
+	code: "disconnected" | "no-repository" | "no-worktree-root" | "no-room",
+	detail: string,
+};
+
+/**
+ *  The machines a lane without a task can open on in one workspace: `machine` is where it opens
+ *  when none is picked, `machines` every machine Dori knows, `blocked` when it cannot open there.
+ */
+export type WorkspaceLaneMachines = {
+	workspace: WorkspaceId,
+	machine: string,
+	machines: Array<{ label: string, blocked: LaneMachineBlock | null }>,
+};
+
+/**
+ *  The answer to `POST /api/workspaces/:id/lanes`: the same outcomes as a task's manual start for a
+ *  lane the owner works in without a task, which leaves no task behind.
  */
 export type WorkspaceLaneStartReply =
 	| { outcome: "started", laneKey: string }
@@ -1664,10 +1691,15 @@ export const LANE_TERMINAL_TICKET_HEADER = "x-toodo-terminal-ticket";
 
 /**
  * Open a manual lane (no goal, its agent waiting idle) for planned task `task`, preflighted by the core, or for the
- * owner to work in workspace `workspace` without a task; or find the one an earlier attempt with the same `requestId`
- * opened.
+ * owner to work in workspace `workspace` without a task, on `machine` alone when the owner picked one; or find the one
+ * an earlier attempt with the same `requestId` opened.
  */
-export type ManualLaneStage = { requestId: string } & ({ task: TaskId } | { workspace: WorkspaceId });
+export type ManualLaneStage = { requestId: string } & ({ task: TaskId } | { workspace: WorkspaceId, machine?: string });
+
+/** Say where a lane without a task opens in each of `workspaces`, and which machines can open one. */
+export type LaneMachinesRequest = { workspaces: readonly Pick<Workspace, "id" | "machine" | "repository">[] };
+
+export type LaneMachinesReply = { ok: true, workspaces: WorkspaceLaneMachines[] } | { ok: false, error: string };
 
 /**
  * `staged`: lane `laneKey` runs idle, and is not linked to its task yet, which the core commits next; `held`: no

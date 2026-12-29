@@ -37,7 +37,7 @@ const SERVER_RUNNER = HOST_MACHINE;
  * The icon of the machine `label`: the server's host is a server, or a laptop when this page was
  * opened on it (named Local), and every other machine a monitor.
  */
-function MachineIcon({ label, className }: { label: string; className?: string }) {
+export function MachineIcon({ label, className }: { label: string; className?: string }) {
   const Icon = label !== SERVER_RUNNER ? Monitor : onServerHost(location.hostname) ? Laptop : Server;
   return <Icon aria-hidden className={cn("size-4 shrink-0 text-muted-foreground", className)} />;
 }

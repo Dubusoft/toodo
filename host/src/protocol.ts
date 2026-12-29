@@ -1,7 +1,7 @@
 // Messages between the host (main thread) and the supervisor Worker. Both sides import this file, so it holds types
 // and constants only: the Worker entry lives in dori/ and must not pull host code onto its thread.
 import type {
-  LaneTerminalOutput, LaneTerminalReply, LaneTerminalRequest, LaneEnd, LaneEndCause, LaneEnded, LaneEndReply, ManualLaneDiscard, ManualLaneDiscardReply, ManualLaneStage, ManualLaneStageReply,
+  LaneMachinesReply, LaneMachinesRequest, LaneTerminalOutput, LaneTerminalReply, LaneTerminalRequest, LaneEnd, LaneEndCause, LaneEnded, LaneEndReply, ManualLaneDiscard, ManualLaneDiscardReply, ManualLaneStage, ManualLaneStageReply,
   ServerUpdateStatus,
 } from "../../src/lib/api.ts";
 import type {
@@ -47,6 +47,7 @@ export type HostToWorker =
 /** Host to Worker for manual lanes and their web terminals, each answered with its `id` under the same `type`. */
 export type LaneHostToWorker =
   | { readonly type: "manual-start"; readonly id: number; readonly request: ManualLaneStage }
+  | { readonly type: "lane-machines"; readonly id: number; readonly request: LaneMachinesRequest }
   | { readonly type: "manual-discard"; readonly id: number; readonly request: ManualLaneDiscard }
   | { readonly type: "lane-end"; readonly id: number; readonly request: LaneEnd }
   | { readonly type: "lane-terminal"; readonly id: number; readonly request: LaneTerminalRequest }
@@ -74,6 +75,7 @@ export type WorkerToHost =
   | { readonly type: "machine-job"; readonly job: MachineJob }
   | { readonly type: "server-update"; readonly id: number; readonly reply: ServerUpdateReply }
   | { readonly type: "manual-start"; readonly id: number; readonly reply: ManualLaneStageReply }
+  | { readonly type: "lane-machines"; readonly id: number; readonly reply: LaneMachinesReply }
   | { readonly type: "manual-discard"; readonly id: number; readonly reply: ManualLaneDiscardReply }
   | { readonly type: "lane-end"; readonly id: number; readonly reply: LaneEndReply }
   | LaneEndedMessage

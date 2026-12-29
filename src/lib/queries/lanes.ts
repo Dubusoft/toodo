@@ -1,9 +1,10 @@
-import { useMutation, useMutationState, type MutationState } from "@tanstack/react-query";
-import type { ManualLaneStartReply, WorkspaceId, WorkspaceLaneStartReply } from "@/lib/bindings";
+import { keepPreviousData, useMutation, useMutationState, useQuery, type MutationState } from "@tanstack/react-query";
+import type { ManualLaneStartReply, Workspace, WorkspaceId, WorkspaceLaneMachines, WorkspaceLaneStartReply } from "@/lib/bindings";
 import { LocalizedError } from "@/lib/error-messages";
 import { randomId } from "@/lib/random-id";
 import { ApiFailure } from "@/web/session";
-import { openWorkspaceLane } from "@/web/lane-terminal";
+import { openWorkspaceLane, readLaneMachines } from "@/web/lane-terminal";
+import type { SupervisorMachine } from "@/lib/supervisor-status";
 import type { Messages } from "@/locales/en";
 
 /**
@@ -53,20 +54,50 @@ export async function startLane<Reply extends ManualLaneStartReply | WorkspaceLa
   return reply as Extract<Reply, { outcome: "started" }>;
 }
 
+/** How long what machines can open a lane is taken as still true: their room changes as lanes come and go. */
+const LANE_MACHINES_STALE_MS = 30_000;
+
+/**
+ * Where a lane without a task opens in each of `workspaces` and which machines cannot open one, asked again once a
+ * workspace's machine or repository or the state of one of `machines` changes. `undefined` until the server answers,
+ * and from one that does not tell.
+ */
+export function useLaneMachines(
+  workspaces: readonly Workspace[],
+  machines: readonly SupervisorMachine[] | undefined,
+  enabled: boolean,
+): WorkspaceLaneMachines[] | undefined {
+  const facts = [workspaces.map(({ id, machine, repository }) => [id, machine, repository]), machines?.map(({ label, state }) => [label, state])];
+  const { data } = useQuery({
+    queryKey: ["laneMachines", facts],
+    queryFn: readLaneMachines,
+    enabled,
+    retry: false,
+    staleTime: LANE_MACHINES_STALE_MS,
+    refetchInterval: LANE_MACHINES_STALE_MS,
+    placeholderData: keepPreviousData,
+  });
+  return data;
+}
+
 const openLaneKey = ["openLane"] as const;
+
+/** A lane to open: its workspace, and the machine the owner picked, or `null` to leave that to Dori. */
+type LaneToOpen = { readonly workspace: WorkspaceId; readonly machine: string | null };
 
 /**
  * Opens a lane in a workspace for the owner to work in without a task, and gives its key. Its agent waits for the owner
- * in a new worktree of the workspace's repository, or in the default folder of one without a repository.
+ * in a new worktree of the workspace's repository, or in the default folder of one without a repository. A retry on
+ * another machine is another lane: the one asked for before may still open where it was asked for.
  */
 export function useOpenLane() {
   return useMutation({
     mutationKey: openLaneKey,
-    mutationFn: async (workspace: WorkspaceId): Promise<string> => {
+    mutationFn: async ({ workspace, machine }: LaneToOpen): Promise<string> => {
       const reply = await startLane(
-        `workspace:${workspace}`,
-        (requestId) => openWorkspaceLane(workspace, requestId),
-        { held: (m, detail) => m.app.openLane.held(detail), unconfirmed: (m, detail) => m.app.openLane.unconfirmed(detail) },
+        `workspace:${workspace}:${machine ?? ""}`,
+        (requestId) => openWorkspaceLane(workspace, machine, requestId),
+        { held: (m, detail) => (machine === null ? m.app.openLane.held(detail) : m.app.openLane.heldPicked(detail)), unconfirmed: (m, detail) => m.app.openLane.unconfirmed(detail) },
       );
       if (reply === null) throw new LocalizedError((m) => m.app.openLane.noDori);
       return reply.laneKey;
@@ -78,11 +109,11 @@ export function useOpenLane() {
  * How the last lane opened from this app is doing, whichever view asked for it, in `workspace` or in any: kept while
  * the owner looks elsewhere, so that a start still under way or one that failed shows when they come back.
  */
-export function useLaneOpening(workspace?: WorkspaceId): MutationState<string, Error, WorkspaceId> | undefined {
+export function useLaneOpening(workspace?: WorkspaceId): MutationState<string, Error, LaneToOpen> | undefined {
   return useMutationState({
     filters: { mutationKey: openLaneKey },
-    select: (mutation) => mutation.state as MutationState<string, Error, WorkspaceId>,
+    select: (mutation) => mutation.state as MutationState<string, Error, LaneToOpen>,
   })
-    .filter((state) => workspace === undefined || state.variables === workspace)
+    .filter((state) => workspace === undefined || state.variables?.workspace === workspace)
     .at(-1);
 }

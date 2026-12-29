@@ -3,7 +3,8 @@
 // supervisor stages the lane first, then the core links the task to it in one transaction after one more check of the
 // task and its workspace, discarding the lane when that check is lost, so a task is never left started without a lane
 // nor a lane left open without a task. `POST /api/workspaces/:id/lanes` opens a lane the owner works in without a task:
-// it is started once staged, as nothing links to it. A lane's key is derived from its task or workspace and the request
+// it is started once staged, as nothing links to it, on the machine the body names or else where Dori places it, which
+// `GET /api/lane-machines` tells beforehand. A lane's key is derived from its task or workspace and the request
 // id, so a retried start finds its lane again. Only the owner starts a lane: the caller rule of
 // `LaneRoutes.refuseControl` applies, and nothing here logs a body; an audit line holds the caller, task or workspace,
 // lane, time and decision.
@@ -16,6 +17,7 @@ import {
   type ManualLaneStartNoLane,
   type ManualLaneStartReply,
   type WorkspaceLaneFailure,
+  type WorkspaceLaneMachines,
   type WorkspaceLaneStartReply,
 } from "../../../src/lib/api.ts";
 import { commandError } from "../commands/errors.ts";
@@ -47,6 +49,9 @@ export function keyTask(key: string): number | null {
  */
 const noLane = (status: 503, code: ManualLaneStartNoLane["code"], message: string): Response =>
   json(status, { code, message } satisfies ManualLaneStartNoLane, NO_STORE);
+
+/** A runner label, as Dori names a machine. */
+const MACHINE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 
 export class ManualLaneRoutes {
   readonly #services: Services;
@@ -109,13 +114,16 @@ export class ManualLaneRoutes {
   async open(caller: Caller, reach: Reach, id: number, body: string | null): Promise<Response> {
     const ready = this.#ready(caller, reach, body, "open the lane again");
     if (ready instanceof Response) return ready;
-    const { bridge, requestId } = ready;
+    const { bridge, requestId, machine } = ready;
+    if (machine !== undefined && (typeof machine !== "string" || !MACHINE.test(machine))) {
+      return text(400, "Toodo API: \"machine\" is not a machine's label; leave it out to let Dori place the lane.\n", NO_STORE);
+    }
     const workspace = this.#services.storage.getWorkspace(workspaceId(id));
     if (workspace === null) return text(404, `Toodo API: there is no workspace ${id}.\n`, NO_STORE);
     if (workspace.archivedAt !== null) return text(409, `Toodo API: workspace ${id} is archived.\n`, NO_STORE);
     let staged: ManualLaneStageReply;
     try {
-      staged = await bridge.stage({ workspace: id, requestId });
+      staged = await bridge.stage({ workspace: id, requestId, ...(machine === undefined ? {} : { machine }) });
     } catch {
       audit("open unavailable", { caller: callerName(caller), workspace: id });
       return UNAVAILABLE();
@@ -130,10 +138,25 @@ export class ManualLaneRoutes {
   }
 
   /**
-   * The supervisor and the request id of a manual start `caller` may make, or its refusal; `again` is what to do once
-   * Dori runs.
+   * `GET /api/lane-machines`: where a lane without a task opens in each open workspace, and which machines cannot open
+   * one, for whoever may see lanes.
    */
-  #ready(caller: Caller, reach: Reach, body: string | null, again: string): { bridge: LaneBridge; requestId: string } | Response {
+  async machines(caller: Caller, reach: Reach): Promise<Response> {
+    const refusal = this.#lanes.refuseWatch(caller, reach);
+    if (refusal !== null) return refusal;
+    if (this.#bridge === null) return noLane(503, "no-supervisor", "Toodo API: this server runs no Dori supervisor, so no lane can open.");
+    const workspaces = this.#services.reader.listWorkspaces().filter(({ archivedAt }) => archivedAt === null)
+      .map(({ id, machine, repository }) => ({ id, machine, repository }));
+    const reply = await this.#bridge.machines({ workspaces }).catch(() => null);
+    if (reply === null) return UNAVAILABLE();
+    return reply.ok ? json(200, reply.workspaces satisfies WorkspaceLaneMachines[], NO_STORE) : serverFailure(502, `Toodo API: ${reply.error}`);
+  }
+
+  /**
+   * The supervisor, the request id and the unchecked `machine` of a manual start `caller` may make, or its refusal;
+   * `again` is what to do once Dori runs.
+   */
+  #ready(caller: Caller, reach: Reach, body: string | null, again: string): { bridge: LaneBridge; requestId: string; machine: unknown } | Response {
     const refusal = this.#lanes.refuseControl(caller, reach);
     if (refusal !== null) return refusal;
     if (body === null) return text(413, `Toodo API: a manual start is at most ${LANE_OPEN_BODY_LIMIT} bytes.\n`, NO_STORE);
@@ -145,7 +168,7 @@ export class ManualLaneRoutes {
     if (this.#bridge === null) {
       return noLane(503, "no-supervisor", `Toodo API: this server runs no Dori supervisor, so no lane can open; run Dori on this server, then ${again}.`);
     }
-    return { bridge: this.#bridge, requestId };
+    return { bridge: this.#bridge, requestId, machine: isObject(parsed) ? parsed.machine : undefined };
   }
 
   /** Why `found` cannot be started by a manual start now, or `null` when it can. */

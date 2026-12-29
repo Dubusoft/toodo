@@ -148,6 +148,20 @@ export const app = {
     /** What its card says while its agent does nothing: it sends no reports. */
     quiet: "Tell it what to do in its conversation.",
     hint: "Work with an agent here directly, without a task",
+    /** Names the choice of the machine the lane opens on. */
+    machine: "Machine the lane opens on",
+    /** Marks the machine it opens on when none is picked. */
+    default: "Default",
+    /** With several workspaces, no machine is picked: each lane opens on its workspace's own. */
+    placed: "Workspace default",
+    /** Why no lane can open on a machine. */
+    blocked: {
+      disconnected: "Not connected",
+      "no-repository": "Repository not on this machine",
+      "no-worktree-root": "No work folder set",
+      "no-room": "No room now",
+    },
+    blockedOn: (machine: string, reason: string) => `${machine}: ${reason}`,
     preparing: "Preparing the work folder and starting the agent. This can take a minute or two.",
     failed: (reason: string) => `The lane did not open: ${reason}`,
     next: "No agent was started. Fix the cause above, then choose Open lane again.",
@@ -164,6 +178,8 @@ export const app = {
     },
     details: "Error details",
     held: (detail: string) => `no machine is free right now (${detail}). End a lane you no longer need, or try again later.`,
+    heldPicked: (detail: string) =>
+      `the machine you picked cannot take a lane right now (${detail}). It was not opened on another machine either: pick one, or try again later.`,
     unconfirmed: (detail: string) => `its start could not be confirmed (${detail}). Choose Open lane again to check it.`,
     noDori: "Dori does not run on this server, so no agent can start.",
   },
