@@ -5,7 +5,7 @@ import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 
 import type { FlowDeps } from "./done-flow.ts";
-import { leadLanguageInstruction, leadModels, leadCommand, LEAD_DIET_ARGS, LEAD_DIET_ENV, leadExcludeToolsArgs, qualifiedModel } from "./config.ts";
+import { assignConfig, leadLanguageInstruction, leadModels, leadCommand, LEAD_DIET_ARGS, LEAD_DIET_ENV, leadExcludeToolsArgs, qualifiedModel } from "./config.ts";
 import { eventClass } from "./event-policy.ts";
 import { paneRow, type Pane, quoteForPane, readScreen } from "./panes.ts";
 import type { Runner } from "./run.ts";
@@ -170,7 +170,6 @@ export class LeadLifecycle {
   ) {}
 
   private get deps(): FlowDeps { return this.core.deps; }
-  private set deps(deps: FlowDeps) { this.core.deps = deps; }
   private get journal(): Journal { return this.core.journal; }
   private set journal(journal: Journal) { this.core.journal = journal; }
   private persist(durability?: Durability): void { this.core.persist(durability); }
@@ -399,13 +398,14 @@ export class LeadLifecycle {
    */
   async repairLeadPane(): Promise<string | undefined> {
     const { run, config } = this.deps;
-    if (config.leadPane && (await paneRow(run, config.leadPane)) !== undefined) return undefined;
+    const old = config.leadPane;
+    if (old && (await paneRow(run, old)) !== undefined) return undefined;
     const pane = await this.createLeadPane();
     if (!pane) return undefined;
     // A launch submitted into the vanished pane can never confirm there; the same events get a fresh session in the new one.
     const pending = this.journal.restart;
     if (pending?.phase === "submitted") this.abandon(pending);
-    console.log(`LEAD_PANE_RECREATED ${config.leadPane} -> ${pane}`);
+    console.log(`LEAD_PANE_RECREATED ${old} -> ${pane}`);
     return pane;
   }
 
@@ -432,7 +432,7 @@ export class LeadLifecycle {
       console.error(`LEAD_PANE_CREATE_FAILED ${e instanceof Error ? e.message : String(e)}`);
       return undefined;
     }
-    this.deps = { ...this.deps, config: { ...config, leadPane: pane } };
+    assignConfig(config, { leadPane: pane });
     try { this.hooks.persistLeadPane?.(pane); } catch (e) {
       console.error(`LEAD_PANE_PERSIST_FAILED ${pane}: ${e instanceof Error ? e.message : String(e)}`);
     }
@@ -473,7 +473,7 @@ export class LeadLifecycle {
       console.error(`LEAD_PANE_RECREATE_FAILED ${old}`);
       return undefined;
     }
-    const info = await processInfo({ ...this.deps, config: { ...this.deps.config, leadPane: old } });
+    const info = await processInfo({ ...this.deps, config: { ...config, leadPane: old } });
     const others = (info?.foreground_processes ?? []).filter((p) => p.pid !== info?.shell_pid);
     if (info && (plainShell(info) || (others.length > 0 && others.every(supervisorLaunch)))) {
       await sessionRuntime(run).close(old);
@@ -675,9 +675,8 @@ export class LeadLifecycle {
         return next;
       }
     } else {
-      // this.deps, not deps: stopping may have moved the lead to a new pane (replaceLeadPane).
-      if (!(await confirmLead(this.deps, restart.session))) return this.unconfirmedStart(restart);
-      if (!(await awaitStartupEvidence(this.deps, restart.session))) return this.hungStart(restart, promptPath);
+      if (!(await confirmLead(deps, restart.session))) return this.unconfirmedStart(restart);
+      if (!(await awaitStartupEvidence(deps, restart.session))) return this.hungStart(restart, promptPath);
     }
     this.finishRestart(restart, promptPath);
     return undefined;

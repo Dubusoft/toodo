@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { statSync, watch } from "node:fs";
 import { basename, dirname } from "node:path";
 
-import { assignConfig, CONFIG_FILE_KEYS, type DoriConfig, leadLanguageInstruction, loadConfig } from "./config.ts";
+import { CONFIG_FILE_KEYS, type DoriConfig, leadLanguageInstruction, loadConfig } from "./config.ts";
 
 /*
  * Config hot reload. `watchConfigFiles` notices edits to a set of files (a directory watch per file, debounced, plus a
@@ -138,9 +138,9 @@ export type ConfigReload =
 
 type ConfigReloaderDeps = {
   readonly path: string;
-  /** The config in use now (one of the objects `apply` updates). */
+  /** The config in use now (the object `apply` updates). */
   readonly current: () => DoriConfig;
-  /** Applies the changed live keys in place to every config object the supervisor holds. */
+  /** Applies the changed live keys in place to the config object the supervisor holds. */
   readonly apply: (patch: Partial<DoriConfig>) => void;
   /** Journals one lead event (digest by default: these kinds are not urgent). */
   readonly enqueue: (id: string, line: string) => void;
@@ -191,9 +191,4 @@ export const configReloader = (deps: ConfigReloaderDeps) => async (): Promise<Co
     deps.enqueue(`config-reload-restart:${tag}`, line);
   }
   return { state: "applied", live, restart };
-};
-
-/** Applies `patch` to each distinct config object in `targets`. */
-export const applyConfigPatch = (targets: readonly DoriConfig[], patch: Partial<DoriConfig>): void => {
-  for (const target of new Set(targets)) assignConfig(target, patch);
 };

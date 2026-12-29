@@ -2,8 +2,8 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { type DoriConfig, loadConfig } from "../src/config.ts";
-import { applyConfigPatch, type ConfigReload, configReloader, watchConfigFiles } from "../src/config-watch.ts";
+import { assignConfig, type DoriConfig, loadConfig } from "../src/config.ts";
+import { type ConfigReload, configReloader, watchConfigFiles } from "../src/config-watch.ts";
 import { withState } from "./fakes.ts";
 
 const state = withState();
@@ -19,7 +19,7 @@ const fixture = async (file: Record<string, unknown> = {}) => {
   const events: [string, string][] = [];
   const logs: string[] = [];
   const reload = configReloader({
-    path, current: () => config, apply: (patch) => { applyConfigPatch([config], patch); },
+    path, current: () => config, apply: (patch) => { assignConfig(config, patch); },
     enqueue: (id, line) => { events.push([id, line]); }, log: (line) => { logs.push(line); },
     load: (p) => loadConfig(p, "/home/ana"),
   });
