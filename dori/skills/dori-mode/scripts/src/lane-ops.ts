@@ -193,6 +193,8 @@ export type LaneOps = {
    * when the lane's agent gave none.
    */
   readonly commands: (lane: LaneRef) => Promise<readonly LaneCommand[]>;
+  /** What became of the command lane message `messageId` ran, once its send answered `running` (`q.lane.command-run`). */
+  readonly commandRun: (lane: LaneRef, messageId: string) => Promise<LaneCommandRun>;
   // reads (q.*; throw LaneOpsError RUNNER_UNAVAILABLE / RUNNER_OUTDATED / LANE_OP_FAILED)
   readonly panes: (machine?: string) => Promise<Pane[]>;
   /** `lines` undefined: the visible screen; n: the last n lines of scrollback and screen ("recent"). */
@@ -403,6 +405,7 @@ const QUERY_GUARDS: { readonly [T in QueryType]: (v: unknown) => boolean } = {
   "q.lane.dir": (v) => isObj(v) && onlyKeys(v, ["entries", "more"]) && isBool(v.more) && listOf(v.entries, isDirEntry)
     && v.entries.length <= LANE_DIR_MAX_ENTRIES,
   "q.lane.commands": (v) => isObj(v) && onlyKeys(v, ["commands"]) && isLaneCommands(v.commands),
+  "q.lane.command-run": (v) => isObj(v) && onlyKeys(v, ["run"]) && isLaneCommandRun(v.run),
   "q.lane.dag": (v) => isObj(v) && Object.keys(v).every((k) => k === "dag") && (v.dag === undefined || isLaneDag(v.dag)),
   "q.lane.files": (v) => isObj(v) && Object.keys(v).every((k) => k === "files") && (v.files === undefined || isLaneOutputFiles(v.files)),
   "q.panes": (v) => isObj(v) && listOf(v.panes, isPane),
@@ -636,6 +639,7 @@ export const laneOps = (call: RunnerCall, deps: { readonly now: () => number; re
         throw e;
       }
     },
+    commandRun: async (lane, messageId) => (await query(runnerOf(lane), "q.lane.command-run", { key: lane.key, messageId })).run,
     panes,
     screen: async (ref, lines) => {
       const label = machineRunner(ref.machine);

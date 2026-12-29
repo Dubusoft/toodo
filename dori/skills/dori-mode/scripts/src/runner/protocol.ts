@@ -553,6 +553,8 @@ export type QueryResults = {
   readonly "q.lane.dir": LaneDir;
   /** With LANE_COMMANDS_FEATURE only: the commands the lane's omo offers now, in its order. */
   readonly "q.lane.commands": { readonly commands: readonly LaneCommand[] };
+  /** What became of a command whose `lane.send` answered `running`, as only a runner that takes this query does. */
+  readonly "q.lane.command-run": { readonly run: LaneCommandRun };
   readonly "q.tool.job": ToolJobView;
   /** The runner host's omo.jsonc categories and the models omo there can run (`where` is the file's path there). */
   readonly "q.omo.config": OmoConfigView;

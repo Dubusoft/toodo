@@ -269,6 +269,7 @@ export const fakeLaneOps = (w: World): LaneOps => {
     toolOutput: async (lane, entry, line) => { record("toolOutput", lane.key, { entry, line }); down(runnerOf(lane)); return { output: null }; },
     dir: async (lane, path) => { record("dir", lane.key, { path }); down(runnerOf(lane)); return { entries: [], more: false }; },
     commands: async (lane) => { record("commands", lane.key, {}); down(runnerOf(lane)); return []; },
+    commandRun: async (lane, messageId) => { record("commandRun", lane.key, { messageId }); down(runnerOf(lane)); return { outcome: "running" }; },
     answer: async (lane, answer) => {
       record("answer", lane.key, answer); down(runnerOf(lane));
       if (w.answer instanceof LaneOpsError) throw w.answer;

@@ -10,6 +10,9 @@ import {
   CONTINUE_FORK_MAX_TOKENS, CONTINUE_RUNNER_WAIT_MS, conversationDigest, laneLinks, runContinuation, sendToClosedLane, sweepContinuations, withOwnerTexts,
 } from "../src/lane-continue.ts";
 import { laneOps, LaneOpsError, type LaneOps, type StartInput } from "../src/lane-ops.ts";
+import { openLaneMessages, updateLaneMessage } from "../src/lane-messages.ts";
+import { queueSteering } from "../src/ci-follow.ts";
+import { laneSendId } from "../src/lane-send.ts";
 import { launchQueue } from "../src/routing.ts";
 import type { Lane } from "../src/registry.ts";
 import { cliRunnerCall, serveCliRelay } from "../src/runner/cli-relay.ts";
@@ -84,6 +87,16 @@ test("a text to a closed lane starts one lane that forks its session in a new wo
   expect(JSON.stringify(await h.deps.registry.read("ap-7-1"))).toBe(before);
   expect(laneLinks(h.state.dir, h.lane)).toEqual({ continuedIn: { laneKey: "ap-7-1-c1", state: "started" } });
   expect(laneLinks(h.state.dir, lane!)).toEqual({ continues: "ap-7-1" });
+});
+
+test("asking a closed lane how its command ended starts no lane", async () => {
+  const h = await setup();
+  const messages = openLaneMessages(h.deps.config);
+  const queued = queueSteering(messages, h.clock.now(), h.lane, { id: laneSendId("ap-7-1", "t1"), subject: "owner", text: "/compact", refuseWhileAsking: true, confirm: false });
+  updateLaneMessage(messages, queued, { state: "acked", command: { outcome: "running" } }, h.clock.now());
+  messages.close();
+  expect(await h.record("/compact", "t1")).toMatchObject({ ok: true, delivery: "delivered", command: { outcome: "ran" } });
+  expect(laneLinks(h.state.dir, h.lane)).toBeUndefined();
 });
 
 test("texts that come together start one lane, and each reaches it once", async () => {

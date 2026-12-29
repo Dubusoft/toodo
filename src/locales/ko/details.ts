@@ -315,6 +315,8 @@ export const details: Partial<Messages["details"]> = {
         started: "레인에서 시작했습니다",
         ran: "실행했습니다. 명령이 남긴 내용은 없습니다.",
         terminal: "실행하지 않았습니다: 레인의 터미널에서만 되는 명령입니다. 터미널 탭에서 사용하세요.",
+        busy: "실행하지 않았습니다: 레인이 일하는 중이라 지금 실행하면 하던 일이 끊깁니다. 일이 멈추면 다시 보내세요.",
+        running: "실행 중입니다. 끝나면 결과가 여기에 나옵니다.",
       },
       questionLabel: "레인의 질문",
       questionTitle: "답변을 기다리는 중",

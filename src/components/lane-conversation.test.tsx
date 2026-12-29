@@ -2987,6 +2987,60 @@ describe("LaneConversation's / menu", () => {
     await waitFor(() => expect(sends).toEqual([sentAs("/nothing")]));
   });
 
+  it("offers a command's arguments only after it, found by name or description", async () => {
+    serve(windowOf(brief));
+    serveCommands({ ok: true, commands: [
+      { name: "model", description: "Change the model" },
+      { name: "model acme/large", description: "Big One (current)" },
+      { name: "model acme/small", description: "Little One" },
+      ...commands,
+    ] });
+    const sends = answerSends({ ok: true, delivery: "delivered", command: { outcome: "ran", output: "The model is now acme/small." } });
+    renderConversation();
+    await screen.findByText(brief.text);
+    typeInComposer("/mo");
+    await waitFor(() => expect(listed()).toEqual(["/model"]));
+    typeInComposer("/model ");
+    await waitFor(() => expect(listed()).toEqual(["acme/large", "acme/small"]));
+    typeInComposer("/model little");
+    await waitFor(() => expect(listed()).toEqual(["acme/small"]));
+    const input = composerInput();
+    fireEvent.keyDown(input, { key: "Tab" });
+    expect(input.textContent).toBe("/model acme/small ");
+    await waitFor(() => expect(menu()).toBeNull());
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => expect(sends).toEqual([sentAs("/model acme/small")]));
+    expect(await screen.findByText("The model is now acme/small.")).toBeVisible();
+  });
+
+  it("asks a running command how it ended, also after a reload, and keeps it past the next text", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
+    serve(windowOf(brief));
+    const running = { ok: true, delivery: "delivered", command: { outcome: "running" } } as const;
+    const sends = answerSends(running, { ok: true, delivery: "delivered", command: { outcome: "busy" } }, running,
+      { ok: true, delivery: "delivered", command: { outcome: "ran", output: "Compacted the conversation." } });
+    const { unmount } = renderConversation();
+    await screen.findByText(brief.text);
+    typeInComposer("/compact");
+    fireEvent.keyDown(composerInput(), { key: "Enter" });
+    expect(await screen.findByText(t.commandOutcome.running)).toBeVisible();
+    typeInComposer("/compact again");
+    fireEvent.keyDown(composerInput(), { key: "Enter" });
+    expect(await screen.findByText(t.commandOutcome.busy)).toBeVisible();
+    expect(screen.getByText(t.commandOutcome.running)).toBeVisible();
+    await act(() => vi.advanceTimersByTimeAsync(2_000));
+    expect(sends).toHaveLength(3);
+    unmount();
+
+    renderConversation();
+    expect(await screen.findByText(t.commandOutcome.running)).toBeVisible();
+    await act(() => vi.advanceTimersByTimeAsync(2_000));
+    expect(await screen.findByText("Compacted the conversation.")).toBeVisible();
+    expect(new Set([sends[0], sends[2], sends[3]].map((send) => send.clientId)).size).toBe(1);
+    await act(() => vi.advanceTimersByTimeAsync(10_000));
+    expect(sends).toHaveLength(4);
+  });
+
   it("says why there is no list and sends what was typed", async () => {
     serve(windowOf(brief));
     serveCommands({ ok: false, code: "no-bridge", error: "RUNNER_LANE_NO_BRIDGE ap-7-1" });

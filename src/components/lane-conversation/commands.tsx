@@ -15,26 +15,40 @@ const skillPrefix = "skill:";
 
 /**
  * The commands whose name holds `filter`, ignoring case: those whose name, or whose skill's name, starts with it come
- * first, each group in the lane's order.
+ * first, each group in the lane's order. After a command and a space they are the arguments it offers instead
+ * (`LaneCommand`) whose name or description holds what follows the space, in the lane's order.
  */
 export function suggestedCommands(commands: readonly LaneCommand[], filter: string): LaneCommand[] {
   const text = filter.toLowerCase();
+  const space = text.indexOf(" ");
+  if (space !== -1) {
+    const [command, argument] = [text.slice(0, space + 1), text.slice(space + 1)];
+    return commands.filter(({ name, description = "" }) => {
+      const choice = name.toLowerCase();
+      return choice.startsWith(command) && (choice.includes(argument, space + 1) || description.toLowerCase().includes(argument));
+    });
+  }
   const matching = commands
+    .filter(({ name }) => !name.includes(" "))
     .map((command) => ({ command, name: command.name.toLowerCase() }))
     .filter(({ name }) => name.includes(text));
   const starts = ({ name }: { name: string }) => name.startsWith(text) || name.startsWith(`${skillPrefix}${text}`);
   return [...matching.filter(starts), ...matching.filter((entry) => !starts(entry))].map(({ command }) => command);
 }
 
-/** Whether the draft may still name a command, so that the `/` menu belongs to it: nothing yet, or `/` and one word. */
-export const mayNameCommand = (draft: string): boolean => /^(?:\/[^\s/]*)?$/.test(draft);
+/**
+ * Whether the draft may still name a command, so that the `/` menu belongs to it: nothing yet, or `/` and one word,
+ * with the start of one argument after it.
+ */
+export const mayNameCommand = (draft: string): boolean => /^(?:\/[^\s/]*(?:\s[^\s@]*)?)?$/.test(draft);
 
 /** The lane's commands as the menu knows them: the list, or the text that says why there is none. */
 type Listing = { readonly commands: readonly LaneCommand[] } | { readonly failure: string };
 
 /**
  * The composer's `/` menu of the commands lane `laneKey`'s agent takes. It shows only while the whole text in
- * `composer`, the input box, is `/` and the start of a name, so neither a `/` further on nor a path opens it. The list
+ * `composer`, the input box, is `/` and the start of a name, so neither a `/` further on nor a path opens it. After a
+ * command that offers arguments, such as `/model`, it lists those by themselves. The list
  * is read anew as a `/` is typed (`listFreshMs`), as the agent's commands change while it runs. One that could not be
  * read says why in the menu's place. A text that matches no command shows no menu (`hasMultiWordQuery` without an
  * `emptySearchText`, which is how Astryx hides an unmatched one), so Enter sends it.
@@ -67,15 +81,16 @@ export function laneCommandTrigger(laneKey: string, m: Messages, composer: RefOb
     return reading;
   };
   const search = (query: string): SearchableItem[] | Promise<SearchableItem[]> => {
-    const typed = composer.current?.querySelector("[contenteditable]")?.textContent ?? "";
-    naming = typed.trim() === `/${query}` && mayNameCommand(`/${query}`);
+    // The space after a command counts, and a browser may write it as a no-break one.
+    const typed = (composer.current?.querySelector("[contenteditable]")?.textContent ?? "").trimStart().replaceAll("\u00a0", " ");
+    naming = typed.trimEnd() === `/${query}`.trimEnd() && mayNameCommand(typed);
     if (!naming) return [];
     const items = (known: Listing): SearchableItem<string | undefined>[] =>
       "failure" in known
         ? []
-        : suggestedCommands(known.commands, query).map(({ name, description }) => ({
+        : suggestedCommands(known.commands, typed.slice(1)).map(({ name, description }) => ({
             id: name,
-            label: `/${name}`,
+            label: name.includes(" ") ? name.slice(name.indexOf(" ") + 1) : `/${name}`,
             auxiliaryData: description,
           }));
     const known = listing === undefined || (query === "" && Date.now() - readAt > listFreshMs) ? read() : listing;
@@ -98,6 +113,6 @@ export function laneCommandTrigger(laneKey: string, m: Messages, composer: RefOb
         description={typeof item.auxiliaryData === "string" ? item.auxiliaryData : undefined}
       />
     ),
-    onSelect: (item) => `${item.label} `,
+    onSelect: (item) => `/${item.id} `,
   };
 }

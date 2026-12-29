@@ -11,7 +11,7 @@ import {
 import { omoSessionsDir } from "../config.ts";
 import { isRecord } from "../guards.ts";
 import { type HostSample, sampleHost } from "../host-guard.ts";
-import { readLaneCommands } from "../lane-commands.ts";
+import { readLaneCommandRun, readLaneCommands } from "../lane-commands.ts";
 import { LANE_DAG_MAX_BYTES, laneDagFile, parseLaneDag } from "../lane-dag.ts";
 import { LANE_SESSIONS_MAX_BYTES, laneSessionsFile, parseLaneSessions, resolveLaneSession } from "../lane-sessions.ts";
 import { listPanes, type Pane, readScreen } from "../panes.ts";
@@ -447,13 +447,25 @@ export const queryLaneDir = async (deps: Pick<QueryDeps, "run" | "lane">, body: 
   return { entries: entries.slice(0, LANE_DIR_MAX_ENTRIES), more: entries.length > LANE_DIR_MAX_ENTRIES };
 };
 
+const requireCommandLane = (deps: Pick<QueryDeps, "lane">, key: string): void => {
+  if (!LANE_KEY.test(key)) throw new Error(`RUNNER_LANE_KEY_INVALID ${JSON.stringify(key)}`);
+  if (!deps.lane(key)) throw new Error(`RUNNER_LANE_COMMANDS ${key} is not a lane this runner holds`);
+};
+
 /** `q.lane.commands`: what lane `key`'s omo offers now, asked of the bridge in its process (lane-commands.ts). */
 const queryLaneCommands = async (
   deps: Pick<QueryDeps, "clock" | "lane" | "home">, { key }: Body<"q.lane.commands">,
 ): Promise<QueryResults["q.lane.commands"]> => {
-  if (!LANE_KEY.test(key)) throw new Error(`RUNNER_LANE_KEY_INVALID ${JSON.stringify(key)}`);
-  if (!deps.lane(key)) throw new Error(`RUNNER_LANE_COMMANDS ${key} is not a lane this runner holds`);
+  requireCommandLane(deps, key);
   return { commands: await readLaneCommands(deps, key, randomUUID()) };
+};
+
+/** `q.lane.command-run`: what became of the command that lane message `messageId` ran, asked of the same bridge. */
+const queryLaneCommandRun = async (
+  deps: Pick<QueryDeps, "clock" | "lane" | "home">, { key, messageId }: Body<"q.lane.command-run">,
+): Promise<QueryResults["q.lane.command-run"]> => {
+  requireCommandLane(deps, key);
+  return { run: await readLaneCommandRun(deps, key, randomUUID(), messageId) };
 };
 
 /**
@@ -527,6 +539,7 @@ export const answerQuery = async (deps: QueryDeps, query: AnySupervisorControl):
       case "q.lane.tool-output": return queryLaneToolOutput(deps, body as Body<"q.lane.tool-output">);
       case "q.lane.dir": return queryLaneDir(deps, body as Body<"q.lane.dir">);
       case "q.lane.commands": return queryLaneCommands(deps, body as Body<"q.lane.commands">);
+      case "q.lane.command-run": return queryLaneCommandRun(deps, body as Body<"q.lane.command-run">);
       case "q.panes": return queryPanes(deps);
       case "q.screen": return queryScreen(deps, body as Body<"q.screen">);
       case "q.process": return queryProcess(deps, body as Body<"q.process">);

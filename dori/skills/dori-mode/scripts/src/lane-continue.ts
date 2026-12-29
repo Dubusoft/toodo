@@ -10,7 +10,7 @@ import type { FlowDeps } from "./done-flow.ts";
 import { writeFileAtomic } from "./durable-write.ts";
 import { briefBody, laneOutputDir } from "./lane-files.ts";
 import { LaneOpsError } from "./lane-ops.ts";
-import { type LaneSendResult, sendToLane } from "./lane-send.ts";
+import { closedLaneCommand, type LaneSendResult, sendToLane } from "./lane-send.ts";
 import { continuedSession, type InternalLaunch } from "./launch.ts";
 import { admitLaunch, createLaunchWorktree, defaultWorktreeBase, type PlacedLaunch, placeLaunch, removeLaunchWorktree } from "./launch-service.ts";
 import { LOCAL_MACHINE, verdictLine } from "./placement.ts";
@@ -413,6 +413,9 @@ export const sendToClosedLane = async (
   start: (from: string) => void = (from) => { void runContinuation(deps, from); },
 ): Promise<LaneSendReply> => {
   const { stateDir } = deps.config;
+  // The app asks how a running command ended by sending its text again, which must not start a lane.
+  const command = closedLaneCommand(deps, closed.key, clientId);
+  if (command) return { ok: true, delivery: "delivered", command };
   const { lane } = await newest(deps, closed);
   if (statusOf(lane) !== "closed") {
     const known = lane.continues === undefined ? undefined

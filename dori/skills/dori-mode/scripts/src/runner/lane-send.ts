@@ -1,8 +1,7 @@
-import { createHash } from "node:crypto";
 
 import { answerSteps, ASK_SCREEN_LINES, questionKey, reviewShown, screenQuestion, type ScreenAnswer } from "../ask-user.ts";
 import { omoSessionsDir } from "../config.ts";
-import { callLane } from "../lane-commands.ts";
+import { callLane, commandCallId } from "../lane-commands.ts";
 import { readScreen, sendGuarded, sendVerified } from "../panes.ts";
 import type { Runner } from "../run.ts";
 import { sessionRuntime } from "../runtime/index.ts";
@@ -68,9 +67,7 @@ export type LaneSendOptions = {
  * names none there, or when the lane has no such bridge: the text then goes as a message.
  */
 async function runCommand(ctx: LaneSendContext, key: string, text: string, messageId: string): Promise<Effect<"lane.send"> | undefined> {
-  // Repeated under the same id, the command does not run again.
-  const id = createHash("sha256").update(messageId).digest("hex").slice(0, 32);
-  const result = await (ctx.deps.callLane ?? callLane)(ctx.deps, key, id, { run: text });
+  const result = await (ctx.deps.callLane ?? callLane)(ctx.deps, key, commandCallId(messageId), { run: text });
   const refuse = (why: string): Effect<"lane.send"> =>
     ({ detail: `command refused: ${why}`, result: { delivery: "failed", refusal: `RUNNER_LANE_COMMAND ${key} not run: ${why}` } });
   switch (result.kind) {

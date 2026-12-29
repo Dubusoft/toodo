@@ -5,6 +5,7 @@ import { openLaneMessages, updateLaneMessage } from "./lane-messages.ts";
 import { openOperations, operationId } from "./operations.ts";
 import { ownerTextSubject, withdrawIfReplied } from "./owner-withdrawal.ts";
 import type { Lane } from "./registry.ts";
+import { sendMessageId } from "./runner/omo-send.ts";
 
 /*
  * `dori lane send <key> --text`: the lead's free-form message to a lane, local or remote, instead of typing into its
@@ -49,6 +50,19 @@ export const laneSendText = (text: string): string => {
   return body.startsWith("[LEAD]") ? body : `[LEAD] ${body}`;
 };
 
+/**
+ * What became of the text the app sent open lane `key` as `clientId`, if it ran as a command there, now that the lane
+ * is closed: a command that still ran can no longer say.
+ */
+export const closedLaneCommand = (deps: Pick<FlowDeps, "config">, key: string, clientId: string): LaneCommandRun | undefined => {
+  const messages = openLaneMessages(deps.config);
+  try {
+    const command = messages.get(laneSendId(key, clientId))?.command;
+    return command?.outcome === "running"
+      ? { outcome: "ran", output: "It is not known how the command ended: the lane closed while it ran." } : command;
+  } finally { messages.close(); }
+};
+
 export const sendToLane = async (
   deps: FlowDeps, lane: Lane, text: string, from: LaneSendFrom = "lead", clientId?: string,
 ): Promise<LaneSendResult> => {
@@ -60,7 +74,14 @@ export const sendToLane = async (
     const current = await deps.registry.read(lane.key) ?? lane;
     const known = messages.get(id);
     const settled = known?.state === "delivered" || known?.state === "acked";
-    const attempt = () => ops.get(operationId({ lane: lane.key, action: "lane-message", target: id }))?.state;
+    const operation = operationId({ lane: lane.key, action: "lane-message", target: id });
+    const attempt = () => ops.get(operation)?.state;
+    if (known?.command?.outcome === "running") {
+      // Its command took longer than a send waits: the app sends the text again to hear how it ended.
+      const command = await deps.ops.commandRun(current, sendMessageId(`op:${operation}:0`));
+      if (command.outcome !== "running") updateLaneMessage(messages, known, { command }, now);
+      return { ok: true, delivery: "delivered", command, line: `LANE_SEND_DELIVERED ${lane.key} ${id}: its command is ${command.outcome}` };
+    }
     if (current.ownerTakeover && !settled && attempt() !== "attempted") {
       // A copy a killed process left queued would be typed after the release, though the bubble says it did not go.
       if (known?.state === "queued") {

@@ -4,7 +4,8 @@ import { type LaneCommandRun, type LaneContinueRefusal } from "@/lib/lane-conver
  * The texts the owner sent a lane from its conversation that the lane is not known to have taken, kept per lane in
  * localStorage so that a reload loses none, as the chat keeps its messages (`src/lib/chat-outbox.ts`). Each keeps the
  * client id it was first sent under, and the supervisor types a text once per client id, so sending it again adds no
- * copy. Unlike the chat's, a text goes again only when the owner retries it: the lane may have moved on since.
+ * copy. One that still runs as a command is kept too, to hear how it ended. Unlike the chat's, a text goes again only
+ * when the owner retries it: the lane may have moved on since.
  */
 
 /**
@@ -51,6 +52,9 @@ function isDelivery(value: unknown): value is SentText["delivery"] {
   return code === "failed" ? typeof reason === "string" : code === "asking" || code === "asked" || code === "takeover";
 }
 
+/** Whether what became of `text` is still to come, though the lane took it: it runs there as a command. */
+export const isRunning = ({ command }: Pick<SentText, "command">): boolean => command?.outcome === "running";
+
 function isStoredText(value: unknown): value is StoredText {
   if (typeof value !== "object" || value === null) return false;
   const stored = value as Record<string, unknown>;
@@ -59,7 +63,7 @@ function isStoredText(value: unknown): value is StoredText {
     typeof stored.text === "string" &&
     Array.isArray(stored.seen) &&
     stored.seen.every((id) => typeof id === "string") &&
-    isDelivery(stored.delivery)
+    (isDelivery(stored.delivery) || (stored.delivery === "delivered" && isRunning(stored)))
   );
 }
 
@@ -77,9 +81,9 @@ function read(laneKey: string): readonly SentText[] {
 
 function save(laneKey: string, texts: readonly SentText[]) {
   const unsent = texts
-    .filter((text) => text.delivery !== "delivered")
-    .map(({ seen, clientId, text, delivery, laneKey }): StoredText => ({
-      clientId, text, seen: [...seen], delivery, ...(laneKey === undefined ? {} : { laneKey }),
+    .filter((text) => text.delivery !== "delivered" || isRunning(text))
+    .map(({ seen, clientId, text, delivery, laneKey, command }): StoredText => ({
+      clientId, text, seen: [...seen], delivery, ...(laneKey === undefined ? {} : { laneKey }), ...(command === undefined ? {} : { command }),
     }));
   try {
     if (unsent.length === 0) localStorage.removeItem(storageKey(laneKey));

@@ -1,11 +1,13 @@
 import { afterEach, expect, test } from "bun:test";
+import type { LaneCommandRun } from "../../../../../src/lib/lane-conversation.ts";
 import { ATTEMPT_IN_FLIGHT_MS, deliverLaneMessages, queueSteering } from "../src/ci-follow.ts";
 import type { FlowDeps } from "../src/done-flow.ts";
 import { openLaneMessages } from "../src/lane-messages.ts";
 import type { SendOptions } from "../src/lane-ops.ts";
-import { sendToLane } from "../src/lane-send.ts";
+import { closedLaneCommand, sendToLane } from "../src/lane-send.ts";
 import { openOperations } from "../src/operations.ts";
 import type { Lane } from "../src/registry.ts";
+import { sendMessageId } from "../src/runner/omo-send.ts";
 import { depsFor, fakeClock, newWorld, withState } from "./fakes.ts";
 
 // The owner's text from the app's Conversation tab, sent again under its client id after a refusal or a restart.
@@ -117,6 +119,30 @@ test("a text shaped like a command may run as one, and what became of it is answ
   expect(await owner("/goal", "text-2")).toMatchObject({ ok: true, delivery: "delivered", command });
   expect(await owner("/repo/src/a.ts is broken", "text-3")).not.toHaveProperty("command");
   expect(asked).toEqual([true, undefined]);
+});
+
+test("a command that still runs is asked about when its text is sent again, never run again", async () => {
+  const t = await setup();
+  const { deps } = t.boot();
+  const runs: LaneCommandRun[] = [{ outcome: "running" }, { outcome: "ran", output: "Compacted." }];
+  const sent: string[] = [];
+  const asked: string[] = [];
+  const ops = {
+    ...deps.ops,
+    send: async (_lane: unknown, _text: string, opts: SendOptions = {}) => {
+      sent.push(opts.cmdId ?? "");
+      opts.onCommand?.({ outcome: "running" });
+      return "delivered" as const;
+    },
+    commandRun: async (_lane: unknown, messageId: string) => { asked.push(messageId); return runs[asked.length - 1]!; },
+  };
+  const owner = () => sendToLane({ ...deps, ops }, lane, "/compact", "owner", "text-4");
+  expect(await owner()).toMatchObject({ ok: true, command: { outcome: "running" } });
+  expect(closedLaneCommand(deps, lane.key, "text-4")).toMatchObject({ outcome: "ran" });
+  expect(await owner()).toMatchObject({ ok: true, command: { outcome: "running" } });
+  for (let i = 0; i < 2; i += 1) expect(await owner()).toMatchObject({ ok: true, command: { outcome: "ran", output: "Compacted." } });
+  expect(sent).toHaveLength(1);
+  expect(asked).toEqual([sendMessageId(sent[0]!), sendMessageId(sent[0]!)]);
 });
 
 test("a text whose pane did not confirm it is answered unconfirmed again, never as delivered", async () => {

@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { ArrowRight } from "lucide-react";
 import { ChatMessage, ChatMessageBubble, ChatMessageMetadata } from "@astryxdesign/core/Chat";
@@ -6,6 +6,7 @@ import { breakAtHyphens } from "@/components/break-at-hyphens";
 import { Button } from "@/components/button";
 import {
   changeKeptTexts,
+  isRunning,
   keepSentText,
   restoredTexts,
   type SentText,
@@ -27,6 +28,9 @@ import { sendLaneMessage } from "@/web/lane-conversation";
 
 /** A text the owner sent the lane, shown as theirs until the lane's copy of it shows; `key` tells it on this page. */
 export type Sent = SentText & { readonly key: number };
+
+/** How long to wait before asking again how a command that still runs in the lane ended. */
+const RUNNING_ASK_MS = 2_000;
 
 /** How much of a sent text's start finds where a copy of it that was cut short starts. */
 const COPY_START = 80;
@@ -133,6 +137,31 @@ export function useLaneSends(laneKey: string): LaneSends {
       }
     });
   };
+  // Sending the text of a running command again runs nothing: it answers what became of it (`LaneCommandRun`).
+  const running = texts.filter(isRunning);
+  const runningIds = running.map(({ clientId }) => clientId).join();
+  const [asked, setAsked] = useState(0);
+  useEffect(() => {
+    if (runningIds === "") return;
+    let stopped = false;
+    const ask = async ({ clientId, text }: Sent) => {
+      try {
+        const reply = await sendLaneMessage(laneKey, text, clientId);
+        if (reply.ok && reply.command !== undefined && reply.command.outcome !== "running") settle(clientId, "delivered", undefined, reply.command);
+      } catch {
+        // Out of reach for now: it is asked again.
+      }
+    };
+    const timer = setTimeout(() => {
+      void Promise.all(running.map(ask)).then(() => {
+        if (!stopped) setAsked((count) => count + 1);
+      });
+    }, RUNNING_ASK_MS);
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+    };
+  }, [laneKey, runningIds, asked]);
   return {
     sent: texts,
     send: (text, seen) => {
@@ -140,7 +169,7 @@ export function useLaneSends(laneKey: string): LaneSends {
       const key = ++keys.current;
       keepSentText(laneKey, message);
       // What became of an earlier command was read by now, and nothing in the conversation replaces it.
-      show((current) => [...current.filter(({ command }) => command === undefined), { ...message, key }]);
+      show((current) => [...current.filter((earlier) => earlier.command === undefined || isRunning(earlier)), { ...message, key }]);
       deliver(message.clientId, text);
     },
     retry: (key) => {
