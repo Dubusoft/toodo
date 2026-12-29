@@ -346,6 +346,7 @@ export type TaskDetails = {
   /** The files attached to the task, such as the outputs of the work on it; read each at
    * `/mcp/attachments/<id>`. */
   attachments: B.ChatAttachment[];
+  documents: B.TaskDocument[];
 };
 
 const ascending = (ids: Iterable<TaskId>) => [...ids].sort((a, b) => a - b);
@@ -492,6 +493,7 @@ export function taskDetails(storage: Storage, id: number): TaskDetails {
     dependents: links.links(links.dependents(task.id)),
     related: links.links(links.related(task.id)),
     attachments: taskAttachments(storage.db, task.id).map(attachment),
+    documents: storage.listDocuments(task.id),
   };
 }
 

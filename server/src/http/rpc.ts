@@ -12,6 +12,7 @@ import * as review from "../commands/review.ts";
 import { getReviewSummary } from "../commands/review-summaries.ts";
 import * as snapshots from "../commands/snapshots.ts";
 import * as taskAttachments from "../commands/task-attachments.ts";
+import * as taskDocuments from "../commands/task-documents.ts";
 import * as tasks from "../commands/tasks.ts";
 import type { Args, Reply } from "../commands/types.ts";
 import { appUpdateCheck } from "../commands/updates.ts";
@@ -95,6 +96,8 @@ export const READ_COMMANDS: ReadonlySet<string> = new Set([
   "list_task_relations",
   "get_task",
   "list_task_attachments",
+  "list_task_documents",
+  "get_task_document",
   "review_period",
   "list_archive",
   ...EMPTY_LIST_COMMANDS,
@@ -213,6 +216,9 @@ const ENTRIES: readonly Entry[] = [
   def("removeTaskRelation", ["taskId:int", "relatedId:int"], (s, task, related) =>
     tasks.removeTaskRelation(s.storage, task, related)),
   def("getTask", ["id:int"], (s, id) => tasks.getTask(s.reader, id)),
+  def("listTaskDocuments", ["taskId:int"], (s, task) => taskDocuments.listTaskDocuments(s.reader, task)),
+  def("getTaskDocument", ["id:int", "offset:int?", "limit:int?"], (s, id, offset, limit) =>
+    taskDocuments.getTaskDocument(s.reader, id, offset, limit)),
   def("listTaskAttachments", ["taskId:int"], (s, task) => taskAttachments.listTaskAttachments(s.reader, task)),
   def("attachToTask", ["taskId:int", "attachments:ints"], (s, task, ids) =>
     taskAttachments.attachToTask(s.storage, "user", task, ids)),

@@ -724,7 +724,7 @@ names the instance in `serverInfo.title`.
 
 ### Agent MCP Tools
 
-The MCP server has 54 tools:
+The MCP server has 56 tools:
 
 - Skill: `read_toodo_skill`.
 - Workspaces: `list_workspaces`, `create_workspace`, `update_workspace`,
@@ -741,6 +741,11 @@ The MCP server has 54 tools:
   `{ "tasks": [...], "omitted": [...] }` in at most 20,000 characters: each task carries an
   `excerpt` of its conclusion or of the text that matched, and `omitted` lists the IDs of
   the tasks that did not fit.
+- Task outputs: `attach_to_task` for files, `put_task_document` and `get_task_document`
+  for [long texts](agents.md#closing-out). MCP and web `get_task` include `documents`
+  without bodies. Web clients, including read-only devices, can call `list_task_documents`
+  with `taskId` and `get_task_document` with `id`, `offset` and `limit`. Only a new
+  document or changed body triggers `tasks-changed`.
 - Planning: `create_task`, `create_plan`, `update_task`, `move_task`, `add_dependency`,
   `remove_dependency`, `add_related`, `remove_related`, `add_criterion`,
   `remove_criterion`.
@@ -1014,12 +1019,12 @@ on loopback as before and still see every tool.
 **What a chat app can do.** An app gets one or both scopes:
 
 - `toodo.read`: `read_toodo_skill`, `list_workspaces`, `list_tasks`, `search_tasks`,
-  `get_task`, `review_report`, `get_review_summary`, and the
+  `get_task`, `get_task_document`, `review_report`, `get_review_summary`, and the
   [task resources](#task-resources).
 - `toodo.write`: the read tools, plus `create_workspace`, `create_task`, `create_plan`,
   `update_task`, `move_task`, `add_dependency`, `remove_dependency`, `add_related`,
   `remove_related`, `add_criterion`, `remove_criterion`, `check_criterion`, `add_progress_note`,
-  `report_blocker`, `close_note`, `pause_task`, `wait_task`, and `save_review_summary`.
+  `put_task_document`, `report_blocker`, `close_note`, `pause_task`, `wait_task`, and `save_review_summary`.
 
 The other tools stay local: `current_task`, `start_task`, `resume_task`, `end_wait`,
 `complete_task`, `conclude_task`, `delete_task`, `delete_done_tasks`, `reopen_task`,

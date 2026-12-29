@@ -4,6 +4,7 @@
 // template says `{{name}}`.
 
 import completion from "./shared/completion.md" with { type: "text" };
+import documents from "./shared/documents.md" with { type: "text" };
 import mergePolicy from "./shared/merge-policy.md" with { type: "text" };
 import otherTasks from "./shared/other-tasks.md" with { type: "text" };
 import reviewTiming from "./shared/review-timing.md" with { type: "text" };
@@ -12,6 +13,7 @@ import toodoSkill from "./toodo-skill.md" with { type: "text" };
 
 const SHARED: ReadonlyArray<readonly [string, string]> = [
   ["completion", completion],
+  ["documents", documents],
   ["other-tasks", otherTasks],
   ["task-description", taskDescription],
   ["review-timing", reviewTiming],
@@ -28,7 +30,7 @@ const INSTRUCTIONS_TEMPLATE =
   "Toodo records tasks, dependencies, notes, references, and status history. Read read_toodo_skill before managing tasks.\n\nCall current_task with ref to find a task by one of its refs, or get_task with id. Call list_workspaces and search_tasks before creating work; reuse matching records and read related tasks for context.\n\nDependencies point from task_id to the prerequisite ids in depends_on. Reject cycles, complete prerequisites first, and use related links for context that does not block work. Adding an unfinished prerequisite pauses active work; resume_task when it becomes ready.\n\n{{task-description}}\n\n{{other-tasks}}\n\n{{completion}}\n\n{{review-timing}}\n\n{{merge-policy}}";
 
 const CHAT_TEMPLATE =
-  "Plan tasks and record progress, decisions and blockers in Toodo. Use list_workspaces, search_tasks and get_task before creating records. {{task-description}}";
+  "Plan tasks and record progress, decisions and blockers in Toodo. Use list_workspaces, search_tasks and get_task before creating records. {{task-description}}\n\n{{documents}}";
 
 /** The instructions `initialize` and `server/discover` return. */
 export const INSTRUCTIONS = render(INSTRUCTIONS_TEMPLATE);

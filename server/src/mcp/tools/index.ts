@@ -6,6 +6,7 @@
 
 import type * as B from "../../../../src/lib/api.ts";
 import type { Notifier } from "../../commands/events.ts";
+import { getTaskDocument } from "../../commands/task-documents.ts";
 import { task } from "../../commands/types.ts";
 import { workspaceId } from "../../domain/model.ts";
 import type { Storage } from "../../storage/storage.ts";
@@ -122,6 +123,14 @@ export const TOOLS: Readonly<Record<string, Tool>> = {
   list_tasks: tool(R.listTasks, ({ reader }, args) => queries.listTasks(reader, args)),
   search_tasks: tool(R.searchTasks, ({ reader }, args) => queries.searchTasks(reader, args)),
   get_task: tool(R.getTask, ({ reader }, args) => queries.taskDetails(reader, args.id)),
+  get_task_document: tool(R.getTaskDocument, ({ reader }, args) =>
+    getTaskDocument(reader, args.id, args.offset, args.limit)),
+  put_task_document: tool(R.putTaskDocument, (context, { task_id, name, source, body }) => {
+    const task = workspaces.storedTask(context.storage, task_id);
+    const [document, written] = context.storage.putDocument(task.id, { name, source: source ?? "", body });
+    const reply = { document, changed: written };
+    return written ? changed(context, task, reply) : reply;
+  }),
   add_related: tool(R.related, (context, args) => {
     const details = queries.addRelated(context.storage, args);
     return changed(context, details.task, details);

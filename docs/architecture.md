@@ -515,7 +515,8 @@ An agent can write a short summary of a period with the MCP tool `save_review_su
     hex encoded, created once in `mcp-token` in the server's data directory. rmcp also
     rejects non-loopback `Host` headers against DNS rebinding.
   - Tools: `read_toodo_skill`, `list_workspaces`, `create_workspace`, `update_workspace`,
-    `archive_workspace`, `list_tasks`, `search_tasks`, `get_task`, `add_related`,
+    `archive_workspace`, `list_tasks`, `search_tasks`, `get_task`, `get_task_document`,
+    `put_task_document`, `attach_to_task`, `add_related`,
     `remove_related`, `current_task`, `create_task`, `create_plan`, `check_criterion`,
     `add_criterion`, `remove_criterion`, `update_task`, `move_task`, `add_dependency`,
     `remove_dependency`, `add_progress_note`, `report_blocker`, `close_note`, `pause_task`,

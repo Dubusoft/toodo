@@ -1296,7 +1296,7 @@
   },
   {
     "name": "get_task",
-    "description": "Read one task with its whole history: description, refs, status timeline with the reasons given for starts, pauses, and completions, progress, decision, and blocker notes, completion note (the conclusion of a task done as not_adopted), pull request, and the tasks it depends on, that depend on it, and that are related to it (id, title, status). ready says whether it can start (or resume) now, and blockedBy which of the tasks it depends on keep it from that: those not done yet (a task done as not_adopted no longer holds it back). Use it to learn what an earlier task decided, such as one whose excerpt in search_tasks looks relevant, and follow its links with further get_task calls. attachments lists the files attached to the task, such as the outputs of earlier work; read each with GET /mcp/attachments/<id> (same bearer token).",
+    "description": "Read one task with its whole history: description, refs, status timeline with the reasons given for starts, pauses, and completions, progress, decision, and blocker notes, completion note (the conclusion of a task done as not_adopted), pull request, and the tasks it depends on, that depend on it, and that are related to it (id, title, status). ready says whether it can start (or resume) now, and blockedBy which of the tasks it depends on keep it from that: those not done yet (a task done as not_adopted no longer holds it back). Use it to learn what an earlier task decided, such as one whose excerpt in search_tasks looks relevant, and follow its links with further get_task calls. documents lists text documents without bodies; read each by id with get_task_document. attachments lists the files attached to the task; local agents read each with GET /mcp/attachments/<id> (same bearer token).",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -1313,6 +1313,58 @@
       "required": [
         "id"
       ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "get_task_document",
+    "description": "Read a task document by its id from get_task. Returns {document, text, nextOffset}. Pass nextOffset as offset until null. Restart at zero if document.revision changes between parts.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "description": "Document id, not task id.",
+          "pattern": "^[0-9]+$",
+          "type": ["integer", "string"]
+        },
+        "offset": {
+          "description": "Unicode code points to skip, starting at 0 by default.",
+          "minimum": 0,
+          "pattern": "^[0-9]+$",
+          "type": ["integer", "string", "null"]
+        },
+        "limit": {
+          "description": "Unicode code points to read, default and cap 16000.",
+          "minimum": 1,
+          "pattern": "^[0-9]+$",
+          "type": ["integer", "string", "null"]
+        }
+      },
+      "required": ["id"],
+      "type": "object"
+    }
+  },
+  {
+    "name": "put_task_document",
+    "description": "Store a long text such as a report. A task keeps up to 20 documents, one per name and source. Replacing the body raises the revision; repeating the same body changes nothing. Returns {document, changed} without the body.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "task_id": {
+          "description": "The task that keeps the document.",
+          "pattern": "^[0-9]+$",
+          "type": ["integer", "string"]
+        },
+        "name": { "description": "One line, up to 200 characters, e.g. report.", "type": "string" },
+        "source": {
+          "description": "One line, up to 200 characters, e.g. lane:login. Defaults to an empty string.",
+          "type": ["string", "null"]
+        },
+        "body": { "description": "Nonblank text, at most 256 KiB of UTF-8.", "type": "string" }
+      },
+      "required": ["task_id", "name", "body"],
       "type": "object"
     }
   },

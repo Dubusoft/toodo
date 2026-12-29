@@ -56,7 +56,10 @@ export const searchTasks: Command<"searchTasks"> = command((storage, query, limi
       limit: Math.min(Math.max(limit ?? DEFAULT_SEARCH_LIMIT, 1), MAX_SEARCH_LIMIT),
     }));
 
-export const getTask: Command<"getTask"> = command((storage, id) => task(storedTask(storage, id)));
+export const getTask: Command<"getTask"> = command((storage, id) => {
+  const found = storedTask(storage, id);
+  return { ...task(found), documents: storage.listDocuments(found.id) };
+});
 
 /** Creates a `planned` task without dependencies, with its completion criteria. */
 export const createTask: Command<"createTask"> = command((storage, input) => {

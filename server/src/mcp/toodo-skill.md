@@ -25,6 +25,8 @@ Set autopilot true in create_task, create_plan, or update_task only when the use
 
 # Completion and review
 
+{{documents}}
+
 {{completion}}
 
 {{review-timing}}

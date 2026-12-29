@@ -158,7 +158,21 @@ shared fragments the agents read:
   { "id": 42, "note": "Push sent on every new blocker note.", "refs": ["pr:17"] }
   ```
 
-- Files the work produced (a report, screenshots): upload each with
+- For a long text, call `put_task_document` with `task_id`, `name`, optional `source`
+  (defaults to `""`) and `body` (up to 256 KiB of UTF-8). Each task keeps up to 20
+  documents. Reusing a name and source replaces the body and raises `revision` only
+  when the text changes. Use distinct sources for different lanes' reports.
+
+  ```json
+  { "task_id": 42, "name": "report", "source": "lane:login", "body": "Sign-in checks passed." }
+  ```
+
+  `get_task` lists `documents` without bodies. Call `get_task_document` with a document's
+  `id`, optional `offset` (default 0) and `limit` (default and cap 16,000 Unicode code
+  points). Append `text` and pass `nextOffset` as `offset` until null. Restart if
+  `document.revision` changes. Chat apps may read documents and need `toodo.write` to store them.
+
+- Files the work produced (such as screenshots): upload each with
   `POST /mcp/attachments?name=<file name>`, then attach the returned ids to the task; the
   app shows them in the task's details and `get_task` lists them.
 

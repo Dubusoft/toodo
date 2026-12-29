@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { MAX_FAILURES } from "../surface/auth.ts";
+import { newTask, workspace } from "../storage/storage-fixtures.ts";
 import { AGENT, signInDevice, startTestServer, type TestServer, WEB } from "./http-fixtures.ts";
 
 let servers: TestServer[] = [];
@@ -16,6 +17,27 @@ afterEach(() => {
 });
 
 describe("devices", () => {
+  test("a read-only device lists task documents and reads bounded parts", async () => {
+    const server = await start();
+    const { storage } = server.services;
+    const task = storage.createTask(newTask(workspace(storage, "Docs"), "Check login"));
+    const [document] = storage.putDocument(task.id, { name: "report", source: "", body: "x".repeat(16_000) + "🌙" });
+    const { token } = (await signInDevice(server, { label: "Tablet", scope: "read" })).body;
+    const read = async (name: string, args: unknown) => {
+      const response = await server.send("POST", `/api/rpc/${name}`, token, args);
+      expect(response.status).toBe(200);
+      return response.body;
+    };
+    expect((await read("get_task", { id: task.id })).documents).toEqual([document]);
+    expect(await read("list_task_documents", { taskId: task.id })).toEqual([document]);
+    const id = document.id;
+    const first = await read("get_task_document", { id, limit: 20_000 });
+    expect(first).toEqual({ document, text: "x".repeat(16_000), nextOffset: 16_000 });
+    expect(await read("get_task_document", { id, offset: first.nextOffset })).toEqual({
+      document, text: "🌙", nextOffset: null,
+    });
+  });
+
   test("devices sign in by command and are revoked alone", async () => {
     const server = await start();
     const appInfo = async (token: string) => (await server.fetch("POST", "/api/rpc/app_info", { token })).status;

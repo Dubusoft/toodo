@@ -94,7 +94,10 @@ export function makeCommands(invoke: Invoke) {
 		addTaskRelation: (taskId: TaskId, relatedId: TaskId) => typedError<null, CommandError>(invoke("add_task_relation", { taskId, relatedId })),
 		/**  Removes the related link between two tasks, given in either order. */
 		removeTaskRelation: (taskId: TaskId, relatedId: TaskId) => typedError<null, CommandError>(invoke("remove_task_relation", { taskId, relatedId })),
-		getTask: (id: TaskId) => typedError<Task, CommandError>(invoke("get_task", { id })),
+		getTask: (id: TaskId) => typedError<Task & { documents: TaskDocument[] }, CommandError>(invoke("get_task", { id })),
+		listTaskDocuments: (taskId: TaskId) => typedError<TaskDocument[], CommandError>(invoke("list_task_documents", { taskId })),
+		/**  Read up to 16,000 Unicode code points, starting at zero by default. */
+		getTaskDocument: (id: DocumentId, offset: number | null, limit: number | null) => typedError<TaskDocumentPart, CommandError>(invoke("get_task_document", { id, offset, limit })),
 		/**
 		 *  The files attached to a task, in the order they were uploaded; people's apps read each
 		 *  at `/api/chat/attachments/<id>`.
@@ -1473,6 +1476,27 @@ export type TaskEvent = {
 };
 
 export type TaskId = number;
+
+export type DocumentId = number;
+
+/** Metadata only. A task may have documents of the same name from different sources. */
+export type TaskDocument = {
+	id: DocumentId,
+	taskId: TaskId,
+	name: string,
+	source: string,
+	revision: number,
+	length: number,
+	createdAt: number,
+	updatedAt: number,
+};
+
+export type TaskDocumentPart = {
+	document: TaskDocument,
+	text: string,
+	/** Unicode code points, not UTF-16 units. Null at the end; restart if revision changes. */
+	nextOffset: number | null,
+};
 
 /**
  *  Which tasks `list_tasks` returns; every condition given must hold. Without a limit,

@@ -76,6 +76,7 @@ const READ_TOOLS = new Set([
   "list_tasks",
   "search_tasks",
   "get_task",
+  "get_task_document",
   "review_report",
   "get_review_summary",
 ]);
@@ -93,6 +94,7 @@ const WRITE_TOOLS = new Set([
   "remove_criterion",
   "check_criterion",
   "add_progress_note",
+  "put_task_document",
   "report_blocker",
   "close_note",
   "pause_task",

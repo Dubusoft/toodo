@@ -106,7 +106,7 @@ test("The tool list is the Rust server's, every tool of it served", async () => 
   const listed = (await rpc(served, "tools/list")).result.tools as Array<{ name: string; inputSchema: Json }>;
   expect(listed).toEqual(TOOL_LIST as never);
   expect(listed.map((tool) => tool.name).sort()).toEqual(Object.keys(TOOLS).sort());
-  expect(listed).toHaveLength(54);
+  expect(listed).toHaveLength(56);
   const start = listed.find((tool) => tool.name === "start_task");
   expect(start?.inputSchema.properties.agent_command).toBeUndefined();
 });
@@ -135,6 +135,44 @@ test("A summary of a period is saved from the brief report, announced, and read 
   ]);
   expect(await value(served, "get_review_summary", week)).toEqual(saved);
   expect(summaries).toEqual([{ workspaceId: task.workspaceId, from: brief.from, to: brief.to }]);
+});
+
+test("Each lane's report reads back in parts and only a changed document announces a change", async () => {
+  const [storage, task] = storageWithTask();
+  const { served, changed } = endpoint(storage);
+  const put = (source: string, body: string) =>
+    value(served, "put_task_document", { task_id: String(task.id), name: "report", source, body });
+  const documents = [];
+  for (const [source, body] of [["lane:first", "A🌍 first"], ["lane:second", "B🌙 second"]] as const) {
+    const { document, changed: written } = await put(source, body);
+    expect(written).toBe(true);
+    expect(document).toMatchObject({ source, name: "report", revision: 1, length: [...body].length });
+    expect(document).not.toHaveProperty("body");
+    documents.push(document);
+    expect(await put(source, body)).toEqual({ document, changed: false });
+  }
+  expect(documents[0].id).not.toBe(documents[1].id);
+  expect((await value(served, "get_task", { id: task.id })).documents).toEqual(documents);
+  for (const [index, document] of documents.entries()) {
+    let text = "";
+    let offset: number | null = 0;
+    do {
+      const part = await value(served, "get_task_document", { id: String(document.id), offset, limit: "2" });
+      expect(part.document).toEqual(document);
+      expect(part.nextOffset).toBe(offset + 2 < document.length ? offset + 2 : null);
+      text += part.text;
+      offset = part.nextOffset;
+    } while (offset !== null);
+    expect(text).toBe(index === 0 ? "A🌍 first" : "B🌙 second");
+  }
+  expect(changed).toEqual([task.workspaceId, task.workspaceId]);
+  const updated = await put("lane:first", "Updated");
+  expect(updated).toMatchObject({ changed: true, document: { id: documents[0].id, revision: 2 } });
+  expect(changed).toEqual([task.workspaceId, task.workspaceId, task.workspaceId]);
+  for (const args of [{ offset: -1 }, { limit: 0 }]) {
+    const error = await call(served, "get_task_document", { id: updated.document.id, ...args });
+    expect(error.structuredContent.error.kind).toBe("invalidInput");
+  }
 });
 
 test("Files the agent uploaded go onto a task, and get_task lists them", async () => {
@@ -1005,7 +1043,8 @@ test("In public mode chat apps reach the tools their OAuth grant allows from any
   const names = async (token: string) =>
     new Set(((await rpcAs(token, "tools/list")).tools as Json[]).map((tool) => tool.name as string));
   const read = await names("read-access");
-  const READ = ["read_toodo_skill", "list_workspaces", "list_tasks", "search_tasks", "get_task", "review_report", "get_review_summary"];
+  const READ = ["read_toodo_skill", "list_workspaces", "list_tasks", "search_tasks", "get_task",
+    "get_task_document", "review_report", "get_review_summary"];
   expect(read).toEqual(new Set(READ));
   const all = await names("secret");
   expect(all).toEqual(new Set(TOOL_LIST.map((tool) => tool.name)));
@@ -1016,6 +1055,7 @@ test("In public mode chat apps reach the tools their OAuth grant allows from any
       ...["create_workspace", "create_task", "create_plan", "update_task", "move_task", "add_dependency"],
       ...["remove_dependency", "add_related", "remove_related", "add_criterion", "remove_criterion"],
       ...["check_criterion", "add_progress_note", "report_blocker", "close_note", "pause_task", "wait_task"],
+      "put_task_document",
       "save_review_summary",
     ]),
   );
@@ -1043,6 +1083,14 @@ test("In public mode chat apps reach the tools their OAuth grant allows from any
   const workspace = JSON.parse(created.content[0].text);
   const task = await callAs("write-access", "create_task", { workspace_id: workspace.id, task_type: "feat", title: "Plan the feature" });
   expect(task.isError).toBe(false);
+  const report = { task_id: JSON.parse(task.content[0].text).id, name: "report", body: "Ready" };
+  const denied = await callAs("read-access", "put_task_document", report);
+  expect(denied.structuredContent.error.code).toBe("notPermitted");
+  const saved = await callAs("write-access", "put_task_document", report);
+  const { document } = JSON.parse(saved.content[0].text);
+  expect(document.source).toBe("");
+  const part = await callAs("read-access", "get_task_document", { id: document.id });
+  expect(JSON.parse(part.content[0].text)).toEqual({ document, text: report.body, nextOffset: null });
   expect((await rpcAs("read-access", "resources/list")).resources).toHaveLength(1);
 
   oauthRevokeGrant(storage.db, readGrant, storage.now());
