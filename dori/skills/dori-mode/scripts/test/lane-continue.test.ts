@@ -13,7 +13,7 @@ import { LaneOpsError, type LaneOps, type StartInput } from "../src/lane-ops.ts"
 import { launchQueue } from "../src/routing.ts";
 import type { Lane } from "../src/registry.ts";
 import { HUB_FILE } from "../src/runner/hub.ts";
-import { depsFor, fakeClock, newWorld, storePath, withState } from "./fakes.ts";
+import { depsFor, fakeClock, fakePull, newWorld, storePath, withState } from "./fakes.ts";
 import { enrollRunners } from "./runner-guard-world.ts";
 
 // The owner's text to a closed lane, which one new lane that continues it takes.
@@ -25,7 +25,7 @@ afterEach(() => { for (const done of cleanups.splice(0)) done(); });
 const said: LaneConversation = {
   entries: [
     { kind: "user", id: "1".repeat(16), text: "Fix the login form", at: T0 - 9_000 },
-    { kind: "tool", id: "2".repeat(16), name: "bash", output: "a long log", at: T0 - 8_000 },
+    { kind: "tool", id: "2".repeat(16), name: "bash", title: "Run the login tests", output: "a long log", at: T0 - 8_000 },
     { kind: "assistant", id: "3".repeat(16), text: "Fixed and merged.", at: T0 - 7_000 },
   ],
   more: false, state: null,
@@ -120,16 +120,48 @@ test("a session above the limit, or one omo cannot fork, starts fresh with a dig
   const sessions: (string | undefined)[] = [];
   for (const fork of forks) {
     const h = await setup({}, () => ({ ...said, ...(fork ? { fork } : {}) }));
+    h.world.prList = [fakePull({ headRefName: "autopilot/7", title: "Fix the login form", body: "A keeps the session.", state: "MERGED" })];
+    const handedIn = join(h.state.dir, "..", "research", "ap-7-1");
+    await Bun.write(join(handedIn, "report.md"), "Chose A over B.\n");
+    await Bun.write(join(handedIn, "screen.png"), "pixels");
+    cleanups.push(() => { rmSync(handedIn, { recursive: true, force: true }); });
     await h.record("Go on", "t1");
     await runContinuation(h.deps, "ap-7-1");
     sessions.push(h.starts()[0]?.session);
     expect(existsSync(h.input("earlier-conversation.md"))).toBe(sessions.at(-1) === undefined);
     if (sessions.at(-1) !== undefined) continue;
-    expect(readFileSync(h.input("earlier-conversation.md"), "utf8")).toBe(conversationDigest(said)!);
+    expect(readFileSync(h.input("earlier-conversation.md"), "utf8"))
+      .toBe("### Received\n\nFix the login form\n\n- Ran bash: Run the login tests\n\n### The lane\n\nFixed and merged.\n");
     expect(readFileSync(h.input("earlier-instructions.md"), "utf8")).toBe("The original work.\n");
+    expect(readFileSync(h.input("earlier-reports.md"), "utf8"))
+      .toBe("# Pull request https://github.com/acme/app/pull/7 (MERGED): Fix the login form\n\nA keeps the session.\n\n# report.md\n\nChose A over B.\n");
+    // Every file the brief names is shipped to the lane's runner.
+    expect(h.starts()[0]?.files?.tree.files.map((f) => f.path.split("/").at(-1)).sort())
+      .toEqual(["earlier-conversation.md", "earlier-instructions.md", "earlier-reports.md", "owner-messages.md"]);
+    // The whole session is named for what the digest leaves out.
+    expect(h.starts()[0]?.briefText).toContain("_ses-1.jsonl");
   }
   expect(sessions).toEqual(["ses-1", undefined, undefined]);
-  expect(conversationDigest(said)).toBe("### Received\n\nFix the login form\n\n### The lane\n\nFixed and merged.\n");
+});
+
+test("a digest reads back past the newest window until it is full, and holds no thought", async () => {
+  const text = (id: string, words: string) => ({ kind: "assistant" as const, id: id.repeat(16), text: words });
+  const thought = { kind: "thinking" as const, id: "a".repeat(16), ms: 5, text: "maybe" };
+  const pages: Record<number, LaneConversation> = {
+    20: { entries: [text("4", "Second.")], more: true, older: 10, state: null },
+    10: { entries: [text("5", "First.")], more: false, state: null },
+  };
+  const read: number[] = [];
+  const older = async (before: number) => { read.push(before); return pages[before]!; };
+  const newest: LaneConversation = { entries: [thought, text("6", "Third.")], more: true, older: 20, state: null };
+  expect(await conversationDigest(newest, older)).toBe(["First.", "Second.", "Third."].map((t) => `### The lane\n\n${t}\n`).join("\n"));
+  expect(read).toEqual([20, 10]);
+  const long = { ...newest, entries: Array.from({ length: 7 }, (_, i) => text(String(i), `${i}`.repeat(8_000))) };
+  const digest = (await conversationDigest(long, older))!;
+  expect(digest.length).toBeLessThanOrEqual(48_000);
+  expect(digest).toContain("6".repeat(8_000));
+  expect(digest).not.toContain("0".repeat(8_000));
+  expect(read).toHaveLength(2);
 });
 
 test("a lane that cannot be continued is refused with why, and nothing is recorded or started", async () => {
