@@ -155,6 +155,57 @@ describe("CLI relay over an in-memory listener/connector", () => {
     stop();
   });
 
+  test("laneOps reads older entries, a tool's output and a folder over the relay only while the runner announces them", async () => {
+    const net = autoNetwork();
+    let connected = true;
+    let announced = true;
+    const answers: Record<string, unknown> = {
+      "q.lane.conversation": { entries: [], more: false, state: "closed" },
+      "q.lane.tool-output": { output: "done" },
+      "q.lane.dir": { entries: [{ name: "src", dir: true }], more: false },
+    };
+    const feature = () => connected && announced;
+    const calls = {
+      ...fakeCalls(), connected: () => connected, laneConversationSupported: () => connected,
+      laneConversationOlderSupported: feature, laneToolOutputSupported: feature, laneDirSupported: feature,
+    };
+    calls.query = (async (label: string, type: string, body: unknown) => {
+      calls.seen.push({ label, type, body });
+      return answers[type];
+    }) as never;
+    const stop = serveCliRelay(net.listener, calls, () => {});
+    const ops = laneOps(cliRunnerCall("unused", { connect: net.connect }), { now: () => 1_000_000 });
+    const lane: LaneRef = { key: "far", machine: "box", runner: "box", pane: "w9:p2", tab: "w9:t2", remoteCwd: "/srv/far", mode: "ulw", model: "m" };
+    const reads = [
+      () => ops.conversation(lane, undefined, 4096), () => ops.toolOutput(lane, "0123456789abcdef", 7), () => ops.dir(lane, ""),
+    ];
+    const refusals = () => Array.fromAsync(reads, (read) => read().then(() => undefined, (e) => [e.code, e.detail]));
+
+    expect<unknown>(await Array.fromAsync(reads, (read) => read())).toEqual(Object.values(answers));
+    expect(calls.seen).toEqual([
+      { label: "box", type: "q.lane.conversation", body: {
+        key: "far", before: 4096, toolTitle: true, entryTime: true, thinkingTime: true, thinkingText: true, olderPages: true,
+      } },
+      { label: "box", type: "q.lane.tool-output", body: { key: "far", entry: "0123456789abcdef", line: 7 } },
+      { label: "box", type: "q.lane.dir", body: { key: "far", path: "" } },
+    ]);
+
+    announced = false;
+    expect(await refusals()).toEqual([
+      ["RUNNER_CONVERSATION_UNSUPPORTED", "the runner does not announce lane-conversation-older-v1"],
+      ["RUNNER_TOOL_OUTPUT_UNSUPPORTED", "the runner does not announce lane-tool-output-v1"],
+      ["RUNNER_DIR_UNSUPPORTED", "the runner does not announce lane-dir-v1"],
+    ]);
+    connected = false;
+    expect(await refusals()).toEqual([
+      ["RUNNER_CONVERSATION_UNSUPPORTED", "the runner is not connected"],
+      ["RUNNER_TOOL_OUTPUT_UNSUPPORTED", "the runner is not connected"],
+      ["RUNNER_DIR_UNSUPPORTED", "the runner is not connected"],
+    ]);
+    expect(calls.seen).toHaveLength(3);
+    stop();
+  });
+
   test("a malformed request line is answered, not dropped", async () => {
     const net = autoNetwork();
     serveCliRelay(net.listener, fakeCalls(), () => {});
