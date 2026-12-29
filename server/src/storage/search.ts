@@ -15,7 +15,8 @@ export type TaskSearch = {
 };
 
 export const TRIGRAM = 3;
-const BM25_WEIGHTS = "10.0, 2.0, 1.0, 5.0, 5.0";
+const fieldWeights = { title: 10, description: 2, notes: 1, branch: 5, pull_request: 5 };
+const BM25_WEIGHTS = Object.values(fieldWeights).join(", ");
 const SEARCHED_TEXT = `(task_search.title || char(10) || task_search.description
   || char(10) || task_search.notes || char(10) || task_search.branch || char(10)
   || task_search.pull_request)`;
@@ -141,26 +142,33 @@ export function searchTasks(storage: Storage, search: TaskSearch): TaskId[] {
 }
 
 function searchTerms(candidates: string[], tokens: string[]) {
-  // Use the following Korean stem as title context. A one-syllable noun before a particle
-  // can contribute to a phrase, but never becomes a separate substring search.
+  // A one-syllable noun before a particle can provide context but cannot be searched on its own.
   const contexts = new Map<string, string>();
   for (const [index, word] of tokens.entries()) {
     const next = tokens[index + 1];
-    if (!next || !/^[\uac00-\ud7a3]{2,} [\uac00-\ud7a3]{2,}$/u.test(`${word} ${next}`)) continue;
-    const following = next.length === 2 && particle.test(next[1]!) ? next[0] : stem(next);
-    contexts.set(word, likePattern(`${word} ${following}`));
+    if (next?.length === 2 && particle.test(next[1]!) && /^[\uac00-\ud7a3]{2,} [\uac00-\ud7a3]/u.test(`${word} ${next}`)) {
+      contexts.set(word, likePattern(`${word} ${next[0]}`));
+    }
   }
   return candidates.map((word) => {
     const bare = stem(word);
+    const pattern = likePattern(bare);
     return {
       phrase: charCount(bare) >= TRIGRAM ? ftsString(bare) : null,
-      pattern: likePattern(bare),
+      pattern,
+      repeated: pattern + pattern.slice(1),
       original: bare === word ? null : likePattern(word),
       context: contexts.get(word),
       weight: functionWords.has(word.toLowerCase()) ? 0.05 : 1,
     };
   });
 }
+
+// Count at most two occurrences per field. A repeated note should not outweigh the subject
+// of the task, and both checks use the same literal, case-insensitive LIKE as short words.
+const weightedFrequency = Object.entries(fieldWeights).map(([column, weight]) => `
+  CASE WHEN task_search.${column} LIKE pattern ESCAPE '\\'
+    THEN ${weight} * (1 + (task_search.${column} LIKE repeated ESCAPE '\\')) ELSE 0 END`).join(" + ");
 
 // One posting per (word, task), even when both forms match. Separate MATCH and LIKE so
 // that SQLite can drive long words from the trigram index.
@@ -174,14 +182,16 @@ function partialMatches(
 ): TaskId[] {
   const postings = (condition: string) => `
     SELECT term, pattern, task_search.rowid AS id, weight, task_search.title LIKE pattern ESCAPE '\\' AS in_title,
+      ${weightedFrequency} AS frequency, length(${SEARCHED_TEXT}) AS size,
       (CASE WHEN task_search.title LIKE context ESCAPE '\\' THEN 2.5 ELSE 1 END) AS proximity,
-      (CASE WHEN original IS NULL OR ${SEARCHED_TEXT} LIKE original ESCAPE '\\' THEN 1 ELSE 0.5 END) AS boost
+      CASE WHEN original IS NOT NULL THEN ${SEARCHED_TEXT} LIKE original ESCAPE '\\' END AS original_hit
     FROM terms CROSS JOIN task_search WHERE ${condition}`;
-  // Reward title coverage from two original matches or three distinct stems. Repeated inflections
-  // of the same stem do not establish a topic. A lone stem in the title still loses to the original.
+  // BM25-style saturation with k=2, b=0.6 and a 1,000-character reference length. FTS5 can fold
+  // non-ASCII case that LIKE cannot, so an indexed posting always counts at least once.
+  // Separate original and stem-only scores at 0.7, then reward distinct subject words in the title.
   return storage.db.query<{ readonly id: number }, (number | string)[]>(`
     WITH terms AS MATERIALIZED (
-      SELECT key AS term, value ->> 'phrase' AS phrase, value ->> 'pattern' AS pattern,
+      SELECT key AS term, value ->> 'phrase' AS phrase, value ->> 'pattern' AS pattern, value ->> 'repeated' AS repeated,
         value ->> 'original' AS original, value ->> 'weight' AS weight, value ->> 'context' AS context
       FROM json_each(?)
     ), hits AS (
@@ -189,16 +199,18 @@ function partialMatches(
       UNION ALL
       ${postings(`phrase IS NULL AND ${SEARCHED_TEXT} LIKE pattern ESCAPE '\\'`)}
     ), scored AS (
-      SELECT id, CASE WHEN in_title AND weight = 1 THEN pattern END AS subject, boost,
-        weight * boost * proximity * (CASE WHEN in_title THEN 1.8 ELSE 1 END) AS relevance,
+      SELECT id, CASE WHEN in_title AND weight = 1 THEN pattern END AS subject, original_hit,
+        weight * proximity AS relevance,
+        max(1, frequency) / (max(1, frequency) + 0.8 + 0.0012 * size) AS saturation,
         ln(1.0 + (SELECT count(*) FROM tasks) / (1.0 + count(*) OVER (PARTITION BY term))) AS idf
       FROM hits
     )
     SELECT t.id FROM scored JOIN tasks t ON t.id = scored.id
     WHERE ${filters.join(" AND ")} AND t.id NOT IN (SELECT value FROM json_each(?))
     GROUP BY t.id
-    ORDER BY sum(relevance * idf * idf) * (
-      1 + 0.2 * max(0, count(DISTINCT subject) FILTER (WHERE boost = 1) - 1)
+    ORDER BY sum(relevance * idf * idf * CASE original_hit
+      WHEN 1 THEN max(0.7, saturation) WHEN 0 THEN 0.7 * saturation ELSE saturation END) * (
+      1 + 0.2 * max(0, count(DISTINCT subject) FILTER (WHERE original_hit IS NOT 0) - 1)
         + 0.2 * max(0, count(DISTINCT subject) - 2)
     ) DESC, t.id DESC LIMIT ?
   `).all(
