@@ -21,6 +21,7 @@ vi.mock("@/lib/bindings", () => ({
     updateWorkspace: vi.fn(),
     deleteDoneTasks: vi.fn(),
     listTaskAttachments: vi.fn(),
+    listTaskDocuments: vi.fn(),
     removeTaskAttachment: vi.fn(),
   },
 }));
@@ -191,6 +192,7 @@ describe("TaskList of a workspace", () => {
       removeEventListener: () => {},
     }));
     mocked.listTaskRelations.mockResolvedValue(ok([]));
+    mocked.listTaskDocuments.mockResolvedValue(ok([]));
     vi.mocked(useDoriConnected).mockReturnValue(false);
   });
 
@@ -757,6 +759,7 @@ describe("TaskList of every workspace showing a task", () => {
       removeEventListener: () => {},
     }));
     mocked.listTaskRelations.mockResolvedValue(ok([]));
+    mocked.listTaskDocuments.mockResolvedValue(ok([]));
   });
 
   /** Renders the list of every workspace with buttons that show #5 and close its details, as the app does. */
@@ -839,6 +842,7 @@ describe("TaskList of every workspace on the timeline", () => {
       removeEventListener: () => {},
     }));
     mocked.listTaskRelations.mockResolvedValue(ok([]));
+    mocked.listTaskDocuments.mockResolvedValue(ok([]));
   });
 
   /**
