@@ -6,7 +6,7 @@ import { attachment } from "../../commands/chat-types.ts";
 import { invalidInput, rejected } from "../../commands/errors.ts";
 import { attachToTask as attachFiles } from "../../commands/task-attachments.ts";
 import { reviewReport as renderReport } from "../../commands/review.ts";
-import { DEFAULT_SEARCH_LIMIT, MAX_SEARCH_LIMIT, task as taskShape, taskPageLimit } from "../../commands/types.ts";
+import { MAX_SEARCH_LIMIT, task as taskShape, taskPageLimit } from "../../commands/types.ts";
 import { blocksDependents } from "../../domain/dag.ts";
 import type { Task, TaskId } from "../../domain/model.ts";
 import type { TaskStatus } from "../../domain/status.ts";
@@ -285,6 +285,13 @@ export function currentTask(storage: Storage, request: ReturnType<typeof R.curre
 /** How many tasks list_tasks returns when no limit is given. */
 const DEFAULT_LIST_LIMIT = 50;
 
+/** How many tasks search_tasks returns when no limit is given: fewer than the web search, to keep
+ * the reply an agent reads short. */
+const DEFAULT_SEARCH_HITS = 10;
+
+/** The refs search_tasks shows: the lanes and pull requests of a task. get_task has them all. */
+const HIT_REF_PREFIXES = ["lane:", "pr:"];
+
 /** A task that search_tasks found, with its links to other tasks. */
 export type SearchHit = {
   id: number;
@@ -295,6 +302,7 @@ export type SearchHit = {
   title: string;
   status: TaskStatus;
   resolution: B.TaskResolution | null;
+  /** Its `lane:` and `pr:` refs. */
   refs: string[];
   /** Tasks this task waits on. */
   dependsOn: number[];
@@ -314,8 +322,7 @@ export type SearchResult = {
   omitted: number[];
 };
 
-/** How long the reply of search_tasks may be: room for the default 20 hits, which take some 600
- * characters each. */
+/** How long the reply of search_tasks may be: room for some 30 hits of 600 characters each. */
 export const SEARCH_REPLY_CHARS = 20_000;
 
 /** A task with its whole history and its links, as get_task returns it. */
@@ -435,7 +442,7 @@ export function searchTasks(storage: Storage, request: ReturnType<typeof R.searc
     throw new StorageError({ kind: "workspace_not_found", workspace: request.workspace_id });
   }
   const status = request.status;
-  const limit = Math.min(request.limit ?? DEFAULT_SEARCH_LIMIT, MAX_SEARCH_LIMIT);
+  const limit = Math.min(request.limit ?? DEFAULT_SEARCH_HITS, MAX_SEARCH_LIMIT);
   let ids = storage.searchTasks({
     query: request.query,
     workspace: request.workspace_id === null ? null : workspaceId(request.workspace_id),
@@ -462,7 +469,7 @@ export function searchTasks(storage: Storage, request: ReturnType<typeof R.searc
       title: task.title,
       status: task.status,
       resolution: task.resolution,
-      refs: [...task.refs],
+      refs: task.refs.filter((ref) => HIT_REF_PREFIXES.some((prefix) => ref.startsWith(prefix))),
       dependsOn: [...task.dependsOn],
       dependents: links.dependents(id),
       related: links.related(id),

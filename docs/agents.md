@@ -35,9 +35,11 @@ that every fragment appears in both texts and that no placeholder is left.
 ## Planning a DAG
 
 1. Find earlier work before you plan: `search_tasks` with two or three distinctive
-   words. Each match shows an `excerpt` of its conclusion (or of the text that matched);
-   call `get_task` on the ones that matter to read all of what was decided, including
-   decision notes and `completionNote` for research that wasn't adopted.
+   words, in the language the tasks are written in. It returns 10 matches unless you pass
+   `limit`. Each shows its `lane:` and `pr:` refs and an `excerpt` of its conclusion (or of
+   the text that matched), without the title repeated; call `get_task` on the ones that
+   matter to read all of its refs and of what was decided, including decision notes and
+   `completionNote` for research that wasn't adopted.
 
    ```json
    { "query": "push notifications" }

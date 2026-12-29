@@ -287,12 +287,50 @@ test("A search hit shows the task's conclusion, else the text that matched, else
   expect(excerptOf("redis")).toEqual({ from: "completionNote", text: "Not needed: reads are fast enough" });
 });
 
+test("A search hit's excerpt leaves out the task's title repeated at its start", () => {
+  const { storage, ws } = storageWithWorkspace();
+  const create = createTaskIn(storage, ws.id);
+  const excerptOf = (query: string) => searchTasks(storage, R.searchTasks({ query })).tasks[0]?.excerpt;
+  const { id } = create("Cache `reads` layer");
+  const note = (body: string) => storage.addTaskNote(taskId(id), "progress", body);
+
+  note("## Cache reads layer (#12): Measured the hit rate");
+  expect(excerptOf("cache")).toEqual({ from: "progress", text: "Measured the hit rate" });
+  // A note that only repeats the title gives way to the next text.
+  note("**Cache reads layer** #12.");
+  expect(excerptOf("cache")).toEqual({ from: "progress", text: "Measured the hit rate" });
+  // A longer word that begins like the title is not a repetition of it.
+  note("Cache reads layers are slow");
+  expect(excerptOf("cache")?.text).toBe("Cache reads layers are slow");
+  note(`${"a ".repeat(100)}Cache reads layer: ${"b".repeat(30)} chose Redis ${"c ".repeat(200)}`);
+  expect(excerptOf("chose redis")?.text).toMatch(/^…b{30} chose Redis [c ]+…$/);
+
+  storage.setTaskStatus(taskId(id), "in_progress");
+  storage.concludeTask(taskId(id), "#7 Cache reads layer — Cache reads layer: merged.", null);
+  expect(excerptOf("cache")).toEqual({ from: "completionNote", text: "merged." });
+});
+
+test("A search hit shows only the lane and pull request refs, and ten tasks unless more are asked for", () => {
+  const { storage, ws } = storageWithWorkspace();
+  const create = createTaskIn(storage, ws.id);
+  const ids = Array.from({ length: 12 }, () => create("Ledger").id);
+  const refs = ["lane:ledger", "branch:feat/ledger", "pr:https://example.com/pull/1", "worktree:/tmp/ledger"];
+  storage.setTaskRefs(taskId(ids[11]), refs);
+  const search = (limit: number | null) => searchTasks(storage, R.searchTasks({ query: "ledger", limit })).tasks;
+
+  expect(search(null)).toHaveLength(10);
+  expect(search(12)).toHaveLength(12);
+  const hit = search(12).find((found) => found.id === ids[11]);
+  expect(hit?.refs).toEqual(["lane:ledger", "pr:https://example.com/pull/1"]);
+  expect(taskDetails(storage, ids[11]).task.refs).toEqual(refs);
+});
+
 test("A search reply stays within its length and lists the tasks that did not fit", () => {
   const { storage, ws } = storageWithWorkspace();
   const create = createTaskIn(storage, ws.id);
   const ids = Array.from({ length: 30 }, (_, n) => {
     const { id } = create("Wide");
-    storage.setTaskRefs(taskId(id), Array.from({ length: 4 }, (_, ref) => `${10 + n}-${ref}-${"x".repeat(400)}`));
+    storage.setTaskRefs(taskId(id), Array.from({ length: 4 }, (_, ref) => `lane:${10 + n}-${ref}-${"x".repeat(400)}`));
     return id;
   });
   const { tasks, omitted } = searchTasks(storage, R.searchTasks({ query: "wide", limit: 100 }));
