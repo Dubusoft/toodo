@@ -25,7 +25,10 @@ export type SessionRecord = {
   readonly launches?: number;
   /** How often the recorder's result was sent back to it. */
   readonly returned?: number;
+  /** The session it was read from, the first of several; the refs of its topics name it. */
   readonly session?: string;
+  /** Every session the lane had open, when it kept a list of them (lane-sessions.ts). */
+  readonly visited?: readonly string[];
   readonly topics?: readonly TopicWrite[];
   /** The tasks of the topics that are written whole, in the topics' order. */
   readonly tasks?: readonly number[];

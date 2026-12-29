@@ -118,7 +118,7 @@ The owner can open a lane in a workspace without a task (Open lane in the web ap
 
 ### Records of lanes the owner opened
 
-A web-manual lane, with or without a task, is recorded in Toodo once it closed (`scripts/src/session-record.ts`). The supervisor starts a lane `rec-<key>-<n>` that turns the session into `record.json`, checks it against the conversation, writes the tasks and notes itself, and closes that lane. Leave `rec-` lanes alone and do not read the session yourself: when the owner asks what was done in such a lane, read its task (`current_task` with ref `lane:<key>`, or `search_tasks`). `LANE_RECORD_RETRY <key> ...` (digest) is a failed try the supervisor makes again after 10 minutes, 1 hour, 6 hours and 24 hours. `LANE_RECORD_FAILED <key> ...` (urgent) means it gave up: tell the owner which lane has no record and why, clear the cause, then run `dori lane record <key>`.
+A web-manual lane, with or without a task, is recorded in Toodo once it closed (`scripts/src/session-record.ts`). The supervisor starts a lane `rec-<key>-<n>` that turns every session the lane had open into one `record.json`, checks it against the conversation, writes the tasks and notes itself, and closes that lane. Leave `rec-` lanes alone and do not read the sessions yourself: when the owner asks what was done in such a lane, read its task (`current_task` with ref `lane:<key>`, or `search_tasks`). `LANE_RECORD_RETRY <key> ...` (digest) is a failed try the supervisor makes again after 10 minutes, 1 hour, 6 hours and 24 hours. `LANE_RECORD_FAILED <key> ...` (urgent) means it gave up: tell the owner which lane has no record and why, clear the cause, then run `dori lane record <key>`.
 
 ### Owner end
 

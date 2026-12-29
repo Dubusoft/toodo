@@ -11,6 +11,7 @@ import type {
 import { LOCAL_RUNNER } from "./runner/serve.ts";
 import { isLaneOutputFiles } from "./lane-files.ts";
 import { LANE_DAG_VERSION, parseLaneDag } from "./lane-dag.ts";
+import { isLaneSessionVisit, type LaneSessionVisit } from "./lane-sessions.ts";
 import type { SupervisorLaneDag } from "../../../../../src/lib/supervisor-status.ts";
 import {
   LANE_CONVERSATION_MAX_ENTRIES, LANE_CONVERSATION_OUTPUT_MAX, LANE_DIR_MAX_ENTRIES, LANE_CONVERSATION_TEXT_MAX, LANE_CONVERSATION_TITLE_MAX,
@@ -157,11 +158,16 @@ export type LaneOps = {
    * a runner (any other throws RUNNER_CONVERSATION_UNSUPPORTED) and never with `after`. `outputOnDemand`, kept only for
    * a connection that announced LANE_TOOL_OUTPUT_FEATURE, leaves what finished tool calls put out out of the entries.
    * `forkSource`, kept only for a connection that announced LANE_CONVERSATION_FORK_FEATURE, asks whether a closed
-   * lane's session can be forked on that machine (`fork`).
+   * lane's session can be forked on that machine (`fork`). `session` reads that one of a closed lane's `sessions`.
    */
   readonly conversation: (
-    lane: LaneRef, after?: number, before?: number, outputOnDemand?: boolean, forkSource?: boolean,
+    lane: LaneRef, after?: number, before?: number, outputOnDemand?: boolean, forkSource?: boolean, session?: string,
   ) => Promise<LaneConversation>;
+  /**
+   * The omo sessions the lane had open, oldest first (`q.lane.sessions`); none when its agent kept no list, or its
+   * runner did not announce LANE_SESSIONS_FEATURE.
+   */
+  readonly sessions: (lane: LaneRef) => Promise<readonly LaneSessionVisit[]>;
   /**
    * What the tool call of conversation entry `entry` put out, its message starting at `line` of the session's file
    * (`q.lane.tool-output`); throws RUNNER_TOOL_OUTPUT_UNSUPPORTED when the runner is not connected or its connection
@@ -377,6 +383,7 @@ const QUERY_GUARDS: { readonly [T in QueryType]: (v: unknown) => boolean } = {
     && (v.state === null || isStr(v.state))
     && (v.version === undefined || (Number.isSafeInteger(v.version) && (v.version as number) >= 0))
     && (v.live === undefined || (isStr(v.live) && v.live.length <= LANE_CONVERSATION_TEXT_MAX)),
+  "q.lane.sessions": (v) => isObj(v) && onlyKeys(v, ["sessions"]) && listOf(v.sessions, isLaneSessionVisit),
   "q.lane.tool-output": (v) => isObj(v) && onlyKeys(v, ["output", "truncated"]) && (v.truncated === undefined || v.truncated === true)
     && (v.output === null || (isStr(v.output) && v.output.length <= LANE_CONVERSATION_OUTPUT_MAX)),
   "q.lane.dir": (v) => isObj(v) && onlyKeys(v, ["entries", "more"]) && isBool(v.more) && listOf(v.entries, isDirEntry)
@@ -518,7 +525,15 @@ export const laneOps = (call: RunnerCall, deps: { readonly now: () => number; re
         throw e;
       }
     },
-    conversation: async (lane, after, before, outputOnDemand, forkSource) => {
+    sessions: async (lane) => {
+      try {
+        return (await query(runnerOf(lane), "q.lane.sessions", { key: lane.key })).sessions;
+      } catch (e) {
+        if (e instanceof LaneOpsError && e.code === "RUNNER_OUTDATED") return [];
+        throw e;
+      }
+    },
+    conversation: async (lane, after, before, outputOnDemand, forkSource, session) => {
       const label = runnerOf(lane);
       let supported: boolean;
       try { supported = (await call.laneConversationSupported?.(label)) ?? false; } catch { supported = false; }
@@ -535,7 +550,9 @@ export const laneOps = (call: RunnerCall, deps: { readonly now: () => number; re
       if (after !== undefined && before === undefined) {
         try { stream = (await call.laneConversationStreamSupported?.(label)) ?? false; } catch { stream = false; }
       }
-      const pages = { ...(older ? { olderPages: true } : {}), ...(outputOnDemand ? { outputOnDemand: true } : {}) };
+      const pages = {
+        ...(older ? { olderPages: true } : {}), ...(outputOnDemand ? { outputOnDemand: true } : {}), ...(session === undefined ? {} : { session }),
+      };
       try {
         return await query(label, "q.lane.conversation", before !== undefined
           ? {

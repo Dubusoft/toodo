@@ -23,7 +23,8 @@ import { checkLaneFilesBody } from "../lane-file-contract.ts";
  * query), or a `q.lane.dag` for a runner older than LANE_DAG_PROTO (which would drop it unanswered), or a
  * `q.lane.conversation` for a connection that did not announce LANE_CONVERSATION_FEATURE (or, with `before`,
  * LANE_CONVERSATION_OLDER_FEATURE, which would answer the newest window instead), a `q.lane.dir` for one that
- * did not announce LANE_DIR_FEATURE, a `q.lane.tool-output` for one that did not announce LANE_TOOL_OUTPUT_FEATURE, or
+ * did not announce LANE_DIR_FEATURE, a `q.lane.tool-output` for one that did not announce LANE_TOOL_OUTPUT_FEATURE,
+ * a `q.lane.sessions` or a conversation's `session` for one that did not announce LANE_SESSIONS_FEATURE, or
  * a `lane.answer` for one
  * that did not announce LANE_PROMPT_ANSWER_FEATURE (which would refuse it unknown-type). `lost`: the CLI relay
  * closed after the request was sent, so the command may have reached the runner.
@@ -163,7 +164,7 @@ export type RunnerCallsDeps = {
     | "laneConversationThinkingTextSupported" | "laneConversationOlderSupported" | "lanePromptAnswerSupported"
     | "laneQuestionResponseSupported" | "laneQuestionDismissSupported" | "laneDirSupported" | "laneToolOutputSupported"
     | "laneSessionForkSupported" | "laneConversationForkSupported" | "laneKeepOutputSupported"
-    | "laneOwnerInputSupported">>;
+    | "laneOwnerInputSupported" | "laneSessionsSupported">>;
   readonly attempts?: AttemptLog;
   /** The proto the label said hello with (hub row), undefined when unknown. */
   readonly proto: (label: string) => number | undefined;
@@ -380,6 +381,10 @@ export class RunnerCalls implements RunnerCall {
     }
     if (type === "q.lane.tool-output" && !this.laneToolOutputSupported(label)) {
       throw new RunnerUnavailable(label, "outdated", "q.lane.tool-output needs a runner that announces lane-tool-output-v1");
+    }
+    if ((type === "q.lane.sessions" || (type === "q.lane.conversation" && "session" in body))
+      && !(this.deps.accept.laneSessionsSupported?.(label) ?? false)) {
+      throw new RunnerUnavailable(label, "outdated", "a lane's sessions need a runner that announces lane-sessions-v1");
     }
     if (type === "q.lane.dir" && !this.laneDirSupported(label)) {
       throw new RunnerUnavailable(label, "outdated", "q.lane.dir needs a runner that announces lane-dir-v1");

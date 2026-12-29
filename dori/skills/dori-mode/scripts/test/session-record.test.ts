@@ -172,6 +172,43 @@ test("unfinished work is paused, and work of a listed task or of the lane's own 
   expect(own.toodo.world.tasks).toMatchObject([{ id: 10, status: "planned", notes: [{}, {}, {}] }]);
 });
 
+test("every session a lane had open is recorded, each only for the time it was open there", async () => {
+  const h = await setup();
+  const held: Record<string, LaneConversationEntry[]> = {
+    // Its last entry came once the lane had ended: another lane went on with the session.
+    first: [entry(1, "user", "Fix the login form"), entry(2, "assistant", "Fixed it."), entry(7, "user", "Back to the form"), entry(9, "user", "Said in another lane")],
+    // A fork repeats what was said before it.
+    forked: [entry(1, "user", "Fix the login form"), entry(2, "assistant", "Fixed it."), entry(4, "user", "Now the price page")],
+    // Resumed from elsewhere.
+    resumed: [entry(0, "user", "Older work of another lane"), entry(6, "user", "Drop the banner")],
+  };
+  const at = (n: number) => T0 + n * 60_000;
+  const ops: LaneOps = {
+    ...h.deps.ops,
+    sessions: async () => [
+      { session: "first", at: at(0) }, { session: "forked", at: at(3) }, { session: "resumed", at: at(5) },
+      { session: "unsaved", at: at(6.2) }, { session: "first", at: at(6.5) }, { session: "", at: at(8) },
+    ],
+    // One entry a page, to read the older ones too.
+    conversation: async (_lane, _after, before, _onDemand, _fork, session) => {
+      const entries = held[session!] ?? [];
+      const index = (before ?? entries.length) - 1;
+      return { entries: entries.slice(Math.max(0, index), index + 1), more: index > 0, state: null, ...(index > 0 ? { older: index } : {}) };
+    },
+  };
+  await endLane(h.deps, KEY, "owner");
+  await runSessionRecord({ ...h.deps, ops }, KEY);
+  const [start] = h.starts();
+  const read = start!.files!.tree.files.map((f) => Buffer.from(f.base64, "base64").toString()).find((text) => text.includes("[U1]"))!;
+  const change = "[system] The owner went on in another session of this lane.";
+  expect(read.split("\n").filter((line) => line && !/^\[[A-Z]\d+\]/.test(line))).toEqual([
+    "Fix the login form", "Fixed it.", change, "Now the price page", change, "Drop the banner", change, "Back to the form",
+  ]);
+  await h.claim({ ...topic, done: [{ text: "Fixed.", sources: ["A2"] }], decisions: [{ what: "Drop the banner", why: null, by: "owner", sources: ["U6"] }], pulls: [], files: [] });
+  await h.step();
+  expect(h.toodo.world.tasks).toMatchObject([{ status: "done", refs: ["session:first#1", `lane:${KEY}`] }]);
+});
+
 test("small talk starts no lane, and a session the recorder finds nothing in makes no task", async () => {
   const idle = await setup([entry(1, "user", "hi"), entry(2, "assistant", "Hello!")]);
   await endLane(idle.deps, KEY, "owner");

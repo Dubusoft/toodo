@@ -3,6 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { LANE_DAG_ENV, LANE_DAG_ERROR_CHARS, LANE_DAG_MAX_RUNS, LANE_DAG_MAX_TASKS, LANE_DAG_OUTPUT_CHARS, parseLaneDag } from "../src/lane-dag.ts";
+import { LANE_SESSIONS_SUFFIX, parseLaneSessions } from "../src/lane-sessions.ts";
 import { installOmoDagBridge, OMO_DAG_BRIDGE_SOURCE } from "../src/omo-dag-bridge.ts";
 import { omoBridgeArgv } from "../src/runner/lane-launch.ts";
 
@@ -34,14 +35,15 @@ const startBridge = async () => {
   writeFileSync(module, OMO_DAG_BRIDGE_SOURCE);
   const bridge = (await import(module)) as { default: (pi: unknown) => void };
   bridge.default({ on, events: { on } });
-  const startSession = (id: string, path = `/home/u/.omo/sessions/${id}.jsonl`) =>
-    emit("session_start", { type: "session_start" }, { sessionManager: { getSessionId: () => id, getSessionFile: () => path } });
+  const startSession = (id: string, path = `/home/u/.omo/sessions/${id}.jsonl`, event: Record<string, unknown> = { reason: "startup" }) =>
+    emit("session_start", { type: "session_start", ...event }, { sessionManager: { getSessionId: () => id, getSessionFile: () => path } });
   const dagUpdated = (data: unknown) => emit("senpi:extension-rpc-event", { name: "omo.dag.updated", data });
   const taskUpdated = (data: unknown) => emit("senpi:extension-rpc-event", { name: "omo.task.updated", data });
   return { file, startSession, dagUpdated, taskUpdated };
 };
 
 const SESSION = "01a2532f-0000-4000-8000-000000000001";
+const NEXT = "01a2532f-0000-4000-8000-000000000002";
 
 /** omo 5.1.92's `omo.dag.updated` run, as measured. */
 const omoRun = (over: Record<string, unknown> = {}) => ({
@@ -197,6 +199,31 @@ test("a node keeps its last output line after its task's update stops carrying l
   expect(parseLaneDag(readFileSync(t.file, "utf8"))?.runs[0]?.nodes[0]?.output).toBe("Checking the build");
   t.taskUpdated({ parent_session_id: SESSION, tasks: [omoTask({ status: "completed", live_progress: undefined })] });
   expect(parseLaneDag(readFileSync(t.file, "utf8"))?.runs[0]?.nodes[0]).toMatchObject({ category: "deep-low", output: "Checking the build" });
+});
+
+const visited = (file: string) => parseLaneSessions(readFileSync(`${file}${LANE_SESSIONS_SUFFIX}`, "utf8"));
+
+test("every session the lane opens is listed with its time, and a child session or one without a file is not", async () => {
+  const t = await startBridge();
+  const before = Date.now();
+  t.startSession(SESSION);
+  t.startSession("01a2532f-0000-4000-8000-000000000003", "/home/u/.omo/senpi-task/children/x/sessions/c.jsonl");
+  t.startSession("01a2532f-0000-4000-8000-000000000004", null as never);
+  t.startSession(NEXT, undefined, { reason: "new", previousSessionFile: `/s/2026-12-08T01-00-00-000Z_${SESSION}.jsonl` });
+  const visits = visited(t.file);
+  expect(visits.map((v) => v.session)).toEqual([SESSION, NEXT]);
+  expect(visits[0]!.at).toBeGreaterThanOrEqual(before);
+  expect(visits[1]!.at).toBeGreaterThanOrEqual(visits[0]!.at);
+});
+
+test("a lane whose omo began before sessions were listed has its open session counted from the start", async () => {
+  const moved = await startBridge();
+  moved.startSession(NEXT, undefined, { reason: "new", previousSessionFile: `/s/2026-12-08T01-00-00-000Z_${SESSION}.jsonl` });
+  expect(visited(moved.file)).toEqual([{ session: SESSION, at: 0 }, { session: NEXT, at: expect.any(Number) }]);
+  expect(visited(moved.file)[1]!.at).toBeGreaterThan(0);
+  const reloaded = await startBridge();
+  reloaded.startSession(SESSION, undefined, { reason: "reload" });
+  expect(visited(reloaded.file)).toEqual([{ session: SESSION, at: 0 }]);
 });
 
 test("an omo.task.updated of another parent session is ignored", async () => {

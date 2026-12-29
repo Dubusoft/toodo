@@ -124,6 +124,13 @@ const sessionFileFs = (fs: SessionFileFs) => ({
   }),
 });
 
+/** The directory under `sessionsDir` that holds session `id` as a non-empty file, undefined when none does. */
+export const sessionDirHolding = (sessionsDir: string, id: string, fs: SessionFileFs = {}): string | undefined => {
+  const { list, stat } = sessionFileFs(fs);
+  return list(sessionsDir).map((name) => join(sessionsDir, name))
+    .find((dir) => list(dir).some((name) => SESSION_FILE.exec(name)?.[5] === id && (stat(join(dir, name))?.size ?? 0) > 0));
+};
+
 /**
  * Where omo session `id` lies under `sessionsDir`, as a non-empty `<timestamp>_<id>.jsonl`: `cwd` when it is in omo's
  * directory for `cwd` (omo resumes it there with `--session`), `other` when only another directory holds it (omo only

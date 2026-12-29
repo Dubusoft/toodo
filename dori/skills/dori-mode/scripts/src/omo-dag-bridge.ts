@@ -7,7 +7,9 @@
 // totals. The same event's tasks that no workflow node runs, the subagents the session spawned with the task tool itself,
 // are written beside the runs as `tasks`, each with its state, times, error, category, agent, model, last assistant line,
 // and turn, tool call and cost totals. The output is never omo's composite activity line, which repeats the other
-// fields. omo loads the extension in workflow child sessions too; those write nothing. The extension never throws into omo and never prints: output would garble the lane's TUI.
+// fields. The bridge also adds a line to the lane's sessions file (lane-sessions.ts) for each session the lane opens.
+// omo loads the extension in workflow child sessions too; those write nothing. The extension never throws into omo and
+// never prints: output would garble the lane's TUI.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
@@ -19,6 +21,7 @@ import {
   LANE_DAG_OUTPUT_CHARS,
   LANE_DAG_VERSION,
 } from "./lane-dag.ts";
+import { LANE_SESSIONS_SUFFIX } from "./lane-sessions.ts";
 import { ensureRunnerSubdir, RUNNER_PATHS, writeRunnerFile } from "./runner/fs-safety.ts";
 
 /** The bridge's file name in the runner's `bin` directory. */
@@ -26,7 +29,7 @@ const OMO_DAG_BRIDGE_FILE = "omo-dag-bridge.js";
 
 /** The extension's source: a plain ES module that imports only node built-ins, with lane-dag.ts's limits inlined. */
 export const OMO_DAG_BRIDGE_SOURCE = `// Written by dori (omo-dag-bridge.ts); rewritten when it changes. Writes this omo session's workflow runs to $${LANE_DAG_ENV}.
-import { mkdirSync, renameSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 
 const VERSION = ${LANE_DAG_VERSION};
@@ -121,6 +124,20 @@ const projectRun = (r, tasks) => {
   return run;
 };
 
+// Adds session \`id\` to the lane's sessions file as open from now on. A lane whose omo began with a bridge that kept no
+// such file has none yet at a later event: the session that was open until then counts from the start.
+const visit = (file, id, event) => {
+  const now = Date.now();
+  const visits = [{ session: id, at: now }];
+  if (event && event.reason !== "startup" && !existsSync(file)) {
+    if (event.reason === "reload") visits[0].at = 0;
+    const before = isText(event.previousSessionFile) ? /_([0-9a-f-]{36})\\.jsonl$/.exec(event.previousSessionFile) : null;
+    if (before) visits.unshift({ session: before[1], at: 0 });
+  }
+  mkdirSync(dirname(file), { recursive: true });
+  appendFileSync(file, visits.map((v) => JSON.stringify(v) + "\\n").join(""));
+};
+
 export default function doriDagBridge(pi) {
   const file = process.env[${JSON.stringify(LANE_DAG_ENV)}];
   if (!file) return;
@@ -178,10 +195,11 @@ export default function doriDagBridge(pi) {
     if (heard) write();
   };
   try {
-    pi.on("session_start", (_event, ctx) => {
+    pi.on("session_start", (event, ctx) => {
+      let path;
       try {
         const manager = ctx && ctx.sessionManager;
-        const path = manager && typeof manager.getSessionFile === "function" ? manager.getSessionFile() : undefined;
+        path = manager && typeof manager.getSessionFile === "function" ? manager.getSessionFile() : undefined;
         const id = manager ? manager.getSessionId() : undefined;
         const child = isText(path) && path.replaceAll("\\\\", "/").includes(CHILD_SESSION);
         const next = !child && isText(id) && id !== "" ? id : undefined;
@@ -194,6 +212,11 @@ export default function doriDagBridge(pi) {
         session = next;
       } catch {
         session = undefined;
+      }
+      try {
+        if (session && isText(path)) visit(file + ${JSON.stringify(LANE_SESSIONS_SUFFIX)}, session, event);
+      } catch {
+        // omo goes on without the line; the lane's record then leaves this session out.
       }
       try {
         apply();
