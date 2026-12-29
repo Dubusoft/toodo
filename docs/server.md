@@ -324,6 +324,7 @@ bun host/src/main.ts     # a checkout
 | `TOODO_CHAT_AGENT_NAME` | `Dori` | Name the chat shows for the agent connected over MCP (see [Chat](#chat)) |
 | `TOODO_CHAT_AGENT_AVATAR` | none | Avatar of that agent: an `https:` URL, or a path on the server such as `/avatar.png` |
 | `TOODO_PASSWORD_OVER_HTTP` | `private` | Whether the server password is taken over plain HTTP from a private network: `private`, or `off` for HTTPS and this machine only (see [Devices](#devices)) |
+| `TOODO_COPY_ATTACHMENTS` | `on` | Whether the text attachments of tasks are copied into documents on start: `on` or `off` (see [Chat](#chat), Task attachments) |
 
 On first start the data directory gets two access tokens:
 
@@ -944,6 +945,26 @@ details list, open, and remove them (`list_task_attachments`, `remove_task_attac
 `get_task` lists a task's `attachments`, and each is read back like a message's file. A
 file is on a message or on a task, never both, and is not dropped as an unsent upload; a
 purged task's files are.
+
+On start the server copies the Markdown and plain text attachments of tasks (`.md`,
+`.markdown`, `.txt`, or a text type and no file extension) into
+[documents](agents.md#closing-out), whose text can be searched. The attachments stay, and
+each is copied once: its document has the source `attachment:<id>`, and later starts copy
+only those that have none. It skips a file that is over 256 KiB, missing, empty, not
+UTF-8 text, or holding what looks like a credential, one whose name is over 200
+characters, and one whose task is archived, has 20 documents, or already has a document
+with the same text from elsewhere. One log line has both counts:
+
+```
+toodo: copied 12 task attachments to documents, skipped 3 (2 credential, 1 too large)
+```
+
+To undo it, restart the server with `TOODO_COPY_ATTACHMENTS=off` first, or the next start
+copies them again. Then stop the server and run this on the database in the data directory:
+
+```sql
+DELETE FROM task_documents WHERE source LIKE 'attachment:%';
+```
 
 **Search.** `search_chat` (and the search in the app's chat) finds earlier messages: every
 word of `query` must appear in a message, ignoring case; `channel_id` keeps to a channel and

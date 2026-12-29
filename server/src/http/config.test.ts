@@ -88,6 +88,12 @@ describe("config", () => {
     }
   });
 
+  test("text attachments are copied into documents unless turned off", () => {
+    expect(config({}).copyAttachments).toBe(true);
+    expect(config({ TOODO_COPY_ATTACHMENTS: "off" }).copyAttachments).toBe(false);
+    expect(failure({ TOODO_COPY_ATTACHMENTS: "no" })).toBe('TOODO_COPY_ATTACHMENTS "no" is not on or off');
+  });
+
   test("public mode requires a valid origin", () => {
     expect(config({ TOODO_PUBLIC_URL: "https://toodo.example.com/" }).publicUrl).toBe("https://toodo.example.com");
     expect(config({ TOODO_PUBLIC_URL: "http://localhost:47616" }).publicUrl).toBe("http://localhost:47616");
