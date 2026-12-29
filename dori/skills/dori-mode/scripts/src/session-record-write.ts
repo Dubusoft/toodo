@@ -1,5 +1,7 @@
 import type { Topic, TopicText } from "./session-record-result.ts";
 import { isRecord } from "./guards.ts";
+import { laneRunId } from "./lane-toodo.ts";
+import type { Lane } from "./registry.ts";
 import { type ToodoClientConfig, ToodoMcp, ToodoWriteFailed, ToodoWriter } from "./toodo-client.ts";
 
 /** A checked topic of a session, ready to be written to Toodo. */
@@ -32,17 +34,22 @@ const ownTask = async (mcp: ToodoMcp, workspace: number, topic: TopicWrite, refs
 };
 
 /**
- * Writes one topic to Toodo and returns its task. Work on an existing task is added to its notes and leaves its status
- * alone; other work gets a task of its own, completed when it is finished and paused when work remains. Every step
- * reads the task first, so a write a crash interrupted goes on without repeating anything.
+ * Writes topic `index` of `lane`'s record to Toodo and returns its task. Work on an existing task is added to its
+ * notes and leaves its status alone; other work gets a task of its own, completed when it is finished and paused when
+ * work remains. A write a crash interrupted goes on without repeating anything.
  */
-export const writeTopic = async (config: ToodoClientConfig, workspace: number | undefined, lane: string, topic: TopicWrite): Promise<number> => {
+export const writeTopic = async (
+  config: ToodoClientConfig, lane: Pick<Lane, "key" | "workspace" | "fileRun">, topic: TopicWrite, index: number,
+): Promise<number> => {
   const mcp = new ToodoMcp(config);
   const writer = new ToodoWriter(config);
-  const refs = [...topic.refs, `lane:${lane}`];
+  const refs = [...topic.refs, `lane:${lane.key}`];
   const { note, conclusion, decisions, started, paused } = topic.text;
   const decide = async (id: number): Promise<void> => {
-    for (const decision of decisions) await writer.addProgressNote(id, decision, "decision");
+    for (const [i, decision] of decisions.entries()) {
+      if (typeof decision === "string") await writer.addProgressNote(id, decision, "decision");
+      else await writer.addDecision(id, decision, `${laneRunId(lane)}:${index}:${i}`);
+    }
   };
   if (topic.task !== null) {
     const known = await writer.read(topic.task);
@@ -52,8 +59,8 @@ export const writeTopic = async (config: ToodoClientConfig, workspace: number | 
     await writer.addProgressNote(topic.task, note);
     return topic.task;
   }
-  if (workspace === undefined) throw new ToodoWriteFailed(`lane ${lane} names neither a task nor a workspace to record in`);
-  const id = await ownTask(mcp, workspace, topic, refs);
+  if (lane.workspace === undefined) throw new ToodoWriteFailed(`lane ${lane.key} names neither a task nor a workspace to record in`);
+  const id = await ownTask(mcp, lane.workspace, topic, refs);
   const task = await writer.read(id);
   if (task.status === "done") return id;
   // The note is written last but one, so a planned task that has it was paused already.

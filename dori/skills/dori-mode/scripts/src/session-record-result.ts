@@ -3,6 +3,7 @@ import { isRecord } from "./guards.ts";
 import { factLanguage, type Language } from "./owner-post.ts";
 import { redactSecrets } from "./redact.ts";
 import type { Transcript, TranscriptEntry } from "./session-transcript.ts";
+import type { LaneDecision } from "./toodo-client.ts";
 
 /*
  * What a recording lane hands in (`record.json`), checked against the transcript it read, and the Toodo text made of
@@ -180,7 +181,9 @@ const WORDS: Readonly<Record<Language, Words>> = {
 
 /** The Toodo text of one topic: its note, one decision note per decision, and the reasons of its status moves. */
 export type TopicText = {
-  readonly note: string; readonly conclusion?: string; readonly decisions: readonly string[];
+  readonly note: string; readonly conclusion?: string;
+  /** A text alone is a decision of a record stored by an older dori. */
+  readonly decisions: readonly (LaneDecision | string)[];
   readonly started: string; readonly paused: string;
 };
 
@@ -205,7 +208,12 @@ export const topicText = (
       `### ${w.did}`, list(topic.done), `### ${w.results}`, list(results), `### ${w.remaining}`, list(topic.remaining),
       w.origin(lane, when(transcript, config.displayTimeZone)),
     ].join("\n\n"),
-    decisions: topic.decisions.map((d) => `**${w.by[d.by]}**: ${d.what}\n\n${w.why}: ${d.why ?? w.unsaid}`),
+    decisions: topic.decisions.map((d): LaneDecision => {
+      const text = `${d.what}\n\n${w.why}: ${d.why ?? w.unsaid}`;
+      const signed = `**${w.by[d.by]}**: ${text}`;
+      // Toodo knows owner and agent only: that the owner approved a proposal of the agent's stays in the text.
+      return d.by === "approved" ? { text: signed, decidedBy: "owner", signed } : { text, decidedBy: d.by, signed };
+    }),
     started: w.started(lane), paused: w.paused,
   };
 };

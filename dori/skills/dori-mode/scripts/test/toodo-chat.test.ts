@@ -81,7 +81,7 @@ test("against a server that takes ids, a pass takes exactly the peeked ids and a
       throw new Error(`unexpected tool ${name}`);
     }),
     capabilities: async () => ({
-      effectKey: true, statusLine: true, takeIds: true, decided: false, form: false, formNotice: false,
+      effectKey: true, statusLine: true, takeIds: true, decided: false, form: false, formNotice: false, taskDocuments: false, keyedDecisions: false,
     }),
   });
   let now = 0;
@@ -118,7 +118,7 @@ test("a keyed reply sends effect_key and reports a replay; statusLine writes onl
   ]);
   // A connection without the probe reports no capability.
   expect(await chat.capabilities()).toEqual({
-    effectKey: false, statusLine: false, takeIds: false, decided: false, form: false, formNotice: false,
+    effectKey: false, statusLine: false, takeIds: false, decided: false, form: false, formNotice: false, taskDocuments: false, keyedDecisions: false,
   });
 });
 

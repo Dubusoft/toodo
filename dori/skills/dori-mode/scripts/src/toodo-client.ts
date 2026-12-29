@@ -394,6 +394,15 @@ export type ToodoTaskRecord = {
   }[];
 };
 
+/** A decision a lane handed in, with the texts it gets on a newer and on an older server. */
+export type LaneDecision = {
+  /** The decision and why, without who took it unless `decidedBy` cannot say it. */
+  readonly text: string;
+  readonly decidedBy: "owner" | "agent";
+  /** `text` with who took it, for a server whose decisions have no field for it. */
+  readonly signed: string;
+};
+
 /** A confirmed write: `wrote` is false when the task already was in the wanted state and nothing was sent. */
 export type ToodoWrite = { readonly wrote: boolean; readonly task: ToodoTaskRecord };
 
@@ -446,15 +455,17 @@ export const toAttachment = (raw: unknown): ToodoAttachment | undefined =>
  * `status_line`, and `ids` on both `take_pending` and `take_deleted_chat`. A conversation lane needs all three.
  * `decided` is `close_chat_actions` `decided_key`: the lock of a card the lead settled records its choice and answer.
  * `form` is `reply_in_chat` `form`: a message can carry a chat form, so a lane's questions can be bundled into one.
- * `formNotice` is the tool `set_form_notice`: an open form can show a notice.
+ * `formNotice` is the tool `set_form_notice`: an open form can show a notice. `taskDocuments` is the tool
+ * `put_task_document`. `keyedDecisions` is `add_progress_note` with both `decided_by` and `effect_key`.
  */
 export type ToodoCapabilities = {
   readonly effectKey: boolean; readonly statusLine: boolean; readonly takeIds: boolean; readonly decided: boolean;
-  readonly form: boolean; readonly formNotice: boolean;
+  readonly form: boolean; readonly formNotice: boolean; readonly taskDocuments: boolean; readonly keyedDecisions: boolean;
 };
 
 export const NO_CAPABILITIES: ToodoCapabilities = {
   effectKey: false, statusLine: false, takeIds: false, decided: false, form: false, formNotice: false,
+  taskDocuments: false, keyedDecisions: false,
 };
 
 /**
@@ -566,31 +577,37 @@ export class ToodoMcp {
     return reply;
   }
 
+  /** What probeCapabilities answers, or every capability false when the probe fails; it is asked again next time. */
+  async capabilities(): Promise<ToodoCapabilities> {
+    try { return await this.probeCapabilities(); } catch (e) {
+      if (!(e instanceof ToodoWriteFailed)) throw e;
+      return NO_CAPABILITIES;
+    }
+  }
+
   /**
    * What the server's tools take (MCP `tools/list`, read-only), cached per server URL (`capabilityCache`). A failed probe
-   * answers every capability false and is asked again next time.
+   * throws, for a caller that must not take a server that did not answer for an older one.
    */
-  async capabilities(): Promise<ToodoCapabilities> {
+  async probeCapabilities(): Promise<ToodoCapabilities> {
     const url = this.url("/mcp");
     const cached = capabilityCache.get(url);
     if (cached) return cached;
     for (const other of [...capabilityCache.keys()]) if (other !== url) capabilityCache.delete(other);
-    let tools: unknown;
-    try {
-      const result = (await this.rpc("tools/list", "tools/list", {})).result;
-      tools = isRecord(result) ? result.tools : undefined;
-    } catch (e) {
-      if (!(e instanceof ToodoWriteFailed)) throw e;
-      return NO_CAPABILITIES;
-    }
+    const result = (await this.rpc("tools/list", "tools/list", {})).result;
+    const tools = isRecord(result) ? result.tools : undefined;
     if (!Array.isArray(tools)) return NO_CAPABILITIES;
+    const has = (name: string): boolean => tools.some((tool) => isRecord(tool) && tool.name === name);
+    const noteArguments = argumentsOf(tools, "add_progress_note");
     const found: ToodoCapabilities = {
       effectKey: argumentsOf(tools, "reply_in_chat").includes("effect_key"),
       statusLine: argumentsOf(tools, "update_thread").includes("status_line"),
       takeIds: argumentsOf(tools, "take_pending").includes("ids") && argumentsOf(tools, "take_deleted_chat").includes("ids"),
       decided: argumentsOf(tools, "close_chat_actions").includes("decided_key"),
       form: argumentsOf(tools, "reply_in_chat").includes("form"),
-      formNotice: tools.some((tool) => isRecord(tool) && tool.name === "set_form_notice"),
+      formNotice: has("set_form_notice"),
+      taskDocuments: has("put_task_document"),
+      keyedDecisions: noteArguments.includes("decided_by") && noteArguments.includes("effect_key"),
     };
     capabilityCache.set(url, found);
     return found;
@@ -705,6 +722,24 @@ export class ToodoWriter {
   addProgressNote(taskId: number, note: string, kind: "progress" | "decision" = "progress"): Promise<ToodoWrite> {
     const body = note.trim();
     return this.write(taskId, (t) => t.notes.some((n) => n.kind === kind && n.body === body), "add_progress_note", { task_id: taskId, note: body, kind });
+  }
+
+  /**
+   * Adds a decision note once per `key` in the task, also when the same words stand there already or its note was closed
+   * since. The server's answer confirms it, and a write without one is sent again: the key makes that safe. An older
+   * server gets the `signed` text by addProgressNote's rule. A server that does not say which it is throws, as each
+   * rule would add its own note.
+   */
+  async addDecision(taskId: number, decision: LaneDecision, key: string): Promise<void> {
+    if (!(await this.mcp.probeCapabilities()).keyedDecisions) {
+      await this.addProgressNote(taskId, decision.signed, "decision");
+      return;
+    }
+    const args = { task_id: taskId, note: decision.text, kind: "decision", decided_by: decision.decidedBy, effect_key: key };
+    try { await this.tool("add_progress_note", args); } catch (e) {
+      if (!(e instanceof ToodoWriteFailed)) throw e;
+      await this.tool("add_progress_note", args);
+    }
   }
 
   /** Records what blocks the task (a `blocker` note; the status stays). */

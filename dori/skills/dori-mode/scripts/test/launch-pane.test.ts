@@ -112,7 +112,7 @@ const talkDeps = () => {
   const probes: string[] = [];
   return { probes, d: { ...base, config: { ...base.config, laneConversation: ["pane-*"] },
     toodoCapabilities: async () => { probes.push("probe"); return {
-      effectKey: true, statusLine: true, takeIds: true, decided: false, form: false, formNotice: false,
+      effectKey: true, statusLine: true, takeIds: true, decided: false, form: false, formNotice: false, taskDocuments: false, keyedDecisions: false,
     }; } } };
 };
 
@@ -137,7 +137,7 @@ test("a first launch is a conversation lane only when its key, the server and it
   await legacy("other-lane", {});
   expect(probes).toHaveLength(1);
   await legacy("pane-no-take", { toodoCapabilities: async () => ({
-    effectKey: true, statusLine: true, takeIds: false, decided: false, form: false, formNotice: false,
+    effectKey: true, statusLine: true, takeIds: false, decided: false, form: false, formNotice: false, taskDocuments: false, keyedDecisions: false,
   }) });
   await legacy("pane-probe-fails", { toodoCapabilities: async () => { throw new Error("down"); } });
   world.laneAnswer = false;

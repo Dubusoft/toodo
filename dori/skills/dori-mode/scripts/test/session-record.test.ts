@@ -14,6 +14,7 @@ import { parseRecord } from "../src/session-record-result.ts";
 import { readSessionRecord } from "../src/session-record-store.ts";
 import { readTranscript, renderTranscript, TRANSCRIPT_MAX_BYTES } from "../src/session-transcript.ts";
 import { recentClosedReader } from "../src/status-panel.ts";
+import type { LaneDecision } from "../src/toodo-client.ts";
 import { depsFor, fakeClock, newWorld, storePath, withState } from "./fakes.ts";
 import { enrollRunners } from "./runner-guard-world.ts";
 
@@ -26,12 +27,13 @@ const SECRET = `ghp_${"a1B2".repeat(9)}`;
 const cleanups: (() => void)[] = [];
 afterEach(() => { for (const done of cleanups.splice(0)) done(); });
 
-type Task = { id: number; title: string; status: string; resolution: string | null; refs: string[]; notes: { kind: string; body: string }[]; completion?: string; attachments: Attached[] };
+type Task = { id: number; title: string; status: string; resolution: string | null; refs: string[]; notes: { kind: string; body: string; decidedBy?: string; key?: string }[]; documents?: Record<string, unknown>[]; completion?: string; attachments: Attached[] };
 type Attached = { id: number; name: string; contentType: string; size: number };
 
-/** toodo-server as the record uses it: the workspace's tasks over `/api/rpc` and `/mcp`; `down` answers 503. */
+/** toodo-server as the record uses it: the workspace's tasks over `/api/rpc` and `/mcp`; `down` answers 503.
+ * With `newer` it takes task documents and who took a decision. */
 const fakeToodo = (dir: string) => {
-  const world = { tasks: [] as Task[], down: false, uploads: [] as Attached[] };
+  const world = { tasks: [] as Task[], down: false, newer: false, uploads: [] as Attached[] };
   const add = (title: string, refs: string[] = []): Task => {
     const task: Task = { id: world.tasks.length + 10, title, status: "planned", resolution: null, refs, notes: [], attachments: [] };
     world.tasks.push(task);
@@ -47,7 +49,10 @@ const fakeToodo = (dir: string) => {
     const task = world.tasks.find((t) => t.id === Number(a.id ?? a.task_id))!;
     for (const ref of a.refs as string[] | undefined ?? []) if (!task.refs.includes(ref)) task.refs.push(ref);
     if (name === "start_task") task.status = "in_progress";
-    if (name === "add_progress_note") task.notes.push({ kind: String(a.kind), body: String(a.note) });
+    if (name === "add_progress_note" && !task.notes.some((n) => n.key !== undefined && n.key === a.effect_key)) {
+      task.notes.push({ kind: String(a.kind), body: String(a.note), ...(a.effect_key === undefined ? {} : { decidedBy: String(a.decided_by), key: String(a.effect_key) }) });
+    }
+    if (name === "put_task_document") (task.documents ??= []).push({ name: a.name, source: a.source, body: a.body });
     if (name === "attach_to_task") task.attachments.push(...(a.attachments as number[]).map((id) => world.uploads[id - 1]!));
     if (name === "pause_task") task.status = "planned";
     if (name === "complete_task") Object.assign(task, { status: "done", resolution: "completed", completion: a.note });
@@ -67,6 +72,10 @@ const fakeToodo = (dir: string) => {
       const shown = (t: Task) => ({ ...t, workspaceId: 1, description: "", dependsOn: [], criteria: [] });
       if (path === "/api/rpc/list_tasks") return Response.json(world.tasks.map(shown));
       if (path === "/api/rpc/get_task") return Response.json(shown(world.tasks.find((t) => t.id === body.id)!));
+      if (body.method === "tools/list") {
+        const tools = world.newer ? [{ name: "put_task_document" }, { name: "add_progress_note", inputSchema: { properties: { decided_by: {}, effect_key: {} } } }] : [];
+        return Response.json({ jsonrpc: "2.0", id: body.id, result: { tools } });
+      }
       const { name, arguments: args } = body.params as { name: string; arguments: Record<string, unknown> };
       const reply = (text: string, isError = false) => Response.json({ jsonrpc: "2.0", id: body.id, result: { content: [{ type: "text", text }], isError } });
       try { return reply(JSON.stringify(call(name, args))); } catch (e) { return reply(`Rejected: ${(e as Error).message}`, true); }
@@ -289,6 +298,29 @@ test("each result file is attached to the task of the topic that made it, and on
   expect(second!.notes.at(-1)!.body).toEndWith("- `link.md`: it is a link or not the lane's own file");
 });
 
+test("a newer server gets the session's reports as documents and who took each decision as a field", async () => {
+  const run = { id: "run-1", requiredReport: false };
+  const h = await setup(worked, { fileRun: run });
+  h.toodo.world.newer = true;
+  const listed = h.toodo.add("Login");
+  h.outputs({ "a/report.md": "one", "b/report.md": "two", "plan.md": "# Plan" });
+  await endLane(h.deps, KEY, "owner");
+  await h.step();
+  // Both topics go to one task, with the same decisions: each has its own notes.
+  const onListed = { ...topic, task: listed.id };
+  await h.claimRecord({ topics: [{ ...onListed, outputs: ["a/report.md", "b/report.md", "plan.md"] }, { ...onListed, outputs: [] }] });
+  await h.step();
+  await h.step();
+  expect(h.record().state).toBe("recorded");
+  const source = `lane:${KEY}:run-1`;
+  expect(listed.documents).toEqual([{ name: "a-report.md", source, body: "one" }, { name: "b-report.md", source, body: "two" }]);
+  expect(listed.attachments.map((a) => a.name)).toEqual(["a-report.md", "b-report.md", "plan.md"]);
+  expect(listed.notes.filter((n) => n.kind === "decision")).toEqual([0, 1].flatMap((index) => [
+    { kind: "decision", decidedBy: "owner", key: `${source}:${index}:0`, body: "**Proposed by the agent, approved by the owner**: Keep the session in a cookie\n\nWhy: the conversation does not say" },
+    { kind: "decision", decidedBy: "agent", key: `${source}:${index}:1`, body: "Rename login.ts\n\nWhy: The names are alike" },
+  ]));
+});
+
 test("files past the limit are named, however many drafts lie beside them", async () => {
   const h = await setup();
   const drafts = Array.from({ length: 12 }, (_, i) => `draft/${i}.md`), results = Array.from({ length: 65 }, (_, i) => `r${String(i).padStart(2, "0")}.md`);
@@ -428,7 +460,7 @@ test("a record Toodo could not take is written later without another lane and no
   expect(h.record()).toMatchObject({ state: "writing", attempts: 1 });
   h.toodo.world.down = false;
   // The first try got as far as making the task and its first note.
-  h.toodo.add("Fix the login form", ["session:ses-1#1"]).notes.push({ kind: "decision", body: h.record().topics![0]!.text.decisions[0]! });
+  h.toodo.add("Fix the login form", ["session:ses-1#1"]).notes.push({ kind: "decision", body: (h.record().topics![0]!.text.decisions[0] as LaneDecision).signed });
   h.clock.at += RECORD_RETRY_MS[0]!;
   await h.step();
   expect(h.record()).toMatchObject({ state: "recorded", tasks: [10, 11] });

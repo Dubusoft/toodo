@@ -39,7 +39,7 @@ const world = (...lanes: Lane[]) => {
   const questions = new OwnerQuestions(store);
   const chat = new ToodoChat({
     capabilities: async () => ({
-      effectKey: !fail.capability, takeIds: true, statusLine: true, decided: false, form: false, formNotice: false,
+      effectKey: !fail.capability, takeIds: true, statusLine: true, decided: false, form: false, formNotice: false, taskDocuments: false, keyedDecisions: false,
     }),
     call: async (name, args = {}) => {
       chatCalls.push(name);

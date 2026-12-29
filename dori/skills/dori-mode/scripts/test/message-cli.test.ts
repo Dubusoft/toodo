@@ -24,7 +24,7 @@ const fixture = async (claim?: Lane["claim"], effectKey = true) => {
     done: "report report.md", openedAt: new Date(clock.now()).toISOString(), ...(claim ? { claim } : {}) } as const;
   await deps.registry.write(lane);
   const capabilities = spyOn(ToodoChat.prototype, "capabilities").mockResolvedValue({
-    effectKey, statusLine: false, takeIds: false, decided: false, form: false, formNotice: false,
+    effectKey, statusLine: false, takeIds: false, decided: false, form: false, formNotice: false, taskDocuments: false, keyedDecisions: false,
   });
   const taskThread = spyOn(ToodoChat.prototype, "taskThread").mockImplementation(async (taskId) => ({ kind: "thread", id: taskId }));
   const reply = spyOn(ToodoChat.prototype, "reply").mockImplementation(async (place, body) =>

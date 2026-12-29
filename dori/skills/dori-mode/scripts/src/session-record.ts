@@ -259,7 +259,7 @@ const pullOf = (url: string): readonly [repo: string, number: number] => {
 const writeTopics = async (deps: FlowDeps, lane: Lane, record: SessionRecord): Promise<void> => {
   const tasks = [...record.tasks ?? []];
   for (const topic of (record.topics ?? []).slice(tasks.length)) {
-    tasks.push(await writeTopic(deps.tunables.toodoWriter, lane.workspace, lane.key, topic));
+    tasks.push(await writeTopic(deps.tunables.toodoWriter, lane, topic, tasks.length));
     update(deps, lane.key, { tasks });
   }
   update(deps, lane.key, {

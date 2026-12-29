@@ -2,7 +2,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 import { AUTO_RETRY_LIMIT, LANE_DONE_EVENT, LANE_FAILED_EVENT } from "./autopilot.ts";
-import { pullRequestRef } from "./lane-toodo.ts";
+import { laneRunId, pullRequestRef } from "./lane-toodo.ts";
 import { installedResult, type LaneResult, type ResultBrief } from "./lane-result.ts";
 import { type Lane, type Registry, statusOf } from "./registry.ts";
 import type { ToodoTaskRecord, ToodoWriter } from "./toodo-client.ts";
@@ -63,7 +63,7 @@ export type AppendOutcome = { readonly appended: true; readonly message: string 
 
 export type TaskFinisherDeps = {
   readonly registry?: Pick<Registry, "read">;
-  readonly writer: Pick<ToodoWriter, "read" | "checkCriterion" | "completeTask" | "concludeNotAdopted" | "addProgressNote">;
+  readonly writer: Pick<ToodoWriter, "read" | "checkCriterion" | "completeTask" | "concludeNotAdopted" | "addDecision">;
   /** Posts `post`, the follow-up of `lane`'s outcome, into its task thread as the fact `anchor` names (lane-toodo.ts publishOwnerPost). */
   readonly append: (lane: Lane, post: OwnerPost, anchor: string) => Promise<AppendOutcome>;
   /**
@@ -475,7 +475,7 @@ const notAdoptedFinish = async (
     if (record.status === "done") return { tag: record.resolution === "not_adopted" ? "not-adopted" : "done", lines: [] };
     const text = readFileSync(file, "utf8").trim();
     if (result) {
-      await writeDecisions(deps, task, result);
+      await writeDecisions(deps, lane, task, result);
       await deps.writer.concludeNotAdopted(task, resultNote(result));
     } else {
       const conclusion = text.length > CONCLUSION_MAX ? `${text.slice(0, CONCLUSION_MAX - 1)}…` : text;
@@ -502,9 +502,11 @@ const REAL_DEVICE = /실\s*기기|실\s*단말|실\s*화면|실제\s*(?:기기|�
 
 export const needsRealDevice = (text: string): boolean => REAL_DEVICE.test(text);
 
-const writeDecisions = async (deps: TaskFinisherDeps, task: number, result: LaneResult): Promise<void> => {
-  for (const { what, why, decidedBy } of result.decisions) {
-    await deps.writer.addProgressNote(task, `${what}\n\nWhy: ${why}\n\nDecided by: ${decidedBy}`, "decision");
+/** A closed lane's result no longer changes, so its run and a decision's place in it name that decision. */
+const writeDecisions = async (deps: TaskFinisherDeps, lane: Lane, task: number, result: LaneResult): Promise<void> => {
+  for (const [index, { what, why, decidedBy }] of result.decisions.entries()) {
+    const text = `${what}\n\nWhy: ${why}`;
+    await deps.writer.addDecision(task, { text, decidedBy, signed: `${text}\n\nDecided by: ${decidedBy}` }, `${laneRunId(lane)}:${index}`);
   }
 };
 
@@ -535,7 +537,7 @@ const writeResult = async (
     const initial = await readForFinish(deps, lane, task);
     if ("tag" in initial) return initial;
     if (initial.status === "done") return { tag: "done", lines: merges.length ? [await appendMergeFact(deps, lane, merges, "done")] : [] };
-    await writeDecisions(deps, task, result);
+    await writeDecisions(deps, lane, task, result);
     for (const finding of result.criteria) {
       const { id } = finding;
       if ("unverified" in finding || expected.get(id)?.kind !== "manual") continue;

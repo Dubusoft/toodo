@@ -23,13 +23,15 @@ import { fakeGitHubApi } from "./fake-github.ts";
 import { depsFor, fakeClock, fakePull, newWorld, withSqliteStore, withState, type World } from "./fakes.ts";
 
 type Criterion = { id: number; text: string; kind: string; target?: string; state: string; evidence: string | null };
-type Task = { id: number; status: string; resolution: string | null; refs: string[]; notes: { kind: string; body: string }[]; criteria: Criterion[] };
+type Task = { id: number; status: string; resolution: string | null; refs: string[]; notes: { kind: string; body: string; decidedBy?: string }[]; criteria: Criterion[] };
 
 /**
  * A fake toodo `/mcp` endpoint with toodo's result shape; complete_task is refused on a task already done (as toodo's
- * transition rules do) and while a criterion is not met.
+ * transition rules do) and while a criterion is not met. It takes a decision's decided_by and effect_key when `keyed`;
+ * `dropped` names tools whose next answer is lost after the write.
  */
-const fakeToodo = (task: Task, beforeRead?: (n: number) => void) => {
+const fakeToodo = (task: Task, beforeRead?: (n: number) => void, keyed = false, dropped: string[] = []) => {
+  const keys = new Set<unknown>();
   let reads = 0;
   const calls: { name: string; args: Record<string, unknown> }[] = [];
   const ok = (id: unknown, value: unknown) => Response.json({ jsonrpc: "2.0", id, result: { content: [{ type: "text", text: JSON.stringify(value) }] } });
@@ -39,7 +41,11 @@ const fakeToodo = (task: Task, beforeRead?: (n: number) => void) => {
   const server = Bun.serve({
     port: 0,
     async fetch(req) {
-      const rpc = await req.json() as { id: unknown; params: { name: string; arguments: Record<string, unknown> } };
+      const rpc = await req.json() as { id: unknown; method: string; params: { name: string; arguments: Record<string, unknown> } };
+      if (rpc.method === "tools/list") {
+        const properties = keyed ? { note: {}, decided_by: {}, effect_key: {} } : { note: {} };
+        return Response.json({ jsonrpc: "2.0", id: rpc.id, result: { tools: [{ name: "add_progress_note", inputSchema: { properties } }] } });
+      }
       const { name, arguments: a } = rpc.params;
       calls.push({ name, args: a });
       if (req.headers.get("authorization") !== "Bearer mcp-1") return new Response("unknown token", { status: 401 });
@@ -48,7 +54,11 @@ const fakeToodo = (task: Task, beforeRead?: (n: number) => void) => {
         return ok(rpc.id, task);
       }
       if (name === "add_progress_note") {
-        task.notes.push({ kind: String(a.kind), body: String(a.note) });
+        if (a.effect_key === undefined || !keys.has(a.effect_key)) {
+          task.notes.push({ kind: String(a.kind), body: String(a.note), ...(a.decided_by === undefined ? {} : { decidedBy: String(a.decided_by) }) });
+        }
+        if (a.effect_key !== undefined) keys.add(a.effect_key);
+        if (dropped[0] === name) { dropped.shift(); return new Response("lost", { status: 502 }); }
         return ok(rpc.id, task);
       }
       if (name === "check_criterion") {
@@ -215,6 +225,23 @@ test("unverified IDs override report citations and retries never duplicate check
   expect(calls.filter((c) => c.name !== "get_task").map((c) => c.name)).toEqual(["add_progress_note", "check_criterion"]);
   expect(task.status).toBe("in_progress");
   expect(task.criteria[1]).toEqual(manual(2));
+});
+
+test("a server with keyed decisions gets who decided apart from the text, once per run and place however often it is sent", async () => {
+  const task = inProgress([manual(1), manual(2)]);
+  // The same words stand there from an earlier run: this run's decision is a note of its own.
+  task.notes.push({ kind: "decision", body: "Use retry.ts\n\nWhy: See https://example.org/test" });
+  const decisions = [...structured.decisions, { what: "Keep the limit", why: "Asked for", decidedBy: "owner" }];
+  const subject = resultLane(task, { ...structured, decisions, criteria: [structured.criteria[0], { id: 2, unverified: "No phone" }] },
+    { "report.md": "# Report" });
+  const { calls, lane: closed, finishing } = await settleNoPr(task, undefined, undefined, subject, undefined, { keyed: true, dropped: ["add_progress_note"] });
+  await finishClosedTask(finishing(T0), closed!);
+  const run = `lane:demo-lane:${subject.fileRun!.id}`;
+  expect(calls.filter((c) => c.name === "add_progress_note").map((c) => c.args.effect_key)).toEqual([`${run}:0`, `${run}:0`, `${run}:1`, `${run}:0`, `${run}:1`]);
+  expect(task.notes.slice(1)).toEqual([
+    { kind: "decision", body: "Use retry.ts\n\nWhy: See https://example.org/test", decidedBy: "agent" },
+    { kind: "decision", body: "Keep the limit\n\nWhy: Asked for", decidedBy: "owner" },
+  ]);
 });
 
 test("a merge leaves changed, removed, new and unverified criteria to the lead", async () => {
@@ -743,7 +770,8 @@ test("a repo-less lane whose installed review file says VERDICT: PASS is complet
  * it when its Done signals or one of those files confirm it, else five minutes later. `announced` is the claim's announcement, `lines` the
  * settle's lines.
  */
-const settleNoPr = async (task: Task, conclusion?: string, report?: string, manual?: Lane, attachReport?: TaskFinisherDeps["attachReport"]) => {
+const settleNoPr = async (task: Task, conclusion?: string, report?: string, manual?: Lane, attachReport?: TaskFinisherDeps["attachReport"],
+  server: { readonly keyed?: boolean; readonly dropped?: string[] } = {}) => {
   if (!manual) reserveAutopilot();
   const subject: Lane = manual ?? { ...apLane, task: 951, done: "pr acme/app autopilot/951" };
   // The research dir beside the state dir is shared by this file's tests: start from no installed files.
@@ -756,7 +784,7 @@ const settleNoPr = async (task: Task, conclusion?: string, report?: string, manu
   }
   world.prList = [];
   world.panes = [{ pane_id: "w:p1", workspace_id: "w", agent: "pi", agent_status: "idle" }];
-  const toodo = fakeToodo(task);
+  const toodo = fakeToodo(task, undefined, server.keyed, server.dropped);
   stops.push(toodo.stop);
   await at(T0).registry.write(subject);
   await claimDone(at(T0), subject, "investigated: nothing to change");
