@@ -691,6 +691,23 @@ script on a Mac, export the same variables plus `BUILD_NUMBER` (greater than any
 and `UPLOAD=0` to export only the signed `.ipa`, or `UPLOAD=1` to upload it. Output goes to
 `mobile/ios/build/`. The upload fails until the app's App Store Connect record exists.
 
+## Search Benchmark
+
+`bun scripts/search-eval.ts --db <file> --questions <file.json> [--json <out>] [--time]`
+measures how well `search_tasks` finds known tasks, before and after a change to search.
+It copies the database to a temporary directory, never writing the given file, migrates the
+copy to the checkout's schema, and calls the MCP tool's own search with the default limit.
+
+A question file is a JSON array of `{ "id", "kind", "query", "expect" }`, where `expect`
+lists the IDs of the tasks that answer the query, plus optionally `fields`, passed to the
+tool as is (`scripts/search-eval.example.json`). For each kind it prints the questions,
+those with an expected task in the top 5 and top 10, those without any result, and the
+median and maximum characters of the reply's JSON. `--json` also writes each question's
+best rank, the rank of each expected task (null outside the top 10), the first 10 result
+IDs, and the reply length. The same database and questions give the same output on every
+run. `--time` prints each query's median time over 5 repeats after a warm-up, apart from
+that output. The logic is in `server/src/search-eval/`.
+
 ## Decisions
 
 - Toodo tracks; it doesn't execute. Worktrees, branches, agents, pull requests, CI, and
