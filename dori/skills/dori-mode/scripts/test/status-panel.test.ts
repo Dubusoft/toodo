@@ -200,6 +200,19 @@ test("the recent-closed reader returns the archive's latest closed lanes, at mos
   expect(new Set(reads).size).toBe(registry.archivedKeys().length);
 });
 
+test("recording lanes are left out of the recent-closed lanes and take no place of a lane that did work", async () => {
+  const registry = new Registry(mkdtempSync(join(tmpdir(), "status-panel-recorders-")));
+  const closed = (key: string, at: number, records?: string) =>
+    registry.write({ key, title: "t", brief: "b", done: "d", thread: "none", openedAt: new Date(AT - 3_600_000).toISOString(), closedAt: new Date(at).toISOString(), ...(records ? { records } : {}) });
+  const keys = Array.from({ length: 30 }, (_, i) => `ws-1-${String(i).padStart(2, "0")}`);
+  for (const [i, key] of keys.entries()) {
+    await closed(key, AT - i * 1000);
+    await closed(`rec-${key}-1`, AT + 60_000 - i * 1000, key);
+  }
+  const lanes = await recentClosedReader(registry, () => AT)(new Set());
+  expect(lanes.map((lane) => lane.key)).toEqual(keys);
+});
+
 test("a lane's public status wins over its last report row, and a report kind outside the four status kinds sends none", async () => {
   const row = (kind: string) => ({ id: "ap-2-1:0:1", lane: "ap-2-1", generation: 0, seq: 1, kind, text: "synthetic", at: AT - 60_000 }) as never;
   const publicStatus = { text: "public words", kind: "progress", at: AT - 5_000, version: 1 } as never;

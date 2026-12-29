@@ -13,6 +13,7 @@ import { RECORD_LANE_MAX_MS, RECORD_RETRY_MS, retrySessionRecord, runSessionReco
 import { parseRecord } from "../src/session-record-result.ts";
 import { readSessionRecord } from "../src/session-record-store.ts";
 import { readTranscript, renderTranscript, TRANSCRIPT_MAX_BYTES } from "../src/session-transcript.ts";
+import { recentClosedReader } from "../src/status-panel.ts";
 import { depsFor, fakeClock, newWorld, storePath, withState } from "./fakes.ts";
 import { enrollRunners } from "./runner-guard-world.ts";
 
@@ -168,6 +169,7 @@ test("a lane its owner ends is recorded once: a finished task with its decisions
     { kind: "decision", body: "**Decided by the agent**: Rename login.ts\n\nWhy: The names are alike" },
   ]);
   expect(statusOf((await h.deps.registry.read(`rec-${KEY}-1`))!)).toBe("closed");
+  expect((await recentClosedReader(h.deps.registry, h.clock.now)(new Set())).map((lane) => lane.key)).toEqual([KEY]);
   expect(existsSync(join(h.state.dir, "briefs", "record-inputs", KEY))).toBe(false);
   expect(await h.lines()).toEqual([`LANE_RECORDED ${KEY} #11`]);
   await h.step();
