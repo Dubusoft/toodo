@@ -22,6 +22,7 @@ import type {
   ReviewEntry,
   ReviewOutcome,
   Task,
+  TaskDocumentHit,
   TaskDocumentPart,
   TaskEdit,
   TaskId,
@@ -32,6 +33,7 @@ import type {
   Workspace,
   WorkspaceId,
 } from "@/lib/api";
+import { plainMarkdown } from "@/lib/markdown-text";
 import { sampleData, type DemoData } from "@/web/demo/data";
 import { milestonesOf } from "@/web/demo/milestones";
 import type { Server } from "@/web/server";
@@ -250,16 +252,25 @@ function demoCommands(data: DemoData, now: () => Timestamp): Map<string, (args: 
 
     list_tasks: (args) => listTasks((args as { filter: TaskListFilter | null }).filter),
     search_tasks: (args) => {
-      const { query, limit } = args as { query: string; limit: number | null };
+      const { query, limit, documents } = args as { query: string; limit: number | null; documents?: boolean | null };
       const words = query.toLowerCase().split(/\s+/).filter(Boolean);
       if (words.length === 0) return [];
       // As on the server, a task is found by the text of its documents too.
-      const found = data.tasks.filter(isLive).filter((candidate) => {
-        const documents = documentsOf(candidate.id).map(({ body }) => body);
-        const text = [candidate.title, candidate.description, ...documents].join(" ").toLowerCase();
-        return words.every((word) => text.includes(word));
+      const found = data.tasks.filter(isLive).flatMap((candidate): { id: TaskId; hit: TaskId | TaskDocumentHit }[] => {
+        const own = [candidate.title, candidate.description].join(" ").toLowerCase();
+        const missing = words.filter((word) => !own.includes(word));
+        if (missing.length === 0) return [{ id: candidate.id, hit: candidate.id }];
+        for (const { document, body } of documentsOf(candidate.id)) {
+          const text = plainMarkdown(body).replace(/\s+/g, " ").trim();
+          const lower = text.toLowerCase();
+          if (!missing.every((word) => lower.includes(word))) continue;
+          const start = Math.max(0, lower.indexOf(missing[0]!) - 50);
+          const passage = `${start > 0 ? "…" : ""}${text.slice(start, start + 120)}${start + 120 < text.length ? "…" : ""}`;
+          return [{ id: candidate.id, hit: documents ? { document, passage } : candidate.id }];
+        }
+        return [];
       });
-      return found.map((candidate) => candidate.id).sort((a, b) => b - a).slice(0, limit ?? 20);
+      return found.sort((a, b) => b.id - a.id).slice(0, limit ?? 20).map(({ hit }) => hit);
     },
     get_task: (args) => {
       const found = task((args as { id: TaskId }).id);

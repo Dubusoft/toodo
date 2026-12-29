@@ -561,13 +561,15 @@ An agent can write a short summary of a period with the MCP tool `save_review_su
     a score up to twofold. Results come best match first with their `depends_on`,
     `dependents`, and `related` IDs. A task number alone (`431` or `#431`) puts that task
     first.
-  - Each result has an `excerpt` of up to 200 characters (`tools/excerpt.ts`): the start of its
+  - Each result has an `excerpt` of up to 200 characters (`server/src/commands/excerpt.ts`): the start of its
     completion note, else the part of a note or the description that matches, else the start of
     its newest note or description. `match` is the passage, up to 120 characters, that has words
     the title and the excerpt do not show, with `from` naming its text; the best results get
     theirs first, and those that would take the reply past 6,000 characters get null, unless the
     search names `fields`. When a document has words of the query that the task's own text lacks,
     `document` gives its `id`, `name`, and the matching passage as `text`; otherwise it is null.
+    The web app's task list runs the same search: a row found by such a document shows its name
+    and passage, and pressing them opens the document over the list.
     The reply, `{ "tasks", "omitted" }`, is at most 20,000 characters; `omitted` lists the IDs of
     the tasks that did not fit. `get_task` returns
     one task with its whole history and its linked tasks, and `get_task_context`

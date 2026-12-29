@@ -13,6 +13,7 @@ import {
   type CriterionId,
   type NewTask,
   type Task,
+  type TaskDocumentHit,
   type TaskEdit,
   type TaskId,
   type TaskListFilter,
@@ -180,12 +181,26 @@ export function useRecentlyCompleted(enabled: boolean) {
   });
 }
 
+export type TaskHits = {
+  readonly ids: readonly TaskId[];
+  readonly documents: Readonly<Record<TaskId, TaskDocumentHit>>;
+};
+
+function taskHits(found: readonly (TaskId | TaskDocumentHit)[]): TaskHits {
+  const hits = found.filter((hit) => typeof hit !== "number");
+  return {
+    ids: found.map((hit) => (typeof hit === "number" ? hit : hit.document.taskId)),
+    documents: Object.fromEntries(hits.map((hit) => [hit.document.taskId, hit])),
+  };
+}
+
 /** How long the search text rests before the server searches it, so typing asks once rather than per key. */
 const searchDelay = 250;
 
 /**
- * IDs of the tasks of every workspace the server's search finds for the search text `query`, best
- * match first, which may be older finished tasks the loaded pages do not hold. The server is asked
+ * The tasks of every workspace the server's search finds for the search text `query`, best match
+ * first, which may be older finished tasks the loaded pages do not hold: their `ids`, and in
+ * `documents` the hit of each that a document adds words to. The server is asked
  * once the text has rested for `searchDelay`, and the hits of the text before stand while it
  * searches. A blank query finds none, at once. `searching` is set from a change of the text until
  * the server first answers for it, not while it refreshes the hits as tasks change.
@@ -201,7 +216,8 @@ export function useTaskSearch(query: string) {
   const search = useQuery({
     // Under the pages' key, so whatever refreshes the pages searches again.
     queryKey: [...queryKeys.tasks, "search", searched],
-    queryFn: () => unwrap(commands.searchTasks(searched, null)),
+    queryFn: () => unwrap(commands.searchTasks(searched, null, null, true)),
+    select: taskHits,
     enabled: searched !== "",
     staleTime: tasksStaleTime,
     // A disabled query would keep the earlier hits too, and a cleared search wants none.

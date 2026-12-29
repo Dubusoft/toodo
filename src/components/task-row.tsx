@@ -2,7 +2,7 @@ import { errorMessage } from "@/lib/error-messages";
 import { useI18n } from "@/lib/i18n";
 import { serverText } from "@/lib/server-text";
 import { createContext, lazy, memo, Suspense, useContext, useState } from "react";
-import { AlarmClock, AlarmClockOff, Check, CircleSlash, Flag, GitMerge, PanelRight, Pause, Pencil, Play, RotateCcw, StickyNote, Trash2, X } from "lucide-react";
+import { AlarmClock, AlarmClockOff, Check, CircleSlash, FileText, Flag, GitMerge, PanelRight, Pause, Pencil, Play, RotateCcw, StickyNote, Trash2, X } from "lucide-react";
 import { Badge } from "@astryxdesign/core/Badge";
 import { Selector } from "@astryxdesign/core/Selector";
 import { Button, IconButton } from "@/components/button";
@@ -11,7 +11,7 @@ import { escapeCloses } from "@/components/workspace-list";
 import type { SheetNavigation } from "@/components/task-details/navigation";
 import { TaskTypeBadge } from "@/components/task-type-badge";
 import { MoreMenu, type Action } from "@/components/more-menu";
-import type { Task, TaskId, TaskStatus } from "@/lib/bindings";
+import type { Task, TaskDocument, TaskDocumentHit, TaskId, TaskStatus } from "@/lib/bindings";
 import {
   useAddDependency,
   useCompleteTask,
@@ -103,6 +103,10 @@ type TaskRowProps = TaskGraphProps & {
   readonly navigation?: SheetNavigation;
   /** Opens the named task's details, including when a manual lane starts. */
   readonly onShowDetails?: (id: TaskId) => void;
+  /** The document the search found the task by, shown with its passage in a list row. */
+  readonly documentHit?: TaskDocumentHit;
+  /** Opens the document of `documentHit`. */
+  readonly onOpenDocument?: (document: TaskDocument) => void;
   /** The task the details sheet shows, so its row in the list stands out beside the sheet. */
   readonly selected?: boolean;
 };
@@ -112,7 +116,8 @@ function sameTaskRow(a: TaskRowProps, b: TaskRowProps): boolean {
   if (
     task !== b.task || a.showWorkspace !== b.showWorkspace ||
     a.doriConnected !== b.doriConnected || a.detailed !== b.detailed ||
-    a.navigation !== b.navigation || a.onShowDetails !== b.onShowDetails || a.selected !== b.selected
+    a.navigation !== b.navigation || a.onShowDetails !== b.onShowDetails || a.selected !== b.selected ||
+    a.documentHit !== b.documentHit || a.onOpenDocument !== b.onOpenDocument
   ) return false;
 
   if (a.context === b.context && a.tasks === b.tasks) return true;
@@ -152,6 +157,8 @@ export const TaskRow = memo(function TaskRow({
   detailed = false,
   navigation,
   onShowDetails,
+  documentHit,
+  onOpenDocument,
   selected = false,
 }: TaskRowProps) {
   const { m, locale } = useI18n();
@@ -536,6 +543,24 @@ export const TaskRow = memo(function TaskRow({
             </Suspense>
           )}
           {preview && <p className="break-words-keep line-clamp-2 text-sm text-muted-foreground">{breakAtHyphens(preview)}</p>}
+          {!detailed && documentHit && (
+            // Positioned, so it stays above the touch area that the title extends below itself on a phone.
+            <button
+              type="button"
+              className="group relative my-0.5 flex min-w-0 cursor-pointer items-start gap-1.5 rounded-sm text-left text-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring max-md:min-h-11"
+              title={m.tasks.openDocument(documentHit.document.name)}
+              onClick={() => onOpenDocument?.(documentHit.document)}
+            >
+              <FileText aria-hidden className="mt-0.5 size-3.5 shrink-0" />
+              <span className="flex min-w-0 flex-col">
+                <span className="break-words-keep line-clamp-2 font-medium group-hover:underline max-md:line-clamp-3">
+                  {breakAtHyphens(documentHit.document.name)}
+                </span>
+                {/* The server keeps it short. It is not clamped, since the words found can be at its end. */}
+                <span className="break-words-keep text-muted-foreground">{breakAtHyphens(documentHit.passage)}</span>
+              </span>
+            </button>
+          )}
           {!detailed && (
             <p className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground empty:hidden">
               {waitingOn.length > 0 && (

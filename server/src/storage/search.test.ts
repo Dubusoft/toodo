@@ -7,7 +7,7 @@ import type { SearchField, TaskSearch } from "./search.ts";
 import type { Storage } from "./storage.ts";
 
 function search(storage: Storage, query: string, filters: Partial<TaskSearch> = {}) {
-  return storage.searchTasks({ query, workspace: null, status: null, limit: 20, ...filters });
+  return storage.searchTaskHits({ query, workspace: null, status: null, limit: 20, ...filters }).map(({ task }) => task);
 }
 
 test("Search ranks title matches first and filters by workspace, status, and limit", () => {

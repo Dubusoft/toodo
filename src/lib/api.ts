@@ -83,11 +83,13 @@ export function makeCommands(invoke: Invoke) {
 		limit?: number | null,
 	} | null) => typedError<Task[], CommandError>(invoke("list_tasks", { filter })),
 		/**
-		 *  IDs of live tasks of every workspace, or of `workspaceId` alone, whose title, description,
-		 *  notes, branch or PR contain every word of the query, best match first, then tasks with some
-		 *  of the words; at most `limit` (default 20, at most 100). A blank query finds none.
+		 *  Live tasks of every workspace, or of `workspaceId` alone, whose own text contains every word
+		 *  of the query, best match first, then tasks with some of the words in their text and documents;
+		 *  at most `limit` (default 20, at most 100). A blank query finds none. Each is its ID; with
+		 *  `documents`, a task that a document adds words to is that document's hit instead. An older
+		 *  server ignores `documents` and answers with IDs alone.
 		 */
-		searchTasks: (query: string, limit: number | null, workspaceId?: WorkspaceId | null) => typedError<TaskId[], CommandError>(invoke("search_tasks", { query, limit, workspaceId })),
+		searchTasks: (query: string, limit: number | null, workspaceId?: WorkspaceId | null, documents?: boolean | null) => typedError<(TaskId | TaskDocumentHit)[], CommandError>(invoke("search_tasks", { query, limit, workspaceId, documents })),
 		/**  Every related link between tasks, which neither block nor wait on each other. */
 		listTaskRelations: () => typedError<TaskRelation[], CommandError>(invoke("list_task_relations")),
 		/**  Links two tasks, from any workspaces, as related; linking twice keeps one link. */
@@ -1542,6 +1544,14 @@ export type TaskDocument = {
 	length: number,
 	createdAt: number,
 	updatedAt: number,
+};
+
+/** A task that a search found by a document: `document.taskId` names the task. */
+export type TaskDocumentHit = {
+	/** The document with the most of the query's words that the task's own text lacks. */
+	document: TaskDocument,
+	/** The part of the document that holds the most of those words, as plain text on one line. */
+	passage: string,
 };
 
 export type TaskDocumentPart = {

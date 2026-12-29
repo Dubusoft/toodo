@@ -91,10 +91,10 @@ export function TaskDocuments({ task }: { task: Task }) {
 }
 
 /**
- * A document of the task in the app's Markdown viewer, read in parts until its end, each shown as it comes in. A part
+ * A document of a task in the app's Markdown viewer, read in parts until its end, each shown as it comes in. A part
  * that could not be read waits for Retry, the text before it still shown.
  */
-function TaskDocumentViewer({ document, onClose }: { document: TaskDocument; onClose: () => void }) {
+export function TaskDocumentViewer({ document, onClose }: { document: TaskDocument; onClose: () => void }) {
   const m = useMessages();
   const copy = m.details.documents;
   const { text, complete, percent, failure, retry } = useTaskDocumentText(document);

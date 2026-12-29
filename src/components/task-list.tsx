@@ -13,7 +13,7 @@ import { escapeCloses } from "@/components/workspace-list";
 import { ErrorBoundary } from "@/components/error-boundary";
 import { DetailsSheet } from "@/components/details-sheet";
 import { errorMessage } from "@/lib/error-messages";
-import type { Task, TaskId, TaskType, Workspace, WorkspaceId } from "@/lib/bindings";
+import type { Task, TaskDocument, TaskId, TaskType, Workspace, WorkspaceId } from "@/lib/bindings";
 import {
   useDeleteDoneTasks,
   useDoneTaskCount,
@@ -66,6 +66,9 @@ const TaskGraph = lazy(() => loadTaskGraph().then((module) => ({ default: module
 // The details sheet and the sections only it shows load when a task is first opened.
 const TaskDetailsSheet = lazy(() =>
   import("@/components/task-details").then((module) => ({ default: module.TaskDetailsSheet })),
+);
+const TaskDocumentViewer = lazy(() =>
+  import("@/components/task-details").then((module) => ({ default: module.TaskDocumentViewer })),
 );
 
 /**
@@ -204,9 +207,12 @@ export function TaskList({
   // During debounce and while placeholder data stands, the IDs still belong to the previous query.
   const serverHits =
     connection === "reachable" && search.isSuccess && !search.searching && !search.isPlaceholderData && !search.isPaused
-      ? new Set(search.data)
+      ? search.data
       : undefined;
-  const allTasks = useTasks([shownTask?.id, detailId, taskNumber(taskFilter.query), ...(search.data ?? [])]);
+  const serverIds = useMemo(() => serverHits && new Set(serverHits.ids), [serverHits]);
+  // The document a search result opened, read over the list so closing it returns to the results.
+  const [readDocument, setReadDocument] = useState<TaskDocument | null>(null);
+  const allTasks = useTasks([shownTask?.id, detailId, taskNumber(taskFilter.query), ...(search.data?.ids ?? [])]);
   // A list narrowed to finished statuses alone shows the latest completions first, so it loads every task completed
   // lately, also those older than the loaded pages. A workspace only has the list.
   const byCompletion =
@@ -294,7 +300,7 @@ export function TaskList({
       task !== numbered &&
       (!narrowable || filter === null || task.workspaceId === filter) &&
       !(hidesFinished && finished(task)) &&
-      matchesFilter(task, activeFilter, context.byId, serverHits),
+      matchesFilter(task, activeFilter, context.byId, serverIds),
   );
   const detailsOpen = detailId !== null && context.byId.has(detailId);
   // From `lg` up an open details sheet narrows the view beside it, so the filters fold there too:
@@ -338,7 +344,7 @@ export function TaskList({
       return;
     }
     const now: ShownFilters = { workspace: timelineWorkspace, filter: taskFilter, finished: showFinished };
-    const nextFilter = matchesFilter(shownTaskData, activeFilter, context.byId, serverHits) ? taskFilter : emptyTaskFilter;
+    const nextFilter = matchesFilter(shownTaskData, activeFilter, context.byId, serverIds) ? taskFilter : emptyTaskFilter;
     const next: ShownFilters = {
       workspace: timelineWorkspace === shownTaskData.workspaceId ? timelineWorkspace : null,
       filter: nextFilter,
@@ -588,6 +594,8 @@ export function TaskList({
                       doriConnected={doriConnected}
                       showWorkspace={workspace === null || numbered.workspaceId !== workspace.id}
                       onShowDetails={showDetails}
+                      documentHit={serverHits?.documents[numbered.id]}
+                      onOpenDocument={setReadDocument}
                       selected={numbered.id === detailId}
                     />
                   </ul>
@@ -628,6 +636,8 @@ export function TaskList({
                       doriConnected={doriConnected}
                       showWorkspace={workspace === null}
                       onShowDetails={showDetails}
+                      documentHit={serverHits?.documents[task.id]}
+                      onOpenDocument={setReadDocument}
                       selected={task.id === detailId}
                     />
                   ))}
@@ -679,6 +689,11 @@ export function TaskList({
             </ErrorBoundary>
           )}
         </>
+      )}
+      {readDocument !== null && (
+        <Suspense fallback={null}>
+          <TaskDocumentViewer document={readDocument} onClose={() => setReadDocument(null)} />
+        </Suspense>
       )}
     </section>
   );
