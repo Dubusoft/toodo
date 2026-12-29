@@ -105,8 +105,12 @@ async function openWork(app: Page, server: ScratchServer, taskId: number) {
  * Gives task `taskId` an open, working lane `laneKey` as the Dori status would, with an empty conversation: the
  * scratch server runs no supervisor, so the status stream sends this one snapshot (the app follows it again when it
  * ends) and the lane's runner, which reads the conversation, is answered for.
+ *
+ * Over plain HTTP the tabs share the status stream in a SharedWorker, whose requests no route sees, so the page
+ * goes without one, as on a browser that has none, and fetches the stream itself.
  */
 async function withLane(app: Page, taskId: number, laneKey: string) {
+  await app.addInitScript(() => Reflect.deleteProperty(globalThis, "SharedWorker"));
   const snapshot: SupervisorStatusSnapshot = {
     at: Date.now(),
     status: [],
@@ -169,18 +173,19 @@ test("answers an interview form in one card, keeps its draft, and submits every 
   await expect(card).toHaveCount(1);
   const tabs = card.getByRole("tab");
   await expect(tabs).toHaveCount(4);
-  for (const [index, name] of ["Q1", "Q2", "Q3", "Review"].entries()) {
+  // Items the asker did not number are labelled by their place.
+  for (const [index, name] of ["1/3", "2/3", "3/3", "Review"].entries()) {
     await expect(tabs.nth(index)).toContainText(name);
   }
   // It opens on the first item not yet answered.
-  await expect(card.getByRole("tab", { name: /^Q1/ })).toHaveAttribute("aria-selected", "true");
+  await expect(card.getByRole("tab", { name: /^1\/3/ })).toHaveAttribute("aria-selected", "true");
   await expect(card.getByRole("heading", { name: form.items[0].question })).toBeVisible();
   for (const detail of form.items[0].details) await expect(card.getByText(detail.label, { exact: true })).toBeVisible();
   await expect(card.getByText("Recommended", { exact: true })).toHaveCount(1);
 
   // Q1: an option that is not the recommended one; Q2: a text of the owner's own.
   await card.getByRole("radio", { name: /Postgres on the shared host/ }).check();
-  await card.getByRole("tab", { name: /^Q2/ }).click();
+  await card.getByRole("tab", { name: /^2\/3/ }).click();
   await card.getByRole("textbox", { name: "Write your own" }).fill("Every six hours");
   await expect(card.getByRole("radio", { checked: true })).toHaveCount(0);
 
@@ -198,10 +203,10 @@ test("answers an interview form in one card, keeps its draft, and submits every 
   await expect(again.getByText("2 of 3 answered", { exact: true })).toHaveCount(1);
   const reopened = formCard(again);
   // The first unanswered item opens first.
-  await expect(reopened.getByRole("tab", { name: /^Q3/ })).toHaveAttribute("aria-selected", "true");
-  await reopened.getByRole("tab", { name: /^Q1/ }).click();
+  await expect(reopened.getByRole("tab", { name: /^3\/3/ })).toHaveAttribute("aria-selected", "true");
+  await reopened.getByRole("tab", { name: /^1\/3/ }).click();
   await expect(reopened.getByRole("radio", { name: /Postgres on the shared host/ })).toBeChecked();
-  await reopened.getByRole("tab", { name: /^Q2/ }).click();
+  await reopened.getByRole("tab", { name: /^2\/3/ }).click();
   await expect(reopened.getByRole("textbox", { name: "Write your own" })).toHaveValue("Every six hours");
 
   // Review: one left, filled with its recommendation, then submitted.
@@ -214,8 +219,8 @@ test("answers an interview form in one card, keeps its draft, and submits every 
   await reopened.getByRole("textbox", { name: "Add a note" }).fill("  Keep the backups encrypted.  ");
   await submit.click();
   // The review then says when the answers were submitted, and takes a change to correct them.
-  await expect(reopened.getByText(/^Submitted\b/)).toBeVisible();
-  await expect(reopened.getByRole("button", { name: "Submit changes", exact: true })).toBeDisabled();
+  await expect(reopened.getByText(/^Submitted .*The form closes/)).toBeVisible();
+  await expect(reopened.getByRole("button", { name: "Submitted", exact: true })).toBeDisabled();
 
   expect(await submittedAnswers(server)).toEqual([
     {
@@ -247,14 +252,14 @@ test("answers an interview form in the conversation of its task's lane", async (
   await expect(conversation.getByText("0 of 3 answered", { exact: true })).toHaveCount(1);
 
   const card = formCard(conversation);
-  await expect(card.getByRole("tab", { name: /^Q1/ })).toHaveAttribute("aria-selected", "true");
+  await expect(card.getByRole("tab", { name: /^1\/3/ })).toHaveAttribute("aria-selected", "true");
   await card.getByRole("radio", { name: /Postgres on the shared host/ }).check();
   await card.getByRole("tab", { name: "Review" }).click();
   await expect(card.getByText("2 not answered yet")).toBeVisible();
   await card.getByRole("button", { name: "Rest as recommended" }).click();
   await expect(card.getByText("Every question is answered.")).toBeVisible();
   await card.getByRole("button", { name: "Submit", exact: true }).click();
-  await expect(card.getByText(/^Submitted\b/)).toBeVisible();
+  await expect(card.getByText(/^Submitted .*The form closes/)).toBeVisible();
 
   expect(await submittedAnswers(server)).toEqual([
     {

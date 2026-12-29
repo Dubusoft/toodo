@@ -37,7 +37,12 @@ export function CollapsibleForm({
     if (!expanded) return;
     // Decided on the press: a click would land after focus opened the sheet and moved the page.
     const closeOutside = (event: Event) => {
-      if (event.target instanceof Node && !form.current?.contains(event.target)) onExpandedChange(false);
+      const { target } = event;
+      if (!(target instanceof Node) || form.current?.contains(target)) return;
+      // A press on something in the form that takes no focus, such as a picker's option, moves focus to the
+      // focusable element around the form (the page's main): that is not focus leaving for elsewhere.
+      if (event.type === "focusin" && target.contains(form.current)) return;
+      onExpandedChange(false);
     };
     document.addEventListener("pointerdown", closeOutside);
     document.addEventListener("focusin", closeOutside);
