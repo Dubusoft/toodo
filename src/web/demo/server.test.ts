@@ -122,6 +122,10 @@ describe("demoServer", () => {
     expect(await commands.getTaskDocument(report.id, -1, null)).toMatchObject({ status: "error", error: { code: "invalidInput" } });
     // A word only the report holds finds its task.
     expect(await commands.searchTasks("mid-range", null)).toEqual({ status: "ok", data: [7] });
+    expect(await commands.searchTasks("mid-range", null, null, true)).toEqual({
+      status: "ok",
+      data: [{ document: report, passage: expect.stringContaining("mid-range") }],
+    });
   });
 
   it("names the decision that replaced a sample decision", async () => {

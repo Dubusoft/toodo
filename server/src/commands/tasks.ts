@@ -1,6 +1,7 @@
 // Commands for tasks, their dependency DAG, and their related links.
 
 import type * as B from "../../../src/lib/api.ts";
+import { plainMarkdown } from "../../../src/lib/markdown-text.ts";
 import { criterionId, type CheckedBy, type Criterion, type NewCriterion } from "../domain/criteria.ts";
 import { taskId, workspaceId, type Task, type TaskId, type TaskResolution } from "../domain/model.ts";
 import { transitionTo, TransitionError } from "../domain/status.ts";
@@ -8,8 +9,11 @@ import { milestones } from "../domain/timeline.ts";
 import { trim } from "../domain/rust.ts";
 import type { CriterionEdit } from "../storage/criteria.ts";
 import { StorageError } from "../storage/errors.ts";
+import type { DocumentMatch } from "../storage/search.ts";
 import type { Storage } from "../storage/storage.ts";
+import { MAX_DOCUMENT_BYTES } from "../storage/task-documents.ts";
 import { command, invalidInput, notFound, rejected } from "./errors.ts";
+import { MATCH_CHARS, passage } from "./excerpt.ts";
 import {
   DEFAULT_SEARCH_LIMIT,
   dueDate,
@@ -44,17 +48,26 @@ function trimmedOrNull(text: string | null): string | null {
 export const listTasks: Command<"listTasks"> = command((storage, filter) =>
   storage.queryTasks(taskQuery(filter)).map(task));
 
-/** IDs of the live tasks the full-text search finds in every workspace, or only in `workspace`, best match
- * first, at most `limit` (20 when `null`, never more than 100). A blank query finds none. */
-export const searchTasks: Command<"searchTasks"> = command((storage, query, limit, workspace) =>
+function documentHit(storage: Storage, task: TaskId, match: DocumentMatch): B.TaskDocumentHit {
+  const { document, text } = storage.readDocument(match.id, 0, MAX_DOCUMENT_BYTES);
+  const { title } = storedTask(storage, task);
+  const plain = passage(plainMarkdown(text), match.words, title, MATCH_CHARS);
+  // Plain text leaves out link addresses, which can be all that has the words.
+  return { document, passage: (plain.held > 0 ? plain : passage(text, match.words, title, MATCH_CHARS)).text };
+}
+
+/** The live tasks the full-text search finds in every workspace, or only in `workspace`, best match first, at
+ * most `limit` (20 when `null`, never more than 100). A blank query finds none. Each is its ID, or with
+ * `documents` the hit of the document that adds words to it. */
+export const searchTasks: Command<"searchTasks"> = command((storage, query, limit, workspace, documents) =>
   trim(query) === ""
     ? []
-    : storage.searchTasks({
+    : storage.searchTaskHits({
       query,
       workspace: workspace === undefined || workspace === null ? null : workspaceId(workspace),
       status: null,
       limit: Math.min(Math.max(limit ?? DEFAULT_SEARCH_LIMIT, 1), MAX_SEARCH_LIMIT),
-    }));
+    }).map(({ task, document }) => (documents && document !== null ? documentHit(storage, task, document) : task)));
 
 export const getTask: Command<"getTask"> = command((storage, id) => {
   const found = storedTask(storage, id);

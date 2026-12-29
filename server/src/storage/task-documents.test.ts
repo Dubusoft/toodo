@@ -142,7 +142,7 @@ test("A task found by its documents is one hit that names the document with the 
   expect(found(storage, "slow")).toEqual([one.id]);
   const other = storage.createTask(newTask(ws, "Other"));
   put(storage, other, { body: "Only the cache" });
-  expect(storage.searchTasks({ query: "cache latency", workspace: null, status: null, limit: 1 })).toEqual([task.id]);
+  expect(storage.searchTaskHits({ query: "cache latency", workspace: null, status: null, limit: 1 })).toMatchObject([{ task: task.id }]);
   expect(search(storage, "zzz")).toEqual([]);
 });
 

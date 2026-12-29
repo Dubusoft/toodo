@@ -50,7 +50,6 @@ export class Storage {
   readonly recordCriterionChecks = criteria.recordCriterionChecks.bind(null, this);
   readonly recordCriterionRechecks = criteria.recordCriterionRechecks.bind(null, this);
 
-  readonly searchTasks = search.searchTasks.bind(null, this);
   readonly searchTaskHits = search.searchTaskHits.bind(null, this);
   readonly addRelated = search.addRelated.bind(null, this);
   readonly removeRelated = search.removeRelated.bind(null, this);

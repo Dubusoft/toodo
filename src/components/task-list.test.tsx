@@ -22,6 +22,7 @@ vi.mock("@/lib/bindings", () => ({
     deleteDoneTasks: vi.fn(),
     listTaskAttachments: vi.fn(),
     listTaskDocuments: vi.fn(),
+    getTaskDocument: vi.fn(),
     removeTaskAttachment: vi.fn(),
   },
 }));
@@ -657,13 +658,13 @@ describe("TaskList of a workspace", () => {
     expect(screen.getByRole("button", { name: query })).toBeInTheDocument();
     act(() => void vi.advanceTimersByTime(250));
     vi.useRealTimers();
-    expect(mocked.searchTasks).toHaveBeenCalledWith(query, null);
+    expect(mocked.searchTasks).toHaveBeenCalledWith(query, null, null, true);
     expect(await screen.findByRole("button", { name: word })).toBeInTheDocument();
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     fireEvent.change(search, { target: { value: "other" } });
     expect(result()).toBeNull();
     act(() => void vi.advanceTimersByTime(250));
-    expect(mocked.searchTasks).toHaveBeenCalledWith("other", null);
+    expect(mocked.searchTasks).toHaveBeenCalledWith("other", null, null, true);
     expect(result()).toBeNull();
   });
 
@@ -688,6 +689,34 @@ describe("TaskList of a workspace", () => {
     expect(screen.queryByRole("button", { name: "Compare caches" })).toBeNull();
   });
 
+  it("opens the document a task was found by from its row, and closing it returns to the results", async () => {
+    renderTasks(app, [task(1, app, "Compare caches"), task(2, app, "Eviction")]);
+    const document = {
+      id: 5, taskId: 1, name: "report.md", source: "lane:cache", revision: 1, length: 20, createdAt: 0, updatedAt: 0,
+    };
+    mocked.searchTasks.mockResolvedValue(ok([2, { document, passage: "Eviction by age wins" }]));
+    mocked.getTaskDocument.mockResolvedValue(ok({ document, text: "The whole report", nextOffset: null }));
+    const search = await screen.findByRole("searchbox", { name: "Search tasks" });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    onTestFinished(() => void vi.useRealTimers());
+    fireEvent.change(search, { target: { value: "eviction" } });
+    act(() => void vi.advanceTimersByTime(250));
+    vi.useRealTimers();
+    const found = await screen.findByRole("button", { name: /^report\.md/ });
+    expect(found).toHaveTextContent("Eviction by age wins");
+    expect(found.closest("[data-task-row]")).toHaveAttribute("data-task-row", "1");
+    expect(screen.getAllByTitle(/^Open document/)).toEqual([found]);
+
+    fireEvent.click(found);
+    const viewer = await screen.findByRole("dialog", { name: "report.md" });
+    expect(await within(viewer).findByText("The whole report")).toBeInTheDocument();
+    expect(screen.queryByRole("complementary", { name: "Task details" })).toBeNull();
+    fireEvent.click(within(viewer).getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "report.md" })).toBeNull());
+    expect(search).toHaveValue("eviction");
+    expect(screen.getByRole("button", { name: /^report\.md/ })).toBeInTheDocument();
+  });
+
   it("asks the server's search once the text rests and shows an older task it finds beyond the loaded pages", async () => {
     // A full page of newer finished tasks keeps the older one off the loaded pages.
     const newer = Array.from({ length: 100 }, (_, index) => task(index + 101, app, `Finished ${index + 101}`, { status: "done" }));
@@ -709,7 +738,7 @@ describe("TaskList of a workspace", () => {
     expect(screen.getByText("Searching older tasks...")).toBeInTheDocument();
     act(() => void vi.advanceTimersByTime(1));
     vi.useRealTimers();
-    expect(mocked.searchTasks).toHaveBeenCalledWith("migrate", null);
+    expect(mocked.searchTasks).toHaveBeenCalledWith("migrate", null, null, true);
     // No loaded task matches, so the empty result says the search goes on rather than that nothing matches.
     expect(screen.getByText("Searching older tasks...")).toBeInTheDocument();
     expect(screen.queryByText("No tasks match the search and filters.")).toBeNull();

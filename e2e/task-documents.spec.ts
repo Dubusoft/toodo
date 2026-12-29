@@ -23,16 +23,27 @@ for (const [width, height] of [
     // A phone folds the filters, the search among them, behind a button.
     const filters = app.getByRole("button", { name: "Filters", exact: true });
     if (await filters.isVisible()) await filters.click();
-    await app.getByRole("searchbox", { name: "Search tasks" }).fill("quokka");
-    await app.getByRole("region", { name: "Tasks" }).getByRole("button", { name: task.title }).click();
+    const search = app.getByRole("searchbox", { name: "Search tasks" });
+    await search.fill("quokka");
+    const found = app.getByRole("region", { name: "Tasks" }).getByRole("button", { name: /^report\.md.*quokka probe/ });
+    await found.click();
 
-    const details = app.getByRole("complementary", { name: "Task details" });
-    await details.getByRole("list", { name: `Documents of #${task.id}` }).getByRole("button", { name: /^report\.md/ }).click();
     const viewer = app.getByRole("dialog", { name: "report.md" });
     await expect(viewer.getByRole("heading", { name: "Reconnect report" })).toBeVisible();
     const end = viewer.getByText("End of the report.");
     await end.scrollIntoViewIfNeeded();
     await expect(end).toBeInViewport();
+
+    await viewer.getByRole("button", { name: "Close" }).click();
+    await expect(viewer).toBeHidden();
+    await expect(search).toHaveValue("quokka");
+    await expect(found).toBeVisible();
+
+    // The document opens from its task too.
+    await app.getByRole("region", { name: "Tasks" }).getByRole("button", { name: task.title }).click();
+    const details = app.getByRole("complementary", { name: "Task details" });
+    await details.getByRole("list", { name: `Documents of #${task.id}` }).getByRole("button", { name: /^report\.md/ }).click();
+    await expect(viewer.getByRole("heading", { name: "Reconnect report" })).toBeVisible();
   });
 }
 

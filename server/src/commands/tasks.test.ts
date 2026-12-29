@@ -115,6 +115,27 @@ test("Searching finds a task by a word that only its document has", () => {
   expect(searchTasks(storage, "eviction", null)).toEqual([original.id]);
 });
 
+test("Searching with documents names the document that adds words to a task, and no document for the others", () => {
+  const [storage, original, ws] = storageWithTask();
+  const titled = storage.createTask(newTask(ws, "Eviction"));
+  storage.putDocument(titled.id, { name: "copy", source: "", body: "Eviction by age wins" });
+  const [document] = storage.putDocument(original.id, {
+    name: "report", source: "lane:cache", body: "# Result\n\n- **Eviction** by `age` wins",
+  });
+  expect(searchTasks(storage, "eviction", null, null, true)).toEqual([
+    titled.id, { document, passage: "Result Eviction by age wins" },
+  ]);
+  expect(searchTasks(storage, "eviction", null)).toEqual([titled.id, original.id]);
+});
+
+test("A document found only by a link's address shows the address", () => {
+  const [storage, original] = storageWithTask();
+  storage.putDocument(original.id, { name: "report", source: "", body: "See [the run](https://example.com/quokka)" });
+  expect(searchTasks(storage, "quokka", null, null, true)).toMatchObject([
+    { passage: "See [the run](https://example.com/quokka)" },
+  ]);
+});
+
 test("Searching with a blank query finds nothing", () => {
   const [storage] = storageWithTask();
   expect(searchTasks(storage, "   ", null)).toEqual([]);

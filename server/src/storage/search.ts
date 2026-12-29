@@ -136,10 +136,6 @@ const functionWords = new Set(
   "a an the did does do it what how when was were who why are is after from to for in and of or about on at with as we can there though even".split(" "),
 );
 
-export function searchTasks(storage: Storage, search: TaskSearch): TaskId[] {
-  return searchTaskHits(storage, search).map(({ task }) => task);
-}
-
 /**
  * Tasks whose own text has every word come first, by bm25. The remaining places go to tasks that have some of the
  * words in their own text and documents together, by inverse document frequency, field, and closeness of the words.

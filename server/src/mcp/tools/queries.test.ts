@@ -4,7 +4,7 @@ import { taskId } from "../../domain/model.ts";
 import { workspace } from "../../storage/storage-fixtures.ts";
 import { createTask } from "./create.ts";
 import { addNote } from "./edits.ts";
-import { EXCERPT_CHARS, MATCH_CHARS } from "./excerpt.ts";
+import { EXCERPT_CHARS, MATCH_CHARS } from "../../commands/excerpt.ts";
 import {
   addRelated,
   currentTask,
