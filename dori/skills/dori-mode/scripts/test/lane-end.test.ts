@@ -81,8 +81,21 @@ test("an ended autopilot lane settles its attempt failed with no reminder for th
   await endLane(deps, "ap-3-1", "owner");
   const [row] = await withOperations(deps, async (store) => ledgerRows(store));
   expect(row).toMatchObject({ state: "failed", detail: "lane ap-3-1 closed without finishing: ended by its owner" });
-  expect(JSON.parse(row!.data!)).toEqual({ laneKey: "ap-3-1", fingerprint: "old", outcome: "failed" });
+  expect(JSON.parse(row!.data!)).toEqual({ laneKey: "ap-3-1", fingerprint: "old", outcome: "failed", ownerEndedAt: T0 });
   expect(ledgerState([row!], 3, new Set())).toMatchObject({ attempts: 1, live: false });
+});
+
+test("the owner's end of a manual lane is recorded on the task's latest attempt; an exited agent's is not", async () => {
+  await add(lane("wm-3-0123456789", { task: 3, webManual: true, done: "" }), lane("wm-4-0123456789", { task: 4, webManual: true, done: "" }));
+  await attempt("ap-3-1", 3);
+  await withOperations(deps, async (store) => { plan(store, T0, { lane: "toodo:4", action: LAUNCH_ACTION, target: "1", data: JSON.stringify({ laneKey: "ap-4-1" }) }); });
+  await endLane(deps, "wm-3-0123456789", "owner");
+  const gone: FlowDeps = { ...deps, ops: { ...deps.ops, webTerminal: async (l) => { throw new LaneOpsError("LANE_OP_FAILED", "local", `RUNNER_WEB_TERMINAL_GONE ${l.key}`); } } };
+  await endLane(gone, "wm-4-0123456789", "exited");
+  const rows = await withOperations(deps, async (store) => ledgerRows(store));
+  expect(rows.map((op) => [op.lane, JSON.parse(op.data!)]).sort()).toEqual([
+    ["toodo:3", { laneKey: "ap-3-1", fingerprint: "old", ownerEndedAt: T0 }], ["toodo:4", { laneKey: "ap-4-1" }],
+  ]);
 });
 
 test("an agent that is gone does not keep its lane open; one that may still run does", async () => {
@@ -132,6 +145,7 @@ test("a lane's merge lane, which would still merge its pull request, ends with i
 test("an end a restart cut short finishes on the next sweep, telling the core and not the lead", async () => {
   await add(lane("ap-3-1", { task: 3 }), lane("ap-6-1", { task: 6 }));
   await attempt("ap-3-1", 3);
+  await attempt("ap-6-1", 6);
   const data = JSON.stringify({ note: "lane ended by its owner", force: true, preserveWork: true, cancelled: { reason: "ended by its owner", by: "owner" } });
   await withOperations(deps, async (store) => {
     for (const key of ["ap-3-1", "ap-6-1"]) plan(store, T0, { lane: key, action: CLOSE_ACTION, target: key, data });
@@ -142,6 +156,8 @@ test("an end a restart cut short finishes on the next sweep, telling the core an
   expect(statusOf(await read("ap-3-1"))).toBe("closed");
   expect(ended.map(({ laneKey, task }) => [laneKey, task]).sort()).toEqual([["ap-3-1", 3], ["ap-6-1", 6]]);
   expect(lines).toEqual([]);
+  const rows = await withOperations(deps, async (store) => ledgerRows(store));
+  expect(rows.map((op) => JSON.parse(op.data!).ownerEndedAt)).toEqual([T0, T0]);
 });
 
 test("the viewer-independent sweep ends a web-manual lane only on confirmed pane absence", async () => {

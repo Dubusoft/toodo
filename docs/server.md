@@ -1304,11 +1304,11 @@ Settings > Account & devices shows them under GitHub, with the button that insta
   lane with one confirmation, whatever opened it and whether or not its agent still runs, and without Dori's lead: the
   supervisor closes it (`dori/skills/dori-mode/scripts/src/lane-end.ts`), keeping its worktree, branch, and output
   directory, and leaves its open pull requests open and unmerged. The task linked to it, unless it is done or another
-  open lane works on it, is paused and taken off autopilot, so no executor starts it again by itself. A lane that
-  claimed done and whose pull requests are merged already has its task finished as usual instead. The confirmation says
-  which of these applies. `{ "outcome": "ended" }` answers a closed lane, `unconfirmed` or `failed` with a `detail` one
-  that is still open. `POST .../terminal` reserves a lane's one
-  writer, whose single-use ticket opens the terminal's output as server-sent events (`GET .../terminal` with the
+  open lane works on it, is paused and taken off autopilot, so no executor starts it again by itself. Turning autopilot
+  on again for that task starts a new lane once it is ready. A lane that claimed done and whose pull requests are merged
+  already has its task finished as usual instead. The confirmation says which of these applies. `{ "outcome": "ended" }`
+  answers a closed lane, `unconfirmed` or `failed` with a `detail` one that is still open. `POST .../terminal` reserves a
+  lane's one writer, whose single-use ticket opens the terminal's output as server-sent events (`GET .../terminal` with the
   ticket in `x-toodo-terminal-ticket`), and `POST .../terminal/{lease}/actions` takes its input, resizes, credit, and
   close; `POST .../terminal/watch` reserves a watch-only viewer of any open lane instead, for any signed-in device,
   read-only included. Only the owner writes: the shared web token from this machine, or a device with full access. A

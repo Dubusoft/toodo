@@ -34,12 +34,13 @@ afterEach(() => { store.close(); rmSync(dir, { recursive: true, force: true }); 
 
 const task = (id: number, over: Partial<ToodoTask> = {}): ToodoTask => ({
   id, workspaceId: WS, title: `task ${id}`, description: `do ${id}`, status: "planned", resolution: null, dependsOn: [],
-  refs: ["owner:discord:c/m"], criteria: [{ text: "tests pass", kind: "manual" }], wait: null, autopilot: true, dueDate: null, pausedAt: null, waitSetAt: null, ...over,
+  refs: ["owner:discord:c/m"], criteria: [{ text: "tests pass", kind: "manual" }], wait: null, autopilot: true, dueDate: null, pausedAt: null, waitSetAt: null,
+  ...(over.autopilot === false ? {} : { autopilotAt: 1_700_000_000 }), ...over,
 });
 
 /** toodo-server's JSON for a task: extra fields, criteria with a null target. */
 const wire = (t: ToodoTask) => ({
-  ...t, taskType: "feature", labels: [], notes: [], timeline: [], autopilotAt: t.autopilot ? 1_700_000_000 : null,
+  ...t, taskType: "feature", labels: [], notes: [], timeline: [], autopilotAt: t.autopilotAt ?? null,
   criteria: t.criteria.map((c, i) => ({ id: i + 1, text: c.text, kind: c.kind, target: c.target ?? null, state: "unchecked" })),
 });
 

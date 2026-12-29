@@ -18,7 +18,7 @@ import { blockedOutcome } from "./task-finish.ts";
 import { laneNotAdoptedFile, laneReportFile } from "./lane-files.ts";
 import { type Act, actRecorded, type LaneRead, probeWorktree, readLane, type Step, withOperations } from "./flow-io.ts";
 import { type CleanupQueue, QUEUED_WORKTREE, remoteWorktrees } from "./closed-cleanup.ts";
-import { isLaneOutcomeLine, LANE_FAILED_EVENT, laneAttempt, laneOutcomeEventId, markLaneToodo, settleLaneOutcome, toodoMarkOf } from "./autopilot.ts";
+import { isLaneOutcomeLine, LANE_FAILED_EVENT, laneAttempt, laneOutcomeEventId, markLaneToodo, markOwnerEnd, settleLaneOutcome, toodoMarkOf } from "./autopilot.ts";
 import { attachLaneDag } from "./lane-toodo.ts";
 import type { FlowDeps, Emit } from "./done-flow.ts";
 import { GitHubAuthError } from "./github-types.ts";
@@ -229,7 +229,7 @@ export const closeLane = async (deps: FlowDeps, lane: Lane, note: string, opts: 
       const now = deps.clock.now();
       if (result.closed) {
         const outcomes = autopilotOutcome(deps, store, lane, cancelled ?? null);
-        if (cancelled?.by) await announceEnd(deps, lane, cancelled.by);
+        if (cancelled?.by) await announceEnd(deps, store, lane, cancelled.by);
         if (!finishTask) settleOperation(store, now, id, "verified", "lane recorded closed");
         // A pending finish emits the settled outcome only after its task follow-up rewrites it.
         return { closed: true, lines: [...result.lines, ...(finishTask ? [] : outcomes)] };
@@ -250,9 +250,14 @@ const endedTask = async (deps: FlowDeps, lane: Lane): Promise<number | null> => 
   return others.some((l) => shownTask(l) === lane.task) ? null : lane.task;
 };
 
-/** Tells the core that a lane ended, so it pauses the lane's task. */
-const announceEnd = async (deps: FlowDeps, lane: Lane, by: LaneEndCause): Promise<void> => {
-  deps.laneEnded?.({ laneKey: lane.key, task: await endedTask(deps, lane) }, by);
+/**
+ * Tells the core that a lane ended, so it pauses the lane's task. An owner's end is recorded on the task's launch attempt
+ * first, so marking the task for autopilot again starts it again (autopilot.ts markOwnerEnd).
+ */
+const announceEnd = async (deps: FlowDeps, store: OperationStore, lane: Lane, by: LaneEndCause): Promise<void> => {
+  const task = await endedTask(deps, lane);
+  if (by === "owner" && task !== null) markOwnerEnd(store, deps.clock.now(), task);
+  deps.laneEnded?.({ laneKey: lane.key, task }, by);
 };
 
 /**
@@ -546,8 +551,8 @@ export const resumeOperations = async (deps: FlowDeps, push: Emit): Promise<void
     }
     if (!lane || statusOf(lane) === "closed") {
       const by = lane && cancellationOf(lane)?.by;
-      if (by) await announceEnd(deps, lane, by);
       const outcome = await withOperations(deps, async (store) => {
+        if (by) await announceEnd(deps, store, lane, by);
         settleOperation(store, deps.clock.now(), op.id, lane ? "verified" : "failed", lane ? "lane recorded closed" : "lane not registered");
         return lane ? autopilotOutcome(deps, store, lane) : [];
       });

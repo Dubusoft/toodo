@@ -114,6 +114,8 @@ const toTask = (raw: unknown): ToodoTask => {
   if (wait !== null && (!isRecord(wait) || typeof wait.until !== "number" || typeof wait.status !== "string")) return bad(`unreadable wait (#${id})`);
   const autopilot = raw.autopilot ?? false;
   if (typeof autopilot !== "boolean") return bad(`unreadable autopilot (#${id})`);
+  const autopilotAt = raw.autopilotAt ?? null;
+  if (autopilotAt !== null && typeof autopilotAt !== "number") return bad(`unreadable autopilotAt (#${id})`);
   const dueDate = raw.dueDate ?? null;
   if (dueDate !== null && typeof dueDate !== "string") return bad(`unreadable dueDate (#${id})`);
   const milestones = raw.milestones ?? null;
@@ -133,6 +135,7 @@ const toTask = (raw: unknown): ToodoTask => {
     })),
     wait: wait === null ? null : { until: (wait as { until: number }).until, status: (wait as { status: string }).status },
     autopilot, dueDate, pausedAt, waitSetAt: waitSet.length ? Math.max(...waitSet) : null,
+    ...(autopilotAt !== null ? { autopilotAt } : {}),
     ...(completedAt !== null ? { completedAt } : {}),
     ...(notes.length > 0 ? { notes: (notes as Record<string, unknown>[]).map((n) => ({ kind: n.kind as string, body: n.body as string })) } : {}),
   };
