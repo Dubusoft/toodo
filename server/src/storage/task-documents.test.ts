@@ -115,6 +115,12 @@ test("A task with the most documents still takes new bodies for those it has", (
     kind: "documents_full", task: task.id, limit: MAX_TASK_DOCUMENTS,
   });
   expect(put(storage, task, { name: "part 1", body: "Replaced" }).revision).toBe(2);
+  storage.transaction(() => {
+    put(storage, task, { name: "part 2", body: "Reindexed" });
+    expectFailure(() => put(storage, task, { name: "after reindex" }), {
+      kind: "documents_full", task: task.id, limit: MAX_TASK_DOCUMENTS,
+    });
+  }, "immediate");
   expect(storage.listDocuments(task.id)).toHaveLength(MAX_TASK_DOCUMENTS);
   expect(put(storage, storage.createTask(newTask(ws, "Empty"))).revision).toBe(1);
 });

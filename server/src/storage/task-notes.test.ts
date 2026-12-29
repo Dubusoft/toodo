@@ -1,6 +1,7 @@
 import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
 import { BASELINE_SCHEMA_VERSION, initializeSchema, MIGRATIONS, migrate, schemaVersion } from "./database.ts";
+import { taskId } from "../domain/model.ts";
 import { finish, memoryStorage, newTask, stored, workspace } from "./storage-fixtures.ts";
 
 for (const version of [90, 91]) {
@@ -34,6 +35,19 @@ for (const version of [90, 91]) {
 }
 
 const decision = { kind: "decision", body: "Use blue", author: "user", decidedBy: "owner" } as const;
+
+test("a prior search trigger cannot make a missing task or a repeated close succeed", () => {
+  const storage = memoryStorage();
+  const id = storage.createTask(newTask(workspace(storage), "Palette")).id;
+  storage.transaction(() => {
+    const { note } = storage.writeTaskNote(id, decision);
+    expect(() => storage.writeTaskNote(taskId(99), decision)).toThrow("task 99 does not exist");
+    const closed = storage.closeTaskNote(id, note.id, "Withdrawn");
+    storage.writeTaskNote(id, decision);
+    expect(() => storage.closeTaskNote(id, note.id, "Again")).toThrow("already closed");
+    expect(stored(storage, id).notes[0]).toEqual(closed);
+  }, "immediate");
+});
 
 test("replays return the exact decision even after replacement, withdrawal and readoption", () => {
   const storage = memoryStorage();

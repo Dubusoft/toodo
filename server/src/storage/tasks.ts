@@ -135,12 +135,13 @@ export type NewNote = {
 };
 
 function insertNote(db: Database, id: TaskId, note: NewNote, at: number): number {
-  const { changes, lastInsertRowid } = db.run(`INSERT INTO task_notes
+  const written = db.query<{ id: number }, [TaskId, NoteKind, string, number, NoteAuthor, DecidedBy | null, string | null]>(
+    `INSERT INTO task_notes
     (task_id, kind, body, at, author, decided_by, effect_key)
-    SELECT id, ?2, ?3, ?4, ?5, ?6, ?7 FROM tasks WHERE id = ?1`,
-    [id, note.kind, note.body, at, note.author, note.decidedBy ?? null, note.effectKey ?? null]);
-  if (changes === 0) throw new StorageError({ kind: "task_not_found", task: id });
-  return Number(lastInsertRowid);
+    SELECT id, ?2, ?3, ?4, ?5, ?6, ?7 FROM tasks WHERE id = ?1 RETURNING id`,
+  ).get(id, note.kind, note.body, at, note.author, note.decidedBy ?? null, note.effectKey ?? null);
+  if (written === null) throw new StorageError({ kind: "task_not_found", task: id });
+  return written.id;
 }
 
 /** Automatic note in the transaction that recorded the corresponding task change. */
@@ -198,11 +199,13 @@ export function closeTaskNote(storage: Storage, id: TaskId, noteId: number, text
     if (note.kind === "progress") {
       noteRejected(`progress notes cannot be closed; choose an open blocker or decision from get_task ${id}`);
     }
-    if (note.closedAt !== null) {
+    const written = storage.db.query<Pick<TaskNote, "closedAt" | "closedNote">, [number, string | null, number]>(
+      `UPDATE task_notes SET closed_at = ?, closed_note = ? WHERE id = ? AND closed_at IS NULL
+       RETURNING closed_at AS closedAt, closed_note AS closedNote`,
+    ).get(storage.now(), text, noteId);
+    if (written === null) {
       noteRejected(`note ${noteId} is already closed; use get_task ${id} to see its resolution or add a new note`);
     }
-    const closedAt = storage.now();
-    storage.db.run("UPDATE task_notes SET closed_at = ?, closed_note = ? WHERE id = ?", [closedAt, text, noteId]);
-    return { ...note, closedAt, closedNote: text };
+    return { ...note, ...written };
   }, "immediate");
 }

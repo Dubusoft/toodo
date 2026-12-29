@@ -122,10 +122,10 @@ export function putDocument(storage: Storage, id: TaskId, input: NewDocument): [
     const known = find.get(id, name, source, body);
     if (known?.same === 1) return [documentFromRow(known), false];
     if (known === null) {
-      const { changes } = db.run(`INSERT INTO task_documents (task_id, name, source, body, created_at, updated_at)
-        SELECT ?1, ?2, ?3, ?4, ?5, ?5 WHERE (SELECT count(*) FROM task_documents WHERE task_id = ?1) < ?6`,
-        [id, name, source, body, at, MAX_TASK_DOCUMENTS]);
-      if (changes === 0) throw new StorageError({ kind: "documents_full", task: id, limit: MAX_TASK_DOCUMENTS });
+      const written = db.query(`INSERT INTO task_documents (task_id, name, source, body, created_at, updated_at)
+        SELECT ?1, ?2, ?3, ?4, ?5, ?5 WHERE (SELECT count(*) FROM task_documents WHERE task_id = ?1) < ?6
+        RETURNING id`).get(id, name, source, body, at, MAX_TASK_DOCUMENTS);
+      if (written === null) throw new StorageError({ kind: "documents_full", task: id, limit: MAX_TASK_DOCUMENTS });
     } else {
       db.run("UPDATE task_documents SET body = ?2, revision = revision + 1, updated_at = ?3 WHERE id = ?1",
         [known.id, body, at]);

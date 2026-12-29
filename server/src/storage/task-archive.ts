@@ -92,7 +92,7 @@ export function deleteTask(storage: Storage, id: TaskId): void {
     const dependents = db.query<{ task_id: number }, [TaskId]>(
       "SELECT task_id FROM task_dependencies WHERE depends_on_id = ?",
     ).all(id);
-    if (db.run("DELETE FROM tasks WHERE id = ?1", [id]).changes === 0) {
+    if (db.query("DELETE FROM tasks WHERE id = ?1 RETURNING id").get(id) === null) {
       throw new StorageError({ kind: "task_not_found", task: id });
     }
     const at = storage.now();
