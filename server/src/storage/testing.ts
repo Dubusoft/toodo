@@ -30,10 +30,12 @@ export function insertReviewSnapshot(db: Database, snapshot: StoredReviewSnapsho
   const { lastInsertRowid } = db.run(
     `INSERT INTO review_snapshots (title, period, from_day, to_day, time_zone, workspace_id, label, start_at, end_at,
          created_at, entry_count, entries, workspaces, markdown, csv)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CAST(? AS TEXT))`,
     [
       info.title, info.period, info.from, info.to, info.timeZone, info.workspaceId, info.label, info.startAt, info.endAt,
-      at, info.entryCount, entries, workspaces, markdown, csv,
+      at, info.entryCount, entries, workspaces, markdown,
+      // As bytes: `bun:sqlite` drops the leading byte order mark of a string it binds, and older servers saved it.
+      new TextEncoder().encode(csv),
     ],
   );
   return { ...info, id: Number(lastInsertRowid), createdAt: at };

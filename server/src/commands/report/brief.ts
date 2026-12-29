@@ -4,20 +4,11 @@
 
 import type { ReviewEntry } from "../../../../src/lib/api.ts";
 import { OUTCOMES } from "../../domain/review.ts";
-import { trim } from "../../domain/rust.ts";
 import type { StoredSummary } from "../../storage/review-summaries.ts";
 import { addDays, midnight, readDay } from "./calendar.ts";
+import { conclusion } from "./conclusion.ts";
 import { oneLine, outcomeLabel, typeName } from "./format.ts";
 import type { Report } from "./report.ts";
-
-const SENTENCES = new Intl.Segmenter("en", { granularity: "sentence" });
-
-/** The first sentence of the first line of the Markdown `note` that is not blank or a heading; empty without one. */
-function firstSentence(note: string): string {
-  const line = note.split("\n").map(trim).find((text) => text !== "" && !/^#{1,6}\s/.test(text)) ?? "";
-  const [first] = SENTENCES.segment(line.replace(/^(?:[-*+>]|\d+\.)\s+/, ""));
-  return first === undefined ? "" : trim(first.segment);
-}
 
 /** The tasks of `entries` under their outcomes, with the first sentence of their notes when `notes` is set. */
 function taskLines(report: Report, entries: readonly ReviewEntry[], notes: boolean): string[] {
@@ -32,7 +23,7 @@ function taskLines(report: Report, entries: readonly ReviewEntry[], notes: boole
         ...(severalWorkspaces ? [report.workspace(task)] : []),
         ...(task.resolution === "not_adopted" ? ["not adopted"] : []),
       ];
-      const note = notes ? firstSentence(task.completionNote ?? "") : "";
+      const note = notes ? conclusion(task) : "";
       lines.push(
         `- #${task.id} [${typeName(task.taskType)}] ${task.title}${details.length > 0 ? ` (${details.join(", ")})` : ""}${note === "" ? "" : `: ${note}`}`,
       );

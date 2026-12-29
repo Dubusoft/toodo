@@ -5,6 +5,7 @@ import type { ReviewEntry, ReviewSummary, Task } from "../../../../src/lib/api.t
 import { OUTCOMES } from "../../domain/review.ts";
 import { addDays, midnight, readDay, yearMonth, zoned } from "./calendar.ts";
 import type { TimeZone } from "./calendar.ts";
+import { conclusion } from "./conclusion.ts";
 import {
   activeSeconds,
   estimatedSeconds,
@@ -170,8 +171,8 @@ export class Report {
     details.push(...pullRequestRefs(task.refs));
     if (entry.pullRequest !== null) details.push(pullRequestStats(entry.pullRequest));
     lines.push(`- [${typeName(task.taskType)}] ${task.title} (${details.join(", ")})`);
-    const note = nonEmpty(task.completionNote);
-    if (note !== null) lines.push(`  - ${notAdopted ? "Conclusion" : "Note"}: ${oneLine(note)}`);
+    const concluded = conclusion(task);
+    if (concluded !== "") lines.push(`  - Conclusion: ${concluded}`);
     const active = activeSeconds(task.timeline, this.now);
     const waiting = waitingSeconds(task.timeline, this.now);
     if (active !== null && waiting !== null) {
