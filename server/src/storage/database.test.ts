@@ -716,6 +716,36 @@ describe("schema creation and migrations", () => {
     }
   });
 
+  test("version 91 adds task documents to a version 90 database, searched apart from the tasks", () => {
+    const old = new Database(path, { create: true, strict: true });
+    initializeSchema(old, 0, MIGRATIONS.slice(0, 34));
+    expect(schemaVersion(old)).toBe(90);
+    old.run("INSERT INTO workspaces (id, name) VALUES (1, 'toodo')");
+    old.run("INSERT INTO tasks (id, workspace_id, type, title, status) VALUES (4, 1, 'feat', 'Fix login', 'planned')");
+    old.close();
+
+    const db = openWriter(path);
+    try {
+      expect(schemaVersion(db)).toBe(SCHEMA_VERSION);
+      const matches = (index: string, word: string) =>
+        db.query(`SELECT rowid FROM ${index} WHERE ${index} MATCH ?`).values(word).flat();
+      const add = () => db.run(`INSERT INTO task_documents (id, task_id, name, body, created_at, updated_at)
+        VALUES (7, 4, 'report', 'Session expired', 5, 5)`);
+      add();
+      expect(db.query("SELECT source, revision FROM task_documents").all()).toEqual([{ source: "", revision: 1 }]);
+      expect(matches("task_document_search", "expired")).toEqual([7]);
+      expect(matches("task_search", "expired")).toEqual([]);
+      expect(matches("task_search", "login")).toEqual([4]);
+      expect(() => db.run(`INSERT INTO task_documents (task_id, name, body, created_at, updated_at)
+        VALUES (4, 'report', 'Again', 5, 5)`)).toThrow("UNIQUE constraint failed");
+      db.run("DELETE FROM tasks WHERE id = 4");
+      expect(matches("task_document_search", "expired")).toEqual([]);
+      expect(integrityCheck(db)).toEqual(["ok"]);
+    } finally {
+      db.close();
+    }
+  });
+
   test("a migration that leaves a dangling reference is rolled back", () => {
     const db = baseline();
     expect(() =>

@@ -3,6 +3,7 @@ import * as criteria from "./criteria.ts";
 import * as search from "./search.ts";
 import * as archive from "./task-archive.ts";
 import * as dependencies from "./task-dependencies.ts";
+import * as documents from "./task-documents.ts";
 import * as events from "./task-events.ts";
 import * as query from "./task-query.ts";
 import * as status from "./task-status.ts";
@@ -68,6 +69,11 @@ export class Storage {
   readonly setTaskLabels = tasks.setTaskLabels.bind(null, this);
   readonly setTaskRefs = tasks.setTaskRefs.bind(null, this);
   readonly addTaskNote = tasks.addTaskNote.bind(null, this);
+
+  readonly putDocument = documents.putDocument.bind(null, this);
+  readonly readDocument = documents.readDocument.bind(null, this);
+  readonly listDocuments = documents.listDocuments.bind(null, this);
+  readonly searchDocuments = documents.searchDocuments.bind(null, this);
 
   readonly archiveTask = archive.archiveTask.bind(null, this);
   readonly moveTask = archive.moveTask.bind(null, this);

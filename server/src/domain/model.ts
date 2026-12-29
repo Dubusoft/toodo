@@ -7,6 +7,7 @@ import type { TaskEvent } from "./timeline.ts";
 
 export type WorkspaceId = number & { readonly __brand: "WorkspaceId" };
 export type TaskId = number & { readonly __brand: "TaskId" };
+export type DocumentId = number & { readonly __brand: "DocumentId" };
 
 export function workspaceId(id: number): WorkspaceId {
   return id as WorkspaceId;
@@ -14,6 +15,10 @@ export function workspaceId(id: number): WorkspaceId {
 
 export function taskId(id: number): TaskId {
   return id as TaskId;
+}
+
+export function documentId(id: number): DocumentId {
+  return id as DocumentId;
 }
 
 export type Workspace = {
@@ -52,6 +57,31 @@ export type TaskNote = {
   readonly body: string;
   /** Time the note was left, in seconds since the Unix epoch. */
   readonly at: number;
+};
+
+/** A long text a task produced, such as a report, without its body. A task has one document per name and source. */
+export type TaskDocument = {
+  readonly id: DocumentId;
+  readonly taskId: TaskId;
+  readonly name: string;
+  /** Where the document comes from, e.g. `lane:<key>`; empty when it has no source. */
+  readonly source: string;
+  /** 1 for the first body, one more with each body that replaced it. */
+  readonly revision: number;
+  /** Length of the body in characters (Unicode code points). */
+  readonly length: number;
+  /** Seconds since the Unix epoch. */
+  readonly createdAt: number;
+  /** Time the current body was stored, in seconds since the Unix epoch. */
+  readonly updatedAt: number;
+};
+
+/** A part of a document's body. */
+export type TaskDocumentPart = {
+  readonly document: TaskDocument;
+  readonly text: string;
+  /** The offset the rest of the body starts at, `null` when nothing follows `text`. */
+  readonly nextOffset: number | null;
 };
 
 export type Task = {

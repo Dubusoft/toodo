@@ -38,11 +38,12 @@ export const IMPORTED_TABLES: readonly (readonly [string, Columns])[] = [
   ["task_criteria", { id: null, task_id: "task_id + {t}" }],
   ["task_labels", { task_id: "task_id + {t}" }],
   ["task_refs", { task_id: "task_id + {t}" }],
+  ["task_documents", { id: null, task_id: "task_id + {t}" }],
 ];
 
 /**
- * Tables that are deliberately left out, see the module comment. `task_search` is filled
- * by the triggers on the imported tables.
+ * Tables that are deliberately left out, see the module comment. `task_search` and
+ * `task_document_search` are filled by the triggers on the imported tables.
  */
 export const SKIPPED_TABLES: readonly string[] = [
   "devices",
@@ -64,6 +65,7 @@ export const SKIPPED_TABLES: readonly string[] = [
   "chat_deleted_messages",
   "chat_search",
   "task_search",
+  "task_document_search",
   "settings",
   "review_snapshots",
   "review_summaries",

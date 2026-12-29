@@ -85,6 +85,12 @@ export type StorageFailure =
   /** The upload is on a message or a task already, or was uploaded by the other side of the chat. */
   | { readonly kind: "chat_attachment_not_free"; readonly attachment: number }
   | { readonly kind: "task_attachment_not_found"; readonly task: number; readonly attachment: number }
+  /** The document does not exist, or its task is archived. */
+  | { readonly kind: "document_not_found"; readonly document: number }
+  /** The document cannot be stored, as `problem` says, with what to change. */
+  | { readonly kind: "document_invalid"; readonly problem: string }
+  /** The task has `limit` documents, the most it keeps; those it has can still be replaced. */
+  | { readonly kind: "documents_full"; readonly task: number; readonly limit: number }
   | { readonly kind: "device_not_found"; readonly device: number }
   /** The device has not subscribed to push notifications. */
   | { readonly kind: "push_subscription_not_found"; readonly device: number }
@@ -210,6 +216,12 @@ function describe(failure: StorageFailure): string {
       return `chat attachment ${failure.attachment} is attached to a message or a task already or was uploaded by the other side of the chat; upload the file again`;
     case "task_attachment_not_found":
       return `attachment ${failure.attachment} is not attached to task ${failure.task}; get_task lists the task's attachments`;
+    case "document_not_found":
+      return `document ${failure.document} does not exist or its task is archived; take document ids from the task's list of documents, and restore an archived task first`;
+    case "document_invalid":
+      return `the document was not stored: ${failure.problem}`;
+    case "documents_full":
+      return `task ${failure.task} has ${failure.limit} documents already, the most a task keeps; replace one of them by sending its exact name and source, as the task's list of documents shows them`;
     case "device_not_found":
       return `device ${failure.device} does not exist`;
     case "push_subscription_not_found":

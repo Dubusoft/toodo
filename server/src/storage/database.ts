@@ -485,6 +485,30 @@ export const MIGRATIONS: readonly string[] = [
     written_at INTEGER NOT NULL
   );
   CREATE UNIQUE INDEX review_summaries_period ON review_summaries (coalesce(workspace_id, 0), from_day, to_day);`,
+  // 91: documents, the long texts a task produced, one per name and source (such as `lane:<key>`, empty when it has
+  // none), and an index of their own to search them, kept by triggers. A document's revision counts its bodies.
+  `CREATE TABLE task_documents (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    task_id INTEGER NOT NULL REFERENCES tasks (id) ON DELETE CASCADE,
+    name TEXT NOT NULL CHECK (trim(name) <> ''),
+    source TEXT NOT NULL DEFAULT '',
+    body TEXT NOT NULL CHECK (trim(body) <> ''),
+    revision INTEGER NOT NULL DEFAULT 1 CHECK (revision > 0),
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    UNIQUE (task_id, name, source)
+  );
+  CREATE VIRTUAL TABLE task_document_search USING fts5 (name, body, tokenize = 'trigram');
+  CREATE TRIGGER task_document_search_inserted AFTER INSERT ON task_documents BEGIN
+    INSERT INTO task_document_search (rowid, name, body) VALUES (NEW.id, NEW.name, NEW.body);
+  END;
+  CREATE TRIGGER task_document_search_updated AFTER UPDATE OF name, body ON task_documents BEGIN
+    DELETE FROM task_document_search WHERE rowid = OLD.id;
+    INSERT INTO task_document_search (rowid, name, body) VALUES (NEW.id, NEW.name, NEW.body);
+  END;
+  CREATE TRIGGER task_document_search_deleted AFTER DELETE ON task_documents BEGIN
+    DELETE FROM task_document_search WHERE rowid = OLD.id;
+  END;`,
 ];
 
 /** The schema version this server reads and writes. */

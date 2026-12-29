@@ -104,6 +104,30 @@ test("imports next to the data here with ids after every used one", () => {
   expect(insertTask(server, site, "Next task")).toBe(5);
 });
 
+test("documents move along with their task, get new ids, and can be searched", () => {
+  const server = openMemoryDatabase();
+  const document = `INSERT INTO task_documents (task_id, name, source, body, revision, created_at, updated_at)
+    VALUES (1, 'report', 'lane:x', '`;
+  insertTask(server, insertWorkspace(server, "Existing"), "Existing work");
+  server.run(`${document}Kept here', 1, 1, 1)`);
+
+  importBackup(
+    server,
+    staged((other) => {
+      desktopData(other);
+      other.run(`${document}Brought along', 3, 5, 9)`);
+    }),
+  );
+
+  expect(server.query("SELECT * FROM task_documents ORDER BY id").all()).toEqual([
+    { id: 1, task_id: 1, name: "report", source: "lane:x", body: "Kept here", revision: 1, created_at: 1, updated_at: 1 },
+    { id: 2, task_id: 2, name: "report", source: "lane:x", body: "Brought along", revision: 3, created_at: 5, updated_at: 9 },
+  ]);
+  expect(server.query("SELECT rowid FROM task_document_search WHERE task_document_search MATCH 'brought'").all()).toEqual([
+    { rowid: 2 },
+  ]);
+});
+
 test("a backup that holds guidelines adds its workspaces and tasks and no guideline", () => {
   const server = openMemoryDatabase();
 
@@ -225,7 +249,7 @@ test("every table is imported or deliberately skipped", () => {
     .query<{ name: string }, []>(
       `SELECT name FROM sqlite_master WHERE type = 'table'
        AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 'task_search_%'
-       AND name NOT LIKE 'chat_search_%'`,
+       AND name NOT LIKE 'chat_search_%' AND name NOT LIKE 'task_document_search_%'`,
     )
     .all()
     .map((row) => row.name)
