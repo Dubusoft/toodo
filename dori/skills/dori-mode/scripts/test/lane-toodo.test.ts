@@ -473,13 +473,13 @@ test("laneFollowUps reads the follow-up lines of a lane's summary.md, gives none
   const stateDir = join(root, "state"), out = laneOutputDir(stateDir, "ap-1-1");
   const errors = spyOn(console, "error").mockImplementation(() => {});
   try {
-    expect(laneFollowUps(stateDir, "ap-1-1", "English")).toEqual([]);
+    expect(laneFollowUps(stateDir, { key: "ap-1-1" }, "English")).toEqual([]);
     expect(errors).not.toHaveBeenCalled();
     mkdirSync(out, { recursive: true });
     writeFileSync(join(out, LANE_SUMMARY_NAME), [
       "what: Fixed the sort order", "follow-up: Add paging to the results | The list gets long", "follow-up: Revisit ap-1-1 later | It may regress",
     ].join("\n"));
-    expect(laneFollowUps(stateDir, "ap-1-1", "English")).toEqual([{ what: "Add paging to the results", why: "The list gets long" }]);
+    expect(laneFollowUps(stateDir, { key: "ap-1-1" }, "English")).toEqual([{ what: "Add paging to the results", why: "The list gets long" }]);
     expect(errors.mock.calls.map(([line]) => String(line))).toEqual([expect.stringMatching(/^LANE_FOLLOW_UPS_SKIPPED ap-1-1: follow-up\.what EXEC_DETAIL: lane key/)]);
   } finally { errors.mockRestore(); }
 });

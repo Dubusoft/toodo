@@ -496,10 +496,15 @@ const readLaneSummaryText = (stateDir: string, key: string, skipped: string): st
 };
 
 /**
- * The follow-up work lane `key` suggested in its summary.md (owner-post.ts parseLaneFollowUps), checked like laneSummary.
+ * The follow-up work `lane` suggested in its summary.md (owner-post.ts parseLaneFollowUps), checked like laneSummary; none
+ * once a post of the lead's settled them (Lane.followUpsSettled), so nothing is offered to the owner twice.
  * A missing file gives none silently; an unreadable file, and each line dropped, logs LANE_FOLLOW_UPS_SKIPPED. Never throws.
  */
-export const laneFollowUps = (stateDir: string, key: string, language: string | undefined, ctx: CheckContext = {}): FollowUp[] => {
+export const laneFollowUps = (
+  stateDir: string, lane: Pick<Lane, "key" | "followUpsSettled">, language: string | undefined, ctx: CheckContext = {},
+): FollowUp[] => {
+  if (lane.followUpsSettled) return [];
+  const { key } = lane;
   const text = readLaneSummaryText(stateDir, key, "LANE_FOLLOW_UPS_SKIPPED");
   if (text === undefined) return [];
   const { followUps, dropped } = parseLaneFollowUps(text, language, { ...ctx, laneKeys: [key, ...(ctx.laneKeys ?? [])] });

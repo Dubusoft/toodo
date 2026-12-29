@@ -197,6 +197,11 @@ export type Lane = {
     /** For a `result` status: the stage and checks of the post that set it, so a reader can word it in its language. */
     readonly state?: { readonly stage: string; readonly checks?: string };
   };
+  /**
+   * A post the lead wrote offered follow-up work or declined it (`--follow-up none`): that is settled, so no later post
+   * of the supervisor's offers what the lane's summary.md suggests (lane-toodo.ts laneFollowUps).
+   */
+  readonly followUpsSettled?: true;
   /** Launched behind `laneSandbox.command` (every local `dori launch` that the sandbox fits, or `--sandbox`); recovery relaunches it the same way. */
   readonly sandbox?: true;
   /** The runner-config `grants` names the lane was launched with (`--grant`); recovery relaunches it with the same ones. */

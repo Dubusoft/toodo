@@ -550,7 +550,7 @@ test("readers use mapped lane bytes and exclude lead reports and media", async (
     file("summary.md", "follow-up: Add paging to the results | The list gets long")]), f.options);
   expect(laneReportFile(f.stateDir, key)).toBe(join(f.target, "report.lane.md"));
   expect(existsSync(laneNotAdoptedFile(f.stateDir, key))).toBe(false);
-  expect(laneFollowUps(f.stateDir, key, "English")).toEqual([{ what: "Add paging to the results", why: "The list gets long" }]);
+  expect(laneFollowUps(f.stateDir, { key }, "English")).toEqual([{ what: "Add paging to the results", why: "The list gets long" }]);
   expect(laneOutputFiles(f.stateDir, key).map((f) => Buffer.from(f.data).toString())).toEqual(["image"]);
   expect(laneTaskFiles(f.stateDir, key).map((f) => f.name)).toEqual(["report.md", "shot.png"]);
   await installLaneReports(f.stateDir, key, output([file("not-adopted.md")], 2), f.options);
