@@ -3,7 +3,7 @@ import { basename, dirname, join } from "node:path";
 
 import {
   attemptReleased, autopilotLaneKey, depSatisfied, laneKeyOf, LAUNCH_ACTION, ledgerRows, ledgerState, OWNER_REF, OWNER_REF_UNVERIFIED_FIX,
-  ownerRefFailureText, ownerWordUnverified, rearmedThrough, releaseAttempt,
+  ownerEndedAtOf, ownerRefFailureText, ownerWordUnverified, rearmedThrough, releaseAttempt,
 } from "./autopilot.ts";
 import { isRecord } from "./guards.ts";
 import { blogCheck } from "./autopilot-blog.ts";
@@ -230,6 +230,12 @@ const finish = async (deps: ExecutorDeps, row: Operation): Promise<ExecutorResul
   const state = outcome === "launched" ? "verified" : outcome === "ambiguous" ? "ambiguous" : "failed";
   const reservationId = `${row.lane}/${LAUNCH_ACTION}/${row.target}`;
   const detail = data.reasons?.join(", ") ?? outcome;
+  // The owner ended the lane while it started: its close already settled the attempt and stopped the task.
+  const attempt = deps.store.get(reservationId);
+  if (attempt && ownerEndedAtOf(attempt) !== undefined) {
+    settleOperation(deps.store, deps.now(), row.id, state, detail);
+    return resultOf(data, outcome);
+  }
   const released = outcome === "review" && prerequisiteOnly(data.reasons);
   const settled = await perform(deps.store, deps.now, step(row, "settle", { laneKey: data.laneKey, reservationId, state, base: data.contract.base }),
     async () => {

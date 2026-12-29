@@ -12,7 +12,7 @@ import { LaneOpsError, machineRunner, type StartInput } from "./lane-ops.ts";
 import { startLaneTask } from "./lane-toodo.ts";
 import type { LanePolicy } from "./autopilot-plan.ts";
 import { writeFileAtomic } from "./durable-write.ts";
-import { LANE_KEY, type Lane, type LaneMode } from "./registry.ts";
+import { LANE_KEY, type Lane, type LaneMode, statusOf } from "./registry.ts";
 import { iso } from "./run.ts";
 import { browserMachines, runnerBrowser, runnerWorktreeRoot } from "./runner/hub.ts";
 import { laneCwdRefusal, laneRoot } from "./runner/policy.ts";
@@ -653,8 +653,9 @@ export const launchLane = async (deps: FlowDeps, input: LaunchInput, existing?: 
     const lane: Lane = { ...draft, ...(result.model ? { model: result.model } : {}), ...(!dir && result.cwd ? (input.machine ? { remoteCwd: result.cwd } : { cwd: result.cwd, cwdOrigin: "runner" as const }) : {}), fileRun: prepared.files.run, pendingFileRun: undefined, pane: result.pane, ...(result.tab ? { tab: result.tab } : {}) };
     const committed = await commitLaunched(deps, lane, existing, token, prepared);
     // A fresh task lane starts its task; a relaunch keeps its link, an internal lane serves another lane's task, and a
-    // web-manual lane is linked by the core once its idle start is confirmed (manual-start.ts), never here.
-    const linked = existing || input.kind !== "task" ? undefined : await startLaneTask(deps, committed, input.task);
+    // web-manual lane is linked by the core once its idle start is confirmed (manual-start.ts), never here. A lane its
+    // owner ended while it started has already stopped its task.
+    const linked = existing || input.kind !== "task" || statusOf(committed) === "closed" ? undefined : await startLaneTask(deps, committed, input.task);
     return {
       lane: linked ? (await deps.registry.read(committed.key)) ?? committed : committed,
       notes: linked ? [...notes, linked] : notes, startup: startupLine(input.key, result.pane, result.startup),

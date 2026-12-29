@@ -66,6 +66,19 @@ test("a launch starts the lane through its runner and registers the pane and tab
   expect(r.startup).toBe("STARTUP_OK pane-lane w:p3");
 });
 
+test("a lane its owner ends while it starts stays closed and does not start its task again", async () => {
+  const d = deps();
+  expect((await launchLane(d, input({ cwd: wt }))).notes).toContainEqual(expect.stringContaining("LANE_TASK_LINK"));
+  const start: typeof d.ops.start = async (s) => {
+    const started = await d.ops.start(s);
+    await d.registry.patch(s.key, { status: "closed", closedAt: new Date(T0).toISOString() });
+    return started;
+  };
+  const r = await launchLane({ ...d, ops: { ...d.ops, start } }, input({ key: "ended-lane", cwd: wt }));
+  expect(r.notes).not.toContainEqual(expect.stringContaining("LANE_TASK_LINK"));
+  expect((await d.registry.read("ended-lane"))?.status).toBe("closed");
+});
+
 test("a sandboxed local lane reaches the runner as lane.start with agentProfile sandboxed, and the returned pane is recorded", async () => {
   const base = deps();
   const calls: { label: string; type: string; body: Record<string, unknown> }[] = [];

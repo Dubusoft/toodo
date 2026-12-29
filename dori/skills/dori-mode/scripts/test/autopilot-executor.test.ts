@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
-import { autopilotLaneKey, DEFAULT_AUTOPILOT, ledgerRows, ledgerState, type ToodoTask } from "../src/autopilot.ts";
+import { autopilotLaneKey, DEFAULT_AUTOPILOT, ledgerRows, ledgerState, markOwnerEnd, settleLaneOutcome, type ToodoTask } from "../src/autopilot.ts";
 import {
   type ExecutorDeps, type ExecutorResult, LAUNCH_READBACK_GRACE_MS, liveExecutorDeps, reconcileExecutions, runExecutor, SANDBOX_RETRY_DELAY_MS, SANDBOX_START_ATTEMPTS,
 } from "../src/autopilot-executor.ts";
@@ -1079,6 +1079,38 @@ test("a failed execution the owner paused stays done; once a wait set after the 
   const again = harness(task({ pausedAt, waitSetAt: pausedAt }), 2);
   expect(await runExecutor(again.fresh(), [12])).toEqual([{ taskId: 12, laneKey: "ap-12-2", kind: "launched" }]);
   expect(ledgerRows(store).filter((op) => op.action === "autopilot-launch").map((op) => [op.target, op.state])).toEqual([["1", "failed"], ["2", "verified"]]);
+});
+
+for (const startup of ["STARTUP_OK", "STARTUP_UNCONFIRMED"]) {
+  test(`a lane its owner ends while it starts keeps its settled attempt on ${startup}, with nothing for the lead`, async () => {
+    const h = harness(), deps = h.fresh();
+    await runExecutor({ ...deps, admit: async (launch, placed) => {
+      const launched = await deps.admit(launch, placed);
+      settleLaneOutcome(store, T0, KEY, "ended by its owner", true);
+      markOwnerEnd(store, T0, 12);
+      return launched.kind === "launched" ? { ...launched, startup } : launched;
+    } }, [12]);
+    expect(ledgerRows(store).map((op) => [op.state, op.detail])).toEqual([["failed", `lane ${KEY} closed without finishing: ended by its owner`]]);
+    expect([h.calls.notify, h.calls.blocker, h.calls.pause]).toEqual([0, 0, 0]);
+    expect(store.list({ states: ["planned", "attempted"] })).toEqual([]);
+  });
+}
+
+test("ending the lane and marking the task again launches exactly one attempt each time, and nothing before it is marked", async () => {
+  expect((await runExecutor(harness().fresh(), [12]))[0]?.kind).toBe("launched");
+  for (const round of [1, 2, 3, 4]) {
+    const at = T0 + round * 60_000, pausedAt = at / 1000;
+    markOwnerEnd(store, at, 12);
+    settleLaneOutcome(store, at, `ap-12-${round}`, "ended by its owner", true);
+    const unmarked = harness(task({ pausedAt, autopilot: false, description: `round ${round}` }), round + 1);
+    await runExecutor(unmarked.fresh(), [12]);
+    expect(unmarked.calls.launch).toBe(0);
+    const marked = harness(task({ pausedAt, autopilotAt: pausedAt + 10 }), round + 1);
+    expect(await runExecutor(marked.fresh(), [12])).toEqual([{ taskId: 12, laneKey: `ap-12-${round + 1}`, kind: "launched" }]);
+    await runExecutor(marked.fresh(), [12]);
+    expect(marked.calls.launch).toBe(1);
+  }
+  expect(ledgerRows(store).filter((op) => op.action === "autopilot-launch").map((op) => op.target)).toEqual(["1", "2", "3", "4", "5"]);
 });
 
 test("the live launch read-back takes the runner's lane.started over a later failed lane.start answer when the lane holds its pane", async () => {

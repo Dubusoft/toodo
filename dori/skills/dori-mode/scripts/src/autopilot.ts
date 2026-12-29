@@ -30,9 +30,11 @@ import { QUOTA_PROVIDER_IDS } from "./quota-providers.ts";
  *   the task, so its next launch is attempt n+1.
  * The owner's word also reaches the predicate through the Toodo task itself (ownerSignal): a task paused after its latest
  * attempt holds, and once a wait set after that pause ends, the attempt counts as covered without a re-arm row.
- * A failed attempt is also covered once the task's contract changed since its reservation (its description, refs other
- * than `lane:` or criteria no longer match the row's fingerprint), up to AUTO_RETRY_LIMIT attempts since the owner's last
- * re-arm: the cause of the failure was fixed, so autopilot retries it by itself.
+ * When the owner ends a lane of the task, its latest attempt gets `ownerEndedAt` (ms, markOwnerEnd). Only the owner
+ * releases such an attempt: marking the task for autopilot again covers it, and a changed contract does not.
+ * Any other failed attempt is also covered once the task's contract changed since its reservation (its description, refs
+ * other than `lane:` or criteria no longer match the row's fingerprint), up to AUTO_RETRY_LIMIT attempts since the
+ * owner's last re-arm: the cause of the failure was fixed, so autopilot retries it by itself.
  */
 
 export { LAUNCH_ACTION, REARM_ACTION };
@@ -123,6 +125,8 @@ export type ToodoTask = {
   readonly wait: { readonly until: number; readonly status: string } | null;
   /** Marked for autopilot in toodo. */
   readonly autopilot: boolean;
+  /** Seconds: since when it is marked; absent while it is not. */
+  readonly autopilotAt?: number;
   /** `YYYY-MM-DD`, or null when the task has no due date. */
   readonly dueDate: string | null;
   /** Seconds: the latest move back to `planned` after work started (a pause, a wait's pause or a reopen); null when none since the latest start. */
@@ -235,13 +239,20 @@ const ownerSignal = (task: ToodoTask, attemptAt: number): OwnerSignal | undefine
 };
 
 /**
- * `through` is the highest attempt number the owner covered: by a re-arm, or the latest attempt once ownerSignal
- * released it. `attempts` and `ambiguous` count only the attempts above it; `live` counts every attempt; `last` is the
- * highest attempt number taken or covered (0: none), so the next attempt is `last + 1`. `signal` is ownerSignal against
- * the latest attempt above the re-arm, present only when the task was given and it has one. `changed` is set when that
- * latest attempt failed and the task's contract changed since its reservation, so it counts as covered (`through` is
- * its number); `retryLimit` when the contract changed but AUTO_RETRY_LIMIT attempts were taken since the last re-arm,
- * so it stays uncovered.
+ * Whether the owner marked `task` for autopilot again after ending its lane at `endedAt` (ms), with no pause since. The
+ * end took the mark off, so a mark from the same second is a new one.
+ */
+const markedAgain = (task: ToodoTask, endedAt: number): boolean =>
+  task.autopilotAt !== undefined && task.autopilotAt >= Math.floor(endedAt / 1000) && task.autopilotAt >= (task.pausedAt ?? 0);
+
+/**
+ * `through` is the highest attempt number the owner covered: by a re-arm, or the latest attempt once ownerSignal or
+ * markedAgain released it. `attempts` and `ambiguous` count only the attempts above it; `live` counts every attempt;
+ * `last` is the highest attempt number taken or covered (0: none), so the next attempt is `last + 1`. `signal` is
+ * ownerSignal against the latest attempt above the re-arm (`released` too when markedAgain), present only when the task
+ * was given and it has one. `changed` is set when that latest attempt failed and the task's contract changed since its
+ * reservation, so it counts as covered (`through` is its number); `retryLimit` when the contract changed but
+ * AUTO_RETRY_LIMIT attempts were taken since the last re-arm, so it stays uncovered.
  */
 type LedgerState = {
   readonly attempts: number; readonly last: number; readonly through: number; readonly ambiguous: boolean; readonly live: boolean;
@@ -302,6 +313,14 @@ export const attemptReleased = (op: Operation): boolean => {
     const data = JSON.parse(op.data ?? "") as unknown;
     return isRecord(data) && data.released === "prerequisite-open";
   } catch { return false; }
+};
+
+/** When the owner ended a lane of the task after launch attempt `op` (`data.ownerEndedAt`, ms), else undefined. */
+export const ownerEndedAtOf = (op: Operation): number | undefined => {
+  try {
+    const data = JSON.parse(op.data ?? "") as unknown;
+    return isRecord(data) && typeof data.ownerEndedAt === "number" ? data.ownerEndedAt : undefined;
+  } catch { return undefined; }
 };
 
 /** The data of launch attempt `op` marked released (attemptReleased), keeping the rest of it. */
@@ -424,6 +443,16 @@ export const markLaneToodo = (store: OperationStore, now: number, laneKey: strin
   return true;
 };
 
+/**
+ * Records on the latest launch attempt of `taskId`, if it has one, that the owner ended a lane of the task at `now`,
+ * whether the attempt launched that lane or a manual start did.
+ */
+export const markOwnerEnd = (store: OperationStore, now: number, taskId: number): void => {
+  const op = rowsOf(ledgerRows(store), taskId).sort((a, b) => Number(b.target) - Number(a.target))[0];
+  if (!op) return;
+  store.put({ ...op, data: JSON.stringify({ ...(JSON.parse(op.data ?? "{}") as Record<string, unknown>), ownerEndedAt: now }) });
+};
+
 /** A task whose autopilot lane closed at least the follow-up window ago while the task is still not done (autopilot-tick.ts unfinishedLine). */
 export type UnfinishedAttempt = {
   readonly taskId: number; readonly laneKey: string; readonly attempt: number; readonly outcome: "done" | "failed";
@@ -504,7 +533,8 @@ export const waitedTaskIds = (waits: readonly Pick<Wait, "key" | "note" | "outco
 /**
  * The ledger of `taskId`. With its Toodo `task`, the latest attempt is covered when it failed and the task's contract
  * changed since its reservation (below AUTO_RETRY_LIMIT attempts since the re-arm; this wins over the supervisor's own
- * pause of a cancelled lane's task), or when a pause and an ended wait followed it (ownerSignal).
+ * pause of a cancelled lane's task), or when a pause and an ended wait followed it (ownerSignal). Once the owner ended
+ * the task's lane, a changed contract no longer covers it; marking the task for autopilot again does (markedAgain).
  */
 export const ledgerState = (rows: readonly Operation[], taskId: number, openLanes: ReadonlySet<string>, task?: ToodoTask): LedgerState => {
   const all = rowsOf(rows, taskId);
@@ -512,11 +542,13 @@ export const ledgerState = (rows: readonly Operation[], taskId: number, openLane
   const mine = all.filter((op) => !attemptReleased(op));
   const rearmed = rearmedThrough(rows, taskId);
   const latest = mine.filter((op) => Number(op.target) > rearmed).sort((a, b) => Number(b.target) - Number(a.target))[0];
-  const fingerprint = task && latest?.state === "failed" ? fingerprintOf(latest) : undefined;
+  const endedAt = latest && ownerEndedAtOf(latest);
+  const fingerprint = task && latest?.state === "failed" && endedAt === undefined ? fingerprintOf(latest) : undefined;
   const changed = fingerprint !== undefined && taskFingerprint(task!) !== fingerprint;
   const retryLimit = changed && Number(latest!.target) - rearmed >= AUTO_RETRY_LIMIT;
   const released = changed && !retryLimit;
-  const signal = task && latest && !released ? ownerSignal(task, latest.at) : undefined;
+  const again = task !== undefined && endedAt !== undefined && markedAgain(task, endedAt);
+  const signal = again ? "released" : task && latest && !released ? ownerSignal(task, latest.at) : undefined;
   const through = released || signal === "released" ? Number(latest!.target) : rearmed;
   const counted = mine.filter((op) => Number(op.target) > through);
   return {
@@ -654,7 +686,8 @@ const verdictOf = (taskId: number, found: ReadonlySet<Reason>, siblingChain: rea
  * is REFUSE if any reason is a refusal, else HOLD if any reason holds, else LAUNCH. Reasons come in REFUSE_REASONS then
  * HOLD_REASONS order. Any earlier launch attempt that is not covered refuses. The owner covers it with a re-arm, or by
  * pausing the task and then setting a wait: paused without a wait it holds `paused`, while that wait runs it holds
- * `waiting`, and once the wait ends it judges afresh as attempt n+1. A failed attempt is also covered by itself once the
+ * `waiting`, and once the wait ends it judges afresh as attempt n+1. After ending the task's lane, the owner covers the
+ * attempt by marking the task for autopilot again. Any other failed attempt is also covered by itself once the
  * task's description, refs or criteria change (the cancelled close paused the task, so it reads planned), and the task
  * judges afresh as attempt n+1; after AUTO_RETRY_LIMIT attempts since the last re-arm such a change refuses
  * `retry-limit` instead, until the owner re-arms it.

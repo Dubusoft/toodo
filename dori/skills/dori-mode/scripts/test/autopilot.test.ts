@@ -5,7 +5,7 @@ import { join } from "node:path";
 
 import {
   AUTO_RETRY_LIMIT, autopilotLocalStateKey, candidatesJson, DEFAULT_AUTOPILOT, formatCandidates, type JudgeContext, judge, judgeAll, ledgerRows, ledgerState,
-  markFollowedUp, markLaneToodo, ownerMessageWhy, ownerRefTarget, parseAutopilotConfig, reservedTaskOf, singleHost, taskFingerprint, settleLaneOutcome, type ToodoTask, unfinishedAttempts, waitedTaskIds,
+  markFollowedUp, markLaneToodo, markOwnerEnd, ownerMessageWhy, ownerRefTarget, parseAutopilotConfig, reservedTaskOf, singleHost, taskFingerprint, settleLaneOutcome, type ToodoTask, unfinishedAttempts, waitedTaskIds,
 } from "../src/autopilot.ts";
 import { SqliteOperations, type Operation, type OperationState } from "../src/operations.ts";
 import type { Wait } from "../src/waits.ts";
@@ -311,6 +311,46 @@ test("a contract change after AUTO_RETRY_LIMIT attempts since the last re-arm re
   const rearmedLedger = [...at, rearmed(12, 3), reservedAs(t, 4, "failed")];
   expect(outcome(ctx([fixed], { ledger: rearmedLedger }), 12)).toEqual(["LAUNCH", []]);
   expect(ledgerState(rearmedLedger, 12, new Set(), fixed)).toMatchObject({ attempts: 0, last: 4, through: 4, changed: true });
+});
+
+// The owner ended the lane an hour after the attempt: the core paused the task and took it off autopilot.
+const endedAttempt = (n = 1): Operation => {
+  const row = reservedAs(task(12), n, "failed");
+  return { ...row, data: JSON.stringify({ ...JSON.parse(row.data!) as object, ownerEndedAt: T0 + HOUR + 900 }) };
+};
+const ENDED = SEC + 3600;
+
+test("marking a task for autopilot again after its owner ended its lane launches attempt n+1, from the second of the end on", () => {
+  for (const autopilotAt of [ENDED, ENDED + 60]) {
+    const again = task(12, { pausedAt: ENDED, autopilotAt });
+    expect(outcome(ctx([again], { ledger: [endedAttempt()] }), 12)).toEqual(["LAUNCH", []]);
+    expect(ledgerState([endedAttempt()], 12, new Set(), again)).toMatchObject({ attempts: 0, last: 1, through: 1 });
+  }
+  // Paused before its lane ended, marked again past the retry limit, or marked again with a changed contract: the same.
+  expect(outcome(ctx([task(12, { pausedAt: SEC + 60, autopilotAt: ENDED })], { ledger: [endedAttempt()] }), 12)).toEqual(["LAUNCH", []]);
+  const changed = task(12, { pausedAt: ENDED, autopilotAt: ENDED, description: "do it elsewhere" });
+  expect(outcome(ctx([changed], { ledger: [endedAttempt(1), endedAttempt(2), endedAttempt(3)] }), 12)).toEqual(["LAUNCH", []]);
+  // A wait still holds it.
+  expect(outcome(ctx([task(12, { pausedAt: ENDED, autopilotAt: ENDED, wait: UNTIL })], { ledger: [endedAttempt()] }), 12)).toEqual(["HOLD", ["waiting"]]);
+});
+
+test("a task whose lane its owner ended stays held until it is marked again, even once its contract changes", () => {
+  const description = "do it elsewhere";
+  expect(outcome(ctx([task(12, { pausedAt: ENDED, autopilot: false, description })], { ledger: [endedAttempt()] }), 12)).toEqual(["REFUSE", ["not-flagged", "paused"]]);
+  // The mark from before the end, read before the core took it off.
+  expect(outcome(ctx([task(12, { pausedAt: SEC + 60, autopilotAt: SEC - 60, description })], { ledger: [endedAttempt()] }), 12)).toEqual(["HOLD", ["paused"]]);
+  // Paused by hand after it was marked again.
+  expect(outcome(ctx([task(12, { pausedAt: ENDED + 120, autopilotAt: ENDED + 60 })], { ledger: [endedAttempt()] }), 12)).toEqual(["HOLD", ["paused"]]);
+});
+
+test("marking a task again does not release an attempt whose lane its owner did not end", () => {
+  const again = task(12, { pausedAt: ENDED, autopilotAt: ENDED + 60 });
+  for (const state of ["failed", "verified"] as const) {
+    expect(outcome(ctx([again], { ledger: [reservedAs(task(12), 1, state)] }), 12)).toEqual(["HOLD", ["paused"]]);
+  }
+  expect(outcome(ctx([{ ...again, pausedAt: null }], { ledger: [reservedAs(task(12), 1, "failed")] }), 12)).toEqual(["REFUSE", ["already-attempted"]]);
+  // An attempt that failed after the owner's end answers for itself.
+  expect(outcome(ctx([again], { ledger: [endedAttempt(1), reservedAs(task(12), 2, "failed")] }), 12)).toEqual(["HOLD", ["paused"]]);
 });
 
 test("another task's live lane never holds this one: no autopilot WIP cap", () => {
