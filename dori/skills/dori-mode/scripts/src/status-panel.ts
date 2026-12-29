@@ -95,18 +95,19 @@ const RECENT_CLOSED_BATCH = 50;
  * SUPERVISOR_RECENT_CLOSED_MAX, the latest `closedAt` first (then by key), none of the open keys given. It keeps each
  * archived key's close time, reading only the keys that joined the archive since the last call (and the whole archive
  * again every RECENT_CLOSED_REINDEX_MS), then reads the chosen lanes afresh. A record that is missing, unreadable, open
- * again, or without a valid close time is left out alone; a failed read is logged once, when it is indexed.
+ * again, or without a valid close time is left out alone; a failed read is logged once, when it is indexed. A lane that
+ * only recorded another's session (`records`, session-record.ts) is left out too, before the count is taken.
  */
 export const recentClosedReader = (
   registry: Pick<Registry, "archivedKeys" | "read">,
   now: () => number,
   log: (line: string) => void = (line) => { console.error(line); },
 ): ((open: ReadonlySet<string>) => Promise<Lane[]>) => {
-  // Each archived key's close time in epoch milliseconds, NaN when its record gives none.
+  // Each archived key's close time in epoch milliseconds, NaN when its record gives none or it is a recording lane.
   const closedAt = new Map<string, number>();
   let indexedAt = Number.NEGATIVE_INFINITY;
   const closeTime = (lane: Lane | null): number =>
-    lane && statusOf(lane) === "closed" && lane.closedAt ? Date.parse(lane.closedAt) : Number.NaN;
+    lane && lane.records === undefined && statusOf(lane) === "closed" && lane.closedAt ? Date.parse(lane.closedAt) : Number.NaN;
   const read = async (key: string, quiet: boolean): Promise<Lane | null> => {
     try { return await registry.read(key); } catch (e) {
       if (!quiet) log(`STATUS_PANEL_ARCHIVE_READ_FAILED ${key}: ${message(e)}`);
