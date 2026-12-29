@@ -707,9 +707,12 @@ Shims in `bin\`, all finding Bun through `bun.txt` next to them:
 | cmd.exe | `dori.cmd` |
 | Git Bash / MSYS | `dori` (sh, turns off MSYS path conversion) |
 
-The supervisor drives the task with PowerShell: restart stops the task, kills the trees and starts it; stop disables
-the task first. Stopping the task ends only the headless conhost, so every stop (restart, stop, install, remove,
-`uninstall.ps1`) kills the wrapper by its recorded pid before the runner tree, so it can't bring Bun back.
+The supervisor drives the task with PowerShell and `schtasks.exe`, since Windows refuses CIM (the ScheduledTasks
+cmdlets) and `taskkill` to a standard user signed in over ssh: restart stops the runner and starts the task; stop disables
+the task first. Ending the task ends only the headless conhost, so every stop (restart, stop, install, remove,
+`uninstall.ps1`) then ends the recorded wrapper, so it can't bring Bun back, the shell it started and the runner whose
+pid is in `health`. A process that has not ended after 10 s fails the step: an install then replaces nothing and exits 1,
+so an old runner never stays behind an update that reports success.
 `uninstall.ps1` removes the task and the install, and `-Purge` removes the whole runner dir.
 
 On Windows the runner:

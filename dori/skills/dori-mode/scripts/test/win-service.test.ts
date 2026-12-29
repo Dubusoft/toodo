@@ -2,7 +2,10 @@ import { afterEach, expect, test } from "bun:test";
 import { clearShellModes, machineKind } from "../src/remote-guard.ts";
 import { livenessIo } from "../src/runner/liveness.ts";
 import { RUNNER_DIR_PS1, RUNNER_DIR_SH } from "../../../../../server/src/home/root.ts";
-import { WIN_KILL_RUNNER, remoteRunnerCli, remoteRunnerService } from "../src/runner/service.ts";
+import { WIN_RUNNER_FUNCTIONS, remoteRunnerCli, remoteRunnerService } from "../src/runner/service.ts";
+import { RUNNER_PATHS } from "../src/runner/fs-safety.ts";
+import { windowsInstallScript, windowsTemplates } from "../src/runner/install.ts";
+import { windowsRemoveScript } from "../src/runner/remove.ts";
 import type { Ran, Runner } from "../src/run.ts";
 
 afterEach(() => { clearShellModes(); });
@@ -12,7 +15,6 @@ const decodePs = (command: string): string => {
   if (!m?.[1]) throw new Error(`not an encoded command: ${command}`);
   return Buffer.from(m[1], "base64").toString("utf16le");
 };
-const TASK = "-TaskPath '\\dori\\' -TaskName 'dori-runner'";
 
 test("the POSIX forms are unchanged and stay the default", () => {
   expect(remoteRunnerCli("runner probe --json", "posix")).toBe(remoteRunnerCli("runner probe --json"));
@@ -27,39 +29,32 @@ test("the Windows CLI runs the dori.ps1 shim and passes its exit status on", () 
   expect(decodePs(remoteRunnerCli("runner export-outbox", "windows"))).toBe(`${RUNNER_DIR_PS1}; & (Join-Path $R 'bin\\dori.ps1') runner export-outbox; exit $LASTEXITCODE`);
 });
 
-test("Windows restart stops the task, ends the recorded tree, then starts the task", () => {
+test("Windows restart stops the runner, then starts its task", () => {
   const s = decodePs(remoteRunnerService("restart", "windows"));
-  const stop = s.indexOf(`Stop-ScheduledTask ${TASK}`);
-  const kill = s.indexOf("& taskkill.exe /PID $DoriId /T /F");
-  const start = s.indexOf(`Start-ScheduledTask ${TASK}`);
-  expect(stop).toBeGreaterThan(-1);
-  expect(kill).toBeGreaterThan(stop);
-  expect(start).toBeGreaterThan(kill);
-  expect(s).not.toContain("Disable-ScheduledTask");
+  expect(s).toContain([RUNNER_DIR_PS1, WIN_RUNNER_FUNCTIONS, "try {", "Stop-DoriRunner", "Invoke-DoriTask '/Run'", "} catch {"].join("\n"));
   expect(s).toContain("$ErrorActionPreference = 'Stop'");
   expect(s).toContain("catch { [Console]::Error.WriteLine($_.Exception.Message); exit 1 }");
+  expect(s).not.toContain("/DISABLE");
 });
 
-test("Windows stop disables and stops the task and ends the tree, without starting it", () => {
+test("Windows stop disables the task and stops the runner, without starting it", () => {
   const s = decodePs(remoteRunnerService("stop", "windows"));
-  const disable = s.indexOf(`Disable-ScheduledTask ${TASK}`);
-  const stop = s.indexOf(`Stop-ScheduledTask ${TASK}`);
-  expect(disable).toBeGreaterThan(-1);
-  expect(stop).toBeGreaterThan(disable);
-  expect(s.indexOf(WIN_KILL_RUNNER)).toBeGreaterThan(stop);
-  expect(s).not.toContain("Start-ScheduledTask");
+  expect(s).toContain(["try {", "Invoke-DoriTask '/Change', '/DISABLE'", "Stop-DoriRunner", "} catch {"].join("\n"));
+  expect(s).not.toContain("'/Run'");
 });
 
-test("the tree is killed from runner-task.pid only while that pid still runs dori.js", () => {
-  expect(WIN_KILL_RUNNER).toContain("Join-Path $R 'runner-task.pid'");
-  expect(WIN_KILL_RUNNER).toContain("if ($DoriProc -and $DoriProc.CommandLine -like '*dori.js*') { & taskkill.exe /PID $DoriId /T /F | Out-Null }");
+test("no Windows script asks CIM, which refuses a standard user signed in over ssh", () => {
+  const scripts = [decodePs(remoteRunnerService("restart", "windows")), decodePs(remoteRunnerService("stop", "windows")), windowsRemoveScript(), windowsTemplates().uninstall,
+    windowsInstallScript("bundle", "win-a", "100.101.1.2:7411", { code: "c", fingerprint: "f" })];
+  for (const s of scripts) {
+    expect(s).toContain(WIN_RUNNER_FUNCTIONS);
+    expect(s).not.toMatch(/ScheduledTask|CimInstance/);
+  }
 });
 
-test("the task wrapper is killed from runner-task-wrapper.pid before the runner tree", () => {
-  const wrapper = WIN_KILL_RUNNER.indexOf("if ($DoriProc -and $DoriProc.CommandLine -like '*runner-task.ps1*') { & taskkill.exe /PID $DoriId /T /F | Out-Null }");
-  expect(WIN_KILL_RUNNER).toContain("Join-Path $R 'runner-task-wrapper.pid'");
-  expect(wrapper).toBeGreaterThan(-1);
-  expect(wrapper).toBeLessThan(WIN_KILL_RUNNER.indexOf("Join-Path $R 'runner-task.pid'"));
+test("the runner stops by its records in order: the wrapper, its shell, then the runner its health file names", () => {
+  const stops = [...WIN_RUNNER_FUNCTIONS.matchAll(/^ {2}Stop-DoriProcess '([^']+)' '([^']+)'$/gm)].map((m) => [m[1], m[2]]);
+  expect(stops).toEqual([["runner-task-wrapper.pid", "powershell"], ["runner-task.pid", "cmd"], [RUNNER_PATHS.health, "bun"]]);
 });
 
 test("liveness probes and restarts a worker in the form of its kind", async () => {

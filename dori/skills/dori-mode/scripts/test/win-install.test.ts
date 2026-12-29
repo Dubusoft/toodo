@@ -119,8 +119,8 @@ test("the directory gets the protected DACL, the starter policy and the task reg
     "$O | Add-Member -NotePropertyName sandbox -NotePropertyValue 'optional' -Force", "Write-Output ('RUNNER_CONFIG_UNSANDBOXED ' + $Cfg",
     "} elseif ($Have -match '\"sandbox\"\\s*:\\s*\"required\"') {", "Write-Output ('RUNNER_CONFIG_SANDBOX_REQUIRED ' + $Cfg"]) expect(s).toContain(want);
   expect(s).not.toContain("sandboxCheck\":");
-  expect(s).toContain("Register-ScheduledTask -TaskPath '\\dori\\' -TaskName 'dori-runner' -Xml $Xml -Force");
-  expect(s).toContain("Start-ScheduledTask -TaskPath '\\dori\\' -TaskName 'dori-runner'");
+  expect(s).toContain("  [IO.File]::WriteAllText($XmlFile, $Xml, [Text.Encoding]::Unicode)\n  Invoke-DoriTask '/Create', '/XML', $XmlFile, '/F'\n  Invoke-DoriTask '/Run'\n");
+  expect(s).toContain("& schtasks.exe @Argv /TN '\\dori\\dori-runner' 2>&1");
   expect(s).toContain(`} catch { Exit-Dori ${INSTALL_EXIT.systemd} `);
   expect(windowsInstallScript(BUNDLE, LABEL, LISTEN, ISSUE, [])).not.toContain("runner-config.json");
 });

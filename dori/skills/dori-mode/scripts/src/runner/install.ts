@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { encodedPowerShell, machineKind, sshArgv, type GuardMachine, type KindResult } from "../remote-guard.ts";
 import { LANE_SANDBOX_MACOS_TEMPLATE, LANE_SANDBOX_TEMPLATE, laneSandboxScript } from "../lane-sandbox-install.ts";
 import { RUN_TIMEOUT_CODE, type Ran, type Runner } from "../run.ts";
-import { WIN_KILL_RUNNER, WIN_TASK_NAME, WIN_TASK_PATH } from "./service.ts";
+import { WIN_RUNNER_FUNCTIONS } from "./service.ts";
 import { RUNNER_LAUNCHD_LABEL, RUNNER_UNIT } from "./unit-names.ts";
 import { RUNNER_VERSION_DEFINE, sourceVersion } from "./version.ts";
 import type { RunnerRelayLink } from "../../../../../../src/lib/machines.ts";
@@ -553,7 +553,7 @@ export const windowsTemplates = (): WindowsTemplates => {
   const read = (name: string): string => readFileSync(join(TEMPLATES, name), "utf8");
   return {
     taskXml: read("dori-runner-task.xml"), runnerTask: read("runner-task.ps1"), ps1: read("dori.ps1"), cmd: read("dori.cmd"),
-    sh: read("dori"), sampler: read("runner-sample.ps1"), uninstall: read("uninstall.ps1"),
+    sh: read("dori"), sampler: read("runner-sample.ps1"), uninstall: read("uninstall.ps1").replace("# @RUNNER_FUNCTIONS@", () => WIN_RUNNER_FUNCTIONS),
   };
 };
 
@@ -574,7 +574,6 @@ export const winRun = (remoteName: string): string =>
 
 const psq = (value: string): string => `'${value.replace(/'/g, "''")}'`;
 const b64 = (text: string): string => Buffer.from(text, "utf8").toString("base64");
-const TASK = `-TaskPath '${WIN_TASK_PATH}' -TaskName '${WIN_TASK_NAME}'`;
 
 /**
  * The PowerShell install script for a Windows worker, uploaded with scp and run from that file by `winRun`. Each step
@@ -588,8 +587,9 @@ const TASK = `-TaskPath '${WIN_TASK_PATH}' -TaskName '${WIN_TASK_NAME}'`;
  * - installs the pinned Bun into `bun\<dir>\` after checking the zip's SHA-256, and falls back to the baseline build
  *   when `bun.exe --version` fails (exit 3 when none works); bun directories other than the new and the previous one
  *   are removed;
- * - writes every file as `.tmp`, checks the bundle's full SHA-256, stops a running runner (task and recorded tree),
- *   and moves the files into `bin\`; `bin\bun.txt` names the Bun directory the shims and the wrapper use;
+ * - writes every file as `.tmp`, checks the bundle's full SHA-256, stops a running runner (exit 1, with nothing replaced,
+ *   when it does not end) and moves the files into `bin\`; `bin\bun.txt` names the Bun directory the shims and the
+ *   wrapper use;
  * - removes the sandbox executors an older install put in `mxc\` (Windows has no lane sandbox any more);
  * - writes a starter runner-config.json (allowedRoots `%USERPROFILE%` and `%TEMP%`, `sandbox: "optional"`, only the
  *   `default` profile: Windows lanes run without a sandbox, and the lead says so at each launch) when there is none.
@@ -687,10 +687,10 @@ export const windowsInstallScript = (
     "function Write-DoriFile([string]$Name, [string]$Data) { [IO.File]::WriteAllBytes((Join-Path $Bin ($Name + '.tmp')), [Convert]::FromBase64String($Data)) }",
     ...payloads.map(([name, text]) => `Write-DoriFile ${psq(name)} '${b64(text)}'`),
     `if ((Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $Bin 'dori.js.tmp')).Hash.ToLowerInvariant() -ne '${sha256(bundle)}') { Exit-Dori 1 'dori.js does not match its SHA-256 after writing' }`,
-    // A running runner is stopped before its files are replaced: the task first, so its wrapper does not start it again.
+    // A running runner is stopped before its files are replaced, so the new bundle is the only one left running.
     "Step 'stop-runner'",
-    `if (Get-ScheduledTask ${TASK} -ErrorAction SilentlyContinue) { Stop-ScheduledTask ${TASK} }`,
-    WIN_KILL_RUNNER,
+    WIN_RUNNER_FUNCTIONS,
+    "try { Stop-DoriRunner } catch { Exit-Dori 1 $_.Exception.Message }",
     "Step 'move'",
     "function Move-DoriFile([string]$Name) {",
     "  $To = Join-Path $Bin $Name",
@@ -785,12 +785,15 @@ export const windowsInstallScript = (
     `  if (-not (Test-Path -LiteralPath $Omo)) { Write-Output 'RUNNER_OMO_MISSING omo could not be installed: run irm ${OMO_WINDOWS_INSTALL_URL} | iex in PowerShell on this computer' }`,
     "}",
     "Step 'task'",
+    // schtasks reads the definition from a UTF-16 file.
+    "$XmlFile = Join-Path $Bin 'dori-runner-task.utf16.xml'",
     "try {",
     "  $Xml = [Text.Encoding]::UTF8.GetString([IO.File]::ReadAllBytes((Join-Path $Bin 'dori-runner-task.xml'))).Replace('@RUNNER@', [Security.SecurityElement]::Escape($R)).Replace('@USER@', $Sid)",
-    `  Register-ScheduledTask ${TASK} -Xml $Xml -Force | Out-Null`,
-    `  Enable-ScheduledTask ${TASK} | Out-Null`,
-    `  Start-ScheduledTask ${TASK}`,
+    "  [IO.File]::WriteAllText($XmlFile, $Xml, [Text.Encoding]::Unicode)",
+    "  Invoke-DoriTask '/Create', '/XML', $XmlFile, '/F'",
+    "  Invoke-DoriTask '/Run'",
     `} catch { Exit-Dori ${INSTALL_EXIT.systemd} ('task scheduler: ' + $_.Exception.Message) }`,
+    "finally { Remove-Item -LiteralPath $XmlFile -Force -ErrorAction SilentlyContinue }",
     "Step 'done'",
     "Write-Output ('DORI_BUN ' + $BunDir)",
     "exit 0",
