@@ -1,7 +1,7 @@
 import { mkdirSync } from "node:fs";
 import { homedir } from "node:os";
-import { deliveryConfigError, laneLanguageChange, TOODO_DEFAULT_ROOM_REF } from "./config.ts";
-import { applyConfigPatch, configReloader, watchConfigFiles } from "./config-watch.ts";
+import { assignConfig, deliveryConfigError, laneLanguageChange, TOODO_DEFAULT_ROOM_REF } from "./config.ts";
+import { configReloader, watchConfigFiles } from "./config-watch.ts";
 import { saveLeadPane } from "./managed-panes.ts";
 import { readRunnerRows } from "./runner/hub.ts";
 import { RunnerGuardBoard } from "./runner/guard.ts";
@@ -33,7 +33,7 @@ import { OwnerQuestions, questionServer } from "./owner-questions.ts";
 import { taskBlocker, taskFinisher } from "./task-finish.ts";
 import { ToodoClient, ToodoMcp, ToodoWriter } from "./toodo-client.ts";
 import { writeGatewayStatus } from "./gateway-status.ts";
-import { collectStatus, type StatusDeps } from "./status.ts";
+import { collectStatus } from "./status.ts";
 import { recentClosedReader, STATUS_PANEL_PASS_MS, STATUS_PANEL_SCREEN_LINES, statusPanelPass } from "./status-panel.ts";
 import { leadActivityPass } from "./lead-activity.ts";
 import { markWentAhead, readDecisions } from "./decision-store.ts";
@@ -220,14 +220,9 @@ const pause: Pause = (ms, signal) => new Promise<void>((resolve) => {
  * hc lost it) and records it in dori state. A failure here is logged and left to the
  * lead-pane repair retries.
  */
-const ensureLeadPane = async (deps: FlowDeps, supervisor: Supervisor): Promise<FlowDeps> => {
-  try {
-    await supervisor.repairLeadPane();
-    return { ...deps, config: { ...deps.config, leadPane: supervisor.leadPane } };
-  } catch (error) {
-    console.error(`LEAD_PANE_ENSURE_FAILED ${error instanceof Error ? error.message : String(error)}`);
-    return deps;
-  }
+const ensureLeadPane = async (supervisor: Supervisor): Promise<void> => {
+  try { await supervisor.repairLeadPane(); }
+  catch (error) { console.error(`LEAD_PANE_ENSURE_FAILED ${error instanceof Error ? error.message : String(error)}`); }
 };
 
 /**
@@ -739,7 +734,7 @@ export const supervise = async (
       // A line about the lead (stuck, restarts capped) is a system notice in the Toodo chat's default room.
       announce: (text) => systemPost(undefined, text),
     }));
-    deps = await ensureLeadPane(deps, supervisor);
+    await ensureLeadPane(supervisor);
     const ops = scheduleOps = probe.step("schedules", () => openOperations(deps.config));
     const home = process.env.HOME ?? "";
     const registry = sources = openEventSources(deps, supervisor, ops, hubCall, home, AbortSignal.any([signal, stop.signal]));
@@ -790,8 +785,6 @@ export const supervise = async (
     });
     const retry = leadDelivery(deps, supervisor, systemPost, boot);
     let deliveryError: unknown;
-    // The lead pane is read per request: a pane recreated after startup is in the supervisor, not in deps.
-    const liveStatusDeps = (): StatusDeps => ({ ...deps, config: { ...deps.config, leadPane: supervisor.leadPane } });
     // One index of the archive for the status panel's recently closed lanes, kept across its passes.
     const recentClosed = recentClosedReader(deps.registry, deps.clock.now);
     const reportStore = reports = probe.step("lane-reports", () => openLaneReports(deps.config));
@@ -815,8 +808,8 @@ export const supervise = async (
       deps, ops, reports: reportStore, review, decisions: decisionCtx, home, enqueue: enqueueSweep, watchdog, questions,
       supervisor, activities: hub.activities,
     });
-    // config.json edits apply without a restart: the live keys are written into the config objects every part holds
-    // (this loop's and the supervisor core's), so in-flight events, waits and lanes are untouched.
+    // config.json edits apply without a restart: the live keys are written into the one config object every part holds
+    // (this loop, the supervisor core, the app's lane requests), so in-flight events, waits and lanes are untouched.
     const tellLanesLanguage = async (language: string | undefined): Promise<void> => {
       for (const lane of await deps.registry.open()) {
         if (lane.webManual) continue;
@@ -835,7 +828,7 @@ export const supervise = async (
       const reload = configReloader({
         path: configFile, current: () => deps.config,
         apply: (patch) => {
-          applyConfigPatch([deps.config, supervisor.config], patch);
+          assignConfig(deps.config, patch);
           supervisor.configChanged(Object.keys(patch));
           // Lanes read the language from their brief's footer, written at launch: tell the open ones about a change.
           if ("ownerLanguage" in patch) void tellLanesLanguage(patch.ownerLanguage);
@@ -883,7 +876,7 @@ export const supervise = async (
       })),
       task(STATUS_PANEL_TASK, STATUS_PANEL_PASS_MS, statusPanelPass({
         endpoint: deps.tunables.toodoWriter, now: deps.clock.now, timeZone: deps.config.displayTimeZone, language: () => deps.config.ownerLanguage,
-        status: () => collectStatus({ ...liveStatusDeps(), recentClosed }),
+        status: () => collectStatus({ ...deps, recentClosed }),
         quota: sharedQuotaLookup(deps.config),
         cachedQuota: sharedQuotaPeek(deps.config),
         screen: async (key) => {

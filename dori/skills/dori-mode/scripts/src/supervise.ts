@@ -57,15 +57,8 @@ export class Supervisor {
     this.decisions.publish();
   }
 
-  /** The lead pane in use now: repairLeadPane replaces the configured one when it recreates the pane. */
-  get leadPane(): string { return this.core.deps.config.leadPane; }
-
   /** The lead's current omo session for the chat activity observer. */
   leadSessionId(): Promise<string | undefined> { return this.lead.sessionId(); }
-
-
-  /** The config object the supervisor core reads now (a recreated lead pane replaces it with a copy). */
-  get config(): FlowDeps["config"] { return this.core.deps.config; }
 
   /** Releases the store (tests and shutdown); the supervisor must not be used afterwards. */
   close(): void { this.core.close(); }

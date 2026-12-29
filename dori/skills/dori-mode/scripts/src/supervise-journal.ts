@@ -194,7 +194,7 @@ export class JournalCore {
   readonly wakes: WakeMeter;
   private nextRetain = 0;
 
-  constructor(public deps: FlowDeps) {
+  constructor(readonly deps: FlowDeps) {
     mkdirSync(deps.config.stateDir, { recursive: true });
     this.eventLog = join(deps.config.stateDir, "lead-events.log");
     try { this.store = openStore(deps.config.stateDir, deps.clock.now); } catch (e) {
