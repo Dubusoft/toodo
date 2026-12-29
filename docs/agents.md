@@ -26,11 +26,13 @@ An agent gets two texts from Toodo:
   any role.
 - `read_toodo_skill` returns the skill (`server/src/mcp/toodo-skill.md`).
 
-Rules both texts state, such as the task description format, how completion criteria are
-checked, and how tasks are concluded, live once in `server/src/mcp/shared/`. A template
+Rules both texts state, such as what each field of a task holds
+([`fields.md`](../server/src/mcp/shared/fields.md), the only definition), how completion
+criteria are checked, and how tasks are concluded, live once in `server/src/mcp/shared/`. A template
 marks where one goes with `{{name}}`, and the server fills it in from `shared/<name>.md`
 when it builds the texts. Change such a rule in its fragment file only; a test checks
-that every fragment appears in both texts and that no placeholder is left.
+that each text holds the fragments it shares and that no placeholder is left. A client may cut
+off the end of long `initialize` instructions, so keep them short.
 
 ## Planning a DAG
 
@@ -70,9 +72,8 @@ that every fragment appears in both texts and that no placeholder is left.
    make a cycle is rejected. Create independent tasks when the work can run in parallel.
    `create_plan` creates several tasks and their dependencies in one call.
 
-3. Write every description so that a worker can start from it alone: `## Purpose` and
-   `## Background` in the description, what has to hold in `criteria` (`manual`, or
-   `url` with a target Toodo fetches on completion).
+3. Write every task so that a worker can start from it alone, with what has to hold in
+   `criteria`.
 
 ## Recording the Work
 
@@ -100,11 +101,10 @@ that every fragment appears in both texts and that no placeholder is left.
 3. A worker finds its task again with `current_task` and one of those refs, e.g.
    `{"ref": "lane:search"}`, or with `get_task` when it knows the id.
 
-4. While working, record what later readers need: `add_progress_note` with kind
-   `progress` for a milestone and kind `decision` for a choice and its reason,
-   `report_blocker` when someone has to step in, and `pause_task` with a reason when the
-   work stops. `resume_task` continues it. `wait_task` pauses it until a time, after
-   which it returns on its own; `end_wait` returns it sooner. These tools reply with a
+4. While working, record what later readers need (what goes where is in
+   [`fields.md`](../server/src/mcp/shared/fields.md)): `add_progress_note` with kind `progress` or
+   `decision`, `report_blocker`, and `pause_task` with a reason when the work stops.
+   `resume_task` continues it. `wait_task` pauses it until a time, after which it returns on its own; `end_wait` returns it sooner. These tools reply with a
    receipt, the task's `id`, `status`, and `ready` with what the call added (such as
    `note` with its `id`, or `criterionId`), and the whole task with `"verbose": true`; see
    [Agent MCP Tools](server.md#agent-mcp-tools).
@@ -165,10 +165,10 @@ shared fragments the agents read:
 [`completion.md`](../server/src/mcp/shared/completion.md),
 [`review-timing.md`](../server/src/mcp/shared/review-timing.md),
 [`other-tasks.md`](../server/src/mcp/shared/other-tasks.md), and
-[`merge-policy.md`](../server/src/mcp/shared/merge-policy.md). In short:
+[`notes.md`](../server/src/mcp/shared/notes.md). In short:
 
 - Shipped work: check each `manual` criterion with `check_criterion` and evidence, then
-  call `complete_task` with a note and refs. Toodo fetches the `url` criteria and
+  call `complete_task` with the completion note and refs. Toodo fetches the `url` criteria and
   rejects the call with whatever isn't met.
 
   ```json

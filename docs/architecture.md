@@ -65,7 +65,7 @@ A unit of work inside a workspace.
 | `id` | Stable identifier. |
 | `workspaceId` | Owning workspace. `move_task` (or the workspace picker in the task's details) moves a task, in any status, into another live workspace; everything else about the task stays, since its links and refs may cross workspaces anyway. |
 | `type` | Kind of change, one of the [task types](#task-types). |
-| `title`, `description` | What the task is for. The description is GitHub-flavored Markdown with `## Purpose` and `## Background` sections. |
+| `title`, `description` | What the task is for. |
 | `estimate` | Optional expected size: an amount greater than 0 in `hours`, `days` (24 hours), `weeks` (7 days), or `months` (30 days) of active work. Reviews compare it with the task's active time. |
 | `dueDate` | Optional calendar day (`YYYY-MM-DD`) the task should be done by. It's met when the task is completed before the end of that day in local time. |
 | `labels` | Free text such as a project or goal; each trimmed, at most 40 characters, without commas, at most 20 per task. |
@@ -77,9 +77,18 @@ A unit of work inside a workspace.
 | `issue` | A linked GitHub issue that a task may carry. Toodo doesn't create issues; record an issue as a ref. |
 | `refs` | Where the work is tracked or discussed; see [Refs](#refs). |
 | `notes` | Progress, blocker, and decision notes; see [Notes](#notes). |
-| `completionNote` | What was written about the outcome of a `done` task. For a `not_adopted` task it's the required conclusion: why the work isn't adopted. |
+| `completionNote` | The conclusion of a `done` task; required for a `not_adopted` one. |
 | `criteria` | Completion criteria; see [Completion Criteria](#completion-criteria). |
 | `timeline` | Status history; see [Task Timeline](#task-timeline). |
+
+What belongs in each field, and what doesn't, is defined once, in
+[`server/src/mcp/shared/fields.md`](../server/src/mcp/shared/fields.md), which every agent reads.
+
+Long texts such as reports are **documents** (table `task_documents`, one per task, name, and
+source such as `lane:<key>`; `source` is empty when there is none). `put_task_document`
+writes one: a changed body replaces the old one and raises `revision`, the same body changes nothing. A task holds at most
+20, each up to 256 KiB. They aren't part of a task in lists: `get_task` names them, and
+`get_task_document` reads one in parts.
 
 Tasks completed before the tracker-only model may also carry a pull request snapshot and
 commit records. Those are kept read-only for past reviews; nothing new is recorded in
@@ -137,11 +146,11 @@ shown as a link. Toodo stores refs without interpreting them.
 Notes are timestamped Markdown entries on a task (table `task_notes`) that don't change
 its status. There are three kinds:
 
-| Kind | Added with | Use for |
-| --- | --- | --- |
-| `progress` | `add_progress_note` | What was done or found along the way. |
-| `decision` | `add_progress_note` with `kind: "decision"` | A choice made and why. |
-| `blocker` | `report_blocker` | What stops the work. |
+| Kind | Added with |
+| --- | --- |
+| `progress` | `add_progress_note` |
+| `decision` | `add_progress_note` with `kind: "decision"` |
+| `blocker` | `report_blocker` |
 
 Each note keeps who wrote it (`author`: `agent` over MCP, `user` in the web app, `toodo` for
 the notes the server words itself, `null` when it is older than authors) and whether it still
@@ -149,7 +158,8 @@ stands (`closedAt`, with `closedNote` saying why). A decision closes when anothe
 it (`supersedes`, kept as `closedBy`) or `close_note` withdraws it. A blocker closes with
 `close_note`, when its task starts, resumes, or is done, and, for the server's own blocker on
 unfinished prerequisites, once none is left. `decidedBy` says whether the owner or an agent took
-a decision.
+a decision. A note sent with an `effect_key` is stored once per key in its task, so a retry adds
+nothing.
 
 Decisions are the task's work memory. `get_task` returns them with the other notes,
 `get_task_context` those in force, and the review report lists them, so a later task (found
@@ -364,8 +374,8 @@ of the records it was written from.
   they come first, under "Summary". A report narrowed to a label, or in another time zone
   than the review's, has none, and the CSV never does.
 - The Markdown report lists each task once, under its outcome, with its workspace, the
-  day of the outcome, its completion note, its refs, and the notes left in the period. A
-  started task also shows its active time (`in_progress` or `in_review`) against its
+  day of the outcome, its conclusion (the first sentence of its completion note), its refs, and the
+  notes left in the period. A started task also shows its active time (`in_progress` or `in_review`) against its
   waiting time (back in `planned` after its first start: paused, blocked by a
   prerequisite, or reopened, until it was started again), and each wait in the period
   with the reason its event recorded; time still under way counts until now. The CSV
@@ -416,7 +426,8 @@ of the records it was written from.
   milestones (or without status history, for active time) is left out of that median.
 - The Markdown report also counts the completed tasks by task type and by workspace, and
   those of each month in a period over several calendar months. It says how many were
-  concluded without adopting them, marks those "not adopted", and lists their conclusion.
+  concluded without adopting them, marks those "not adopted", and lists the first
+  sentence of their conclusion.
 - When reviewed tasks have estimates or due dates, "Time and plan" and the Markdown report
   compare the plan with what happened: the summed estimates of the completed tasks against
   their summed active time, how many completed tasks met their due date, and the late tasks:
@@ -426,12 +437,14 @@ of the records it was written from.
   late tasks in a "Late" section.
 - A year review adds a "Year in review" section, also in its Markdown report, from the
   tasks completed in the year: every completed `rnd` task with whether it was adopted and
-  its conclusion, and the three tasks whose active time overran their estimate the most.
+  the first sentence of its conclusion, and the three tasks whose active time overran
+  their estimate the most.
   For years with historic pull request snapshots it also sums them.
 - The review can be copied as Markdown, or saved as a Markdown or CSV file (one row per
   task with its milestones as local times, its resolution, its active hours so far, its
   estimate and unit, its due date and whether it was met (`On time`, `Late`, `Overdue`,
-  or `Not due yet`), and its completion note; UTF-8 with a byte order mark; a text cell
+  or `Not due yet`), its completion note, and its conclusion, the first
+  sentence of that note; UTF-8 with a byte order mark; a text cell
   that starts with `=`, `+`, `-`, `@`, a tab, or a carriage return gets a leading `'` so
   spreadsheet apps don't evaluate it as a formula, while numbers stay as they are). The server
   renders the reports with the `review_report` command, in the review time zone unless
@@ -569,9 +582,9 @@ An agent can write a short summary of a period with the MCP tool `save_review_su
     are rejected, naming the ones the tool accepts.
   - The `initialize` instructions and the `toodo` skill (`toodo-skill.md`) share rules
     kept once in `server/src/mcp/shared/` and filled in where a template says
-    `{{name}}`; see [agents.md](agents.md). They tell agents to search before planning,
-    record decisions and blockers as they work, and use `add_dependency` only for real
-    prerequisites. Toodo never prompts agents itself.
+    `{{name}}`; see [agents.md](agents.md). They tell agents what each field holds, to search
+    before planning, to read `get_task_context` before relying on a task, and to record decisions
+    and blockers as they work. Toodo never prompts agents itself.
   - The coding agents card under Settings > External AI connections copies the Claude Code and
     Codex commands or an MCP client config with the URL and token (`mcp_server_info`), tests that the server accepts that
     token, and shows the last request `/mcp` turned away with its reason; Settings >
@@ -587,11 +600,18 @@ An agent can write a short summary of a period with the MCP tool `save_review_su
 - **Web Push** (`server/src/push/`): notifications to subscribed browsers.
 - **Storage**: SQLite database `toodo.sqlite3` in the server's data directory
   (`TOODO_DATA_DIR`) for workspaces, tasks, dependencies, related links, notes,
-  criteria, status history, reviews, and the historic records
+  criteria, documents, status history, reviews, and the historic records
   (`server/src/storage/`).
   - The schema is versioned with `PRAGMA user_version` and migrated forward on startup;
     a database from a newer Toodo version is refused rather than modified. Migrations
     are only appended, never edited once released.
+  - Before it migrates an existing database, the server writes a backup of it,
+    `toodo-pre-migration-v<version>-<time>.sqlite3`, and does not start when it can't; see
+    [server.md](server.md) for the ones it keeps.
+  - The search index `task_search` has the columns `title`, `conclusion` (the completion note),
+    `decisions` (those in force that the server did not write), `description`, `criteria` (with
+    their evidence), `notes` (all other notes), and `refs`; `task_document_search` has the name and
+    body of each document. Triggers keep both in step with their tables.
   - Workspace and task IDs are never reused after a delete.
   - Writes that touch the task DAG run in one transaction: new edges are validated
     against the DAG rules, and starting a task checks in the same transaction that all

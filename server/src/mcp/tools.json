@@ -298,7 +298,7 @@
   },
   {
     "name": "check_criterion",
-    "description": "Check (met true, the default) or uncheck a manual completion criterion of a task that is not done, with evidence of what shows it holds, e.g. {\"criterion_id\": 2, \"evidence\": \"...\"}. criterion_id (or id) alone finds its task; task_id is optional and must be that task when given. Toodo checks the other kinds itself. Once every criterion of an in_progress task is met, it awaits completion (in_review) until the user, or complete_task, confirms it. Returns a receipt {id, status, ready, criterionId, state} of the criterion; pass verbose true for the whole task with its criteria instead.",
+    "description": "Check (met true, the default) or uncheck a manual completion criterion of a task that is not done, with evidence observed for this criterion alone, e.g. {\"criterion_id\": 2, \"evidence\": \"...\"}. criterion_id (or id) alone finds its task; task_id is optional and must be that task when given. Toodo checks the other kinds itself. Once every criterion of an in_progress task is met, it awaits completion (in_review) until the user, or complete_task, confirms it. Returns a receipt {id, status, ready, criterionId, state} of the criterion; pass verbose true for the whole task with its criteria instead.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -313,7 +313,7 @@
         },
         "evidence": {
           "default": null,
-          "description": "What shows the criterion holds: a link, a command and its output, or what you\nverified and how. Required to check it.",
+          "description": "What you observed that shows this one criterion holds, e.g. a command and its output;\na link may support it. Required to check it.",
           "type": [
             "string",
             "null"
@@ -470,7 +470,7 @@
   },
   {
     "name": "complete_task",
-    "description": "Complete an active task after manual criteria and URL checks succeed. Record an optional note and append refs. Returns a receipt {id, status, ready, resolution}. Pass verbose true for the whole task instead.",
+    "description": "Complete an active task after manual criteria and URL checks succeed. Pass note, the completion note, and refs to append. Returns a receipt {id, status, ready, resolution}. Pass verbose true for the whole task instead.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -484,7 +484,7 @@
           ]
         },
         "note": {
-          "description": "What shipped and why the task is complete, recorded with the completion in its\nstatus history; required with without_pull_request, where it also becomes the\ncompletion note.",
+          "description": "The completion note, i.e. the task's conclusion; also kept with the completion in the\nstatus history.",
           "type": [
             "string",
             "null"
@@ -1296,7 +1296,7 @@
   },
   {
     "name": "get_task",
-    "description": "Read one task with its whole history: description, refs, status timeline with the reasons given for starts, pauses, and completions, progress, decision, and blocker notes, completion note (the conclusion of a task done as not_adopted), pull request, and the tasks it depends on, that depend on it, and that are related to it (id, title, status). ready says whether it can start (or resume) now, and blockedBy which of the tasks it depends on keep it from that: those not done yet (a task done as not_adopted no longer holds it back). Use it to learn what an earlier task decided, such as one whose excerpt in search_tasks looks relevant, and follow its links with further get_task calls. documents lists text documents without bodies; read each by id with get_task_document. attachments lists the files attached to the task; local agents read each with GET /mcp/attachments/<id> (same bearer token).",
+    "description": "Read one task with its whole history: description, refs, status timeline with the reasons given for starts, pauses, and completions, progress, decision, and blocker notes, completion note (its conclusion), pull request, and the tasks it depends on, that depend on it, and that are related to it (id, title, status). ready says whether it can start (or resume) now, and blockedBy which of the tasks it depends on keep it from that: those not done yet (a task done as not_adopted no longer holds it back). Read get_task_context first, which has what still holds of the task; use this for the whole history, such as replaced decisions, all progress notes, and why its status changed. documents lists text documents without bodies; read each by id with get_task_document. attachments lists the files attached to the task; local agents read each with GET /mcp/attachments/<id> (same bearer token).",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -1380,7 +1380,7 @@
   },
   {
     "name": "put_task_document",
-    "description": "Store a long text such as a report. A task keeps up to 20 documents, one per name and source. Replacing the body raises the revision; repeating the same body changes nothing. Returns {document, changed} without the body.",
+    "description": "Store a long text such as a report, which search_tasks then finds by its words; the task's conclusion still goes in its completion note. A task keeps up to 20 documents, one per name and source. Replacing the body raises the revision; repeating the same body changes nothing. Returns {document, changed} without the body.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -2212,7 +2212,7 @@
   },
   {
     "name": "review_report",
-    "description": "Render the review of a period across all workspaces (or one workspace or label) as Markdown (the default) or CSV, the same report the Toodo app's Review exports: the summary saved of the period when it has one, a summary of outcomes, durations, plan vs actual, late tasks, a Year in review for a year, and each task under its outcome with its pull request and notes. period is week (from its Monday, or from from), month, quarter, year, or custom (from and to, both included); date (YYYY-MM-DD) picks the period containing that day, today when omitted. Days and times are in time_zone (IANA, e.g. Europe/Berlin), the server's when omitted. e.g. {\"period\": \"week\"} or {\"period\": \"year\", \"date\": \"2026-01-01\", \"format\": \"csv\"}. To summarize a period, read format brief, a short Markdown list with the ID, title, and first sentence of the completion note of each task; for a month, a quarter, a year, or over 31 days it has the summaries saved of its weeks (of a year's months first), each line with its tasks, then only the titles of the tasks no summary covers. Returns {fileName, mediaType, from, to, contents}.",
+    "description": "Render the review of a period across all workspaces (or one workspace or label) as Markdown (the default) or CSV, the same report the Toodo app's Review exports: the summary saved of the period when it has one, a summary of outcomes, durations, plan vs actual, late tasks, a Year in review for a year, and each task under its outcome with its conclusion (the first sentence of its completion note), pull request, and notes. period is week (from its Monday, or from from), month, quarter, year, or custom (from and to, both included); date (YYYY-MM-DD) picks the period containing that day, today when omitted. Days and times are in time_zone (IANA, e.g. Europe/Berlin), the server's when omitted. e.g. {\"period\": \"week\"} or {\"period\": \"year\", \"date\": \"2026-01-01\", \"format\": \"csv\"}. To summarize a period, read format brief, a short Markdown list with the ID, title, and first sentence of the completion note of each task; for a month, a quarter, a year, or over 31 days it has the summaries saved of its weeks (of a year's months first), each line with its tasks, then only the titles of the tasks no summary covers. Returns {fileName, mediaType, from, to, contents}.",
     "inputSchema": {
       "$defs": {
         "ReportFormat": {
@@ -2543,7 +2543,7 @@
   },
   {
     "name": "search_tasks",
-    "description": "Search tasks of all workspaces (or one) by words in their title, conclusion (completion note), decisions, description, criteria, notes, refs, and documents, or only in the fields you name, best match first. Tasks whose own text, besides criteria, has every word come first; when fewer than the limit do, tasks with some of the words in their text and documents together follow, those with most of the words, rarer words, words in the title, and words close together first; words only in a document or in the criteria count less. A Korean word also matches without its ending and, next to other words, by its first two syllables. Words match as substrings in any language and are literal, not operators. A task number alone (431 or #431) returns that task first, in any workspace. Search in the language the tasks are written in: words of another language do not find them. Use it before planning or create_task to find earlier tasks on the same subject. Replies {\"tasks\": [...], \"omitted\": [...]}. Each task lists its dependsOn, dependents, and related task IDs, its lane: and pr: refs (get_task has all its refs), and has excerpt, up to 200 characters of its text, without the title repeated at its start: with from completionNote, the start of its conclusion; for a task without one, the part of a note (from decision, progress, or blocker) or of the description that matches the query, or the start of its newest note or description when only its title or refs match. match is the passage of the task's own text that has the words its title and excerpt do not show, with from naming it: decision (one in force, or a closed one when it is found in the notes), progress, blocker, description, criterion, or completionNote; it is null when they show every word its text has, or when the reply has no room for it: without fields, the best tasks get theirs first while the reply stays under 6,000 characters. When a document has words of the query that the task's own text lacks, document gives its id, its name, and text, the passage with those words (get_task_document reads it whole by that id); otherwise it is null. An excerpt only tells whether a task matters: call get_task on those that do, to read the whole conclusion and the decision notes, before you rely on what was decided. The reply is at most 20,000 characters; omitted lists the IDs of the found tasks that did not fit, to read with get_task or to find with a narrower query.",
+    "description": "Search tasks of all workspaces (or one) by words in their title, conclusion (completion note), decisions, description, criteria, notes, refs, and documents, or only in the fields you name, best match first. Tasks whose own text, besides criteria, has every word come first; when fewer than the limit do, tasks with some of the words in their text and documents together follow, those with most of the words, rarer words, words in the title, and words close together first; words only in a document or in the criteria count less. A Korean word also matches without its ending and, next to other words, by its first two syllables. Words match as substrings in any language and are literal, not operators. A task number alone (431 or #431) returns that task first, in any workspace. Search in the language the tasks are written in: words of another language do not find them. Use it before planning or create_task to find earlier tasks on the same subject. Replies {\"tasks\": [...], \"omitted\": [...]}. Each task lists its dependsOn, dependents, and related task IDs, its lane: and pr: refs (get_task has all its refs), and has excerpt, up to 200 characters of its text, without the title repeated at its start: with from completionNote, the start of its conclusion; for a task without one, the part of a note (from decision, progress, or blocker) or of the description that matches the query, or the start of its newest note or description when only its title or refs match. match is the passage of the task's own text that has the words its title and excerpt do not show, with from naming it: decision (one in force, or a closed one when it is found in the notes), progress, blocker, description, criterion, or completionNote; it is null when they show every word its text has, or when the reply has no room for it: without fields, the best tasks get theirs first while the reply stays under 6,000 characters. When a document has words of the query that the task's own text lacks, document gives its id, its name, and text, the passage with those words (get_task_document reads it whole by that id); otherwise it is null. An excerpt only tells whether a task matters: call get_task_context on those that do before you rely on them, for the conclusion and the decisions in force. The reply is at most 20,000 characters; omitted lists the IDs of the found tasks that did not fit, to read with get_task or to find with a narrower query.",
     "inputSchema": {
       "$defs": {
         "TaskStatus": {

@@ -1,1 +1,1 @@
-Move an active task to in_review with update_task status "in_review" when it awaits review. Call complete_task when the work and its criteria are complete. Status changes record their timestamps for review reports; they happen only when requested.
+When an active task awaits review, set its status to "in_review" with update_task. Status changes happen only when requested.

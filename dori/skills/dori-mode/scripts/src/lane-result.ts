@@ -26,8 +26,8 @@ export type LaneResult = {
 const RESULT = "result.json";
 export const resultInstructions = [
   `Before claiming done also write $DORI_LANE_OUT/${RESULT} in the owner's language. Keep summary.md and the usual report.md or not-adopted.md; JSON replaces none of them.`,
-  "In conclusion name the feature and the fixed symptom. Explain why and state limits (say none if none). Record choices with reasons and decidedBy (owner or agent).",
-  "Use each manual criterion ID below once. Give a distinct observation per ID, even for a shared test run, or use unverified with the reason. Links and file names are fine; never include secrets. With not-adopted.md only conclusion is required.",
+  "conclusion, why and limits become the task's completion note: say in conclusion what is now true, naming the feature and the fixed symptom, so that its first sentence makes sense alone; no title, links or follow-ups. State limits, or none. List in decisions each choice with its reason and decidedBy (owner or agent).",
+  "Use each manual criterion ID below once. Give a distinct observation per ID, even for a shared test run, or use unverified with the reason. A link or file name may support an observation or decision, not replace it; never include secrets. With not-adopted.md only conclusion is required.",
   'Example (replace IDs): `{"conclusion":"Reconnect no longer stalls.","why":"Backoff was unbounded.","limits":"Desktop only.","decisions":[{"what":"Cap at 30s","why":"Faster recovery","decidedBy":"agent"}],"criteria":[{"id":1,"evidence":"Retry test peaked at 30s"},{"id":2,"unverified":"No phone available"}]}`',
 ].join("\n");
 

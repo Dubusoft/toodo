@@ -1,0 +1,11 @@
+What each field holds:
+- description: `## Purpose` (the outcome and why) and `## Background` (context and constraints) in GitHub-flavored Markdown, written before work starts. No progress, findings, or completion requirements.
+- criterion: one verifiable requirement, not a method; kind manual for a check by a person or executor, or url with a target for HTTP GET. Its evidence is what was observed that shows this one holds, never one sentence for several or "see the report".
+- completion note: the conclusion, i.e. what is now true and its limits; its first sentence makes sense alone. No title, link list, chat tone, or follow-ups.
+- decision note: one choice and its reason, in force until replaced or withdrawn.
+- progress note: a milestone or a receipt of outside work. No decision or final conclusion.
+- blocker note: what stops the work and who can clear it. For a known time use wait_task, for another task add_dependency.
+- reason of a status change: one line on why. Nothing to look up later.
+- refs: links for tools, such as lane:<key> or pr:<url>. No prose.
+- document: a long text such as a report or plan; search reads it. Never the only copy of a conclusion.
+- attachment: an image, video, or data file. No Markdown report.
