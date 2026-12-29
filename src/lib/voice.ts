@@ -209,7 +209,10 @@ export function useVoiceInput(
   useEffect(
     () => () => {
       if (timer.current !== null) clearTimeout(timer.current);
-      current.current?.abort();
+      // Ended by leaving the chat, not by a silence, so its end must not start the countdown.
+      const recognition = current.current;
+      current.current = null;
+      recognition?.abort();
     },
     [],
   );
