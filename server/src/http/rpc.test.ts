@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 
+import { CLIENT_HEADER } from "../../../src/lib/api.ts";
 import { changesData, COMMANDS, READ_COMMANDS } from "./rpc.ts";
 import { startTestServer, type TestServer, WEB } from "./http-fixtures.ts";
 
@@ -132,6 +133,40 @@ describe("arguments", () => {
         expect({ name, args, status: answer.status < 500 ? "client" : answer.body }).toEqual({ name, args, status: "client" });
       }
     }
+  });
+
+  test("a command that changes tasks tells the open apps so once, naming the app that ran it", async () => {
+    const announced = async (command: string, args: unknown, headers: Record<string, string> = {}) => {
+      const stream = server.services.events.stream(null);
+      stream.ready();
+      const response = await server.fetch("POST", `/api/rpc/${command}`, { token: WEB, body: JSON.stringify(args), headers });
+      const events = stream.ready();
+      stream.close();
+      return {
+        body: await response.json() as any,
+        changed: events.filter((event) => event.name === "tasks-changed").map((event) => JSON.parse(event.data)),
+      };
+    };
+    const app = { [CLIENT_HEADER]: "app-1" };
+    const byApp = [{ workspaceId: null, client: "app-1" }];
+    const workspace = (await rpc("create_workspace", { workspace: { name: "announced" } })).body;
+    const fields = { workspaceId: workspace.id, taskType: "feat", title: "One", description: "", criteria: [{ text: "Works", kind: "manual" }] };
+    const created = await announced("create_task", { task: fields }, app);
+    expect(created.changed).toEqual(byApp);
+    const { id, criteria } = created.body;
+    for (const [command, args] of [
+      ["start_task", { id }],
+      ["pause_task", { id }],
+      ["start_task", { id }],
+      ["check_criterion", { taskId: id, criterionId: criteria[0].id, met: true }],
+      ["complete_task", { id }],
+      ["reopen_task", { id, reason: "Not finished" }],
+    ] as const) {
+      expect({ command, changed: (await announced(command, args, app)).changed }).toEqual({ command, changed: byApp });
+    }
+    expect((await announced("start_task", { id })).changed).toEqual([{ workspaceId: null, client: null }]);
+    expect((await announced("start_task", { id }, app)).changed).toEqual([]);
+    expect((await announced("get_task", { id }, app)).changed).toEqual([]);
   });
 
   test("missing options are null and a null body is no arguments", async () => {

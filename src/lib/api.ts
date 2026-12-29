@@ -1539,8 +1539,14 @@ export type TaskWait = {
 	status: TaskStatus,
 };
 
+/**  Tasks changed, through any surface: the web app, MCP, or the server itself. */
 export type TasksChanged = {
-	workspaceId: WorkspaceId,
+	/**  The workspace of the tasks; null for a change made in an app, which names none. */
+	workspaceId: WorkspaceId | null,
+	/**
+	 *  Set when a person made the change in an app: the id that app sent in `CLIENT_HEADER`, or null when it sent none.
+	 */
+	client?: string | null,
 };
 
 /**  Seconds since the Unix epoch (UTC). */
@@ -1621,6 +1627,9 @@ export const LANE_TERMINAL_WINDOW_BYTES = 256 * 1024;
  * the history hc paints before the screen when a lease attaches.
  */
 export const LANE_TERMINAL_SCROLLBACK_LINES = 10_000;
+
+/** The request header an open app names itself in, so that it can tell its own changes in `TasksChanged`. */
+export const CLIENT_HEADER = "x-toodo-client";
 
 /** The request header that carries a `LaneTerminalLease` ticket to `GET /api/lanes/:key/terminal`. */
 export const LANE_TERMINAL_TICKET_HEADER = "x-toodo-terminal-ticket";
