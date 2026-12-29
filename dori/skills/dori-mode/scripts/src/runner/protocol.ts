@@ -234,6 +234,12 @@ export const LANE_OWNER_INPUT_FEATURE = "lane-owner-input-v1";
  * runner refuses the query.
  */
 export const LANE_OUTPUTS_FEATURE = "lane-outputs-v1";
+/**
+ * The hello feature of a runner whose lanes read a task's context and documents (`toodo.read` ops `context` and
+ * `document`, with `offset`). A supervisor that takes them answers `hello.ok` with `toodoContext`, and only then does
+ * the runner send them: an older supervisor refuses a body with an unknown field and closes the link.
+ */
+export const TOODO_CONTEXT_FEATURE = "toodo-context-v1";
 /** The features this runner build announces in its hello. */
 export const RUNNER_FEATURES: readonly string[] = [
   LANE_ANSWER_FEATURE, LANE_CONVERSATION_FEATURE, LANE_CONVERSATION_STREAM_FEATURE, LANE_CONVERSATION_TOOL_STATUS_FEATURE,
@@ -247,6 +253,7 @@ export const RUNNER_FEATURES: readonly string[] = [
   LANE_QUESTION_RESPONSE_FEATURE, LANE_QUESTION_DISMISS_FEATURE, LANE_QUESTION_CLOSED_FEATURE,
   LANE_QUESTION_TIMEOUT_FEATURE, LANE_SESSION_FEATURE, LANE_SESSION_FORK_FEATURE,
   LANE_KEEP_OUTPUT_FEATURE, LANE_OWNER_INPUT_FEATURE, LANE_COMMANDS_FEATURE, LANE_OUTPUTS_FEATURE,
+  TOODO_CONTEXT_FEATURE,
 ];
 /** The first protocol version with the secret frames (`secret.get`, `secret.value`, `secret.run`, `secret.run.result`). */
 export const SECRET_PROTO = 6;

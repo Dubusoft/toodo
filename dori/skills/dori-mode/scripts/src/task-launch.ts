@@ -5,6 +5,7 @@ import { pendingBlockingDecisions, readDecisions } from "./decision-store.ts";
 import { LaunchError, type TaskLaunch } from "./launch.ts";
 import type { LaneMode } from "./registry.ts";
 import { readRepoFacts } from "./repo-facts.ts";
+import { withTaskContext } from "./task-context.ts";
 import { ToodoClient } from "./toodo-client.ts";
 
 /**
@@ -14,7 +15,7 @@ import { ToodoClient } from "./toodo-client.ts";
  * the lane's key is reserved, so a refused launch never touches an open lane's snapshot.
  */
 
-type TaskReader = Pick<ToodoClient, "task" | "tasksByIds" | "workspaceRepository">;
+type TaskReader = Pick<ToodoClient, "task" | "tasksByIds" | "workspaceRepository" | "taskContext">;
 
 export type TaskLaunchDeps = Pick<FlowDeps, "config" | "tunables" | "run" | "github"> & {
   /** The Toodo reader; default a ToodoClient over `tunables.toodoEvents`. */
@@ -89,7 +90,7 @@ export const taskLaunch = async (deps: TaskLaunchDeps, request: TaskLaunchReques
     launch: {
       kind: "task", key, task: id, title: request.title ?? task.title, done: contract.done, mode: contract.mode,
       ...(contract.model ? { model: contract.model } : {}), ...(contract.machine ? { machine: contract.machine } : {}),
-      briefText: planned.brief, policy: planned.policy, resultBrief: planned.resultBrief,
+      briefText: withTaskContext(planned.brief, await reader.taskContext(id)), policy: planned.policy, resultBrief: planned.resultBrief,
     },
     ...(contract.repo !== null ? { base: contract.base } : {}),
   };

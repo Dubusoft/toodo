@@ -8,6 +8,7 @@ import type { ToodoTask } from "./autopilot.ts";
 import { type Lane, LANE_KEY } from "./registry.ts";
 import { acquireStateLock, StateLockError } from "./state-lock.ts";
 import { syncDir } from "./durable-write.ts";
+import { RECORDED_SECTION } from "./task-context.ts";
 import { saveJsonFile } from "./store.ts";
 import type { LaneBriefFiles, LaneFile, LaneFileReceipt, LaneFileRun, LaneFileTree, LaneOutputFiles } from "./runner/protocol.ts";
 import { currentUserSid, evaluateSddl, readSddl } from "./runner/win-acl.ts";
@@ -89,9 +90,10 @@ const isGlobPath = (path: string): boolean => slashPath(path).split("/").some(gl
 /**
  * Ranges are UTF-16 indices, deliberately independent of Markdown rendering. A `~/` path is the lead's home as a lead
  * writes it (`~/.dori/research/<key>/report.md`), so it is expanded here; on a remote lane it would name another machine.
+ * The section of what prerequisites recorded (RECORDED_SECTION) names no lane file.
  */
 export const scanBriefPaths = (text: string, platform: NodeJS.Platform = process.platform, home: string = homedir()): BriefPath[] => {
-  const body = briefBody(text);
+  const body = briefBody(text).replace(RECORDED_SECTION, (section) => " ".repeat(section.length));
   const native = (s: string): boolean => platform === "win32" ? /^[A-Za-z]:[\\/]/.test(s) : s.startsWith("/") && !s.startsWith("//");
   const found = (start: number, source: string): BriefPath => source.startsWith("~/")
     ? { start, end: start + source.length, path: join(home, source.slice(2)), home: true }

@@ -24,6 +24,7 @@ import { laneEventsAfter } from "./runner/lanes-hub.ts";
 import { RUNNER_JOURNAL_RETENTION_MS } from "./runner/serve.ts";
 import { machineRunner } from "./lane-ops.ts";
 import { acquireStateLock } from "./state-lock.ts";
+import { withTaskContext } from "./task-context.ts";
 import { ToodoClient, ToodoWriter } from "./toodo-client.ts";
 
 /**
@@ -98,7 +99,7 @@ export type ExecutorResult = {
 export type ExecutorDeps = Omit<AutopilotDeps, "toodo"> & {
   readonly stateDir: string;
   readonly ciMergeBase: string;
-  readonly toodo: () => Pick<ToodoClient, "task" | "tasksByIds" | "flaggedTasks" | "workspaceRepository" | "ownerRefFailures">;
+  readonly toodo: () => Pick<ToodoClient, "task" | "tasksByIds" | "flaggedTasks" | "workspaceRepository" | "ownerRefFailures" | "taskContext">;
   readonly writer: Pick<ToodoWriter, "startTask" | "read" | "reportBlocker" | "pause">;
   readonly readLane: (key: string) => Promise<Lane | null | undefined>;
   /** done requires STARTUP_OK evidence; not-done requires positive evidence nothing started, not registry absence. */
@@ -528,8 +529,9 @@ export const runExecutor = async (deps: ExecutorDeps, taskIds: readonly number[]
         continue;
       }
       const laneKey = autopilotLaneKey(taskId, attempt);
+      const brief = withTaskContext(ready.brief, await deps.toodo().taskContext(taskId));
       const data: Execution = {
-        taskId, laneKey, title: ready.task.title, contract: ready.contract, brief: ready.brief, policy: ready.policy,
+        taskId, laneKey, title: ready.task.title, contract: ready.contract, brief, policy: ready.policy,
         resultBrief: ready.resultBrief,
       };
       row = plan(deps.store, deps.now(), { lane: `toodo:${taskId}`, action: EXECUTE, target: String(attempt), data: JSON.stringify(data) });

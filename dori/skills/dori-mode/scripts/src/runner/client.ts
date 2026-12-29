@@ -166,6 +166,8 @@ export class RunnerClient {
   private questionTimedOut = false;
   /** Whether this connection's `hello.ok` said `laneSession` (LANE_SESSION_FEATURE): only then is `omoSession` sent. */
   private laneSession = false;
+  /** Whether the `hello.ok` said `toodoContext` (TOODO_CONTEXT_FEATURE): only then those reads are sent. */
+  private toodoContext = false;
   private activitySender?: (body: RunnerControlBodies["lane.activity"]) => boolean;
 
   /** A new sender for each opted-in connection, so the first sample after reconnect is sent even if unchanged. */
@@ -361,7 +363,8 @@ export class RunnerClient {
    * 32-hex rid) and resolves with the opened `s2r` box of the matching answer, or a refusal: `RUNNER_SECRET_FAILED`
    * without a link for `LANE_CALL_BUDGET_MS`, on a connection lost under a `secret.run` or a box that does not open;
    * `RUNNER_STOPPING` when the runner stops first (secretAsk); `RUNNER_SECRET_UNSUPPORTED` without an auth
-   * session; `RUNNER_SECRET_OUTDATED` when the supervisor's `hello.ok` proto is below `SECRET_PROTO`;
+   * session; `RUNNER_SECRET_OUTDATED` when the supervisor's `hello.ok` proto is below `SECRET_PROTO`, or for a
+   * `toodo.read` of a context or document when it did not say `toodoContext`;
    * `RUNNER_SECRET_TIMEOUT` after `SECRET_TIMEOUT_MS` (`SECRET_RUN_TIMEOUT_MS` for `secret.run`); the supervisor's own code otherwise. Never rejects and never
    * logs a body.
    */
@@ -447,6 +450,9 @@ export class RunnerClient {
     if (!this.session) return Promise.resolve({ ok: false, code: "RUNNER_SECRET_UNSUPPORTED", detail: "unauthenticated link" });
     if (!secretsSupported(this.helloProto) || (this.helloProto as number) < needProto) {
       return Promise.resolve({ ok: false, code: "RUNNER_SECRET_OUTDATED", detail: `supervisor speaks proto ${this.helloProto}; ${type} needs proto ${needProto}` });
+    }
+    if ("op" in body && (body.op === "context" || body.op === "document") && type === "toodo.read" && !this.toodoContext) {
+      return Promise.resolve({ ok: false, code: "RUNNER_SECRET_OUTDATED", detail: `the supervisor is older than this runner and does not serve toodo ${body.op}; read the task with dori toodo get <task id> until the supervisor host is updated (toodo update)` });
     }
     const rid = randomBytes(16).toString("hex");
     const timeoutMs = type === "secret.run" ? SECRET_RUN_TIMEOUT_MS : SECRET_TIMEOUT_MS;
@@ -541,6 +547,7 @@ export class RunnerClient {
         this.questionClosed = frame.body.questionClosed === true;
         this.questionTimedOut = frame.body.questionTimedOut === true;
         this.laneSession = frame.body.laneSession === true;
+        this.toodoContext = frame.body.toodoContext === true;
         this.activitySender = frame.body.trackActivity === true ? (body) => this.control("lane.activity", body) : undefined;
         this.deps.state.observeEpoch(frame.body.epoch);
         this.cursor = frame.body.eventAck;

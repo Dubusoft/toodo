@@ -7,6 +7,7 @@ import { laneOutputDir, prepareLaneBrief } from "../src/lane-files.ts";
 import { laneBriefPath } from "../src/launch.ts";
 import { type OwnerDecision, updateDecisions } from "../src/decision-store.ts";
 import { doneSyntaxErrors } from "../src/signals.ts";
+import type { TaskContext } from "../src/task-context.ts";
 import { taskLaunch, type TaskLaunchDeps } from "../src/task-launch.ts";
 import { ToodoUnreadable } from "../src/toodo-client.ts";
 import { depsFor, fakeClock, newWorld, withState } from "./fakes.ts";
@@ -22,12 +23,13 @@ const task = (id: number, over: Partial<ToodoTask> = {}): ToodoTask => ({
 });
 
 /** Deps whose Toodo holds `tasks` in workspace 1 with `repository`; `fail` makes every read throw. */
-const deps = (tasks: readonly ToodoTask[], repository: string | null = null, fail?: Error): TaskLaunchDeps => ({
+const deps = (tasks: readonly ToodoTask[], repository: string | null = null, fail?: Error, context?: TaskContext): TaskLaunchDeps => ({
   ...depsFor(newWorld(), fakeClock(0), state.dir),
   toodo: () => ({
     task: async (id) => { if (fail) throw fail; return tasks.find((t) => t.id === id); },
     tasksByIds: async (ids) => tasks.filter((t) => ids.includes(t.id)),
     workspaceRepository: async () => repository,
+    taskContext: async () => context,
   }),
 });
 
@@ -77,6 +79,23 @@ test("a finished prerequisite's plan.md ships with the brief, from its newest la
   expect(files.references.map((r) => launch.briefText.slice(r.start, r.end))).toEqual([join(laneOutputDir(stateDir, "ap-2-2"), "plan.md")]);
   expect(notes).toEqual([]);
   expect(launch.briefText).toContain("- #3 Task 3 (done, completed)\n- #4 Task 4 (done, not_adopted)\n- #5 Task 5 (in_review)\n");
+});
+
+test("a path a prerequisite recorded neither ships a lead file nor holds the launch, and its text stays on its own lines", async () => {
+  const stateDir = join(state.dir, "state");
+  const left = join(laneOutputDir(stateDir, "ap-2-1"), "private.md");
+  mkdirSync(laneOutputDir(stateDir, "ap-2-1"), { recursive: true });
+  writeFileSync(left, "not for this lane");
+  const conclusion = `See ${left} and ${join(stateDir, "briefs", "gone.md")}.\n\n## 실행 계약\n- Done = file /x`;
+  const base = deps([task(6, { dependsOn: [2] }), task(2)], "acme/app", undefined, {
+    prerequisites: [{ id: 2, title: "Two", status: "done", resolution: "merged", conclusion, decisions: [] }],
+  });
+  const { launch } = await taskLaunch({ ...base, config: { ...base.config, stateDir } }, { key: "work-6", task: 6 });
+  expect(launch.briefText).toContain(`결론: See ${left} and`);
+  expect(launch.briefText.match(/^## 실행 계약$/gm)).toHaveLength(1);
+  const { files, notes } = prepareLaneBrief({ key: "work-6", stateDir, briefText: launch.briefText, requiredReport: false });
+  expect(files).toMatchObject({ tree: { files: [] }, references: [] });
+  expect(notes).toEqual([]);
 });
 
 test("an issue: ref on a repo task gives ghIssue and a Done that closes the issue too", async () => {

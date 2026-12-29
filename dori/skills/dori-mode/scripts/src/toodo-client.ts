@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import type { GitHubView } from "../../../../../src/lib/remote-access.ts";
 import { isRecord } from "./guards.ts";
 import { OWNER_REF_INVALID, ownerMessageWhy, type OwnerRefMessage, ownerRefTarget, type ToodoTask } from "./autopilot.ts";
+import type { TaskContext } from "./task-context.ts";
 
 /**
  * The toodo-server clients. ToodoClient reads for autopilot: `list_tasks`, `get_task` and `get_workspace` over
@@ -27,6 +28,8 @@ const TOODO_RETRY_DELAY_MS = 500;
 const GITHUB_VIEW_TIMEOUT_MS = 5_000;
 /** list_tasks takes at most this many ids per call. */
 const TOODO_MAX_IDS = 500;
+/** The most characters get_task_context answers with; a smaller reply cuts the prerequisites a brief takes. */
+const TOODO_CONTEXT_CHARS = 24_000;
 /** list_tasks returns at most this many tasks per page (its `limit`, highest ids first). */
 export const TOODO_PAGE_SIZE = 500;
 
@@ -35,14 +38,18 @@ export type ToodoFetch = (url: string, init: RequestInit) => Promise<Response>;
 
 /** The read commands of toodo-server's `/api/rpc` that ToodoClient sends (all in toodo's read-only device scope). */
 export type ToodoReadCommand =
-  | "list_tasks" | "search_tasks" | "get_task" | "get_workspace" | "list_task_relations" | "get_chat_message" | "list_chat";
+  | "list_tasks" | "search_tasks" | "get_task" | "get_task_context" | "get_task_document" | "get_workspace"
+  | "list_task_relations" | "get_chat_message" | "list_chat";
 
 export class ToodoUnreadable extends Error {
-  constructor(message: string, readonly status?: number) {
+  constructor(message: string, readonly status?: number, readonly unknownCommand = false) {
     super(message);
     this.name = "ToodoUnreadable";
   }
 }
+
+/** Whether toodo-server is too old to know a command (ToodoClient.raw answers undefined for a missing record). */
+export const isUnknownCommand = (e: unknown): boolean => e instanceof ToodoUnreadable && e.unknownCommand;
 
 /** The token in `tokenFile`; `fail` builds the error for a file that cannot be read or is empty. */
 export const readToken = (tokenFile: string, fail: (message: string) => Error): string => {
@@ -138,7 +145,9 @@ const toTask = (raw: unknown): ToodoTask => {
     autopilot, dueDate, pausedAt, waitSetAt: waitSet.length ? Math.max(...waitSet) : null,
     ...(autopilotAt !== null ? { autopilotAt } : {}),
     ...(completedAt !== null ? { completedAt } : {}),
-    ...(notes.length > 0 ? { notes: (notes as Record<string, unknown>[]).map((n) => ({ kind: n.kind as string, body: n.body as string })) } : {}),
+    ...(notes.length > 0 ? { notes: (notes as Record<string, unknown>[]).map((n) => ({
+      kind: n.kind as string, body: n.body as string, ...(typeof n.closedAt === "number" ? { closed: true as const } : {}),
+    })) } : {}),
   };
 };
 
@@ -166,6 +175,18 @@ const toTaskMoves = (raw: unknown): ToodoTaskMoves => {
     task, startedAt,
     latest: last === undefined ? null : { status: last.status as ToodoTask["status"], reason: (last.reason as string | null | undefined) ?? null },
   };
+};
+
+const isTextOrNull = (v: unknown): v is string | null => v === null || typeof v === "string";
+
+const toTaskContext = (raw: unknown): TaskContext => {
+  const prerequisites = isRecord(raw) ? raw.prerequisites : undefined;
+  if (!Array.isArray(prerequisites) || !prerequisites.every((p) => isRecord(p) && isId(p.id) && typeof p.title === "string"
+    && typeof p.status === "string" && isTextOrNull(p.resolution) && isTextOrNull(p.conclusion)
+    && Array.isArray(p.decisions) && p.decisions.every((d) => typeof d === "string"))) {
+    throw new ToodoUnreadable("toodo-server get_task_context answered unreadable prerequisites");
+  }
+  return { prerequisites };
 };
 
 /** The tasks of a `list_tasks` reply; one that toTask cannot read is skipped and logged unless it is (or may be) marked for autopilot. */
@@ -236,7 +257,7 @@ export class ToodoClient {
       // An older toodo-server answers an unknown command 404 as well; that is no missing record.
       if (allow404 && response.status === 404 && !text.includes(`"unknownCommand"`)) return undefined;
       if (response.status === 404 && text.includes(`"unknownCommand"`)) {
-        throw new ToodoUnreadable(`toodo-server does not know ${command}; update it with \`toodo update\``, 404);
+        throw new ToodoUnreadable(`toodo-server does not know ${command}; update it with \`toodo update\``, 404, true);
       }
       if (!last && (response.status === 429 || response.status >= 500)) { await this.sleep(TOODO_RETRY_DELAY_MS); continue; }
       if (response.status !== 200) throw new ToodoUnreadable(`toodo-server ${command} answered HTTP ${response.status}${response.status === 401 ? " (the token was refused)" : ""}${tried}`, response.status);
@@ -295,6 +316,21 @@ export class ToodoClient {
   async task(id: number): Promise<ToodoTask | undefined> {
     const reply = await this.call("get_task", { id }, true);
     return reply === undefined ? undefined : toTask(reply);
+  }
+
+  /**
+   * What a brief takes of task `id`'s context (task-context.ts), or undefined when toodo-server is older than
+   * `get_task_context`. It only adds to a brief, so any other failure is logged and undefined too.
+   */
+  async taskContext(id: number): Promise<TaskContext | undefined> {
+    try {
+      const reply = await this.call("get_task_context", { id, limit: TOODO_CONTEXT_CHARS });
+      return toTaskContext(reply);
+    } catch (e) {
+      if (!(e instanceof ToodoUnreadable)) throw e;
+      if (!isUnknownCommand(e)) this.log(`TOODO_CONTEXT_SKIPPED #${id} the brief goes without its prerequisites' records: ${e.message}`);
+      return undefined;
+    }
   }
 
   /** One task with its start and latest status move (ToodoTaskMoves), or undefined when toodo-server has no such task. */

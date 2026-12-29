@@ -63,7 +63,7 @@ const laneRun = async (lanePath: string, key: string, args: readonly string[]) =
 };
 
 /** A remote-style runner enrolled with the supervisor; its lane socket asks the supervisor for every Toodo read. */
-const remote = async () => {
+const remote = async (supervisor: "current" | "older" = "current") => {
   const supDir = join(tmp.dir, "sup");
   const runnerDir = join(tmp.dir, "runner");
   for (const d of [supDir, runnerDir, join(runnerDir, "sock")]) mkdirSync(d, { recursive: true, mode: 0o700 });
@@ -73,6 +73,14 @@ const remote = async () => {
   const toodo = toodoOf();
   const auth = new SupervisorAuth(supDir, { now: realClock.now });
   const hub = new RunnerHub({ stateDir: supDir, now: realClock.now, monotonic: () => performance.now(), epoch: 2, commit: () => true });
+  if (supervisor === "older") {
+    const hello = hub.hello.bind(hub);
+    hub.hello = (...args) => {
+      const outcome = hello(...args);
+      if (outcome.ok) delete (outcome.reply.body as { toodoContext?: boolean }).toodoContext;
+      return outcome;
+    };
+  }
   const controlPath = join(supDir, "control");
   const listener = listenUnix(controlPath);
   const handler = supervisorSecretHandler({
@@ -141,6 +149,29 @@ describe("lane Toodo reads end to end", () => {
     expect(s.logs).toContain(`RUNNER_FORGED_SECRET runner=${LABEL} key=ap-12-1`);
   });
 
+  test("a remote lane reads a document from an offset, and one of a task out of its scope is refused", async () => {
+    const s = await remote();
+    const run = await laneRun(s.lanePath, "ap-10-1", ["document", "5", "7"]);
+    expect(run.err).toEqual([]);
+    expect(JSON.parse(run.out.join("\n"))).toMatchObject({ document: { id: 5, taskId: 10 }, text: "of the lane", nextOffset: null });
+    expect(frames(s.wire, "toodo.read")[0]?.body).toMatchObject({ op: "document", id: 5, offset: 7 });
+    expect((await laneRun(s.lanePath, "ap-10-1", ["context", "12"])).code).toBe(0);
+    const refused = await laneRun(s.lanePath, "ap-10-1", ["document", "6"]);
+    expect(refused.err[0]).toStartWith("TOODO_LANE_OUT_OF_SCOPE #30 is in another workspace");
+    expect(refused.out).toEqual([]);
+  });
+
+  test("a supervisor older than the reads is not sent them: the lane is told to use get, which still works", async () => {
+    const s = await remote("older");
+    for (const args of [["context"], ["document", "5", "7"]]) {
+      const run = await laneRun(s.lanePath, "ap-10-1", args);
+      expect(run.code).toBe(1);
+      expect(run.err[0]).toStartWith(`RUNNER_SECRET_OUTDATED the supervisor is older than this runner and does not serve toodo ${args[0]}; read the task with dori toodo get`);
+    }
+    expect(frames(s.wire, "toodo.read")).toEqual([]);
+    expect((await laneRun(s.lanePath, "ap-10-1", ["get"])).code).toBe(0);
+  });
+
   test("a local lane searches its workspace", async () => {
     const s = local();
     const found = await laneRun(s.lanePath, "ap-10-1", ["search", "alpha"]);
@@ -150,7 +181,7 @@ describe("lane Toodo reads end to end", () => {
 
   test("a lane cannot write: write and unknown subcommands are usage errors and a raw write request is refused before toodo-server", async () => {
     const s = local();
-    for (const args of [["complete", "10"], ["update", "10"], ["create", "x"], ["start", "10"], ["get", "10", "--status", "done"], ["guidelines"], []]) {
+    for (const args of [["complete", "10"], ["update", "10"], ["create", "x"], ["start", "10"], ["get", "10", "--status", "done"], ["guidelines"], ["context", "x"], ["document"], ["document", "5", "-1"], []]) {
       const run = await laneRun(s.lanePath, "ap-10-1", args);
       expect(run.code).toBe(2);
       expect(run.err[0]).toStartWith("usage: dori toodo get");
@@ -158,7 +189,7 @@ describe("lane Toodo reads end to end", () => {
     const link = await connectUnix(s.lanePath)();
     const reply = new Promise<string>((resolve) => { link.onLine(resolve); });
     link.send(`${JSON.stringify({ kind: "toodo", key: "ap-10-1", token: TOKENS["ap-10-1"], op: "update_task", id: 10 })}\n`);
-    expect(JSON.parse(await reply)).toEqual({ ok: false, code: "RUNNER_LANE_BAD_REQUEST", detail: "toodo is read-only: op get [id] or search with a query" });
+    expect(JSON.parse(await reply)).toEqual({ ok: false, code: "RUNNER_LANE_BAD_REQUEST", detail: "toodo is read-only: op get [id], search with a query, context [id] or document with an id [offset]" });
     link.close("done");
     expect(s.toodo.paths).toEqual([]);
   });

@@ -342,13 +342,14 @@ const bullet = (text: string): string => `- ${text.trim().replace(/\n/g, "\n  ")
 
 /**
  * The lane brief for a ready contract: the task's title and description as written, its criteria, dependencies,
- * other refs, its decision notes (an owner decision answered before the lane starts), and the execution contract (with
- * the oracle and blog-post narrative bullets when they apply). `dori launch` appends the lane footer (reporting, Done,
- * worktree rules, or for a conversation lane a pointer to the lane skill that holds them), so the brief does not repeat
- * it. A dependency that left a plan file names its exact path, which the launch ships to the lane like any lead file the
- * description names. `config.mergeBase` is the configured one and `ownBase` the repo's own base: a contract on the
- * repo's default branch (a repo without the merge base), one on a feature base (the owner merges its PR) and one
- * without CI each get a line saying so.
+ * other refs, its decision notes in force (an owner decision answered before the lane starts), and the execution
+ * contract (with the oracle and blog-post narrative bullets when they apply). `dori launch` appends the lane footer
+ * (reporting, Done, worktree rules, or for a conversation lane a pointer to the lane skill that holds them), so the
+ * brief does not repeat it. A dependency that left a plan file names its exact path, which the launch ships to the
+ * lane like any lead file the description names. The launch adds what the prerequisites recorded (task-context.ts),
+ * which is no part of the contract. `config.mergeBase` is the configured one and `ownBase` the repo's own base: a
+ * contract on the repo's default branch (a repo without the merge base), one on a feature base (the owner merges its
+ * PR) and one without CI each get a line saying so.
  */
 const renderBrief = (
   task: ToodoTask, contract: AutopilotContract, { tasks, plans, config: { mergeBase } }: PlanInput, ownBase: string,
@@ -370,7 +371,7 @@ const renderBrief = (
     return !isContractKey(key) && !r.startsWith(APPROVED_PREFIX);
   });
   if (other.length > 0) out.push("", "## 참조", ...other.map(bullet));
-  const decisions = (task.notes ?? []).filter((n) => n.kind === "decision");
+  const decisions = (task.notes ?? []).filter((n) => n.kind === "decision" && !n.closed);
   if (decisions.length > 0) out.push("", "## 결정", ...decisions.map((n) => bullet(n.body)));
   out.push("", "## 실행 계약");
   if (contract.repo === null) {

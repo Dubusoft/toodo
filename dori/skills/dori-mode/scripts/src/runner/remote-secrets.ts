@@ -65,8 +65,9 @@ export const remoteSecretRunner = (deps: RemoteSecretRunDeps) => async (key: str
 export const remoteToodoReader = (deps: Pick<RemoteSecretDeps, "client">): LaneToodoReader => async (key, request) => {
   const reply = await deps.client.secretRequest("toodo.read", {
     key, op: request.op,
-    ...(request.op === "get" && request.id !== undefined ? { id: request.id } : {}),
+    ...(request.op !== "search" && request.id !== undefined ? { id: request.id } : {}),
     ...(request.op === "search" ? { query: request.query } : {}),
+    ...(request.op === "document" && request.offset !== undefined ? { offset: request.offset } : {}),
   });
   if (!reply.ok) return reply;
   let parsed: unknown;

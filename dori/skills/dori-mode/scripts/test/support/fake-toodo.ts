@@ -14,11 +14,14 @@ export const TASKS = [
 ];
 export const RELATIONS = [{ taskId: 10, relatedId: 20 }];
 const FOUND = [30, 10, 20, 12];
-const READS = new Set(["get_task", "list_tasks", "search_tasks", "list_task_relations"]);
+/** Document texts by id: 5 is a report of task #10, 6 of the private #30. */
+const DOCUMENTS = [{ id: 5, taskId: 10, text: "Report of the lane" }, { id: 6, taskId: 30, text: "Private report" }];
+const READS = new Set(["get_task", "list_tasks", "search_tasks", "list_task_relations", "get_task_context", "get_task_document"]);
 
 /**
  * `tokenFile` must hold a non-empty token: ToodoClient reads it before every request. `search_tasks` answers
- * `FOUND` for every query and ignores the workspace, as a toodo-server from before that argument does.
+ * `FOUND` for every query and ignores the workspace, as a toodo-server from before that argument does, and
+ * `get_task_context` is unknown, as it is to an older one.
  */
 export const fakeToodo = (tokenFile: string) => {
   const paths: string[] = [];
@@ -30,6 +33,11 @@ export const fakeToodo = (tokenFile: string) => {
     const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status });
     if (!READS.has(command)) return json({ error: "not a read" }, 400);
     if (command === "get_task") { const t = TASKS.find((x) => x.id === args.id); return t ? json(t) : json({ error: "taskNotFound" }, 404); }
+    if (command === "get_task_context") return json({ code: "unknownCommand" }, 404);
+    if (command === "get_task_document") {
+      const d = DOCUMENTS.find((x) => x.id === args.id);
+      return d ? json({ document: { id: d.id, taskId: d.taskId, revision: 1 }, text: d.text, nextOffset: null }) : json({ code: "documentNotFound" }, 404);
+    }
     if (command === "list_task_relations") return json(RELATIONS);
     if (command === "search_tasks") return json(FOUND);
     const filter = (args.filter ?? {}) as { workspaceId?: number; ids?: number[]; before?: number; limit?: number };
