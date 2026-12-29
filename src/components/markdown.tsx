@@ -386,6 +386,26 @@ function remarkUnindentedLines() {
   };
 }
 
+function breakAtNewlines(parent: Parent) {
+  parent.children = parent.children.flatMap((child): RootContent[] => {
+    if (child.type === "text") {
+      return child.value
+        .split(/\r\n|\r|\n/)
+        .flatMap((value, index): RootContent[] => [...(index > 0 ? [{ type: "break" as const }] : []), { type: "text", value }]);
+    }
+    if ("children" in child) breakAtNewlines(child);
+    return [child];
+  }) as Parent["children"];
+}
+
+/**
+ * Starts a new line wherever the text does. CommonMark shows a single newline as a space, which in a chat runs lines
+ * their writer kept apart into one.
+ */
+function remarkLineBreaks() {
+  return breakAtNewlines;
+}
+
 function keepListNumbers(parent: Parent, source: string) {
   for (const child of parent.children) {
     if (child.type === "list" && child.ordered) {
@@ -434,11 +454,11 @@ const documentComponents: Components = {
 // Only ~~double~~ tildes strike through: a single tilde shows up in home paths (~/.dori)
 // and ranges (10~20), and remark-gfm's default strikes everything between two of them.
 // The plugin lists are constants, so react-markdown keeps its processor between renders. Backslashes go back
-// before un-indented lines and task numbers split the text, while its nodes still point into the source, and lists
-// are numbered once they are split.
+// before un-indented lines, line breaks, and task numbers split the text, while its nodes still point into the source,
+// and lists are numbered once they are split.
 const gfm: NonNullable<Options["remarkPlugins"]> = [[remarkGfm, { singleTilde: false }], remarkPathBackslashes];
 const textPlugins = [...gfm, remarkListNumbers];
-const chatPlugins = [...gfm, remarkUnindentedLines, remarkListNumbers];
+const chatPlugins = [...gfm, remarkUnindentedLines, remarkListNumbers, remarkLineBreaks];
 const plugins = { text: textPlugins, document: textPlugins, chat: chatPlugins };
 const taskNumberPlugins = {
   text: [...textPlugins, remarkTaskNumbers],
@@ -448,10 +468,11 @@ const taskNumberPlugins = {
 
 /**
  * GitHub-flavored Markdown: a task description or note, with `variant="document"` a Markdown file read on its own,
- * or with `variant="chat"` a message, where an un-indented line right after a list item stands outside the list.
- * Elsewhere it stays in the item, as text wrapped at a fixed width means it to. With `onShowTask`, each task number in its text (`#12`) of a task
- * that exists links to that task. Where the app provides a chat, each chat message's token (`msg:1485`)
- * and this app's own address of a message link to that message (see `ShowMessageInChat`).
+ * or with `variant="chat"` a message, where each line of a paragraph starts a new line and an un-indented line right
+ * after a list item stands outside the list. Elsewhere such lines run on, as text wrapped at a fixed width means them
+ * to. With `onShowTask`, each task number in its text (`#12`) of a task that exists links to that task. Where the app
+ * provides a chat, each chat message's token (`msg:1485`) and this app's own address of a message link to that message
+ * (see `ShowMessageInChat`).
  */
 export default memo(function Markdown({
   source,
