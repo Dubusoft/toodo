@@ -171,14 +171,41 @@ describe("Markdown", () => {
       ["nested lists", "1. a\n   - x\n   - y\n2. b"],
       ["a code block", "1. a\n   ```\n   1. x\n   Q\n   ```\n2. b\n\n```\n1. a\nQ\n```"],
       ["a quote", "- > a\nmore\n\n> b\nmore"],
-    ])("change nothing for %s", (_, source) => {
+    ])("change nothing but the line breaks for %s", (_, source) => {
       const html = (variant?: "chat") => render(<Markdown source={source} variant={variant} />).container.innerHTML;
 
-      expect(html("chat")).toBe(html());
+      expect(html("chat").replaceAll("<br>", "")).toBe(html());
     });
 
     it("stay in the item outside a chat, where text may be wrapped at a fixed width", () => {
       expect(blocksOf("- a sentence that\ngoes on")).toEqual([["ul", "a sentence that\ngoes on"]]);
+    });
+  });
+
+  describe("single newlines", () => {
+    // The text of each block that holds text, with a "/" where a line break shows.
+    const linesOf = (source: string, variant?: "chat" | "document") => {
+      const { container } = render(<Markdown source={source} variant={variant} />);
+      container.querySelectorAll("br").forEach((lineBreak) => lineBreak.replaceWith("/"));
+      return [...container.querySelectorAll("p, li, pre, td")].map((block) => block.textContent.replace(/\s+/g, " ").trim());
+    };
+
+    it.each([
+      ["a paragraph", "Two questions.\nQ1. Which cover?\r\nQ2. Which size?\n\nThanks.", ["Two questions./ Q1. Which cover?/ Q2. Which size?", "Thanks."]],
+      ["bold text and links", "**a\nb** and [c\nd](https://example.com)", ["a/ b and c/ d"]],
+      ["a list item's indented line", "- a\n  more\n- b", ["a/ more", "b"]],
+      ["a quote", "> a\n> b", ["a/ b"]],
+      ["a hard break, once", "a  \nb\\\nc", ["a/ b/ c"]],
+    ])("start a new line in a chat in %s", (_, source, lines) => {
+      expect(linesOf(source, "chat")).toEqual(lines);
+    });
+
+    it("add no line breaks to code blocks and tables in a chat", () => {
+      expect(linesOf("```\na\nb\n```\n\n| h |\n| - |\n| c |\n| d |", "chat")).toEqual(["a b", "c", "d"]);
+    });
+
+    it.each([undefined, "document"] as const)("run on outside a chat (%s)", (variant) => {
+      expect(linesOf("wrapped at a\nfixed width", variant)).toEqual(["wrapped at a fixed width"]);
     });
   });
 
