@@ -113,11 +113,16 @@ export type Lane = {
   /** The closed lane this one continues for the owner, who wrote in its conversation (lane-continue.ts). */
   readonly continues?: string;
   /**
-   * A web-manual lane (manual-start.ts startManualLane): the owner started its task from the web app and drives the lane
-   * from its web terminal. It runs no goal or prompt, takes no automatic steering, notice or goal resume, and the
+   * A web-manual lane (manual-start.ts startManualLane): the owner opened it from the web app, for a task or in a
+   * workspace, and drives it. It runs no goal or prompt, takes no automatic steering, notice or goal resume, and the
    * owner completes its task in Toodo. Set only by that launch, kept by recovery, never inferred from anything else.
    */
   readonly webManual?: true;
+  /**
+   * The Toodo workspace of a web-manual lane its owner opened without a task: such a lane never has a `task`. It stays
+   * on the closed lane beside `omoSession`, so the work done in the workspace can be found after the lane ended.
+   */
+  readonly workspace?: number;
   /** The ManualLaneStage request id that staged (or last reused) the web-manual lane. */
   readonly manualRequest?: string;
   /**
@@ -233,6 +238,12 @@ export const shownTask = (lane: Pick<Lane, "task" | "continues" | "parentTask">)
 
 /** Driven by its owner, so no automatic input reaches it: a web-manual lane, or one the owner took over (ownerTakeover). */
 export const ownerDriven = (lane: Pick<Lane, "webManual" | "ownerTakeover">): boolean => lane.webManual === true || lane.ownerTakeover !== undefined;
+
+/**
+ * Whether the runner takes the owner's conversation texts and answers for a lane that refuses every other input: a
+ * web-manual lane its owner opened in a workspace. One started for a task is written to in its terminal.
+ */
+export const takesOwnerInput = (lane: Pick<Lane, "webManual" | "workspace">): boolean => lane.webManual === true && lane.workspace !== undefined;
 
 /**
  * The fields that end an owner takeover: the flag goes, and the lane's silence counts from `now` (lastReplyAt), so the

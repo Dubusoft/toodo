@@ -11,6 +11,7 @@ import type { FlowDeps } from "./done-flow.ts";
 import { LaneOpsError, machineRunner, type StartInput } from "./lane-ops.ts";
 import { startLaneTask } from "./lane-toodo.ts";
 import type { LanePolicy } from "./autopilot-plan.ts";
+import type { WorkspaceHome } from "./placement.ts";
 import { writeFileAtomic } from "./durable-write.ts";
 import { LANE_KEY, type Lane, type LaneMode, statusOf } from "./registry.ts";
 import { iso } from "./run.ts";
@@ -95,11 +96,14 @@ export type InternalLaunch = LaunchCommon & {
 
 /**
  * A web-manual lane (manual-start.ts): sandboxed, with no opening keywords, prompt or session, its Done line empty (the
- * owner completes its task), never linked to its task by the launch. Recorded on the lane with `manualRequest`.
+ * owner completes its task), never linked to its task by the launch. Recorded on the lane with `manualRequest`. It has
+ * either a task or the `workspace` its owner works in without one, whose machine placement reads from `home`.
  */
 export type ManualLaunch = LaunchCommon & {
   readonly kind: "manual";
-  readonly task: number;
+  readonly task?: number;
+  readonly workspace?: number;
+  readonly home?: WorkspaceHome;
   readonly brief: string;
   /** The ManualLaneStage request id. */
   readonly manualRequest: string;
@@ -188,7 +192,8 @@ export class SandboxRefusal extends LaunchError {
 export const validateLaunch = async (deps: FlowDeps, input: LaunchInput): Promise<void> => {
   if (!LANE_KEY.test(input.key)) throw new LaunchError(`key must match ${LANE_KEY}`);
   if (input.kind === "relaunch") throw new LaunchError(`lane ${input.key} is not registered: a relaunch restarts a registered lane; start a new one with dori launch ${input.key} --task <id>`);
-  if ((input.kind === "task" || input.kind === "manual") && !(Number.isSafeInteger(input.task) && input.task > 0)) throw new LaunchError(`--task must be a positive integer (a Toodo task id), got ${input.task}`);
+  const owned = input.kind === "task" ? input.task : input.kind === "manual" ? input.task ?? input.workspace ?? 0 : undefined;
+  if (owned !== undefined && !(Number.isSafeInteger(owned) && owned > 0)) throw new LaunchError(`--task must be a positive integer (a Toodo task id), got ${owned}`);
   if (input.kind === "internal" && !input.brief) throw new LaunchError(`internal lane ${input.key} needs the brief file its generator wrote`);
   if (await deps.registry.read(input.key)) throw new LaunchError(`lane ${input.key} is already registered`);
   const model = input.model?.trim();
@@ -201,7 +206,7 @@ export const validateLaunch = async (deps: FlowDeps, input: LaunchInput): Promis
     throw new LaunchError(`${code} ${input.key}: model ${model} ${reason}; ${next}`);
   }
   if (input.kind === "manual") {
-    if (!input.manualRequest) throw new LaunchError(`web-manual lane ${input.key} needs its task and its manual request id`);
+    if (!input.manualRequest) throw new LaunchError(`web-manual lane ${input.key} needs its task or workspace and its manual request id`);
     if (input.session !== undefined || input.done.trim()) throw new LaunchError(`web-manual lane ${input.key} takes no session, review profile or Done line`);
   }
   // A web-manual lane has no Done line: its owner completes the task (done-flow.ts closeSequence).
@@ -605,7 +610,7 @@ export const launchLane = async (deps: FlowDeps, input: LaunchInput, existing?: 
     ...(task !== undefined ? { task } : {}), ...(parentTask !== undefined ? { parentTask } : {}),
     ...(launchReview(input) ? { review: true as const } : {}),
     ...(input.kind === "internal" && input.continues !== undefined ? { continues: input.continues } : {}),
-    ...(input.kind === "manual" ? { webManual: true as const, manualRequest: input.manualRequest } : {}),
+    ...(input.kind === "manual" ? { webManual: true as const, manualRequest: input.manualRequest, ...(input.workspace !== undefined ? { workspace: input.workspace } : {}) } : {}),
     ...(!existing ? { fileRun: prepared.files.run } : {}),
     reportVia: "cli" as const, // every lane reports through its runner; an old-footer lane moves onto dori report when recovery relaunches it
     ...(sandbox ? { sandbox: true as const } : {}), ...(input.grants?.length ? { grants: input.grants } : {}), model, mode,

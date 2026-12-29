@@ -299,6 +299,10 @@ test("the runner never steers a web-manual lane: send, pause and resume are refu
   await t.lanes.start(t.start);
   const typed = t.calls.length;
   expect((await t.lanes.send("wm-1", "hello", true)).result).toEqual({ delivery: "failed", refusal: expect.stringMatching(/^RUNNER_WEB_MANUAL wm-1 /) });
+  expect((await t.lanes.answer("wm-1", { option: 0 })).result).toEqual({ outcome: "invalid", detail: expect.stringMatching(/^RUNNER_WEB_MANUAL wm-1 /) });
+  // The owner's own input is let through to the lane, which shows no prompt here.
+  expect((await t.lanes.answer("wm-1", { option: 0, owner: true })).result.detail ?? "").not.toContain("RUNNER_WEB_MANUAL");
+  expect((await t.lanes.send("wm-1", "hello", true, { owner: true })).result.refusal ?? "").not.toContain("RUNNER_WEB_MANUAL");
   await expect(t.lanes.pause("wm-1")).rejects.toThrow("RUNNER_WEB_MANUAL wm-1");
   await expect(t.lanes.resume("wm-1")).rejects.toThrow("RUNNER_WEB_MANUAL wm-1");
   const rule = "─".repeat(40);

@@ -8,7 +8,11 @@ import { closeLane } from "../src/done-flow.ts";
 import { freshnessTick } from "../src/freshness.ts";
 import { LaneOpsError, type StartInput } from "../src/lane-ops.ts";
 import { openLaneMessages } from "../src/lane-messages.ts";
-import { discardManualLane, manualLaneKey, type ManualStartDeps, startManualLane } from "../src/manual-start.ts";
+import { endLane, sweepManualLanes } from "../src/lane-end.ts";
+import { answerLane } from "../src/lane-answer.ts";
+import { sendToLane } from "../src/lane-send.ts";
+import { discardManualLane, manualLaneKey, type ManualStartDeps, startManualLane, workspaceLaneKey } from "../src/manual-start.ts";
+import { attachOwnerFile, ownerFileName } from "../src/owner-file.ts";
 import { SqliteOperations } from "../src/operations.ts";
 import type { Lane } from "../src/registry.ts";
 import { HUB_FILE } from "../src/runner/hub.ts";
@@ -71,6 +75,103 @@ test("a workspace with a repository starts the lane in its own worktree on the p
     { op: "worktree-add", root: "/repos/app", path: `/wt/app-${key}`, ref: "refs/remotes/origin/dev" },
   ]);
   expect(h.starts().map((s) => s.cwd)).toEqual([`/wt/app-${key}`]);
+});
+
+/** `h` with workspace 3 to open lanes in, without a task. */
+const inWorkspace = (h: { readonly deps: ManualStartDeps }, repository: string | null, machine: string | null = null): ManualStartDeps => ({
+  ...h.deps, manualTask: async () => { throw new Error("no task is read"); },
+  manualWorkspace: async (id) => (id === 3 ? { title: "Notes", machine, repository } : undefined),
+});
+
+test("a lane opened in a workspace records the workspace and no task, and each request opens its own", async () => {
+  const h = world(), deps = inWorkspace(h, null);
+  const key = workspaceLaneKey(3, REQUEST), other = workspaceLaneKey(3, OTHER);
+  expect(await startManualLane(deps, { workspace: 3, requestId: REQUEST })).toEqual({ outcome: "staged", laneKey: key });
+  expect(await startManualLane(deps, { workspace: 3, requestId: REQUEST })).toEqual({ outcome: "staged", laneKey: key });
+  expect(await startManualLane(deps, { workspace: 3, requestId: OTHER })).toEqual({ outcome: "staged", laneKey: other });
+  expect(h.starts().map((s) => ({ key: s.key, cwd: s.cwd, webManual: s.webManual, keywords: s.keywords, sandbox: s.sandbox }))).toEqual(
+    [key, other].map((k) => ({ key: k, cwd: undefined, webManual: true, keywords: "", sandbox: true })));
+  const lane = await h.deps.registry.read(key);
+  expect(lane).toMatchObject({ webManual: true, workspace: 3, title: "Notes", done: "" });
+  expect(lane?.task).toBeUndefined();
+  enrollRunners(h.state.dir, "local", "mac-mini");
+  const db = new Database(join(h.state.dir, HUB_FILE));
+  // Placement counts only a runner heard from by the wall clock (launch-service.ts placementReports).
+  db.query("UPDATE runners SET lastHeartbeatAt = ?, workspaces = ?").run(Date.now(), JSON.stringify({ declared: [], detected: [] }));
+  db.close();
+  const pinned = await startManualLane(inWorkspace(h, null, "mac-mini"), { workspace: 3, requestId: "req-0003-abcdef" });
+  expect(pinned.outcome).toBe("staged");
+  expect(h.starts().at(-1)?.machine).toBe("mac-mini");
+  expect(await startManualLane(deps, { workspace: 4, requestId: REQUEST })).toEqual({ outcome: "failed", detail: "workspace 4 is not in Toodo" });
+});
+
+test("a lane opened in a workspace is prepared as a started task's is, or says which part failed and starts nowhere else", async () => {
+  const h = repoWorld(true), key = workspaceLaneKey(3, REQUEST);
+  const deps = { ...inWorkspace(h, "acme/app"), ops: h.deps.ops };
+  const broken = await startManualLane({ ...deps, ops: {
+    ...deps.ops, exists: async (_m, paths) => paths.map((p) => p.endsWith("bun.lock")),
+    worktreeJob: () => async () => ({ code: 1, out: "", err: "frozen lockfile mismatch" }),
+  } }, { workspace: 3, requestId: OTHER });
+  expect(broken).toMatchObject({ outcome: "failed", cause: "install", detail: expect.stringContaining("frozen lockfile mismatch") });
+  const absent = await startManualLane({ ...inWorkspace(h, "acme/absent"), ops: h.deps.ops }, { workspace: 3, requestId: OTHER });
+  expect(absent).toMatchObject({ outcome: "failed", cause: "worktree", detail: expect.stringContaining("then open the lane again") });
+  expect(h.starts()).toEqual([]);
+  h.w.ops.length = 0;
+  expect(await startManualLane(deps, { workspace: 3, requestId: REQUEST })).toEqual({ outcome: "staged", laneKey: key });
+  expect(h.git()).toEqual([
+    { op: "fetch-branch", root: "/repos/app", remote: "origin", branch: "dev" },
+    { op: "worktree-add", root: "/repos/app", path: `/wt/app-${key}`, ref: "refs/remotes/origin/dev" },
+  ]);
+  expect(h.starts().map((s) => s.cwd)).toEqual([`/wt/app-${key}`]);
+});
+
+test("a lane without a task takes its owner's words, answers and files, and nothing of the lead's", async () => {
+  const h = world(), key = workspaceLaneKey(3, REQUEST);
+  await startManualLane(inWorkspace(h, null), { workspace: 3, requestId: REQUEST });
+  await startManualLane(h.deps, { task: 42, requestId: REQUEST });
+  const lane = (await h.deps.registry.read(key))!, tasked = (await h.deps.registry.read(manualLaneKey(42, REQUEST)))!;
+  const sent: unknown[] = [];
+  const deps = { ...h.deps, ops: {
+    ...h.deps.ops,
+    send: async (l: Lane, text: string, opts?: { readonly owner?: true }) => { sent.push([l.key, text, opts?.owner]); return "delivered" as const; },
+    answer: async (l: Lane, answer: { readonly owner?: true }) => { sent.push([l.key, "answer", answer.owner]); return { outcome: "answered" as const }; },
+    attach: async (l: Lane, tree: { readonly files: readonly { readonly path: string }[] }, opts?: { readonly owner?: true }) => {
+      sent.push([l.key, tree.files.map((f) => f.path), opts?.owner]); return { dir: "/r/briefs/a0001" };
+    },
+  } } as unknown as ManualStartDeps;
+  expect(await sendToLane(deps, lane, "Fix the header", "owner", "c1")).toMatchObject({ ok: true, delivery: "delivered" });
+  expect(await sendToLane(deps, lane, "Report now", "lead")).toMatchObject({ ok: false });
+  expect(await sendToLane(deps, tasked, "Fix the header", "owner", "c2")).toMatchObject({ ok: false });
+  await answerLane(deps, lane, { question: "q", option: 0 }, "owner");
+  await answerLane(deps, lane, { question: "q", option: 0 }, "lead");
+  expect(await attachOwnerFile(deps, { laneKey: key, name: "my shot.png", base64: "AP+A" })).toEqual({ ok: true, path: "/r/briefs/a0001/my_shot.png" });
+  expect(await attachOwnerFile(deps, { laneKey: tasked.key, name: "a.png", base64: "AP+A" })).toMatchObject({ ok: false, code: "unsupported" });
+  // The runner refuses an answer that is not marked the owner's (runner/lane-send.ts).
+  expect(sent).toEqual([[key, "Fix the header", true], [key, "answer", true], [key, "answer", undefined], [key, ["my_shot.png"], true]]);
+});
+
+test("a file name the owner's machine allows becomes one every runner takes, its extension kept", () => {
+  expect(ownerFileName("../../etc/pass wd")).toBe("_.._etc_pass_wd");
+  expect(ownerFileName("CON")).toBe("file");
+  const long = ownerFileName(`${"\uAC00".repeat(200)}.png`);
+  expect(long.endsWith(".png") && Buffer.byteLength(long) <= 120).toBe(true);
+});
+
+test("a lane without a task ends for its owner or once its agent exited, and keeps the workspace it worked in", async () => {
+  const h = world(), deps = inWorkspace(h, null);
+  const [mine, exited] = [workspaceLaneKey(3, REQUEST), workspaceLaneKey(3, OTHER)];
+  for (const requestId of [REQUEST, OTHER]) await startManualLane(deps, { workspace: 3, requestId });
+  const ended: unknown[] = [];
+  const ops = { ...h.deps.ops, webTerminal: async (lane: { readonly key: string }) => {
+    if (lane.key === exited) throw new LaneOpsError("LANE_OP_FAILED", "local", `RUNNER_WEB_TERMINAL_GONE ${exited}`);
+    return { gen: 1, target: "t", instance: "i" };
+  } } as unknown as ManualStartDeps["ops"];
+  const live = { ...h.deps, ops, laneEnded: (lane: unknown, cause: unknown) => { ended.push([lane, cause]); } };
+  await sweepManualLanes(live);
+  expect(ended).toEqual([[{ laneKey: exited, task: null }, "exited"]]);
+  expect(await endLane(live, mine, "owner")).toEqual({ outcome: "ended" });
+  expect(ended.at(-1)).toEqual([{ laneKey: mine, task: null }, "owner"]);
+  expect(await h.deps.registry.read(mine)).toMatchObject({ workspace: 3, status: "closed", closedAt: expect.any(String) });
 });
 
 test("a repository whose worktree cannot be made fails with the next step and launches nothing", async () => {

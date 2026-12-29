@@ -2,7 +2,7 @@ import type {
   AnyRunnerEvent, CommandResults, CommandStatusState, DurableCommandType, QueryBodies, QueryResults, QueryType, RunnerControl, SupervisorCommandBodies,
 } from "./protocol.ts";
 import {
-  LANE_DAG_PROTO, LANE_KEEP_OUTPUT_FEATURE, LANE_QUESTION_DISMISS_FEATURE, LANE_QUESTION_RESPONSE_FEATURE,
+  LANE_DAG_PROTO, LANE_KEEP_OUTPUT_FEATURE, LANE_OWNER_INPUT_FEATURE, LANE_QUESTION_DISMISS_FEATURE, LANE_QUESTION_RESPONSE_FEATURE,
   STYLED_SCREEN_PROTO, WEB_MANUAL_PROTO,
 } from "./protocol.ts";
 import { LANE_CONVERSATION_WAIT_MS } from "../../../../../../src/lib/lane-conversation.ts";
@@ -162,7 +162,8 @@ export type RunnerCallsDeps = {
     | "laneConversationThinkingTimeSupported" | "laneConversationStatusSupported" | "laneConversationLiveThoughtSupported"
     | "laneConversationThinkingTextSupported" | "laneConversationOlderSupported" | "lanePromptAnswerSupported"
     | "laneQuestionResponseSupported" | "laneQuestionDismissSupported" | "laneDirSupported" | "laneToolOutputSupported"
-    | "laneSessionForkSupported" | "laneConversationForkSupported" | "laneKeepOutputSupported">>;
+    | "laneSessionForkSupported" | "laneConversationForkSupported" | "laneKeepOutputSupported"
+    | "laneOwnerInputSupported">>;
   readonly attempts?: AttemptLog;
   /** The proto the label said hello with (hub row), undefined when unknown. */
   readonly proto: (label: string) => number | undefined;
@@ -327,6 +328,10 @@ export class RunnerCalls implements RunnerCall {
       this.deps.log(`RUNNER_KEEP_OUTPUT_DROPPED runner=${label} lane=${close.key} feature=${LANE_KEEP_OUTPUT_FEATURE}: the runner did not announce it, so it deletes the lane's output directory`);
       const { keepOutput: _dropped, ...rest } = close;
       body = rest as unknown as typeof body;
+    }
+    // Never dropped: without the field the runner would refuse the owner as it refuses automated input.
+    if ((type === "lane.send" || type === "lane.answer" || type === "lane.attach") && (body as { readonly owner?: boolean }).owner && !(this.deps.accept.laneOwnerInputSupported?.(label) ?? false)) {
+      throw new RunnerUnavailable(label, "outdated", `the owner's input to a web-manual lane needs a runner that announces ${LANE_OWNER_INPUT_FEATURE}; update the runner, or type in the lane's terminal`);
     }
     if (type === "lane.answer" && !this.lanePromptAnswerSupported(label)) {
       throw new RunnerUnavailable(label, "outdated", "lane.answer needs a runner that announces lane-prompt-answer-v1");

@@ -190,6 +190,9 @@ export const details = {
       "This lane is closed. You can still see the workflow it last reported and read its conversation. A message here starts a new lane that continues its work.",
     closedConversationNote:
       "This lane is closed. You can still read its conversation. A message here starts a new lane that continues its work.",
+    // One the owner opened in a workspace without a task, which no lane continues.
+    closedDirectNote:
+      "This lane is closed. You can still read its conversation, and its work folder is kept. To work on, open a new lane in the workspace.",
     preparing: "Starting a lane for this task...",
     preparingHint: "Its terminal opens here once the lane is working.",
     /** The hint in a task's details, which move to the lane's screen. */
@@ -245,6 +248,7 @@ export const details = {
       emptyWorking: "The lane is working. Its messages show here as they come.",
       // A closed lane's, which gets no more.
       emptyClosed: "No messages.",
+      emptyDirect: "The agent is ready. Write what it should do.",
       unsupported: "This lane's runner cannot show conversations yet.",
       failed: (reason: string) => `Could not read the conversation: ${reason}`,
       // The lane's runner could not read the session in time; trying again may succeed.
@@ -277,6 +281,11 @@ export const details = {
       thinking: (duration: string) => `Thinking… ${duration}`,
       message: (key: string) => `Message to ${key}`,
       placeholder: "Message the lane",
+      // The composer of a lane without a task, whose files go to its machine: each file's path goes into the message.
+      attach: "Attach files",
+      attaching: "Adding the file...",
+      attachFailed: (name: string, reason: string) => `Could not add ${name}: ${reason}`,
+      attachTooLarge: (kb: number) => `files are at most ${kb} KB. Images are made smaller by themselves; split or shorten other files.`,
       // A closed lane's composer, whose message starts the lane that continues it.
       continuePlaceholder: "Continue this work in a new lane",
       // Under a text sent from a closed lane: while the new lane starts, and before a button that opens it.
@@ -290,7 +299,7 @@ export const details = {
       // Why a closed lane was not continued, and what to do next.
       notContinued: {
         "no-session": () => "Not sent: this lane left no conversation to continue. Ask Dori in the chat to start new work.",
-        manual: () => "Not sent: you opened this lane yourself, so it cannot be continued. Start its task again, or ask Dori in the chat.",
+        manual: () => "Not sent: you opened this lane yourself, so it cannot be continued. Open a new lane or start its task again, or ask Dori in the chat.",
         "runner-away": () => "Not sent: the machine this lane ran on is not connected. Bring its Dori runner back, then retry.",
         "runner-outdated": () => "Not sent: Dori on the machine this lane ran on is too old. Update it, then retry.",
         "no-slot": () => "Not sent: the machine this lane ran on has no room for another lane now. Retry once a lane there finishes.",

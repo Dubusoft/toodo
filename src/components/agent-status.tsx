@@ -4,6 +4,7 @@ import { ArrowLeft, ChartGantt, ChevronDown, MessageCircle } from "lucide-react"
 import { breakAtHyphens } from "@/components/break-at-hyphens";
 import { Button } from "@/components/button";
 import { DecisionFlag, decisionFill } from "@/components/chat/place-list";
+import { OpenLaneButton, OpenLaneNote } from "@/components/open-lane";
 import { useDoriConnected } from "@/components/dori-config-panel";
 import { ErrorBoundary } from "@/components/error-boundary";
 import { laneStatus, LaneStatusBadge } from "@/components/lane-status";
@@ -15,7 +16,7 @@ import { EmptyState, StatusBadge, toneBadges, type TaskContext } from "@/compone
 import { TaskDetails, taskContext } from "@/components/task-list";
 import { LaneStarting, useSavedLaneDag } from "@/components/task-with-lane";
 import { TaskRow } from "@/components/task-row";
-import type { ChatThread, Task, TaskId } from "@/lib/bindings";
+import type { ChatThread, Task, TaskId, WorkspaceId } from "@/lib/bindings";
 import { useI18n, useMessages } from "@/lib/i18n";
 import { laneScreenRequest, settleLaneScreenRequest } from "@/lib/lane-screen";
 import { useChatThreads, useTasks, useWorkspaces } from "@/lib/queries";
@@ -109,9 +110,13 @@ function unreachable(machine: SupervisorMachine | undefined): machine is Supervi
   return machine !== undefined && machine.state !== "connected";
 }
 
-/** What names a lane: its task's number and title, the number alone while the task loads, else the lane's key. */
-function laneTitle(lane: SupervisorLane, task: Task | undefined): string {
-  return task !== undefined ? `#${task.id} ${task.title}` : lane.task !== null ? `#${lane.task}` : lane.key;
+/**
+ * What names a lane: its task's number and title, the number alone while the task loads, that the owner opened it when
+ * it works in a workspace without a task, else the lane's key.
+ */
+function laneTitle(lane: SupervisorLane, task: Task | undefined, m: Messages): string {
+  if (task !== undefined) return `#${task.id} ${task.title}`;
+  return lane.task !== null ? `#${lane.task}` : lane.workspace !== undefined ? m.app.openLane.lane : lane.key;
 }
 
 /**
@@ -143,7 +148,7 @@ function LaneCard({
   const { locale, m } = useI18n();
   const t = m.app.agents;
   const machineName = useMachineName();
-  const title = laneTitle(lane, task);
+  const title = laneTitle(lane, task, m);
   const activity = standing === "working" ? lane.activity : undefined;
   const line =
     activity !== undefined
@@ -151,8 +156,10 @@ function LaneCard({
       : standing === null
         ? finishedLine(lane, m)
         : openLaneLine(lane, standing === "answer", m);
+  // A lane opened in a workspace without a task sends no reports: when it was opened tells it from the others there.
+  const openedAt = lane.workspace === undefined ? -Infinity : now - lane.ageMin * 60_000;
   const at =
-    activity !== undefined ? activity.at : standing === null ? finishedAt(lane) : (lane.report?.at ?? -Infinity);
+    activity !== undefined ? activity.at : standing === null ? finishedAt(lane) : (lane.report?.at ?? openedAt);
   const chip =
     standing === "answer" ? (
       // Filled with a flag as the chat marks a decision, apart from the paler paused chip.
@@ -201,7 +208,7 @@ function LaneCard({
             </>
           )}
         </span>
-        <span className="line-clamp-2 text-sm text-muted-foreground break-words-keep">{breakAtHyphens(line ?? t.noReport)}</span>
+        <span className="line-clamp-2 text-sm text-muted-foreground break-words-keep">{breakAtHyphens(line ?? (lane.workspace === undefined ? t.noReport : m.app.openLane.quiet))}</span>
       </button>
     </li>
   );
@@ -219,7 +226,7 @@ let listScrollTop = 0;
  * its status, number, and title, cut to the line, and a button that unfolds the task's full details (`TaskRow`) under
  * it in a room of at most half the screen, which scrolls, and folds them again; they start folded for each lane and
  * stay mounted, hidden, while folded, so that an edit in progress survives folding them. A lane with no task is headed
- * by its key, which unfolds nothing.
+ * by its key, or by its workspace when the owner opened it there, which unfolds nothing.
  *
  * The lane's work is its conversation and its workflow, which its view lays out (side by side, stacked, or one at a
  * time on a narrow window): an open lane live (`LaneView`), a finished one read only (`LoneLane`) with the workflow
@@ -228,8 +235,9 @@ let listScrollTop = 0;
  * headed by the task a request to show it named (`laneScreenRequest`), else by its key. A request that a Start from
  * this app made (`start`) shows the lane starting (`LaneStarting`) until the status lists it working, then shows it
  * taking control of its terminal, once, and is settled; one whose lane the status lists finished before it worked is
- * settled too, and the lane shows as finished. The view and the task's thread, when the page has it, show the decision
- * cards of that thread. Callers key it by lane.
+ * settled too, and the lane shows as finished. A lane just opened in a workspace without a task shows its conversation
+ * at once instead, ready to type in, as its agent waits already. The view and the task's thread, when the page has it,
+ * show the decision cards of that thread. Callers key it by lane.
  */
 function LaneScreen({
   laneKey,
@@ -266,7 +274,9 @@ function LaneScreen({
   const start = request?.start === true;
   // A Start's lane says it is starting until the status lists it working, or finished before it ever worked.
   const starting = start && snapshot !== null && status !== "working" && !ended;
-  const takeControl = start && status === "working";
+  const justOpened = start && request.workspace !== undefined;
+  const takeControl = start && !justOpened && status === "working";
+  const workspace = (lane?.workspace as WorkspaceId | undefined) ?? request?.workspace;
   const settled = start && (status === "working" || ended);
   useEffect(() => {
     if (settled) settleLaneScreenRequest(laneKey);
@@ -283,7 +293,12 @@ function LaneScreen({
   const saved = useSavedLaneDag(closed && reported === null ? taskId : null);
   const dag = reported ?? (saved?.laneKey === laneKey ? saved.dag : null);
   const badge =
-    task !== undefined ? <StatusBadge task={task} byId={byId} /> : lane !== undefined && <LaneStatusBadge lane={lane} className="shrink-0" />;
+    task !== undefined ? (
+      <StatusBadge task={task} byId={byId} />
+    ) : (
+      // The status lists a lane as paused until its start is confirmed, which the owner who just opened it knows.
+      lane !== undefined && !(starting && justOpened) && <LaneStatusBadge lane={lane} className="shrink-0" />
+    );
   return (
     <section aria-labelledby={titleId} className="flex min-h-0 min-w-0 flex-1 flex-col">
       <div className="flex shrink-0 items-center gap-2 border-b px-4 py-1">
@@ -292,7 +307,9 @@ function LaneScreen({
           {taskId === null ? (
             <span className="flex min-h-11 min-w-0 flex-1 items-center gap-2 px-2">
               {badge}
-              <span className="min-w-0 truncate">{laneKey}</span>
+              <span className="min-w-0 truncate">
+                {workspace === undefined ? laneKey : `${m.app.openLane.lane} · ${context.workspaceName(workspace)}`}
+              </span>
             </span>
           ) : (
             <button
@@ -350,12 +367,19 @@ function LaneScreen({
               {t.checking}
             </p>
           )
-        ) : starting ? (
+        ) : starting && !justOpened ? (
           <LaneStarting laneKey={laneKey} />
-        ) : lane !== undefined && !ended ? (
-          <LaneView laneKey={laneKey} snapshot={snapshot} error={error} takeControl={takeControl} thread={thread} />
+        ) : starting || (lane !== undefined && !ended) ? (
+          <LaneView
+            laneKey={laneKey}
+            snapshot={starting ? null : snapshot}
+            error={error}
+            takeControl={takeControl}
+            justOpened={justOpened}
+            thread={thread}
+          />
         ) : (
-          <LoneLane laneKey={laneKey} dag={dag} thread={thread} />
+          <LoneLane laneKey={laneKey} dag={dag} thread={thread} direct={workspace !== undefined} />
         )}
       </div>
     </section>
@@ -421,7 +445,13 @@ export function AgentStatus({
         lane={lane}
         standing={standing}
         task={task}
-        workspace={task === undefined ? null : context.workspaceName(task.workspaceId)}
+        workspace={
+          task !== undefined
+            ? context.workspaceName(task.workspaceId)
+            : lane.workspace !== undefined
+              ? context.workspaceName(lane.workspace as WorkspaceId)
+              : null
+        }
         machine={snapshot?.machines?.find((machine) => machine.label === lane.machine)}
         now={now}
         muted={standing === null}
@@ -441,7 +471,11 @@ export function AgentStatus({
         // The list scrolls by itself, its cards no wider than they read well.
         <div ref={listRef} className="flex min-h-0 flex-1 flex-col overflow-y-auto">
           <div className="mx-auto flex w-full max-w-3xl flex-col gap-4 px-4 pt-4 pb-4 md:px-8 md:pt-6">
-            <h2 className="text-xl font-semibold tracking-tight">{t.title}</h2>
+            <div className="flex items-start justify-between gap-2">
+              <h2 className="text-xl font-semibold tracking-tight">{t.title}</h2>
+              <OpenLaneButton workspaces={workspaces.data ?? []} />
+            </div>
+            <OpenLaneNote />
             {error !== null && (
               <p role="alert" className="text-sm text-destructive break-words-keep">
                 {breakAtHyphens(t.streamFailed(error))}

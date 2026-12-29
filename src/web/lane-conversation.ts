@@ -10,12 +10,14 @@ import {
   laneAnswerPath,
   laneConversationPath,
   laneDirPath,
+  laneFilesPath,
   laneMessagesPath,
   laneToolOutputPath,
   type LaneAnswerReply,
   type LaneAnswerRequest,
   type LaneConversationReply,
   type LaneDirReply,
+  type LaneFileReply,
   type LaneSendReply,
   type LaneToolOutput,
   type LaneToolOutputReply,
@@ -66,6 +68,10 @@ const isDirReply = (body: unknown): body is LaneDirReply =>
       "entries" in answer.dir &&
       Array.isArray(answer.dir.entries),
   );
+
+/** Whether `body` reads as the core's answer to a file: the path it has on the lane's machine, or a refusal. */
+const isFileReply = (body: unknown): body is LaneFileReply =>
+  readsAs(body, (answer) => "path" in answer && typeof answer.path === "string");
 
 /** Whether `body` reads as the core's answer to a read of one tool call's output: the output, or a refusal. */
 const isToolOutputReply = (body: unknown): body is LaneToolOutputReply =>
@@ -155,6 +161,19 @@ export function sendLaneMessage(key: string, text: string, clientId: string): Pr
     { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text, clientId }) },
     isSendReply,
   );
+}
+
+/**
+ * Puts `file` on the machine of lane `key`, one without a task, and gives its path there. A refusal throws with why.
+ */
+export async function sendLaneFile(key: string, file: File): Promise<string> {
+  const reply = await laneRequest(
+    laneFilesPath(key, file.name),
+    { method: "POST", headers: { "content-type": "application/octet-stream" }, body: file },
+    isFileReply,
+  );
+  if (!reply.ok) throw new Error(reply.error);
+  return reply.path;
 }
 
 /**

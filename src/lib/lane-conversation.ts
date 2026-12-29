@@ -298,6 +298,28 @@ export type LaneSendReply =
       readonly error: string;
     };
 
+// A file the owner attaches in the conversation of a lane opened in a workspace without a task:
+// `POST /api/supervisor/lanes/<key>/files?name=<file name>` with its bytes. The Worker puts it on the lane's machine
+// through the lane's runner and answers with the path it has there, which the composer writes into the message.
+
+/** The route that takes file `name` for lane `key`. */
+export const laneFilesPath = (key: string, name: string): string =>
+  `/api/supervisor/lanes/${encodeURIComponent(key)}/files?${new URLSearchParams({ name })}`;
+
+/** The largest file a lane takes in its conversation, in bytes: what a runner takes as one attachment. */
+export const LANE_FILE_MAX_BYTES = 262_144;
+
+export type LaneFileRequest = { readonly laneKey: string; readonly name: string; readonly base64: string };
+
+/**
+ * The Worker's answer. `not-found`: no open lane has the key. `unsupported`: the lane takes no files here (it has a
+ * task, or its runner is too old). `unavailable`: the runner is away or could not write it. `invalid`: empty, too
+ * large, or without a name.
+ */
+export type LaneFileReply =
+  | { readonly ok: true; readonly path: string }
+  | { readonly ok: false; readonly code: "not-found" | "unsupported" | "unavailable" | "invalid"; readonly error: string };
+
 // One folder of a lane's working folder (its worktree), for the composer's `@` mention of a file or folder:
 // `GET /api/supervisor/lanes/<key>/dir?path=<path>`. The core hands it to the host, the host to the supervisor Worker,
 // and the Worker asks the lane's runner (`q.lane.dir`, sent only to a runner that announced `lane-dir-v1`), which lists

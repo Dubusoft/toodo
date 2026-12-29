@@ -4,7 +4,7 @@ import { closeLane, type FlowDeps, readClaimedPulls } from "./done-flow.ts";
 import { withOperations } from "./flow-io.ts";
 import { webTerminalGone } from "./lane-ops.ts";
 import { errLine } from "./line-text.ts";
-import { taskLock } from "./manual-start.ts";
+import { manualLock, manualSubject } from "./manual-start.ts";
 import { OPEN_STATES } from "./operations.ts";
 import { holdClaim } from "./owner-withdrawal.ts";
 import { LANE_KEY, type Lane, statusOf } from "./registry.ts";
@@ -36,8 +36,8 @@ const endLocked = async (deps: FlowDeps, laneKey: string, cause: LaneEndCause): 
   if (!LANE_KEY.test(laneKey)) return { outcome: "failed", detail: "The lane key is malformed" };
   const listed = await deps.registry.read(laneKey);
   if (!listed || statusOf(listed) === "closed") return { outcome: "ended" };
-  const unlock = listed.webManual && listed.task !== undefined ? taskLock(deps, listed.task) : () => {};
-  if (!unlock) return unconfirmed(`Another manual lane operation for task #${listed.task} is still running`);
+  const unlock = listed.webManual ? manualLock(deps, listed) : () => {};
+  if (!unlock) return unconfirmed(`Another manual lane operation for ${manualSubject(listed)} is still running`);
   const releaseClaim = holdClaim(deps.registry, laneKey);
   try {
     const lane = await deps.registry.read(laneKey);
@@ -94,7 +94,7 @@ const manualTerminalGone = async (deps: Pick<FlowDeps, "ops">, lane: Lane): Prom
 /** Reconcile exited agents even when no browser had the terminal open. */
 export const sweepManualLanes = async (deps: FlowDeps): Promise<string[]> => {
   await Promise.all((await deps.registry.open()).map(async (lane) => {
-    if (lane.webManual && lane.task !== undefined && await deps.ops.connected(lane.machine) && await manualTerminalGone(deps, lane)) {
+    if (lane.webManual && await deps.ops.connected(lane.machine) && await manualTerminalGone(deps, lane)) {
       await endLane(deps, lane.key, "exited");
     }
   }));

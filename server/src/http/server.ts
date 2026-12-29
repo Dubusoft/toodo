@@ -34,7 +34,8 @@ import {
 } from "./password.ts";
 import { accountSignIn, accountState, serverPlatform, SignIns, signInCommands } from "./sign-in.ts";
 import * as files from "./files.ts";
-import { conversation as laneConversation, answer as laneAnswer, dir as laneDir, LANE_SEND_BODY_LIMIT, send as laneSend, toolOutput as laneToolOutput } from "./lane-conversation.ts";
+import { LANE_FILE_MAX_BYTES } from "../../../src/lib/lane-conversation.ts";
+import { conversation as laneConversation, answer as laneAnswer, dir as laneDir, file as laneFile, LANE_SEND_BODY_LIMIT, send as laneSend, toolOutput as laneToolOutput } from "./lane-conversation.ts";
 import { LANE_ACTION_BODY_LIMIT, LANE_OPEN_BODY_LIMIT, type LaneBridge, LaneRoutes } from "./lane-terminal.ts";
 import * as machines from "./machines.ts";
 import { ManualLaneRoutes } from "./manual-lane.ts";
@@ -133,6 +134,11 @@ const SIGN_IN_BODY_LIMIT = 4096;
 
 /** The body as text, or `null` once it runs past `limit` bytes, which are all it reads. */
 async function smallBody(request: Request, limit: number): Promise<string | null> {
+  return (await smallBytes(request, limit))?.toString("utf8") ?? null;
+}
+
+/** The bytes of `request`'s body, or `null` once it runs past `limit` bytes. */
+async function smallBytes(request: Request, limit: number): Promise<Buffer | null> {
   const chunks: Uint8Array[] = [];
   let size = 0;
   if (request.body !== null) {
@@ -142,7 +148,7 @@ async function smallBody(request: Request, limit: number): Promise<string | null
       chunks.push(chunk);
     }
   }
-  return Buffer.concat(chunks).toString("utf8");
+  return Buffer.concat(chunks);
 }
 
 /** The largest body of `PUT /mcp/lead-activity`, well past an activity with the longest step. */
@@ -326,6 +332,8 @@ export function createHandler(options: RouterOptions): Handler {
     ["POST", /^\/api\/tasks\/([^/]+)\/manual-start$/, (request, caller, [id], connection) =>
       int(id!, async (value) =>
         manualLanes.start(caller, connection, value, await smallBody(request, LANE_OPEN_BODY_LIMIT), request.headers.get(CLIENT_HEADER)))],
+    ["POST", /^\/api\/workspaces\/([^/]+)\/lanes$/, (request, caller, [id], connection) =>
+      int(id!, async (value) => manualLanes.open(caller, connection, value, await smallBody(request, LANE_OPEN_BODY_LIMIT)))],
     ["GET", /^\/api\/supervisor\/lanes\/([^/]+)\/conversation$/, (request, caller, [key], connection) =>
       lanes.refuseWatch(caller, connection)
         ?? laneKey(key!, (decoded) => laneConversation(options.lanes ?? null, decoded, request, connection.keepOpen))],
@@ -338,6 +346,9 @@ export function createHandler(options: RouterOptions): Handler {
     ["POST", /^\/api\/supervisor\/lanes\/([^/]+)\/messages$/, (request, caller, [key], connection) =>
       lanes.refuseControl(caller, connection)
         ?? laneKey(key!, async (decoded) => laneSend(options.lanes ?? null, decoded, await smallBody(request, LANE_SEND_BODY_LIMIT)))],
+    ["POST", /^\/api\/supervisor\/lanes\/([^/]+)\/files$/, (request, caller, [key], connection) =>
+      lanes.refuseControl(caller, connection)
+        ?? laneKey(key!, async (decoded) => laneFile(options.lanes ?? null, decoded, request, await smallBytes(request, LANE_FILE_MAX_BYTES)))],
     ["POST", /^\/api\/supervisor\/lanes\/([^/]+)\/answer$/, (request, caller, [key], connection) =>
       lanes.refuseControl(caller, connection)
         ?? laneKey(key!, async (decoded) => laneAnswer(options.lanes ?? null, decoded, await smallBody(request, LANE_SEND_BODY_LIMIT)))],

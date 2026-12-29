@@ -225,7 +225,8 @@ export class WebTerminals {
     if (mode === "watch") return hcPane(lane.pane) ? lane : undefined;
     // Any other lane with an hc terminal can be taken over by the owner (Lane.ownerTakeover); never a review lane.
     if (lane.webManual !== true) return !lane.review && hcPane(lane.pane) ? lane : undefined;
-    return typeof lane.task === "number" && Number.isSafeInteger(lane.task) && lane.task > 0 ? lane : undefined;
+    const owned = lane.task ?? lane.workspace;
+    return typeof owned === "number" && Number.isSafeInteger(owned) && owned > 0 ? lane : undefined;
   }
 
   private async current(route: Route): Promise<Lane | undefined> {
@@ -578,8 +579,8 @@ export class WebTerminals {
 
   private async channelEnded(lease: Lease, fallback: "lost" | "lane" = "lost"): Promise<void> {
     if (!this.active(lease) || lease.checkingEnd) return;
-    const { key, task, webManual, pane } = lease.route.lane;
-    if (!webManual || task === undefined || !pane) {
+    const { key, webManual, pane } = lease.route.lane;
+    if (!webManual || !pane) {
       this.end(lease, fallback);
       return;
     }

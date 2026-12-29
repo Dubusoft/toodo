@@ -117,6 +117,29 @@ export const app: Partial<Messages["app"]> = {
     empty: "미리 볼 내용이 없습니다.",
     hint: "Markdown 지원",
   },
+  openLane: {
+    action: "레인 열기",
+    lane: "직접 연 레인",
+    quiet: "대화에서 지시할 수 있습니다.",
+    hint: "태스크 없이 여기서 바로 에이전트와 일합니다",
+    preparing: "작업 폴더를 준비하고 에이전트를 시작하는 중입니다. 1~2분 걸릴 수 있습니다.",
+    failed: (reason) => `레인을 열지 못했습니다: ${reason}`,
+    next: "에이전트는 시작되지 않았습니다. 위 원인을 해결한 뒤 레인 열기를 다시 누르세요.",
+    preparation: {
+      "worktree-failed": {
+        why: "새 작업 폴더를 만들지 못했습니다.",
+        next: "에이전트는 시작되지 않았습니다. 작업용 컴퓨터에 이 저장소가 받아져 있고 접속할 수 있는지 확인한 뒤 레인 열기를 다시 누르세요.",
+      },
+      "install-failed": {
+        why: "새 작업 폴더에 의존성을 설치하지 못했습니다.",
+        next: "에이전트는 시작되지 않았습니다. 잠금 파일이 package.json과 다른 경우처럼 아래 오류를 저장소에서 고쳐 기준 브랜치에 올린 뒤 레인 열기를 다시 누르세요.",
+      },
+    },
+    details: "오류 자세히",
+    held: (detail) => `지금은 여유 있는 작업용 컴퓨터가 없습니다 (${detail}). 쓰지 않는 레인을 종료하거나 잠시 후 다시 시도하세요.`,
+    unconfirmed: (detail) => `시작됐는지 확인하지 못했습니다 (${detail}). 레인 열기를 다시 눌러 확인하세요.`,
+    noDori: "이 서버에서 Dori가 실행되고 있지 않아 에이전트를 시작할 수 없습니다.",
+  },
   attention: {
     title: "확인 필요",
     waiting: "답변 필요",

@@ -167,6 +167,7 @@ const isLane = (value: unknown): boolean =>
   isReport(value.report) &&
   isOptionalLink(value.prUrl) &&
   (value.webManual === undefined || value.webManual === true) &&
+  (value.workspace === undefined || Number.isSafeInteger(value.workspace)) &&
   (value.takeover === undefined || value.takeover === true) &&
   (value.omoSession === undefined || (isText(value.omoSession) && value.omoSession !== "")) &&
   isDag(value.dag) &&

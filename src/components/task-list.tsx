@@ -50,6 +50,7 @@ import {
 import { ListTaskGraph, TaskRow } from "@/components/task-row";
 import { useDoriConnected } from "@/components/dori-config-panel";
 import { TaskWithLane } from "@/components/task-with-lane";
+import { OpenLaneButton, OpenLaneNote } from "@/components/open-lane";
 import { WorkspaceDetails } from "@/components/workspace-settings";
 import { type TaskDraft, emptyDraft, NewTaskForm } from "@/components/new-task-form";
 import { PlanView } from "@/components/plan-view";
@@ -420,11 +421,17 @@ export function TaskList({
       )}
     >
       <header className={cn("flex flex-col max-md:gap-2", showTimeline && clearOfDetails)}>
-        <h2 id="tasks-heading" className="break-words-keep text-xl font-semibold tracking-tight">
-          {workspace ? breakAtHyphens(workspace.name) : m.tasks.allWorkspaces}
-        </h2>
+        <div className="flex items-start justify-between gap-2">
+          <h2 id="tasks-heading" className="min-w-0 break-words-keep text-xl font-semibold tracking-tight">
+            {workspace ? breakAtHyphens(workspace.name) : m.tasks.allWorkspaces}
+          </h2>
+          {workspace && <OpenLaneButton workspaces={[workspace]} />}
+        </div>
         {workspace ? (
-          <WorkspaceDetails key={workspace.id} workspace={workspace} />
+          <>
+            <OpenLaneNote workspace={workspace.id} />
+            <WorkspaceDetails key={workspace.id} workspace={workspace} />
+          </>
         ) : (
           // The hint keeps to one line beside an open details sheet: wrapping in the narrowed view, it would push
           // the row just opened down from under the pointer.

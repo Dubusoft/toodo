@@ -11,7 +11,7 @@ import type { RecoveryLane } from "../recover.ts";
 import { type Observation, settleAttempted, type SupervisorReadback } from "./durability.ts";
 import { type AttemptRow, HUB_FILE } from "./hub.ts";
 import { LOCAL_RUNNER } from "./serve.ts";
-import { LANE_KEY, statusOf, type Lane, type Registry } from "../registry.ts";
+import { LANE_KEY, statusOf, takesOwnerInput, type Lane, type Registry } from "../registry.ts";
 import { laneLineText } from "../lead-activity.ts";
 import type { SupervisorLaneActivity } from "../../../../../../src/lib/supervisor-status.ts";
 import { journalId, type AnyRunnerEvent, type CommandStatusState, type InventoryLane } from "./protocol.ts";
@@ -303,8 +303,10 @@ const setOmoSession = async (deps: LaneHubDeps, label: string, key: string, omoS
 /** How the lead answers a LANE_ASKING prompt without typing into the lane's pane. */
 const answerHint = (key: string): string => `answer: dori lane answer ${key} --option N (from 1) or --text TEXT`;
 
-const onAsking = async (deps: LaneHubDeps, label: string, frame: LaneEventFrame<"lane.asking">, key: string): Promise<void> => {
+const onAsking = async (deps: LaneHubDeps, label: string, frame: LaneEventFrame<"lane.asking">, lane: Lane, key: string): Promise<void> => {
   if ("tracked" in frame.body && frame.body.tracked === true) await setAsking(deps, label, key, true);
+  // A lane its owner works in without a task asks its owner alone, in its conversation.
+  if (takesOwnerInput(lane)) return;
   // The question report owns delivery. Keep the wait, but never create a second LANE_ASKING obligation.
   if (frame.body.text === REPORTED_QUESTION) {
     deps.emit(`runner-lane-asking:${label}:${frame.seq}`, `LANE_QUESTION_REPORTED ${key} sent through question reports for owner decision routing`);
@@ -391,7 +393,7 @@ export const acceptLaneEvent = async (deps: LaneHubDeps, label: string, frame: A
   switch (frame.type) {
     case "lane.started": return onStarted(deps, label, frame, lane, key, position);
     case "lane.state": return onState(deps, label, frame, lane, key);
-    case "lane.asking": return onAsking(deps, label, frame, key);
+    case "lane.asking": return onAsking(deps, label, frame, lane, key);
     case "lane.progress":
       if (frame.body.askingCleared && "tracked" in frame.body && frame.body.tracked === true) {
         await setAsking(deps, label, key, undefined);

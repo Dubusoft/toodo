@@ -83,7 +83,7 @@ export function machineTree(
   if (!labels.includes(SERVER_RUNNER)) labels.unshift(SERVER_RUNNER);
   const workspaceOf = (lane: SupervisorLane): WorkspaceId | undefined => {
     const task = lane.task === null ? undefined : tasks.get(lane.task as TaskId);
-    return workspaces.find((workspace) => workspace.id === task?.workspaceId)?.id;
+    return workspaces.find((workspace) => workspace.id === (task?.workspaceId ?? lane.workspace))?.id;
   };
   const worked = new Set(allLanes.map(workspaceOf));
   return {
@@ -271,7 +271,8 @@ function LaneItem({ lane, taskTitle, viewed, needsAnswer, onShowLane }: {
   const t = m.app.machines;
   const working = laneStatus(lane) === "working";
   const activity = working && !needsAnswer && lane.report?.kind !== "blocked" ? lane.activity : undefined;
-  // A lane is named by its task; the lane key, also in the tooltip, names one without a task.
+  // A lane is named by its task, one opened in a workspace without a task as such; the lane key, also in the tooltip,
+  // names any other.
   const line = activity === undefined ? openLaneLine(lane, needsAnswer, m) : activityLine(activity, m);
   const hint = (
     <>
@@ -305,7 +306,7 @@ function LaneItem({ lane, taskTitle, viewed, needsAnswer, onShowLane }: {
             )}
           />
           <span className={cn("min-w-0 flex-1 truncate", working || needsAnswer ? "font-medium" : "text-muted-foreground")}>
-            {lane.task === null ? lane.key : `#${lane.task}`}
+            {lane.task !== null ? `#${lane.task}` : lane.workspace !== undefined ? m.app.openLane.lane : lane.key}
             {taskTitle !== undefined && <span data-lane-title className="font-normal">{` ${taskTitle}`}</span>}
           </span>
           {needsAnswer ? (

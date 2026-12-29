@@ -171,6 +171,11 @@ export type SupervisorLane = {
    */
   readonly webManual?: true;
   /**
+   * The Toodo workspace the owner opened the lane in to work without a task, whose name then names the lane: only a
+   * lane with no `task` has it. Absent on every other lane, and from an older supervisor.
+   */
+  readonly workspace?: number;
+  /**
    * The owner took this lane (not web-manual) over as the writer of its web terminal: while this is set no automatic input
    * (steering, goal resume, claim settlement or merges) reaches it, and the lane goes back to its automatic flow
    * once the writer detaches. Absent on every other lane, and from an older supervisor.

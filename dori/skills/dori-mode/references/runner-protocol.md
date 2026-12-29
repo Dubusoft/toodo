@@ -99,14 +99,16 @@ Protocol 3 adds, all optional on existing frames:
 Protocol 7 adds the command `lane.attach {key, tree}` (`dori attach`): the runner validates `tree` like a `lane.start`
 input tree, writes it into the running lane's existing `briefs/<key>.files` directory under the next free `a<NNNN>`
 group (in place, so a sandbox that bound that directory at start sees it; the combined directory keeps the launch caps),
-and answers `{dir}`, that group's path. A lane without a file run (adopted, or started before lane files) refuses it
+and answers `{dir}`, that group's path. With `owner` the owner attached the files in the lane's conversation, and each
+command keeps the caps alone. `lane.send`, `lane.answer` and `lane.attach` carry `owner` only to a runner that announced
+`lane-owner-input-v1`: a web-manual lane takes the owner's own words and choices with it and refuses every other input. A lane without a file run (adopted, or started before lane files) refuses it
 with `LANE_ATTACH_UNMANAGED`.
 
 A verified `cmd.result` carries `result` per command type: `lane.start` and `lane.recover` `{pane, tab, startup?:
 {verdict, detail}}` (plus `relaunched`, `resumed` for recover), `lane.adopt` `{pane, tab, tokenFile}`, `lane.stop` and
 `lane.close` `{closed: pane|none, gone}` (with `keepOutput`, sent only to a runner that announced `lane-keep-output-v1`, the lane's output directory stays), `lane.pause` `{goal?, working?, stopped?}`, `lane.resume` `{goal, execution?}` (`/goal resume`, then `/resume` when the pane shows omo's Esc-paused footer, then the turn read back: `running` or `held`),
 `lane.send` `{delivery, refusal?}` (omo lanes use `omo thread send --mode auto` in the lane's cwd, unchanged byte for byte and keyed by `cmdId` less its `:<attempt>` for retries. Acceptance means `delivered`; a missing session, error or timeout returns `{delivery: failed, refusal: "RUNNER_LANE_RPC_ONLY <key> not typed: <reason>"}`. Only a known non-omo command or `DORI_LANE_SEND_RPC=off` permits pane delivery), `lane.notify` `{}`, `lane.attach` `{dir}`, `lane.git` `{code, out, err}` (each capped at 4 KiB),
-`lane.answer` `{outcome, detail?}` (`answered`: the prompt's keys were pressed and it left the screen; `stale`: no prompt, or another one, shows, so nothing was pressed; `invalid`: the prompt cannot take the answer, or the lane is web-manual; `failed`: the pane refused the keys, or the prompt still shows after them),
+`lane.answer` `{outcome, detail?}` (`answered`: the prompt's keys were pressed and it left the screen; `stale`: no prompt, or another one, shows, so nothing was pressed; `invalid`: the prompt cannot take the answer, or the lane is web-manual and the answer not its owner's; `failed`: the pane refused the keys, or the prompt still shows after them),
 `lane.observe` `{status}`, `guard.kill` `{killed [{pid, lane?, comm, rssKb}]}`. A runner effect that only returns a
 detail sends no `result`.
 

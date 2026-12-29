@@ -268,6 +268,7 @@ export const runHost = async (): Promise<void> => {
           conversation: (request) => supervisor?.conversation(request) ?? Promise.reject(new Error("the supervisor has not started")),
           toolOutput: (request) => supervisor?.toolOutput(request) ?? Promise.reject(new Error("the supervisor has not started")),
           dir: (request) => supervisor?.dir(request) ?? Promise.reject(new Error("the supervisor has not started")),
+          file: (request) => supervisor?.file(request) ?? Promise.reject(new Error("the supervisor has not started")),
           send: (request) => supervisor?.send(request) ?? Promise.reject(new Error("the supervisor has not started")),
           answer: (request) => supervisor?.answer(request) ?? Promise.reject(new Error("the supervisor has not started")),
           onOutput: (listener) => supervisor?.onTerminalOutput(listener) ?? (() => {}),

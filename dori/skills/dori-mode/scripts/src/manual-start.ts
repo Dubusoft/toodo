@@ -16,24 +16,38 @@ import { tryStateLock } from "./state-lock.ts";
 import { ToodoClient } from "./toodo-client.ts";
 
 /*
- * Web-manual lanes: the owner starts a planned task from the web app, and the core asks the supervisor to stage a lane
- * for it (host -> Worker `manual-start`). The lane is placed and admitted like any launch, but a held machine is answered
- * held (nothing is queued), the agent starts sandboxed with no keywords, prompt or session and waits idle, and the task
- * is not linked here: the core commits it (in_progress with ref `lane:<key>`) only after `staged`, and discards the
- * candidate when it loses the task to another start. A workspace with a GitHub repository starts the lane in its own
- * worktree on the placed machine (createLaunchWorktree, as `dori launch --worktree`), or answers failed with the next
- * step when that cannot be made: it never falls back to the runner's default folder. A repo-less workspace keeps that folder.
+ * Web-manual lanes: the owner starts a planned task from the web app, or opens a lane in a workspace to work without a
+ * task, and the core asks the supervisor to stage the lane (host -> Worker `manual-start`). The lane is placed and
+ * admitted like any launch, but a held machine is answered held (nothing is queued), the agent starts sandboxed with no
+ * keywords, prompt or session and waits idle, and a task is not linked here: the core commits it (in_progress with ref
+ * `lane:<key>`) only after `staged`, and discards the candidate when it loses the task to another start. A workspace
+ * with a GitHub repository starts the lane in its own worktree on the placed machine (createLaunchWorktree, as
+ * `dori launch --worktree`), or answers failed with the next step when that cannot be made: it never falls back to the
+ * runner's default folder. A repo-less workspace keeps that folder.
+ *
+ * A task has one manual lane at a time, which a later start of it finds again. A workspace may have several: each
+ * request opens its own, recorded with `Lane.workspace` and no task.
  */
 
-/** What a manual start reads of its task: the lane's title and the workspace placement pins the lane to. */
+/**
+ * What a manual start reads of its task or workspace: the lane's title and the workspace placement pins the lane to.
+ */
 export type ManualTask = { readonly title: string; readonly machine: string | null; readonly repository: string | null };
 
-/** FlowDeps plus the task read (default: toodo-server's read API, as the autopilot reader). */
-export type ManualStartDeps = FlowDeps & { readonly manualTask?: (task: number) => Promise<ManualTask | undefined> };
+/** FlowDeps plus the task and workspace reads (default: toodo-server's read API, as the autopilot reader). */
+export type ManualStartDeps = FlowDeps & {
+  readonly manualTask?: (task: number) => Promise<ManualTask | undefined>;
+  readonly manualWorkspace?: (workspace: number) => Promise<ManualTask | undefined>;
+};
+
+const requestHash = (requestId: string): string => createHash("sha256").update(requestId).digest("hex").slice(0, 10);
 
 /** The lane key of a manual start: stable for one task + request id, `wm-<task>-<first 10 hex of sha256(requestId)>`. */
 export const manualLaneKey = (task: number, requestId: string): string =>
-  `wm-${task}-${createHash("sha256").update(requestId).digest("hex").slice(0, 10)}`;
+  `wm-${task}-${requestHash(requestId)}`;
+
+/** The lane key of a lane opened in a workspace without a task, stable for one request id as `manualLaneKey` is. */
+export const workspaceLaneKey = (workspace: number, requestId: string): string => `ws-${workspace}-${requestHash(requestId)}`;
 
 const toodoManualTask = (deps: Pick<FlowDeps, "tunables">) => async (id: number): Promise<ManualTask | undefined> => {
   const client = new ToodoClient(deps.tunables.toodoEvents);
@@ -41,6 +55,11 @@ const toodoManualTask = (deps: Pick<FlowDeps, "tunables">) => async (id: number)
   if (!task) return undefined;
   const workspace = await client.workspace(task.workspaceId);
   return workspace && { title: task.title, ...workspace };
+};
+
+const toodoManualWorkspace = (deps: Pick<FlowDeps, "tunables">) => async (id: number): Promise<ManualTask | undefined> => {
+  const workspace = await new ToodoClient(deps.tunables.toodoEvents).workspace(id);
+  return workspace && { title: workspace.name ?? `Workspace ${id}`, machine: workspace.machine, repository: workspace.repository };
 };
 
 /** The stub brief: task context on disk for the lane to read, never typed into it. */
@@ -52,16 +71,29 @@ const manualBrief = (task: number, title: string): string => [
   "",
 ].join("\n");
 
+const workspaceBrief = (workspace: number, name: string): string => [
+  `# Work in ${name.replace(/\s+/g, " ").trim()}`,
+  "",
+  `The owner opened this lane from the Toodo web app to work in workspace ${workspace}, without a task.`,
+  "This is a manual lane: its owner works in it from its conversation and its web terminal, and ends it. This brief is context, not a goal: wait for the owner's instructions. No Toodo task belongs to this lane.",
+  "",
+].join("\n");
+
 const message = (e: unknown): string => (e instanceof Error ? e.message : String(e)).replace(/\s+/g, " ").slice(0, 300);
 
-/** Serializes manual starts and closes for one task. */
-export const taskLock = (deps: FlowDeps, task: number): (() => void) | undefined =>
-  tryStateLock(join(deps.registry.dir, `manual-${task}.lock.sqlite`));
+/** Serializes the manual starts and closes of one task, or of one lane without a task. */
+export const manualLock = (deps: FlowDeps, lane: Pick<Lane, "key" | "task">): (() => void) | undefined =>
+  tryStateLock(join(deps.registry.dir, `manual-${lane.task ?? lane.key}.lock.sqlite`));
+
+/** What a manual lane is for, as its messages name it. */
+export const manualSubject = (lane: Pick<Lane, "key" | "task">): string => lane.task === undefined ? `lane ${lane.key}` : `task #${lane.task}`;
 
 /** What a registered web-manual lane answers a stage: staged once its start is confirmed, unconfirmed while it is not. */
-const registered = (lane: Lane, task: number): ManualLaneStageReply => {
-  if (!lane.webManual || lane.task !== task) return { outcome: "failed", detail: `lane ${lane.key} is not a web-manual lane of task #${task}` };
-  if (statusOf(lane) === "closed") return { outcome: "failed", detail: `lane ${lane.key} is closed; start the task again` };
+const registered = (lane: Lane, wanted: Pick<Lane, "key" | "task" | "workspace">, again: string): ManualLaneStageReply => {
+  if (!lane.webManual || lane.task !== wanted.task || lane.workspace !== wanted.workspace) {
+    return { outcome: "failed", detail: `lane ${lane.key} is not a web-manual lane of ${wanted.workspace === undefined ? manualSubject(wanted) : `workspace ${wanted.workspace}`}` };
+  }
+  if (statusOf(lane) === "closed") return { outcome: "failed", detail: `lane ${lane.key} is closed; ${again}` };
   if (lane.launchReservation !== undefined || !lane.pane) return { outcome: "unconfirmed", laneKey: lane.key, detail: `the start of lane ${lane.key} is not confirmed yet` };
   return { outcome: "staged", laneKey: lane.key };
 };
@@ -78,36 +110,51 @@ const closeCandidate = async (deps: FlowDeps, lane: Lane, why: string): Promise<
 };
 
 /**
- * Places, admits (held never queues) and launches a manual lane, or finds the one this request (or a live unlinked
- * manual lane of this task) already staged. Never links the task (no linkLaneTask), never types a goal. A reused lane of
- * an earlier request is rebound to this request, so this request's discard closes it.
+ * Places, admits (held never queues) and launches a manual lane, or finds the one this request (or, for a task, a live
+ * unlinked manual lane of it) already staged. Never links the task (no linkLaneTask), never types a goal. A reused lane
+ * of an earlier request is rebound to this request, so this request's discard closes it.
  */
 export const startManualLane = async (deps: ManualStartDeps, stage: ManualLaneStage): Promise<ManualLaneStageReply> => {
   // The host stops waiting after 150s. Leave 55s for the 45s startup probe and reply.
   const installBy = deps.clock.now() + 95_000;
-  const { task, requestId } = stage;
-  if (!Number.isSafeInteger(task) || task <= 0 || !MANUAL_START_REQUEST_ID.test(requestId)) return { outcome: "failed", detail: "the task id or request id is malformed" };
-  const key = manualLaneKey(task, requestId);
-  const release = taskLock(deps, task);
-  if (!release) return { outcome: "unconfirmed", laneKey: key, detail: `another manual start of task #${task} is still running` };
+  const { requestId } = stage;
+  const [task, workspace] = "task" in stage ? [stage.task, undefined] : [undefined, stage.workspace];
+  const id = task ?? workspace;
+  const subject = task === undefined ? "workspace" : "task";
+  if (id === undefined || !Number.isSafeInteger(id) || id <= 0 || !MANUAL_START_REQUEST_ID.test(requestId)) {
+    return { outcome: "failed", detail: `the ${subject} id or request id is malformed` };
+  }
+  const key = task === undefined ? workspaceLaneKey(id, requestId) : manualLaneKey(id, requestId);
+  const target = { key, ...(task === undefined ? { workspace: id } : { task }) };
+  const again = task === undefined ? "open the lane again" : "start the task again";
+  const release = manualLock(deps, target);
+  if (!release) return { outcome: "unconfirmed", laneKey: key, detail: `another manual start of ${manualSubject(target)} is still running` };
   try {
     const own = await deps.registry.read(key);
-    if (own) return registered(own, task);
-    const live = (await deps.registry.open()).find((l) => l.webManual && l.task === task);
+    if (own) return registered(own, target, again);
+    const live = task === undefined ? undefined : (await deps.registry.open()).find((l) => l.webManual && l.task === task);
     if (live) {
-      const reply = registered(live, task);
+      const reply = registered(live, target, again);
       if (reply.outcome === "staged") await deps.registry.patch(live.key, { manualRequest: requestId });
       return reply;
     }
     let wanted: ManualTask | undefined;
-    try { wanted = await (deps.manualTask ?? toodoManualTask(deps))(task); } catch (e) {
-      return { outcome: "failed", detail: `task #${task} or its workspace is unreadable: ${message(e)}` };
+    const named = task === undefined ? `workspace ${id}` : `task #${task} or its workspace`;
+    try {
+      wanted = await (task === undefined ? (deps.manualWorkspace ?? toodoManualWorkspace(deps))(id) : (deps.manualTask ?? toodoManualTask(deps))(task));
+    } catch (e) {
+      return { outcome: "failed", detail: `${named} is unreadable: ${message(e)}` };
     }
-    if (!wanted) return { outcome: "failed", detail: `task #${task} or its workspace is not in Toodo` };
+    if (!wanted) return { outcome: "failed", detail: `${named} is not in Toodo` };
     const brief = join(deps.config.stateDir, "manual", key, "brief.md");
     mkdirSync(dirname(brief), { recursive: true });
-    writeFileSync(brief, manualBrief(task, wanted.title), { mode: 0o600 });
-    const input: ManualLaunch = { kind: "manual", key, title: wanted.title, brief, done: "", thread: "none", task, manualRequest: requestId };
+    writeFileSync(brief, task === undefined ? workspaceBrief(id, wanted.title) : manualBrief(task, wanted.title), { mode: 0o600 });
+    const machine = wanted.machine?.trim();
+    const input: ManualLaunch = {
+      kind: "manual", title: wanted.title, brief, done: "", thread: "none", manualRequest: requestId, ...target,
+      // A task launch reads its workspace's machine itself (placeLaunch).
+      ...(task === undefined && machine ? { home: { machine, repository: wanted.repository } } : {}),
+    };
     const repo = workspaceRepo(wanted.repository);
     let outcome: LaunchOutcome;
     let made: { readonly path: string; readonly checkout: string; readonly line: string } | undefined;
@@ -119,8 +166,8 @@ export const startManualLane = async (deps: ManualStartDeps, stage: ManualLaneSt
           // reuse: a retried request of this key may already have made the worktree.
           made = await createLaunchWorktree(deps, input, placed, { repo, base: await defaultWorktreeBase(deps, repo, input.done), reuse: true, installBy });
         } catch (e) {
-          if (e instanceof WorktreeInstallError) return { outcome: "failed", detail: e.message };
-          return { outcome: "failed", detail: `${message(e)}; add a checkout of ${repo} to machine ${placed.target}'s runner (dori placement lists them) or clear the workspace repository, then start the task again` };
+          if (e instanceof WorktreeInstallError) return { outcome: "failed", cause: "install", detail: e.message };
+          return { outcome: "failed", cause: "worktree", detail: `${message(e)}; add a checkout of ${repo} to machine ${placed.target}'s runner (dori placement lists them) or clear the workspace repository, then ${again}` };
         }
         placed = { ...placed, cwd: made.path };
       }
@@ -145,9 +192,9 @@ export const startManualLane = async (deps: ManualStartDeps, stage: ManualLaneSt
 export const discardManualLane = async (deps: FlowDeps, discard: ManualLaneDiscard): Promise<ManualLaneDiscardReply> => {
   if (!LANE_KEY.test(discard.laneKey)) return { outcome: "closed" };
   const lane = await deps.registry.read(discard.laneKey);
-  if (!lane || !lane.webManual || lane.task === undefined || lane.manualRequest !== discard.requestId || statusOf(lane) === "closed") return { outcome: "closed" };
-  const release = taskLock(deps, lane.task);
-  if (!release) return { outcome: "unconfirmed", detail: `a manual start of task #${lane.task} is still running` };
+  if (!lane || !lane.webManual || lane.manualRequest !== discard.requestId || statusOf(lane) === "closed") return { outcome: "closed" };
+  const release = manualLock(deps, lane);
+  if (!release) return { outcome: "unconfirmed", detail: `a manual start of ${manualSubject(lane)} is still running` };
   try {
     const fresh = await deps.registry.read(lane.key);
     if (!fresh || fresh.manualRequest !== discard.requestId || statusOf(fresh) === "closed") return { outcome: "closed" };

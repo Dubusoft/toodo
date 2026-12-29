@@ -1,7 +1,8 @@
 /**
  * The web app's client of lanes' terminals: the manual lanes the owner starts from the web app, whose agent waits for
  * them, the owner's control of such a lane's terminal, and the watch-only view of any working lane's terminal. Start
- * asks the server to open a manual lane for a planned task (`POST /api/tasks/:id/manual-start`), and End lane to close
+ * asks the server to open a manual lane for a planned task (`POST /api/tasks/:id/manual-start`), Open lane one to work
+ * in a workspace without a task (`POST /api/workspaces/:id/lanes`), and End lane to close
  * one for good (`POST /api/lanes/:key/end`): its agent stops and its task pauses, its work kept. Taking control
  * reserves the terminal's one writer (`POST /api/lanes/:key/terminal`), and watching opens a viewer that never types
  * (`POST /api/lanes/:key/terminal/watch`); either lease's single-use ticket opens the terminal's output as server-sent
@@ -23,6 +24,8 @@ import {
   type ManualLaneStartReply,
   type ManualLaneStartRequest,
   type TaskId,
+  type WorkspaceId,
+  type WorkspaceLaneStartReply,
 } from "@/lib/api";
 import { clientHeader } from "@/web/client-id";
 import { readServerSentEvents } from "@/web/event";
@@ -45,6 +48,12 @@ function post(path: string, body: unknown): Promise<Response> {
 export async function startManualLane(task: TaskId, requestId: string): Promise<ManualLaneStartReply> {
   const body: ManualLaneStartRequest = { requestId };
   return (await (await post(`/api/tasks/${task}/manual-start`, body)).json()) as ManualLaneStartReply;
+}
+
+/** Opens a lane in workspace `workspace`, without a task, with its agent waiting for the owner. */
+export async function openWorkspaceLane(workspace: WorkspaceId, requestId: string): Promise<WorkspaceLaneStartReply> {
+  const body: ManualLaneStartRequest = { requestId };
+  return (await (await post(`/api/workspaces/${workspace}/lanes`, body)).json()) as WorkspaceLaneStartReply;
 }
 
 /**

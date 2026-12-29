@@ -194,6 +194,13 @@ export const LANE_SESSION_FORK_FEATURE = "lane-session-fork-v1";
  * an older runner refuses a body with an unknown field.
  */
 export const LANE_KEEP_OUTPUT_FEATURE = "lane-keep-output-v1";
+/**
+ * The hello feature of a runner whose `lane.send` and `lane.answer` take `owner`: the owner's own words or choice from
+ * the lane's conversation, which a web-manual lane accepts while it refuses every other input. Its `lane.attach` takes
+ * `owner` too, for a file of the owner's (runner/lane-files.ts addInput). The supervisor sends the field only to a live
+ * connection that announced it and refuses the input otherwise (runner/call.ts).
+ */
+export const LANE_OWNER_INPUT_FEATURE = "lane-owner-input-v1";
 /** The features this runner build announces in its hello. */
 export const RUNNER_FEATURES: readonly string[] = [
   LANE_ANSWER_FEATURE, LANE_CONVERSATION_FEATURE, LANE_CONVERSATION_STREAM_FEATURE, LANE_CONVERSATION_TOOL_STATUS_FEATURE,
@@ -205,7 +212,7 @@ export const RUNNER_FEATURES: readonly string[] = [
   LANE_PROMPT_ANSWER_FEATURE, LANE_DIR_FEATURE, LANE_ACTIVITY_FEATURE,
   LANE_QUESTION_RESPONSE_FEATURE, LANE_QUESTION_DISMISS_FEATURE, LANE_QUESTION_CLOSED_FEATURE,
   LANE_QUESTION_TIMEOUT_FEATURE, LANE_SESSION_FEATURE, LANE_SESSION_FORK_FEATURE,
-  LANE_KEEP_OUTPUT_FEATURE,
+  LANE_KEEP_OUTPUT_FEATURE, LANE_OWNER_INPUT_FEATURE,
 ];
 /** The first protocol version with the secret frames (`secret.get`, `secret.value`, `secret.run`, `secret.run.result`). */
 export const SECRET_PROTO = 6;

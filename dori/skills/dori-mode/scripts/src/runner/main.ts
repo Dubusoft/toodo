@@ -132,11 +132,12 @@ export const runnerEffects = (deps: {
         ...(command.body.answer.cancelled ? { cancelled: true as const } : {}),
       },
     } : {}),
-    messageId: sendMessageId(command.body.cmdId),
+    messageId: sendMessageId(command.body.cmdId), ...(command.body.owner ? { owner: true as const } : {}),
   }),
   "lane.answer": async (command) => deps.lanes.answer(command.body.key, {
     ...(command.body.question !== undefined ? { question: command.body.question } : {}),
     ...(command.body.option !== undefined ? { option: command.body.option } : {}), ...(command.body.text !== undefined ? { text: command.body.text } : {}),
+    ...(command.body.owner ? { owner: true as const } : {}),
   }),
   "lane.pause": async (command) => deps.lanes.pause(command.body.key, command.body.step),
   "lane.resume": async (command) => deps.lanes.resume(command.body.key, command.body.cmdId),
