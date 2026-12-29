@@ -33,6 +33,8 @@ import {
   type LaneEndCause,
   type LaneEnded,
   type LaneEndReply,
+  type LaneMachinesReply,
+  type LaneMachinesRequest,
   type LaneTerminalAction,
   type LaneTerminalCloseReason,
   type LaneTerminalEvent,
@@ -62,6 +64,8 @@ import type { Services } from "./services.ts";
 /** What the core asks the supervisor for lanes (the host's `SupervisorHost`); each call rejects when it cannot answer. */
 export type LaneBridge = {
   readonly stage: (request: ManualLaneStage) => Promise<ManualLaneStageReply>;
+  /** Where a lane without a task opens in each workspace, and which machines cannot open one (`manual-lane.ts`). */
+  readonly machines: (request: LaneMachinesRequest) => Promise<LaneMachinesReply>;
   readonly discard: (request: ManualLaneDiscard) => Promise<ManualLaneDiscardReply>;
   readonly end: (request: LaneEnd) => Promise<LaneEndReply>;
   readonly onEnded: (listener: (ended: LaneEnded, cause: LaneEndCause) => void) => () => void;

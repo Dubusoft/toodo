@@ -83,7 +83,7 @@ export {
   useCreateTask,
 } from "./tasks";
 export type { TaskStartVariables, TaskStart } from "./tasks";
-export { useLaneOpening, useOpenLane } from "./lanes";
+export { useLaneMachines, useLaneOpening, useOpenLane } from "./lanes";
 export {
   useReview,
   useReviewSummary,

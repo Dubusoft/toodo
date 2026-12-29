@@ -177,14 +177,35 @@ type LaunchWorktree = { readonly repo: string; readonly base: string; readonly r
 /** The lane git ref a launch worktree op runs under: the new lane's key on the placed machine's runner. */
 const worktreeRef = (key: string, machine: string | undefined) => ({ key, ...(machine ? { machine } : {}) });
 
+/** Why a machine cannot hold a launch's worktree: no checkout of the repository, or no worktree root. */
+export class WorktreePlaceError extends LaunchError {
+  constructor(readonly missing: "checkout" | "root", message: string) { super(message); }
+}
+
+/**
+ * Where `machine` (undefined for this host) makes a worktree of `repo` for lane `key`: the checkout its runner declared
+ * or detected, and the runner's worktree root (for this host, config.worktreeRoot while its runner reported none).
+ */
+export const worktreePlace = async (deps: Pick<FlowDeps, "config" | "runnerWorktreeRoot">, key: string, machine: string | undefined, repo: string): Promise<{ readonly checkout: string; readonly root: string }> => {
+  const name = repo.split("/").pop()?.toLowerCase() ?? "";
+  const label = machineRunner(machine);
+  const report = (await placementReports(deps.config.stateDir)).find((r) => r.machine === label);
+  const matches = (found: string): boolean => repo.includes("/") ? found.toLowerCase() === repo.toLowerCase() : found.split("/").pop()?.toLowerCase() === name;
+  const checkout = [...(report?.declared ?? []), ...(report?.detected ?? [])].find((e) => matches(e.repo))?.path;
+  if (!checkout) throw new WorktreePlaceError("checkout", `LAUNCH_WORKTREE_NO_CHECKOUT ${key}: the runner on machine ${label} declares or detects no checkout of ${repo} (dori placement lists them)`);
+  const reported = (deps.runnerWorktreeRoot ?? ((l) => runnerWorktreeRoot(deps.config.stateDir, l)))(label);
+  const root = (reported || (machine ? undefined : deps.config.worktreeRoot) || "").replace(/[\\/]+$/, "");
+  if (!root) throw new WorktreePlaceError("root", `LAUNCH_WORKTREE_NO_ROOT ${key}: machine ${label} reports no worktree root${machine ? "" : " and config.worktreeRoot is not set"}`);
+  return { checkout, root };
+};
+
 /**
  * Creates the new lane's worktree for `dori launch --worktree` on the machine the launch is placed on, through that
  * machine's runner (`lane.git` fetch-branch, then worktree-add, the merge lane's ops): `<root>/<repo name>-<key>`,
- * detached at the fetched base. The root is the runner's reported worktree root (for this host, config.worktreeRoot
- * while the local runner reported none), the checkout the one its runner declared or detected for the repo. An existing
- * path is refused before any git runs (with `reuse` its checkout stays as it is). New and reused worktrees both
- * finish lockfile setup before returning, or report its skip on Windows. An install failure keeps the worktree and starts no agent. The
- * runner's worktree-add also names the repo's omo memory in the new worktree (runner/lane-git.ts writeMemoryName).
+ * detached at the fetched base, in the root and from the checkout of worktreePlace. An existing path is refused before
+ * any git runs (with `reuse` its checkout stays as it is). New and reused worktrees both finish lockfile setup before
+ * returning, or report its skip on Windows. An install failure keeps the worktree and starts no agent. The runner's
+ * worktree-add also names the repo's omo memory in the new worktree (runner/lane-git.ts writeMemoryName).
  */
 export const createLaunchWorktree = async (deps: FlowDeps, input: LaunchInput, placed: PlacedLaunch, want: LaunchWorktree): Promise<{ readonly path: string; readonly checkout: string; readonly line: string; readonly installNote?: string }> => {
   const [, remote, branch] = /^([\w.-]+)\/([\w./-]+)$/.exec(want.base) ?? [];
@@ -192,14 +213,7 @@ export const createLaunchWorktree = async (deps: FlowDeps, input: LaunchInput, p
   const name = want.repo.split("/").pop()?.toLowerCase() ?? "";
   if (!/^[\w.-]+(?:\/[\w.-]+)?$/.test(want.repo) || name.startsWith(".")) throw new LaunchError(`--worktree ${JSON.stringify(want.repo)} must be owner/repo or a repo name`);
   const machine = placed.machine ?? LOCAL_MACHINE;
-  const label = machineRunner(placed.machine);
-  const report = (await placementReports(deps.config.stateDir)).find((r) => r.machine === label);
-  const reported = (deps.runnerWorktreeRoot ?? ((l) => runnerWorktreeRoot(deps.config.stateDir, l)))(label);
-  const root = (reported || (placed.machine ? undefined : deps.config.worktreeRoot) || "").replace(/[\\/]+$/, "");
-  if (!root) throw new LaunchError(`LAUNCH_WORKTREE_NO_ROOT ${input.key}: machine ${machine} reports no worktree root${placed.machine ? "" : " and config.worktreeRoot is not set"}`);
-  const matches = (repo: string): boolean => want.repo.includes("/") ? repo.toLowerCase() === want.repo.toLowerCase() : repo.split("/").pop()?.toLowerCase() === name;
-  const checkout = [...(report?.declared ?? []), ...(report?.detected ?? [])].find((e) => matches(e.repo))?.path;
-  if (!checkout) throw new LaunchError(`LAUNCH_WORKTREE_NO_CHECKOUT ${input.key}: the runner on machine ${machine} declares or detects no checkout of ${want.repo} (dori placement lists them)`);
+  const { checkout, root } = await worktreePlace(deps, input.key, placed.machine, want.repo);
   // A Windows runner's root is a drive path: join with its own separator.
   const path = `${root}${/^[A-Za-z]:\\/.test(root) ? "\\" : "/"}${name}-${input.key}`;
   const exists = (await deps.ops.exists(placed.machine, [path]))[0];

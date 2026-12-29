@@ -1,5 +1,5 @@
 import type {
-  LaneTerminalOutput, LaneTerminalReply, LaneTerminalRequest, LaneEnd, LaneEndReply, ManualLaneDiscard, ManualLaneDiscardReply, ManualLaneStage, ManualLaneStageReply,
+  LaneMachinesReply, LaneMachinesRequest, LaneTerminalOutput, LaneTerminalReply, LaneTerminalRequest, LaneEnd, LaneEndReply, ManualLaneDiscard, ManualLaneDiscardReply, ManualLaneStage, ManualLaneStageReply,
   ServerUpdateStatus,
 } from "../../src/lib/api.ts";
 import {
@@ -191,6 +191,11 @@ export class SupervisorHost {
     return this.#request<ManualLaneStageReply>((id) => ({ type: "manual-start", id, request }), this.#tune.manualStartTimeoutMs);
   }
 
+  /** Has the running Worker say where a lane without a task opens in each workspace; same deadline as the terminal. */
+  laneMachines(request: LaneMachinesRequest): Promise<LaneMachinesReply> {
+    return this.#request<LaneMachinesReply>((id) => ({ type: "lane-machines", id, request }), this.#tune.terminalTimeoutMs);
+  }
+
   /** Has the running Worker close a lane that `manualStart` staged but the core could not commit. */
   manualDiscard(request: ManualLaneDiscard): Promise<ManualLaneDiscardReply> {
     return this.#request<ManualLaneDiscardReply>((id) => ({ type: "manual-discard", id, request }), this.#tune.manualDiscardTimeoutMs);
@@ -365,7 +370,7 @@ export class SupervisorHost {
       this.#emit({ kind: "ready", start });
     } else if (message.type === "stopped" && this.#stopping) {
       this.#stopping.finish(false);
-    } else if (message.type === "schedules" || message.type === "review-summary" || message.type === "machines" || message.type === "manual-start"
+    } else if (message.type === "schedules" || message.type === "review-summary" || message.type === "machines" || message.type === "manual-start" || message.type === "lane-machines"
       || message.type === "manual-discard" || message.type === "lane-end" || message.type === "lane-terminal" || message.type === "lane-conversation"
       || message.type === "lane-tool-output" || message.type === "lane-dir" || message.type === "lane-commands" || message.type === "lane-file" || message.type === "lane-send" || message.type === "lane-answer" || message.type === "server-update") {
       const request = this.#requests.get(message.id);

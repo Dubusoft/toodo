@@ -1300,13 +1300,19 @@ Settings > Account & devices shows them under GitHub, with the button that insta
 - `POST /api/workspaces/{id}/lanes` (`server/src/http/manual-lane.ts`): opens a lane in a workspace for the owner to work
   in without a task (Open lane in the workspace or on the Agents page). Its folder is prepared as a started task's is: a
   new worktree of the workspace's repository from its base branch with the dependencies installed, or the runner's
-  default folder for a workspace without a repository. The body is `{ "requestId" }`, which a retry repeats, and the
-  answer `started` with the `laneKey` (`ws-<workspace>-<hex10>`), `held` when no machine has room, or `unconfirmed`.
+  default folder for a workspace without a repository. The body is `{ "requestId", "machine"? }`, whose `requestId` a
+  retry repeats, and the answer `started` with the `laneKey` (`ws-<workspace>-<hex10>`), `held` when no machine has
+  room, or `unconfirmed`. With `machine`, a machine's label, the lane opens there or not at all; without it Dori places
+  the lane, on the workspace's machine first.
   When it does not start, no agent runs anywhere: a `502` carries a `message` and, for a worktree that could not be made
   or dependencies that could not be installed, `code` `worktree-failed` or `install-failed`. No task is created. The
   lane is web-manual: Dori sends it nothing by itself and never closes it while its agent runs, and its questions go to
   its owner alone. Unlike a lane started for a task, it takes the owner's messages, answers, and files in its
   conversation. Its record keeps the workspace and the omo session after it ends.
+- `GET /api/lane-machines`: for each open workspace, `{ "workspace", "machine", "machines" }`: the machine a lane
+  without a task opens on when none is picked, by the placement that opens it, and every machine as
+  `{ "label", "blocked" }`. `blocked` is `null` or `{ "code", "detail" }`, the code `disconnected`, `no-repository`,
+  `no-worktree-root`, or `no-room`. It starts nothing.
 - `POST /api/supervisor/lanes/{key}/files?name=<file name>`: puts a file of at most 256 KB, sent as the body, on the
   machine of an open lane without a task and answers `{ "ok": true, "path" }`, its path there, which the app writes into
   the message. The app makes larger images smaller first. A read-only device is refused.

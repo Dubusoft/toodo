@@ -334,6 +334,7 @@ export function createHandler(options: RouterOptions): Handler {
         manualLanes.start(caller, connection, value, await smallBody(request, LANE_OPEN_BODY_LIMIT), request.headers.get(CLIENT_HEADER)))],
     ["POST", /^\/api\/workspaces\/([^/]+)\/lanes$/, (request, caller, [id], connection) =>
       int(id!, async (value) => manualLanes.open(caller, connection, value, await smallBody(request, LANE_OPEN_BODY_LIMIT)))],
+    ["GET", /^\/api\/lane-machines$/, (_request, caller, _params, connection) => manualLanes.machines(caller, connection)],
     ["GET", /^\/api\/supervisor\/lanes\/([^/]+)\/conversation$/, (request, caller, [key], connection) =>
       lanes.refuseWatch(caller, connection)
         ?? laneKey(key!, (decoded) => laneConversation(options.lanes ?? null, decoded, request, connection.keepOpen))],

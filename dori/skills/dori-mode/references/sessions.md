@@ -114,7 +114,7 @@ The owner can open any lane's terminal in the web app: watch-only for anyone, an
 
 ### Lanes without a task
 
-The owner can open a lane in a workspace without a task (Open lane in the web app). Its key is `ws-<workspace>-<hex10>`, its record has `workspace` and no `task`, and it is web-manual: leave it alone. `dori lane send` and `dori lane answer` are refused, its questions raise no `LANE_ASKING`, and only its owner ends it. Never create a task for it or adopt its work unless the owner asks.
+The owner can open a lane in a workspace without a task (Open lane in the web app). Its key is `ws-<workspace>-<hex10>`, its record has `workspace` and no `task`, and it is web-manual: leave it alone. It is placed on the workspace's machine first, or on the machine the owner picked and no other (as `dori launch --machine`). `dori lane send` and `dori lane answer` are refused, its questions raise no `LANE_ASKING`, and only its owner ends it. Never create a task for it or adopt its work unless the owner asks.
 
 ### Records of lanes the owner opened
 

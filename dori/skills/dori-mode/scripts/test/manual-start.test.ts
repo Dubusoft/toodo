@@ -12,7 +12,7 @@ import { endLane, sweepManualLanes } from "../src/lane-end.ts";
 import { answerLane } from "../src/lane-answer.ts";
 import { sendToLane } from "../src/lane-send.ts";
 import { ULW_CONTEXT_RULE } from "../src/launch-footer.ts";
-import { discardManualLane, manualLaneKey, type ManualStartDeps, startManualLane, workspaceLaneKey } from "../src/manual-start.ts";
+import { discardManualLane, laneMachines, manualLaneKey, type ManualStartDeps, startManualLane, workspaceLaneKey } from "../src/manual-start.ts";
 import { attachOwnerFile, ownerFileName } from "../src/owner-file.ts";
 import { SqliteOperations } from "../src/operations.ts";
 import type { Lane } from "../src/registry.ts";
@@ -125,6 +125,58 @@ test("a lane opened in a workspace is prepared as a started task's is, or says w
     { op: "worktree-add", root: "/repos/app", path: `/wt/app-${key}`, ref: "refs/remotes/origin/dev" },
   ]);
   expect(h.starts().map((s) => s.cwd)).toEqual([`/wt/app-${key}`]);
+});
+
+/**
+ * `repoWorld` with four more runners: "ready" and "full" have acme/app, "full" with no memory left, "gone" lost its
+ * connection after it reported the repository too, and "bare" has no checkout.
+ */
+const machinesWorld = () => {
+  const h = repoWorld(true);
+  enrollRunners(h.state.dir, "ready", "full", "gone", "bare");
+  const db = new Database(join(h.state.dir, HUB_FILE));
+  const report = (declared: unknown[]) => JSON.stringify({ declared, detected: [], worktreeRoot: "/wt" });
+  const now = Date.now();
+  const row = db.query("UPDATE runners SET lastHeartbeatAt = ?, workspaces = ? WHERE label = ?");
+  for (const label of ["local", "ready", "full"]) row.run(now, report([{ repo: "acme/app", path: "/repos/app" }]), label);
+  row.run(1, report([{ repo: "acme/app", path: "/repos/app" }]), "gone");
+  row.run(now, report([]), "bare");
+  db.close();
+  const { observeMachine } = h.deps.ops;
+  const deps: ManualStartDeps = { ...h.deps, ops: { ...h.deps.ops, observeMachine: async (machine, opts) => {
+    if (machine === "gone") throw new LaneOpsError("RUNNER_UNAVAILABLE", machine, "disconnected");
+    const seen = await observeMachine(machine, opts);
+    return machine === "full" ? { ...seen, sample: { ...seen.sample, memFreePct: 0 } } : seen;
+  } } };
+  return { ...h, deps };
+};
+
+test("each workspace is told where its lane opens and why a machine cannot open one, as a start places it", async () => {
+  const h = machinesWorld();
+  const [repo, plain, lost] = await laneMachines(h.deps, { workspaces: [
+    { id: 3, machine: "ready", repository: "acme/app" }, { id: 4, machine: null, repository: null }, { id: 5, machine: "gone", repository: null },
+  ] });
+  const codes = (at: typeof repo) => Object.fromEntries(at!.machines.map(({ label, blocked }) => [label, blocked?.code ?? null]));
+  expect([repo?.machine, codes(repo)]).toEqual(["ready", { local: null, ready: null, full: "no-room", gone: "disconnected", bare: "no-repository" }]);
+  expect([plain?.machine, codes(plain)]).toEqual(["local", { local: null, ready: null, full: "no-room", gone: "disconnected", bare: null }]);
+  // A workspace's own machine is only preferred: while it is away the lane opens on the default one.
+  expect(lost?.machine).toBe("local");
+  expect(h.starts()).toEqual([]);
+  expect(h.w.ops.filter((o) => o.op === "observeMachine")).toHaveLength(4);
+  expect((await startManualLane(inWorkspace(h, null, "gone"), { workspace: 3, requestId: REQUEST })).outcome).toBe("staged");
+  expect(h.starts().at(-1)?.machine).toBeUndefined();
+});
+
+test("a lane opens on the machine its owner picked or on none, and one without room gets no worktree", async () => {
+  const h = machinesWorld(), deps = inWorkspace(h, "acme/app", "local");
+  expect(await startManualLane(deps, { workspace: 3, requestId: REQUEST, machine: "full" })).toMatchObject({ outcome: "held", detail: expect.stringContaining("machine=full") });
+  expect(await startManualLane(deps, { workspace: 3, requestId: REQUEST, machine: "gone" })).toMatchObject({ outcome: "held", detail: expect.stringContaining("machine=gone") });
+  expect(await startManualLane(deps, { workspace: 3, requestId: REQUEST, machine: "bare" })).toMatchObject({ outcome: "failed", cause: "worktree" });
+  expect([h.git(), h.starts()]).toEqual([[], []]);
+  expect((await startManualLane(deps, { workspace: 3, requestId: REQUEST, machine: "ready" })).outcome).toBe("staged");
+  expect((await startManualLane(deps, { workspace: 3, requestId: OTHER, machine: "local" })).outcome).toBe("staged");
+  expect(h.starts().map((s) => s.machine)).toEqual(["ready", undefined]);
+  expect((await h.deps.registry.read(workspaceLaneKey(3, REQUEST)))?.runner).toBe("ready");
 });
 
 test("a lane without a task takes its owner's words, answers and files, and nothing of the lead's", async () => {

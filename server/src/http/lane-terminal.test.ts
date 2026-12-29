@@ -9,6 +9,8 @@ import {
   type LaneEndCause,
   type LaneEnded,
   type LaneEndReply,
+  type LaneMachinesReply,
+  type LaneMachinesRequest,
   type LaneTerminalEvent,
   type LaneTerminalOutput,
   type LaneTerminalReply,
@@ -40,6 +42,11 @@ class FakeLanes {
   /** The workspaces a lane without a task was asked for in. */
   readonly opened: number[] = [];
   openReply: (workspace: number) => ManualLaneStageReply = (workspace) => ({ outcome: "staged", laneKey: `ws-${workspace}-0123456789` });
+  /** The machine each of `opened` was asked for on, `undefined` where Dori was to place it. */
+  readonly picked: (string | undefined)[] = [];
+  machinesReply: (request: LaneMachinesRequest) => Promise<LaneMachinesReply> = async ({ workspaces }) => ({
+    ok: true, workspaces: workspaces.map(({ id }) => ({ workspace: id, machine: "local", machines: [{ label: "local", blocked: null }] })),
+  });
   readonly discarded: string[] = [];
   readonly terminal: LaneTerminalRequest[] = [];
   readonly #listeners = new Set<(output: LaneTerminalOutput) => void>();
@@ -49,11 +56,13 @@ class FakeLanes {
     stage: async (request) => {
       if ("workspace" in request) {
         this.opened.push(request.workspace);
+        this.picked.push(request.machine);
         return this.openReply(request.workspace);
       }
       this.staged.push(request.task);
       return this.stageReply(request.task, request.requestId);
     },
+    machines: (request) => this.machinesReply(request),
     discard: async (request) => {
       this.discarded.push(request.laneKey);
       return this.discardReply;
@@ -332,6 +341,22 @@ describe("a lane without a task", () => {
     lanes.emit({ type: "data", lease: writer.id, offset: 0, bytes: new Uint8Array([65]) });
     expect(await writer.next()).toEqual({ type: "data", offset: 0, bytesB64: "QQ==" });
     expect((await server.base.send("POST", "/api/rpc/list_tasks", WEB, { filter: { workspaceId: id } })).body).toEqual([]);
+  });
+
+  test("opens on the machine picked, after telling where each open workspace's lane goes", async () => {
+    const lanes = new FakeLanes(), server = await start(lanes.bridge);
+    const id = await workspace(server.base), archived = await workspace(server.base);
+    await server.base.send("POST", "/api/rpc/delete_workspace", WEB, { id: archived });
+    const tell = () => server.fetch("/api/lane-machines", { method: "GET" });
+    const told = await tell();
+    expect([told.status, await told.json()]).toEqual([200, [{ workspace: id, machine: "local", machines: [{ label: "local", blocked: null }] }]]);
+    const open = async (machine?: unknown) => (await server.fetch(`/api/workspaces/${id}/lanes`, { body: { requestId: REQUEST, machine } })).status;
+    expect([await open("mac-mini"), await open(), await open("--machine x"), await open(7)]).toEqual([200, 200, 400, 400]);
+    expect(lanes.picked).toEqual(["mac-mini", undefined]);
+    lanes.machinesReply = async () => ({ ok: false, error: "the hub is unreadable" });
+    expect((await tell()).status).toBe(502);
+    lanes.machinesReply = () => Promise.reject(new Error("the supervisor is idle"));
+    expect((await tell()).status).toBe(503);
   });
 
   test("says why it did not open, and opens for its owner alone in a workspace that is there", async () => {
