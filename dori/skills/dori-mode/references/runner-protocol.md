@@ -1033,6 +1033,14 @@ neither to any other connection; such a lane, or one without a list, is recorded
 A runner announces `lane-conversation-session-v1` when it accepts `sessionId` and then names the omo session the answer
 was read from (`session`). It is the one the lane has open now, also after its terminal switched sessions, and the app
 starts over with the new session's entries when it changes. The supervisor asks on every read of such a connection only.
+A runner announces `lane-conversation-all-sessions-v1` when it accepts `allSessions` and then leads the older pages on
+through every session the lane had open, by the list of `q.lane.sessions`. An answer holds entries of one stretch of
+that list, and of them only what the session gained while the lane had it open; it names the stretch (`visit`, from 0)
+and the one `older` lies in (`olderVisit`), which the supervisor sends back as `visit` with `before`. The first stretch
+reaches back to its session's start, and a lane without a list answers as without `allSessions`. Such a runner also
+takes `session` on `q.lane.tool-output`, for a call of an earlier session. The supervisor asks when the app did, of such
+a connection only. A closed lane's newest session is the last one on its list that omo saved; only a lane without a list
+is read from the newest session file of its folder.
 The query `q.lane.dir {key, path}` grows the same way: a runner announces `lane-dir-v1` when it lists folder `path`
 ("" for the folder itself) of lane `key`'s working folder for the web app's `@` mention, without hidden entries and what
 git ignores there, refusing a path that leaves the working folder (`RUNNER_LANE_DIR_NOT_FOUND`, through a link too) or

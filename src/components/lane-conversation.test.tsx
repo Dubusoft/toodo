@@ -29,7 +29,7 @@ import { en } from "@/locales/en";
 const t = en.details.lane.conversation;
 const PATH = "/api/supervisor/lanes/ap-7-1/conversation";
 /** The read of the newest window, or of a closed lane's whole tail, with no version to follow. */
-const ALL = `${PATH}?outputs=ask`;
+const ALL = `${PATH}?outputs=ask&sessions=all`;
 const MESSAGES = "/api/supervisor/lanes/ap-7-1/messages";
 const ANSWER = "/api/supervisor/lanes/ap-7-1/answer";
 const DIR = "/api/supervisor/lanes/ap-7-1/dir?path=";
@@ -516,7 +516,7 @@ describe("LaneConversation", () => {
     // Markdown, so the agent's strong text is bold rather than starred.
     expect(await within(conversation).findByText("lane-view.tsx", { selector: "strong" })).toBeVisible();
     expect(within(conversation).queryByText(/\*\*/)).toBeNull();
-    expect(reads).toEqual([`${PATH}?after=0&outputs=ask`]);
+    expect(reads).toEqual([`${PATH}?after=0&outputs=ask&sessions=all`]);
 
     const header = within(conversation).getByText("grep").closest("summary")!;
     const call = header.closest("details")!;
@@ -597,7 +597,7 @@ describe("LaneConversation", () => {
     expect(await within(conversation).findByText(t.toolRunning)).toBeInTheDocument();
 
     await act(() => queryClient.refetchQueries());
-    expect(reads).toEqual([`${PATH}?after=0&outputs=ask`, `${PATH}?after=0&outputs=ask`]);
+    expect(reads).toEqual([`${PATH}?after=0&outputs=ask&sessions=all`, `${PATH}?after=0&outputs=ask&sessions=all`]);
     expect(await within(conversation).findByText("The tab is in.")).toBeVisible();
     // The bash call took its output in place, and the brief and plan the window moved past stayed.
     expect(within(conversation).queryByText(t.toolRunning)).toBeNull();
@@ -641,7 +641,7 @@ describe("LaneConversation", () => {
     const { queryClient } = renderConversation();
     const conversation = await screen.findByRole("region", { name: "Conversation of ap-7-1" });
     expect(await within(conversation).findByText("grep")).toBeInTheDocument();
-    expect(reads).toEqual([`${PATH}?after=0&outputs=ask`]);
+    expect(reads).toEqual([`${PATH}?after=0&outputs=ask&sessions=all`]);
 
     // Scrolled up near the start of the entries, which comes into view twice before the read shows.
     let top = 30;
@@ -653,7 +653,7 @@ describe("LaneConversation", () => {
       view.see();
       view.see();
     });
-    expect(reads).toEqual([`${PATH}?after=0&outputs=ask`, `${PATH}?before=4096&outputs=ask`]);
+    expect(reads).toEqual([`${PATH}?after=0&outputs=ask&sessions=all`, `${PATH}?before=4096&outputs=ask&sessions=all`]);
     expect(within(conversation).getByText(t.loadingEarlier)).toBeVisible();
 
     await act(async () => answerPage({ ok: true, conversation: { entries: [brief], more: false, state: null } }));
@@ -670,7 +670,7 @@ describe("LaneConversation", () => {
     expect(await within(conversation).findByText("The tab is in.")).toBeVisible();
     expect(conversation).toHaveTextContent(/Add the Conversation tab\..*Reading lane-view\.tsx first\..*grep.*bash.*The tab is in\./);
     act(() => view.see());
-    expect(reads.filter((path) => path.includes("?before="))).toEqual([`${PATH}?before=4096&outputs=ask`]);
+    expect(reads.filter((path) => path.includes("?before="))).toEqual([`${PATH}?before=4096&outputs=ask&sessions=all`]);
   });
 
   it("keeps the entries and the offset of the earlier ones when the tab is left and shown again", async () => {
@@ -693,7 +693,7 @@ describe("LaneConversation", () => {
     expect(await within(again).findByText("bash")).toBeInTheDocument();
     expect(within(again).queryByText(t.earlierUnavailable)).toBeNull();
     act(() => view.see());
-    expect(reads.filter((path) => path.includes("?before="))).toEqual([`${PATH}?before=4096&outputs=ask`]);
+    expect(reads.filter((path) => path.includes("?before="))).toEqual([`${PATH}?before=4096&outputs=ask&sessions=all`]);
     expect(await within(again).findByText(brief.text)).toBeVisible();
   });
 
@@ -720,7 +720,7 @@ describe("LaneConversation", () => {
     fireEvent.click(within(failure).getByRole("button", { name: en.common.retry }));
     expect(await within(conversation).findByText(brief.text)).toBeVisible();
     expect(within(conversation).queryByRole("alert")).toBeNull();
-    expect(reads.filter((path) => path.includes("?before="))).toEqual([`${PATH}?before=4096&outputs=ask`, `${PATH}?before=4096&outputs=ask`]);
+    expect(reads.filter((path) => path.includes("?before="))).toEqual([`${PATH}?before=4096&outputs=ask&sessions=all`, `${PATH}?before=4096&outputs=ask&sessions=all`]);
   });
 
   it("says why earlier entries cannot be loaded here when a window holds more than it shows but no offset of them", async () => {
@@ -762,7 +762,7 @@ describe("LaneConversation", () => {
     expect(within(conversation).queryByText(`${t.earlierUnavailable} ${t.earlierInTerminal}`)).toBeNull();
     act(() => view.see());
     expect(await within(conversation).findByText(brief.text)).toBeVisible();
-    expect(reads.filter((path) => path.includes("?before="))).toEqual([`${PATH}?before=8192&outputs=ask`]);
+    expect(reads.filter((path) => path.includes("?before="))).toEqual([`${PATH}?before=8192&outputs=ask&sessions=all`]);
     expect(conversation).toHaveTextContent(/Add the Conversation tab\..*Reading lane-view\.tsx first\..*grep.*bash/);
   });
 
@@ -783,16 +783,18 @@ describe("LaneConversation", () => {
 
     await act(() => queryClient.refetchQueries());
     expect(await within(conversation).findByText("bash")).toBeInTheDocument();
+    await act(async () => {});
     act(() => view.see());
     expect(await within(conversation).findByText("grep")).toBeVisible();
     // The page continues from the window's offset, not the old one, so the entries between show with no gap.
-    expect(reads.filter((path) => path.includes("?before="))).toEqual([`${PATH}?before=8192&outputs=ask`]);
+    expect(reads.filter((path) => path.includes("?before="))).toEqual([`${PATH}?before=8192&outputs=ask&sessions=all`]);
     expect(conversation).toHaveTextContent(/Reading lane-view\.tsx first\..*grep.*bash/);
     expect(within(conversation).queryByText(brief.text)).toBeNull();
 
+    await act(async () => {});
     act(() => view.see());
     expect(await within(conversation).findByText(brief.text)).toBeVisible();
-    expect(reads.filter((path) => path.includes("?before="))).toEqual([`${PATH}?before=8192&outputs=ask`, `${PATH}?before=2048&outputs=ask`]);
+    expect(reads.filter((path) => path.includes("?before="))).toEqual([`${PATH}?before=8192&outputs=ask&sessions=all`, `${PATH}?before=2048&outputs=ask&sessions=all`]);
     expect(conversation).toHaveTextContent(/Add the Conversation tab\..*Reading lane-view\.tsx first\..*grep.*bash/);
   });
 
@@ -820,6 +822,38 @@ describe("LaneConversation", () => {
     expect(reads.filter((path) => path.includes("?before="))).toEqual([]);
   });
 
+  it("leads back into the sessions the lane had open before, with a line where another one starts, and goes on in its own", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const view = watchIntersections();
+    const window = { more: true, state: "running", session: "b2", visit: 1, older: 9000, olderVisit: 0 } as const;
+    const unfinished: LaneConversationEntry = { kind: "tool", id: "t9", name: "deploy", output: null };
+    const later: LaneConversationEntry = { kind: "user", id: "u9", text: "Go on here" };
+    const reads = servePaged(
+      (): LaneConversationReply => ({
+        ok: true, conversation: { entries: [plan, unfinished], more: false, state: null, session: "a1", visit: 0 },
+      }),
+      { ok: true, conversation: { ...window, entries: [] } },
+      { ok: true, conversation: { ...window, entries: [later] } },
+    );
+    const { queryClient } = renderConversation();
+    const conversation = await screen.findByRole("region", { name: "Conversation of ap-7-1" });
+    await waitFor(() => expect(within(conversation).queryByText(t.loading)).toBeNull());
+    await act(async () => {});
+    act(() => view.see());
+    // Nothing said in the new session yet: the line ends what was said before it, whose call no longer runs.
+    expect(await within(conversation).findByText("deploy")).toBeInTheDocument();
+    expect(within(conversation).getAllByText("Another session starts here")).toHaveLength(1);
+    expect(within(conversation).queryByText("Running")).toBeNull();
+    expect(reads.filter((path) => path.includes("?before="))).toEqual([`${PATH}?before=9000&visit=0&outputs=ask&sessions=all`]);
+
+    // Its first message comes after the line, and what was read before stays.
+    await act(() => queryClient.refetchQueries());
+    expect(await within(conversation).findByText("Go on here")).toBeInTheDocument();
+    expect(conversation).toHaveTextContent(/deploy.*Another session starts here.*Go on here/);
+    expect(within(conversation).getAllByText("Another session starts here")).toHaveLength(1);
+    expect(reads.filter((path) => path.includes("?before="))).toHaveLength(1);
+  });
+
   it("reads earlier pages by itself, one at a time, while the entries do not fill the view, though no more is said", async () => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
     // A view 400px high, and 100px for each entry it shows: four fit without scrolling.
@@ -841,13 +875,13 @@ describe("LaneConversation", () => {
     );
     renderConversation();
     const conversation = await screen.findByRole("region", { name: "Conversation of ap-7-1" });
-    await waitFor(() => expect(reads).toEqual([`${PATH}?after=0&outputs=ask`, `${PATH}?before=4096&outputs=ask`]));
+    await waitFor(() => expect(reads).toEqual([`${PATH}?after=0&outputs=ask&sessions=all`, `${PATH}?before=4096&outputs=ask&sessions=all`]));
     // The next page waits for this one.
     await act(async () => {});
     expect(reads).toHaveLength(2);
 
     await act(async () => answers[0]!({ ok: true, conversation: { entries: [entry(3), entry(4)], more: false, older: 2048, state: null } }));
-    await waitFor(() => expect(reads).toEqual([`${PATH}?after=0&outputs=ask`, `${PATH}?before=4096&outputs=ask`, `${PATH}?before=2048&outputs=ask`]));
+    await waitFor(() => expect(reads).toEqual([`${PATH}?after=0&outputs=ask&sessions=all`, `${PATH}?before=4096&outputs=ask&sessions=all`, `${PATH}?before=2048&outputs=ask&sessions=all`]));
 
     // Six entries overflow the view: the rest waits for the owner to scroll up to them.
     await act(async () => answers[1]!({ ok: true, conversation: { entries: [entry(1), entry(2)], more: true, older: 1024, state: null } }));
@@ -1657,7 +1691,7 @@ describe("LaneConversation", () => {
     const conversation = await screen.findByRole("region", { name: "Conversation of ap-7-1" });
     expect(await within(conversation).findByText("tab", { selector: "strong" })).toBeVisible();
     expect(conversation).toHaveTextContent(/Add the Conversation tab\..*Writing the tab now/);
-    await waitFor(() => expect(reads).toEqual([`${PATH}?after=0&outputs=ask`, `${PATH}?after=3&outputs=ask`]));
+    await waitFor(() => expect(reads).toEqual([`${PATH}?after=0&outputs=ask&sessions=all`, `${PATH}?after=3&outputs=ask&sessions=all`]));
     expect(signals[1]?.aborted).toBe(false);
 
     unmount();
@@ -1670,7 +1704,7 @@ describe("LaneConversation", () => {
     renderConversation();
     const conversation = await screen.findByRole("region", { name: "Conversation of ap-7-1" });
     expect(await within(conversation).findByText("lane-view.tsx", { selector: "strong" })).toBeVisible();
-    await waitFor(() => expect(reads).toEqual([`${PATH}?after=0&outputs=ask`, `${PATH}?after=3&outputs=ask`, `${PATH}?after=4&outputs=ask`]));
+    await waitFor(() => expect(reads).toEqual([`${PATH}?after=0&outputs=ask&sessions=all`, `${PATH}?after=3&outputs=ask&sessions=all`, `${PATH}?after=4&outputs=ask&sessions=all`]));
     expect(within(conversation).queryByText("Reading lane-")).toBeNull();
     expect(within(conversation).getAllByText(brief.text)).toHaveLength(1);
   });
@@ -1681,12 +1715,12 @@ describe("LaneConversation", () => {
     const { reads } = serveStream(streamed(3, undefined, brief), () => new Response("proxy failed", { status: 500 }));
     renderConversation();
     expect(await screen.findByRole("alert")).toHaveTextContent(t.failed("proxy failed"));
-    expect(reads).toEqual([`${PATH}?after=0&outputs=ask`, `${PATH}?after=3&outputs=ask`]);
+    expect(reads).toEqual([`${PATH}?after=0&outputs=ask&sessions=all`, `${PATH}?after=3&outputs=ask&sessions=all`]);
 
     await act(() => vi.advanceTimersByTimeAsync(LANE_CONVERSATION_WORKING_POLL_MS - 1));
     expect(reads).toHaveLength(2);
     await act(() => vi.advanceTimersByTimeAsync(1));
-    await waitFor(() => expect(reads).toEqual([`${PATH}?after=0&outputs=ask`, `${PATH}?after=3&outputs=ask`, `${PATH}?after=3&outputs=ask`]));
+    await waitFor(() => expect(reads).toEqual([`${PATH}?after=0&outputs=ask&sessions=all`, `${PATH}?after=3&outputs=ask&sessions=all`, `${PATH}?after=3&outputs=ask&sessions=all`]));
   });
 
   it("sends the owner's text with Enter, shows it as theirs until the lane's copy of it shows, and reads again at once", async () => {
@@ -2172,7 +2206,7 @@ describe("LaneConversation", () => {
 
     setVisibility("visible");
     expect(await screen.findByText(brief.text)).toBeVisible();
-    expect(reads).toEqual([`${PATH}?after=0&outputs=ask`]);
+    expect(reads).toEqual([`${PATH}?after=0&outputs=ask&sessions=all`]);
   });
 
   it("reads a closed lane's conversation once, with no version to follow, showing nothing in it working", async () => {
@@ -2290,11 +2324,11 @@ describe("LaneConversation", () => {
     expect(problem).toHaveAttribute("role", "status");
     expect(screen.queryByText(raw)).toBeNull();
     expect(screen.queryByRole("alert")).toBeNull();
-    expect(reads).toEqual([`${PATH}?after=0&outputs=ask`]);
+    expect(reads).toEqual([`${PATH}?after=0&outputs=ask&sessions=all`]);
 
     fireEvent.click(screen.getByRole("button", { name: en.common.retry }));
     expect(await screen.findByText(brief.text)).toBeVisible();
-    expect(reads).toEqual([`${PATH}?after=0&outputs=ask`, `${PATH}?after=0&outputs=ask`]);
+    expect(reads).toEqual([`${PATH}?after=0&outputs=ask&sessions=all`, `${PATH}?after=0&outputs=ask&sessions=all`]);
   });
 });
 

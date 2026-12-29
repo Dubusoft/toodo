@@ -255,6 +255,8 @@ export const details = {
       slow: "Reading the conversation took too long. Try again in a moment.",
       // Over the oldest entries shown, while the page of entries before them loads, or why it could not be loaded.
       loadingEarlier: "Loading earlier messages...",
+      // Between the messages of two sessions of the lane, before those of the later one.
+      otherSession: "Another session starts here",
       loadEarlierFailed: (reason: string) => `Earlier messages could not be loaded: ${reason}`,
       // Over the oldest entries shown when the session holds earlier ones that the lane's runner cannot read page by
       // page: why, and where they still are. An open lane's adds `earlierInTerminal`, beside a button to its terminal.

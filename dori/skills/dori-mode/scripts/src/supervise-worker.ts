@@ -74,9 +74,10 @@ const handleLaneRequest = async (message: LaneHostToWorker): Promise<void> => {
     case "lane-conversation": {
       // Read through the lane's runner on each request, never kept. Closed lanes are read from their omo session on
       // their runner. With `after` the runner may hold the answer; the deadlines on the way allow for that. With
-      // `before` it answers the page of older entries before that offset of the session's file at once. The answer
+      // `before` it answers the page of older entries before that offset of the session's file at once, of the lane's
+      // stretch `visit` when a read of all its sessions (`allSessions`) said so. The answer
       // also links the lane with the one it continues and the one that continues it, a refused read's too.
-      const { laneKey, after, before, outputOnDemand } = message.request;
+      const { laneKey, after, before, outputOnDemand, allSessions, visit } = message.request;
       const { stateDir } = deps.config;
       let links: { readonly links?: LaneLinks } = {};
       try {
@@ -84,7 +85,8 @@ const handleLaneRequest = async (message: LaneHostToWorker): Promise<void> => {
         if (!lane) { post({ type, id, reply: { ok: false, code: "not-found", error: `No lane ${laneKey}` } }); return; }
         const linked = laneLinks(stateDir, lane);
         links = linked ? { links: linked } : {};
-        const read = await deps.ops.conversation(lane, after, before, outputOnDemand);
+        const all = allSessions ? { ...(visit === undefined ? {} : { visit }) } : undefined;
+        const read = await deps.ops.conversation(lane, after, before, outputOnDemand, undefined, undefined, all);
         const conversation = withOwnerTexts(stateDir, lane, read, before !== undefined);
         post({ type, id, reply: { ok: true, conversation, ...links } });
       } catch (e) {
@@ -100,11 +102,11 @@ const handleLaneRequest = async (message: LaneHostToWorker): Promise<void> => {
     case "lane-tool-output": {
       // What one tool call of the conversation put out, read by the lane's runner as its row is unfolded, never kept. A
       // closed lane's calls are answered too, as its conversation is.
-      const { laneKey, entry, line } = message.request;
+      const { laneKey, entry, line, session } = message.request;
       try {
         const lane = (await deps.registry.open()).find((l) => l.key === laneKey) ?? await deps.registry.read(laneKey);
         if (!lane) { post({ type, id, reply: { ok: false, code: "not-found", error: `No lane ${laneKey}` } }); return; }
-        post({ type, id, reply: { ok: true, ...await deps.ops.toolOutput(lane, entry, line) } });
+        post({ type, id, reply: { ok: true, ...await deps.ops.toolOutput(lane, entry, line, session) } });
       } catch (e) {
         const error = errText(e);
         const code = e instanceof LaneOpsError && e.code === "RUNNER_TOOL_OUTPUT_UNSUPPORTED" ? "unsupported"

@@ -129,14 +129,17 @@ async function laneRequest<Reply>(
  * Reads lane `key`'s conversation. The core answers with a `LaneConversationReply` whatever its status (a lane it does
  * not know is a 404, a runner that cannot read it a 503), so such a refusal is the reply too. `after`, the version of
  * the last window read, lets the runner hold the answer until the conversation changes; `signal` aborts such a held
- * read. `before`, the `older` offset of the oldest entries shown, reads the page of entries before them instead.
+ * read. `before`, the `older` offset of the oldest entries shown, reads the page of entries before them instead, in the
+ * lane's stretch `visit` (`olderVisit`) when the offset came with one.
  */
 export function readLaneConversation(
   key: string,
-  options: { readonly after?: number; readonly before?: number; readonly signal?: AbortSignal } = {},
+  options: {
+    readonly after?: number; readonly before?: number; readonly visit?: number; readonly signal?: AbortSignal;
+  } = {},
 ): Promise<LaneConversationReply> {
   return laneRequest(
-    laneConversationPath(key, options.after, options.before),
+    laneConversationPath(key, options.after, options.before, options.visit),
     { signal: options.signal },
     isConversationReply,
   );
@@ -144,15 +147,20 @@ export function readLaneConversation(
 
 /**
  * Reads what the tool call of entry `entry` of lane `key`'s conversation put out, whose message starts at `line` of the
- * session's file as the entry said. A refusal throws with why.
+ * session's file as the entry said; `session` is that of an entry of one of the lane's earlier sessions. A refusal
+ * throws with why.
  */
 export async function readLaneToolOutput(
   key: string,
   entry: string,
   line: number | undefined,
-  options: { readonly signal?: AbortSignal } = {},
+  options: { readonly session?: string; readonly signal?: AbortSignal } = {},
 ): Promise<LaneToolOutput> {
-  const reply = await laneRequest(laneToolOutputPath(key, entry, line), { signal: options.signal }, isToolOutputReply);
+  const reply = await laneRequest(
+    laneToolOutputPath(key, entry, line, options.session),
+    { signal: options.signal },
+    isToolOutputReply,
+  );
   if (!reply.ok) throw new Error(reply.error);
   return reply;
 }

@@ -174,12 +174,16 @@ describe("lane tool output", () => {
     expect([answer.status, answer.headers.get("cache-control")]).toEqual([200, "no-store"]);
     expect(await answer.json()).toEqual({ ok: true, output: "built", truncated: true });
     expect((await server.fetch("GET", `${OUTPUT}?entry=${entry}`, { token: WEB })).status).toBe(200);
-    expect(seen).toEqual([{ laneKey: "ap-2730-1", entry, line: 42 }, { laneKey: "ap-2730-1", entry }]);
+    const session = "01a2532f-0000-4000-8000-000000000001";
+    expect((await server.fetch("GET", `${OUTPUT}?entry=${entry}&session=${session}`, { token: WEB })).status).toBe(200);
+    expect(seen).toEqual([
+      { laneKey: "ap-2730-1", entry, line: 42 }, { laneKey: "ap-2730-1", entry }, { laneKey: "ap-2730-1", entry, session },
+    ]);
     expect((await server.fetch("GET", `${OUTPUT}?entry=${entry}`, { token: AGENT })).status).toBe(401);
-    for (const query of ["", "?entry=../x", `?entry=${entry}&line=-1`]) {
+    for (const query of ["", "?entry=../x", `?entry=${entry}&line=-1`, `?entry=${entry}&session=../x`]) {
       expect((await server.fetch("GET", `${OUTPUT}${query}`, { token: WEB })).status).toBe(400);
     }
-    expect(seen).toHaveLength(2);
+    expect(seen).toHaveLength(3);
   });
 
   test("answers 404 for a call the session does not hold, 503 when the runner cannot answer or the supervisor is down", async () => {
@@ -212,6 +216,21 @@ describe("lane conversation", () => {
     expect(seen).toEqual([
       { laneKey: "ap-2730-1", outputOnDemand: true }, { laneKey: "ap-2730-1", before: 7, outputOnDemand: true },
       { laneKey: "ap-2730-1", after: 3 }, { laneKey: "ap-2730-1" },
+    ]);
+  });
+
+  test("asks for all the lane's sessions only for an app that asks, and takes a visit only for a page of them", async () => {
+    const seen: LaneConversationRequest[] = [];
+    const server = await start(async (request) => {
+      seen.push(request);
+      return { ok: true, conversation };
+    });
+    for (const query of ["?sessions=all", "?before=7&visit=0&sessions=all"]) await server.fetch("GET", `${PATH}${query}`, { token: WEB });
+    for (const query of ["?visit=0&sessions=all", "?before=7&visit=0", "?before=7&visit=-1&sessions=all"]) {
+      expect((await server.fetch("GET", `${PATH}${query}`, { token: WEB })).status).toBe(400);
+    }
+    expect(seen).toEqual([
+      { laneKey: "ap-2730-1", allSessions: true }, { laneKey: "ap-2730-1", before: 7, allSessions: true, visit: 0 },
     ]);
   });
 

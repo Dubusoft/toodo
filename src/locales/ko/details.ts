@@ -247,6 +247,7 @@ export const details: Partial<Messages["details"]> = {
       failed: (reason) => `대화를 읽지 못했습니다: ${reason}`,
       slow: "대화를 읽는 데 시간이 너무 오래 걸렸습니다. 잠시 후 다시 시도해 주세요.",
       loadingEarlier: "이전 메시지를 불러오는 중...",
+      otherSession: "여기부터 다른 세션",
       loadEarlierFailed: (reason) => `이전 메시지를 불러오지 못했습니다: ${reason}`,
       earlierUnavailable:
         "이전 메시지는 여기서 불러올 수 없습니다: 이 레인의 러너는 세션 기록을 페이지 단위로 읽을 수 없습니다. 전체 기록은 레인 컴퓨터의 세션에 그대로 남아 있습니다.",

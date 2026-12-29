@@ -7,11 +7,12 @@
 // (`LANE_CONVERSATION_WAIT_MS`); such a request is kept open past the server's idle timeout. `?before=<offset>` asks
 // instead for the page of entries before that byte offset of the session's file (`LaneConversation.older`), which is
 // answered at once; a request never takes both. `?outputs=ask` asks for entries without what finished tool calls put
-// out; an app that does not send it gets the outputs in them.
+// out; an app that does not send it gets the outputs in them. `?sessions=all` asks for pages that lead on through every
+// session the lane had open, and `visit=<n>` (`LaneConversation.olderVisit`) goes with their `before`.
 //
 // `GET /api/supervisor/lanes/<key>/tool-output?entry=<id>&line=<offset>` answers what the tool call of one entry put
-// out (`LaneBridge.toolOutput`, read on the lane's runner), as its row is unfolded. The same watcher rule applies, and
-// nothing here logs the output.
+// out (`LaneBridge.toolOutput`, read on the lane's runner), as its row is unfolded; `session=<id>` names the session of
+// an entry of an earlier one. The same watcher rule applies, and nothing here logs the output.
 //
 // `GET /api/supervisor/lanes/<key>/dir?path=<folder>` lists one folder of the lane's working folder for the composer's
 // "@" picker (`LaneBridge.dir`, read on the lane's runner). The same watcher rule applies; a path that is no folder
@@ -33,7 +34,7 @@
 // that has changed meanwhile (409). The same caller rule as the message route applies, and nothing here logs the text.
 
 import {
-  type LaneAnswerReply, type LaneAnswerRequest, isLaneDirPath, isLaneEntryId, LANE_SEND_TEXT_MAX, type LaneCommandsReply, type LaneConversationReply,
+  type LaneAnswerReply, type LaneAnswerRequest, isLaneDirPath, isLaneEntryId, isLaneSessionId, LANE_SEND_TEXT_MAX, type LaneCommandsReply, type LaneConversationReply,
   LANE_FILE_MAX_BYTES, type LaneDirReply, type LaneFileReply, type LaneSendReply, type LaneSendRequest, type LaneToolOutputReply,
 } from "../../../src/lib/lane-conversation.ts";
 import { json } from "../surface/auth.ts";
@@ -50,10 +51,10 @@ const failure = (status: 400 | 404 | 503, code: Extract<LaneConversationReply, {
 const STATUS = { "not-found": 404, unsupported: 503, slow: 503, unavailable: 503 } as const;
 
 /**
- * Query parameter `name` (`after`, `before` or `line`): absent, or a non-negative safe integer written in decimal
- * digits; `null` when neither.
+ * Query parameter `name` (`after`, `before`, `visit` or `line`): absent, or a non-negative safe integer written in
+ * decimal digits; `null` when neither.
  */
-function numberOf(url: URL, name: "after" | "before" | "line"): number | undefined | null {
+function numberOf(url: URL, name: "after" | "before" | "visit" | "line"): number | undefined | null {
   const raw = url.searchParams.get(name);
   if (raw === null) return undefined;
   const value = /^\d{1,16}$/.test(raw) ? Number(raw) : NaN;
@@ -74,6 +75,12 @@ export async function conversation(
   const before = numberOf(url, "before");
   if (before === null) return failure(400, "unavailable", "before is not a conversation offset");
   if (after !== undefined && before !== undefined) return failure(400, "unavailable", "a read takes after or before, not both");
+  const visit = numberOf(url, "visit");
+  if (visit === null) return failure(400, "unavailable", "visit is not a place on the lane's session list");
+  const allSessions = url.searchParams.get("sessions") === "all";
+  if (visit !== undefined && (before === undefined || !allSessions)) {
+    return failure(400, "unavailable", "a visit goes with before, in a read of all sessions");
+  }
   if (bridge === null) return failure(503, "unavailable", "the Dori supervisor does not run in this server");
   // Only a read after a version may be held; a page before an offset is answered at once.
   if (after !== undefined) keepOpen();
@@ -82,6 +89,7 @@ export async function conversation(
     reply = await bridge.conversation({
       laneKey: key, ...(after !== undefined ? { after } : {}), ...(before !== undefined ? { before } : {}),
       ...(url.searchParams.get("outputs") === "ask" ? { outputOnDemand: true as const } : {}),
+      ...(allSessions ? { allSessions: true as const } : {}), ...(visit !== undefined ? { visit } : {}),
     });
   } catch (error) {
     return failure(503, "unavailable", error instanceof Error ? error.message : String(error));
@@ -102,10 +110,14 @@ export async function toolOutput(bridge: LaneBridge | null, key: string, request
   if (!isLaneEntryId(entry)) return outputFailure("not-found", "the entry is not an entry id", 400);
   const line = numberOf(url, "line");
   if (line === null) return outputFailure("not-found", "line is not a conversation offset", 400);
+  const session = url.searchParams.get("session") ?? undefined;
+  if (session !== undefined && !isLaneSessionId(session)) return outputFailure("not-found", "the session is not a session id", 400);
   if (bridge === null) return outputFailure("unavailable", "the Dori supervisor does not run in this server");
   let reply: LaneToolOutputReply;
   try {
-    reply = await bridge.toolOutput({ laneKey: key, entry, ...(line !== undefined ? { line } : {}) });
+    reply = await bridge.toolOutput({
+      laneKey: key, entry, ...(line !== undefined ? { line } : {}), ...(session !== undefined ? { session } : {}),
+    });
   } catch (error) {
     return outputFailure("unavailable", error instanceof Error ? error.message : String(error));
   }

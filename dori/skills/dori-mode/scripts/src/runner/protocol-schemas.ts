@@ -363,11 +363,12 @@ const QUERY_SCHEMAS = {
   "q.lane.conversation": query({ key: req("string"), after: opt("int"), toolStatus: opt("bool"), toolTitle: opt("bool"),
     toolProgress: opt("bool"), entryTime: opt("bool"), thinkingTime: opt("bool"), sessionStatus: opt("bool"),
     liveThought: opt("bool"), thinkingText: opt("bool"), before: opt("int"), olderPages: opt("bool"),
-    outputOnDemand: opt("bool"), forkSource: opt("bool"), session: opt("string"), sessionId: opt("bool") }),
+    outputOnDemand: opt("bool"), forkSource: opt("bool"), session: opt("string"), sessionId: opt("bool"),
+    allSessions: opt("bool"), visit: opt("int") }),
   /** With LANE_SESSIONS_FEATURE: the omo sessions lane `key`'s agent had open, as its bridge listed them. */
   "q.lane.sessions": query({ key: req("string") }),
   /** With LANE_TOOL_OUTPUT_FEATURE: the output of the call of entry `entry`, whose message starts at `line`. */
-  "q.lane.tool-output": query({ key: req("string"), entry: req("string"), line: opt("int") }),
+  "q.lane.tool-output": query({ key: req("string"), entry: req("string"), line: opt("int"), session: opt("string") }),
   /** With LANE_DIR_FEATURE: folder `path` ("" for itself) of lane `key`'s working folder, on the runner's host. */
   "q.lane.dir": query({ key: req("string"), path: req("string") }),
   /** With LANE_COMMANDS_FEATURE: the commands the omo of lane `key` offers, as its bridge lists them. */

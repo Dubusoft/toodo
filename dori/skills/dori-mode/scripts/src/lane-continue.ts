@@ -478,8 +478,9 @@ export const withOwnerTexts = (stateDir: string, lane: Pick<Lane, "continues">, 
   const entries = [...conversation.entries];
   for (const { clientId, text, at } of texts) {
     const next = entries.findIndex((entry) => entry.at !== undefined && entry.at > at);
-    // Before the window's first entry it belongs to an older page, and after a page's last one to a newer window.
-    if ((next === 0 && conversation.more) || (next === -1 && page)) continue;
+    // Before the window's first entry it belongs to an older page, as it does while the window of a session just opened
+    // is empty, and after a page's last one to a newer window.
+    if ((next === 0 || entries.length === 0) && conversation.more || (next === -1 && page)) continue;
     const id = new Bun.CryptoHasher("sha256").update(`owner\0${clientId}`).digest("hex").slice(0, 16);
     entries.splice(next === -1 ? entries.length : next, 0, { kind: "user", id, text, at });
   }
