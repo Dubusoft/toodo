@@ -152,15 +152,14 @@ export function searchTasks(storage: Storage, search: TaskSearch): TaskId[] {
 }
 
 function searchTerms(candidates: string[], tokens: string[]) {
-  // A Korean noun can be just one syllable before its particle. Never search that syllable
-  // alone; use it only as title context immediately after a longer word in the query.
+  // Use the following Korean stem as title context. A one-syllable noun before a particle
+  // can contribute to a phrase, but never becomes a separate substring search.
   const contexts = new Map<string, string>();
   for (const [index, word] of tokens.entries()) {
     const next = tokens[index + 1];
-    if (/^[\uac00-\ud7a3]{2,}$/u.test(word) && next?.length === 2 &&
-      /^[\uac00-\ud7a3]/u.test(next) && particle.test(next[1]!)) {
-      contexts.set(word, likePattern(`${word} ${next[0]}`));
-    }
+    if (!next || !/^[\uac00-\ud7a3]{2,} [\uac00-\ud7a3]{2,}$/u.test(`${word} ${next}`)) continue;
+    const following = next.length === 2 && particle.test(next[1]!) ? next[0] : stem(next);
+    contexts.set(word, likePattern(`${word} ${following}`));
   }
   return candidates.map((word) => {
     const bare = stem(word);

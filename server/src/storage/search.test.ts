@@ -105,6 +105,16 @@ test("A short Korean noun supplies title context but is never searched without i
   expect(search(storage, `${word} ${noun}\uc744`)).toEqual([adjacent.id, apart.id]);
 });
 
+test("An adjacent Korean phrase matches the next stem, not just its first syllable", () => {
+  const storage = memoryStorage();
+  const ws = workspace(storage);
+  const word = "\ub4f1\ub300";
+  const noun = "\uc0c9\uce60";
+  const adjacent = storage.createTask(newTask(ws, `${word} ${noun}`));
+  const apart = storage.createTask(newTask(ws, `${word} \uc0c9\uc0c1 ${noun}`));
+  expect(search(storage, `${word} ${noun}\ud588\ub098\uc694`)).toEqual([adjacent.id, apart.id]);
+});
+
 test("Korean predicate endings and attached particles retain a searchable root", () => {
   const storage = memoryStorage();
   const ws = workspace(storage);
