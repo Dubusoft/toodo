@@ -131,6 +131,17 @@ test("the watcher reloads after an in-place write and after an atomic rename", a
   expect(f.config.ignorePanes).toEqual(["300"]);
 });
 
+test("an edit made after the config was loaded and before the watch began applies without another edit", async () => {
+  const f = await fixture();
+  write(f.path, { ignorePanes: ["100", "200"], stateDir: state.dir });
+  const reloaded = Promise.withResolvers<ConfigReload>();
+  stops.push(watchConfigFiles([f.path], async () => { reloaded.resolve(await f.reload()); }, {
+    debounceMs: 1, pollMs: 60_000, subscribe: () => () => {},
+  }));
+  expect(await reloaded.promise).toEqual({ state: "applied", live: ["ignorePanes"], restart: [] });
+  expect(f.config.ignorePanes).toEqual(["100", "200"]);
+});
+
 test("a file whose directory cannot be watched is still picked up by the periodic check", async () => {
   const dir = join(state.dir, "later");
   const path = join(dir, "config.json");

@@ -45,6 +45,8 @@ const signature = (path: string): string => {
 
 /**
  * Calls `reload` after any of `paths` changes, never two at once: a change during a reload runs one more reload after it.
+ * It also calls it once at the start, unless every path is absent: the caller read the files before this watch began, and
+ * an edit in between raises no event and is already in the first signatures.
  * A reload that throws is logged `CONFIG_WATCH_ERROR`. Returns the stop function.
  */
 export const watchConfigFiles = (paths: readonly string[], reload: () => Promise<unknown>, options: ConfigWatchOptions = {}): (() => void) => {
@@ -91,6 +93,7 @@ export const watchConfigFiles = (paths: readonly string[], reload: () => Promise
     if (paths.map(signature).some((s, i) => s !== seen[i])) schedule();
   }, options.pollMs ?? CONFIG_POLL_MS);
   poll.unref?.();
+  if (seen.some((s) => s !== "absent")) schedule();
   return () => {
     stopped = true;
     clearTimeout(timer);
