@@ -46,6 +46,13 @@ test("a lead launched with --session-dir reports that directory, and its start-t
   expect(fallback.listed).toEqual(["/s/--new-lead--"]);
 });
 
+test("an agent that replaced its pane's shell is found as the pane's own process, and a shell that only names one is not", async () => {
+  const deps = { run, sessionsDir: "/s", listDir: () => [] };
+  const found = (cmd: string) => resolveSession("hc:t1", "/old/lead", [{ pid: 10, ppid: 1, cmd }], deps);
+  expect(await found(`/opt/omo --session-id ${SESSION}`)).toEqual({ id: SESSION, via: "argv", pid: 10 });
+  expect(await found(`/bin/sh -c exec /opt/omo --session-id ${SESSION}`)).toEqual({ id: "", via: "none" });
+});
+
 test("a child task session's shell is skipped and a later child's own session id resolves", async () => {
   const CHILD = "33333333-3333-4333-8333-333333333333";
   const childFile = `/h/.omo/agent/projects/p/senpi-task/children/st_x/sessions/st_x/2027-01-15T08-00-01-000Z_${CHILD}.jsonl`;
