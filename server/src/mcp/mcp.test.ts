@@ -164,6 +164,9 @@ test("Each lane's report reads back in parts and only a changed document announc
       offset = part.nextOffset;
     } while (offset !== null);
     expect(text).toBe(index === 0 ? "A🌍 first" : "B🌙 second");
+    const { tasks } = await value(served, "search_tasks", { query: index === 0 ? "first" : "second" });
+    expect(tasks).toHaveLength(1);
+    expect(tasks[0]).toMatchObject({ id: task.id, document: { id: document.id, name: "report", text } });
   }
   expect(changed).toEqual([task.workspaceId, task.workspaceId]);
   const updated = await put("lane:first", "Updated");

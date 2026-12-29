@@ -90,6 +90,13 @@ test("Searching one workspace leaves out the others before the limit", () => {
   expect(searchTasks(storage, "ledger export", 5, ws.id)).toEqual([own.id]);
 });
 
+test("Searching finds a task by a word that only its document has", () => {
+  const [storage, original] = storageWithTask();
+  expect(searchTasks(storage, "eviction", null)).toEqual([]);
+  storage.putDocument(original.id, { name: "report", source: "lane:cache", body: "Eviction by age wins" });
+  expect(searchTasks(storage, "eviction", null)).toEqual([original.id]);
+});
+
 test("Searching with a blank query finds nothing", () => {
   const [storage] = storageWithTask();
   expect(searchTasks(storage, "   ", null)).toEqual([]);

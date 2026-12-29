@@ -310,6 +310,24 @@ test("A search hit's excerpt leaves out the task's title repeated at its start",
   expect(excerptOf("cache")).toEqual({ from: "completionNote", text: "merged." });
 });
 
+test("A search hit names the document that has the words its own text lacks, with the passage", () => {
+  const { storage, ws } = storageWithWorkspace();
+  const { id } = createTaskIn(storage, ws.id)("Cache layer");
+  const put = (name: string, body: string) => storage.putDocument(taskId(id), { name, source: "", body })[0].id;
+  const documentOf = (query: string) => searchTasks(storage, R.searchTasks({ query })).tasks[0]?.document;
+  storage.addTaskNote(taskId(id), "progress", "Measured the hit rate");
+  const report = put("report",
+    `# Cache layer\n\nLatency first. ${"x ".repeat(300)}\nEviction\nraises latency ${"y ".repeat(300)}`);
+  const found = documentOf("cache latency eviction");
+  expect(found).toMatchObject({ id: report, name: "report" });
+  expect(found?.text).toMatch(/^…(x )+Eviction raises latency (y )+y?…$/);
+  expect(found?.text.length).toBeLessThanOrEqual(EXCERPT_CHARS + 2);
+  expect(documentOf("latency")?.text).toStartWith("Latency first. x");
+  expect(documentOf("cache")).toBeNull();
+  const named = put("Benchmarks", "Numbers of June");
+  expect(documentOf("benchmarks")).toEqual({ id: named, name: "Benchmarks", text: "Numbers of June" });
+});
+
 test("A search hit shows only the lane and pull request refs, and ten tasks unless more are asked for", () => {
   const { storage, ws } = storageWithWorkspace();
   const create = createTaskIn(storage, ws.id);

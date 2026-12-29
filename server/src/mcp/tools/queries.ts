@@ -14,9 +14,11 @@ import { taskId, workspaceId } from "../../domain/model.ts";
 import { debugString, trim } from "../../domain/rust.ts";
 import { taskAttachments } from "../../storage/chat-attachments.ts";
 import { StorageError } from "../../storage/errors.ts";
+import type { DocumentMatch } from "../../storage/search.ts";
 import type { Storage } from "../../storage/storage.ts";
 import type { TaskSummary } from "../../storage/task-query.ts";
-import { excerpt, type Excerpt } from "./excerpt.ts";
+import { MAX_DOCUMENT_BYTES } from "../../storage/task-documents.ts";
+import { excerpt, passage, type DocumentExcerpt, type Excerpt } from "./excerpt.ts";
 import type * as R from "./requests.ts";
 import { storedTask } from "./workspaces.ts";
 
@@ -312,6 +314,8 @@ export type SearchHit = {
   related: number[];
   /** Its conclusion, or without one the part of its text that matched. */
   excerpt: Excerpt | null;
+  /** The document with words of the query that the task's own text lacks, else null. */
+  document: DocumentExcerpt | null;
 };
 
 /** What search_tasks replies: at most `SEARCH_REPLY_CHARS` characters as JSON. */
@@ -435,6 +439,11 @@ function fitting(hits: readonly SearchHit[]): SearchResult {
   return result;
 }
 
+function documentExcerpt(storage: Storage, match: DocumentMatch, title: string): DocumentExcerpt {
+  const { document, text } = storage.readDocument(match.id, 0, MAX_DOCUMENT_BYTES);
+  return { id: document.id, name: document.name, text: passage(text, match.words, title) };
+}
+
 /** Tasks matching the query, best match first, each with its links and an excerpt. A query that
  * is a task number puts that task first, in any workspace, ahead of the text matches. */
 export function searchTasks(storage: Storage, request: ReturnType<typeof R.searchTasks>): SearchResult {
@@ -444,12 +453,14 @@ export function searchTasks(storage: Storage, request: ReturnType<typeof R.searc
   }
   const status = request.status;
   const limit = Math.min(request.limit ?? DEFAULT_SEARCH_HITS, MAX_SEARCH_LIMIT);
-  let ids = storage.searchTasks({
+  const hits = storage.searchTaskHits({
     query: request.query,
     workspace: request.workspace_id === null ? null : workspaceId(request.workspace_id),
     status,
     limit,
   });
+  const documents = new Map(hits.map((hit) => [hit.task, hit.document]));
+  let ids = hits.map((hit) => hit.task);
   const numbered = taskNumber(request.query);
   const tasks = new Map(
     storage.queryTasks({ ids: numbered === null ? ids : [...new Set([...ids, numbered])] }).map((task) => [task.id, task]),
@@ -462,6 +473,7 @@ export function searchTasks(storage: Storage, request: ReturnType<typeof R.searc
   return fitting(ids.map((id) => {
     const task = tasks.get(id);
     if (task === undefined) throw new StorageError({ kind: "task_not_found", task: id });
+    const match = documents.get(id) ?? null;
     return {
       id,
       workspaceId: task.workspaceId,
@@ -475,6 +487,7 @@ export function searchTasks(storage: Storage, request: ReturnType<typeof R.searc
       dependents: links.dependents(id),
       related: links.related(id),
       excerpt: excerpt(task, request.query),
+      document: match === null ? null : documentExcerpt(storage, match, task.title),
     };
   }));
 }

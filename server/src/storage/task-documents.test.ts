@@ -2,20 +2,22 @@ import { expect, test } from "bun:test";
 import { documentId, taskId } from "../domain/model.ts";
 import type { Task } from "../domain/model.ts";
 import { expectFailure, finish, memoryStorage, newTask, workspace } from "./storage-fixtures.ts";
+import type { TaskSearch } from "./search.ts";
 import type { Storage } from "./storage.ts";
 import { MAX_DOCUMENT_BYTES, MAX_DOCUMENT_NAME_CHARS, MAX_TASK_DOCUMENTS } from "./task-documents.ts";
-import type { DocumentSearch, NewDocument } from "./task-documents.ts";
+import type { NewDocument } from "./task-documents.ts";
 
 function put(storage: Storage, task: Task, fields: Partial<NewDocument> = {}) {
   return storage.putDocument(task.id, { name: "report", source: "", body: "Findings", ...fields })[0];
 }
 
-function search(storage: Storage, words: readonly string[], filters: Partial<DocumentSearch> = {}) {
-  return storage.searchDocuments({ words, workspace: null, limit: 20, ...filters });
+function search(storage: Storage, query: string, filters: Partial<TaskSearch> = {}) {
+  return storage.searchTaskHits({ query, workspace: null, status: null, limit: 20, ...filters });
 }
 
-function found(storage: Storage, words: readonly string[], filters: Partial<DocumentSearch> = {}) {
-  return search(storage, words, filters).map(({ document }) => document);
+/** The documents that the hits of `query` name. */
+function found(storage: Storage, query: string, filters: Partial<TaskSearch> = {}) {
+  return search(storage, query, filters).map(({ document }) => document?.id);
 }
 
 function body(storage: Storage, id: number): string {
@@ -37,8 +39,8 @@ test("The same body changes nothing, and another one replaces it with a higher r
     { ...first, revision: 2, length: 6, updatedAt: 200 }, true,
   ]);
   expect(body(storage, first.id)).toBe("Second");
-  expect(found(storage, ["draft"])).toEqual([]);
-  expect(found(storage, ["second"])).toEqual([first.id]);
+  expect(found(storage, "draft")).toEqual([]);
+  expect(found(storage, "second")).toEqual([first.id]);
 });
 
 test("Text is kept as sent but for a byte order mark and halves of surrogate pairs", () => {
@@ -125,31 +127,36 @@ test("A task with the most documents still takes new bodies for those it has", (
   expect(put(storage, storage.createTask(newTask(ws, "Empty"))).revision).toBe(1);
 });
 
-test("Search finds documents by any word, those with the most words first", () => {
+test("A task found by its documents is one hit that names the document with the most words", () => {
   const storage = memoryStorage();
   const ws = workspace(storage);
   const task = storage.createTask(newTask(ws, "Untitled"));
   const one = put(storage, task, { name: "one", body: "The cache is slow" });
   const both = put(storage, task, { name: "both", body: "The Cache evicts by latency" });
   const named = put(storage, task, { name: "latency", body: "Numbers" });
-  expect(found(storage, ["cache", "latency"])).toEqual([both.id, named.id, one.id]);
-  expect(found(storage, ["cache", "latency"], { limit: 1 })).toEqual([both.id]);
-  const [first] = search(storage, ["latency", "latency", "zzz"]);
-  expect(first).toEqual({ task: task.id, document: named.id, matched: 1, rank: expect.any(Number) });
-  expect(first!.rank).toBeLessThan(0);
-  expect(found(storage, ["zzz"])).toEqual([]);
-  expect(found(storage, [])).toEqual([]);
+  expect(search(storage, "cache latency")).toEqual([
+    { task: task.id, document: { id: both.id, words: ["cache", "latency"] } },
+  ]);
+  // The newest among equals.
+  expect(found(storage, "latency latency zzz")).toEqual([named.id]);
+  expect(found(storage, "slow")).toEqual([one.id]);
+  const other = storage.createTask(newTask(ws, "Other"));
+  put(storage, other, { body: "Only the cache" });
+  expect(storage.searchTasks({ query: "cache latency", workspace: null, status: null, limit: 1 })).toEqual([task.id]);
+  expect(search(storage, "zzz")).toEqual([]);
 });
 
-test("Search matches words shorter than three characters and takes operators literally", () => {
+test("Search matches short words of documents and takes operators literally", () => {
   const storage = memoryStorage();
-  const task = storage.createTask(newTask(workspace(storage), "Untitled"));
-  const korean = put(storage, task, { name: "korean", body: "\uc11c\ubc84 \ubc30\ud3ec" });
-  const literal = put(storage, task, { name: "literal", body: '100% of "quoted" (NOT* ready)' });
-  expect(search(storage, ["\ubc30\ud3ec"])).toEqual([{ task: task.id, document: korean.id, matched: 1, rank: 0 }]);
-  expect(found(storage, ["\uc11c\ubc84", "ready"]).sort()).toEqual([korean.id, literal.id]);
-  for (const word of ["%", '"quoted"', "(NOT*"]) expect(found(storage, [word])).toEqual([literal.id]);
-  for (const word of ["_x", "name:literal", "NEAR(a"]) expect(found(storage, [word])).toEqual([]);
+  const ws = workspace(storage);
+  const korean = put(storage, storage.createTask(newTask(ws, "First")), { body: "\uc11c\ubc84 \ubc30\ud3ec" });
+  const literal = put(storage, storage.createTask(newTask(ws, "Second")), { body: '100% of "quoted" (NOT* ready)' });
+  expect(found(storage, "\ubc30\ud3ec")).toEqual([korean.id]);
+  // A word is found without its Korean ending too.
+  expect(search(storage, "\ubc30\ud3ec\ub97c")[0]?.document).toEqual({ id: korean.id, words: ["\ubc30\ud3ec"] });
+  expect(found(storage, "\uc11c\ubc84 ready").sort()).toEqual([korean.id, literal.id]);
+  for (const word of ["%", '"quoted"', "(NOT*"]) expect(found(storage, word)).toEqual([literal.id]);
+  for (const word of ["_x", "name:report", "NEAR(a"]) expect(found(storage, word)).toEqual([]);
 });
 
 test("Documents follow their task's workspace, archive, and deletion", () => {
@@ -159,12 +166,12 @@ test("Documents follow their task's workspace, archive, and deletion", () => {
   const task = storage.createTask(newTask(primary, "Moved"));
   const document = put(storage, task);
   storage.moveTask(task.id, other.id);
-  expect(found(storage, ["findings"], { workspace: primary.id })).toEqual([]);
-  expect(found(storage, ["findings"], { workspace: other.id })).toEqual([document.id]);
+  expect(found(storage, "findings", { workspace: primary.id })).toEqual([]);
+  expect(found(storage, "findings", { workspace: other.id })).toEqual([document.id]);
 
   const notFound = { kind: "task_not_found", task: task.id } as const;
   const unreachable = () => {
-    expect(found(storage, ["findings"])).toEqual([]);
+    expect(found(storage, "findings")).toEqual([]);
     expectFailure(() => storage.readDocument(document.id, 0, 10), {
       kind: "document_not_found", document: document.id,
     });
@@ -178,7 +185,7 @@ test("Documents follow their task's workspace, archive, and deletion", () => {
   storage.archiveWorkspace(other.id);
   unreachable();
   storage.restoreWorkspace(other.id);
-  expect(found(storage, ["findings"])).toEqual([document.id]);
+  expect(found(storage, "findings")).toEqual([document.id]);
   storage.deleteTask(task.id);
   unreachable();
   expect(storage.db.query("SELECT rowid FROM task_document_search").all()).toEqual([]);

@@ -51,6 +51,7 @@ export class Storage {
   readonly recordCriterionRechecks = criteria.recordCriterionRechecks.bind(null, this);
 
   readonly searchTasks = search.searchTasks.bind(null, this);
+  readonly searchTaskHits = search.searchTaskHits.bind(null, this);
   readonly addRelated = search.addRelated.bind(null, this);
   readonly removeRelated = search.removeRelated.bind(null, this);
   readonly listRelations = search.listRelations.bind(null, this);
@@ -75,7 +76,6 @@ export class Storage {
   readonly putDocument = documents.putDocument.bind(null, this);
   readonly readDocument = documents.readDocument.bind(null, this);
   readonly listDocuments = documents.listDocuments.bind(null, this);
-  readonly searchDocuments = documents.searchDocuments.bind(null, this);
 
   readonly archiveTask = archive.archiveTask.bind(null, this);
   readonly moveTask = archive.moveTask.bind(null, this);

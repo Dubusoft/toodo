@@ -5,7 +5,7 @@ description: Record task plans, notes, dependencies, references, and status in T
 
 # Task records
 
-Call list_workspaces and search_tasks before creating records. Each task search_tasks finds comes with an excerpt of its conclusion, or of the text that matched; call get_task on the ones that matter before you rely on them. Read get_task for the task description, notes, references, status history, dependencies, dependents, and related tasks. current_task finds a task by ref, such as lane:search; use get_task with id when the task id is known.
+Call list_workspaces and search_tasks before creating records. Each task search_tasks finds comes with an excerpt of its conclusion, or of the text that matched, and with the passage of a document when only that has some of the words; call get_task on the ones that matter before you rely on them. Read get_task for the task description, notes, references, status history, dependencies, dependents, and related tasks. current_task finds a task by ref, such as lane:search; use get_task with id when the task id is known.
 
 move_task moves a task, in any status, into another live workspace when it was filed in the wrong one. Only its workspace changes; its refs stay as recorded.
 

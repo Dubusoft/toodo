@@ -1,6 +1,6 @@
 import type { Database } from "bun:sqlite";
-import { taskId } from "../domain/model.ts";
-import type { TaskId, WorkspaceId } from "../domain/model.ts";
+import { documentId, taskId } from "../domain/model.ts";
+import type { DocumentId, TaskId, WorkspaceId } from "../domain/model.ts";
 import { charCount, isWhitespace } from "../domain/rust.ts";
 import type { TaskStatus } from "../domain/status.ts";
 import { StorageError } from "./errors.ts";
@@ -14,11 +14,26 @@ export type TaskSearch = {
   readonly limit: number;
 };
 
+export type TaskHit = {
+  readonly task: TaskId;
+  /** The document that adds the most to what the task's own text matches; null when none adds a word. */
+  readonly document: DocumentMatch | null;
+};
+
+export type DocumentMatch = {
+  readonly id: DocumentId;
+  /** The query's words, without their Korean endings, that this document holds and the task's own text does not. */
+  readonly words: readonly string[];
+};
+
 export const TRIGRAM = 3;
 const BM25_WEIGHTS = "10.0, 2.0, 1.0, 5.0, 5.0";
 const SEARCHED_TEXT = `(task_search.title || char(10) || task_search.description
   || char(10) || task_search.notes || char(10) || task_search.branch || char(10)
   || task_search.pull_request)`;
+const DOCUMENT_TEXT = "(d.name || char(10) || d.body)";
+/** What a word only in a task's documents counts for, next to one in its own text. */
+const DOCUMENT_WEIGHT = 0.5;
 
 export function splitWhitespace(text: string): string[] {
   const words: string[] = [];
@@ -93,8 +108,15 @@ const functionWords = new Set(
   "a an the did does do it what how when was were who why are is after from to for in and of or about on at with as we can there though even".split(" "),
 );
 
-/** Keep the full-match order, then fill remaining places by inverse document frequency and title hits. */
 export function searchTasks(storage: Storage, search: TaskSearch): TaskId[] {
+  return searchTaskHits(storage, search).map(({ task }) => task);
+}
+
+/**
+ * Tasks whose own text has every word keep their order and come first. The remaining places go to tasks that have
+ * some of the words in their own text and documents together, by inverse document frequency and title hits.
+ */
+export function searchTaskHits(storage: Storage, search: TaskSearch): TaskHit[] {
   const words = [...new Set(splitWhitespace(search.query).map(unpunctuate))];
   const indexed = words.filter((word) => charCount(word) >= TRIGRAM);
   const short = words.filter((word) => charCount(word) < TRIGRAM);
@@ -129,11 +151,11 @@ export function searchTasks(storage: Storage, search: TaskSearch): TaskId[] {
   const full = storage.db.query<{ readonly id: number }, (number | string)[]>(`
     SELECT t.id FROM task_search JOIN tasks t ON t.id = task_search.rowid
     WHERE ${conditions.join(" AND ")} ORDER BY ${order} LIMIT ?
-  `).all(...parameters).map(({ id }) => taskId(id));
+  `).all(...parameters).map(({ id }): TaskHit => ({ task: taskId(id), document: null }));
   if (full.length >= search.limit) return full;
   const ranked = (candidates: string[]) =>
     partialMatches(storage, searchTerms(candidates), filters, filterParameters, full, search.limit - full.length);
-  const partial = words.length === 1 && stem(words[0]!) === words[0] ? [] : ranked(words);
+  const partial = ranked(words);
   if (full.length || partial.length) return [...full, ...partial];
   const parts = [...new Set(words.flatMap(compoundParts))];
   return parts.length ? ranked(parts) : [];
@@ -143,6 +165,7 @@ function searchTerms(candidates: string[]) {
   return candidates.map((word) => {
     const bare = stem(word);
     return {
+      word: bare,
       phrase: charCount(bare) >= TRIGRAM ? ftsString(bare) : null,
       pattern: likePattern(bare),
       original: bare === word ? null : likePattern(word),
@@ -151,52 +174,87 @@ function searchTerms(candidates: string[]) {
   });
 }
 
-// One posting per (word, task), even when both forms match. Separate MATCH and LIKE so
-// that SQLite can drive long words from the trigram index.
+// One posting per (word, task), even when both forms match or several texts of the task have it. Separate MATCH
+// and LIKE so that SQLite can drive long words from the trigram index.
 function partialMatches(
   storage: Storage,
   terms: ReturnType<typeof searchTerms>,
   filters: string[],
   filterParameters: (number | string)[],
-  full: TaskId[],
+  full: TaskHit[],
   limit: number,
-): TaskId[] {
+): TaskHit[] {
   const postings = (condition: string) => `
-    SELECT term, pattern, task_search.rowid AS id, weight, task_search.title LIKE pattern ESCAPE '\\' AS in_title,
+    SELECT term, pattern, task_search.rowid AS id, NULL AS document, weight,
+      task_search.title LIKE pattern ESCAPE '\\' AS in_title,
       (CASE WHEN original IS NULL OR ${SEARCHED_TEXT} LIKE original ESCAPE '\\' THEN 1 ELSE 0.5 END) AS boost
     FROM terms CROSS JOIN task_search WHERE ${condition}`;
+  const documentPostings = (source: string, condition: string) => `
+    SELECT term, pattern, d.task_id, d.id, weight, 0,
+      (CASE WHEN original IS NULL OR ${DOCUMENT_TEXT} LIKE original ESCAPE '\\' THEN 1 ELSE 0.5 END)
+    FROM terms CROSS JOIN ${source} WHERE ${condition}`;
   // Rarity alone would put one rare word ahead of nearly the whole query, so tasks with most of its words as
-  // written come first. Two words as written, or three distinct stems, in the title raise the score; inflections of one
-  // stem count once.
+  // written in their own text, or all of them together with their documents, come first. A long report has most words
+  // of many queries by chance. Two words as written, or three distinct stems, in the title raise the score;
+  // inflections of one stem count once.
   const most = terms.length > 2 ? Math.ceil(terms.length * 0.75) : terms.length;
-  return storage.db.query<{ readonly id: number }, (number | string)[]>(`
+  return storage.db.query<{ readonly id: number; readonly documents: string }, (number | string)[]>(`
     WITH terms AS MATERIALIZED (
       SELECT key AS term, value ->> 'phrase' AS phrase, value ->> 'pattern' AS pattern,
         value ->> 'original' AS original, value ->> 'weight' AS weight
       FROM json_each(?)
-    ), hits AS (
+    ), postings AS (
       ${postings("phrase IS NOT NULL AND task_search MATCH phrase")}
       UNION ALL
       ${postings(`phrase IS NULL AND ${SEARCHED_TEXT} LIKE pattern ESCAPE '\\'`)}
+      UNION ALL
+      ${documentPostings("task_document_search CROSS JOIN task_documents d ON d.id = task_document_search.rowid",
+        "phrase IS NOT NULL AND task_document_search MATCH phrase")}
+      UNION ALL
+      ${documentPostings("task_documents d", `phrase IS NULL AND ${DOCUMENT_TEXT} LIKE pattern ESCAPE '\\'`)}
+    ), hits AS (
+      SELECT term, id, pattern, weight, max(in_title) AS in_title, max(boost) AS boost,
+        CASE WHEN count(*) = count(document) THEN json_group_array(document) END AS documents
+      FROM postings GROUP BY term, id
     ), scored AS (
-      SELECT id, CASE WHEN in_title AND weight = 1 THEN pattern END AS subject, boost,
-        weight * boost * (CASE WHEN in_title THEN 1.8 ELSE 1 END) AS relevance,
+      SELECT id, term, documents, CASE WHEN in_title AND weight = 1 THEN pattern END AS subject, boost,
+        weight * boost * (CASE WHEN in_title THEN 1.8 WHEN documents IS NULL THEN 1 ELSE ${DOCUMENT_WEIGHT} END)
+          AS relevance,
         ln(1.0 + (SELECT count(*) FROM tasks) / (1.0 + count(*) OVER (PARTITION BY term))) AS idf
       FROM hits
     )
-    SELECT t.id FROM scored JOIN tasks t ON t.id = scored.id
+    SELECT t.id, json_group_array(json_object('term', term, 'documents', json(documents)))
+      FILTER (WHERE documents IS NOT NULL) AS documents
+    FROM scored JOIN tasks t ON t.id = scored.id
     WHERE ${filters.join(" AND ")} AND t.id NOT IN (SELECT value FROM json_each(?))
     GROUP BY t.id
-    ORDER BY sum(boost = 1) >= ? DESC,
+    ORDER BY (sum(boost = 1 AND documents IS NULL) >= ? OR sum(boost = 1) = (SELECT count(*) FROM terms)) DESC,
       sum(relevance * idf * idf) * (1 + 0.2 * max(0, count(DISTINCT subject) FILTER (WHERE boost = 1) - 1)
         + 0.2 * max(0, count(DISTINCT subject) - 2)) DESC, t.id DESC LIMIT ?
   `).all(
     JSON.stringify(terms),
     ...filterParameters,
-    JSON.stringify(full),
+    JSON.stringify(full.map(({ task }) => task)),
     most,
     limit,
-  ).map(({ id }) => taskId(id));
+  ).map(({ id, documents }) => ({
+    task: taskId(id), document: bestDocument(JSON.parse(documents) as DocumentWord[], terms),
+  }));
+}
+
+type DocumentWord = { readonly term: number; readonly documents: readonly number[] };
+
+/** The document with the most of the words that only documents have, the newest among equals. */
+function bestDocument(found: readonly DocumentWord[], terms: ReturnType<typeof searchTerms>): DocumentMatch | null {
+  const words = new Map<number, Set<string>>();
+  for (const { term, documents } of found) {
+    for (const id of documents) words.set(id, (words.get(id) ?? new Set()).add(terms[term]!.word));
+  }
+  let best: DocumentMatch | null = null;
+  for (const [id, held] of [...words].sort(([a], [b]) => b - a)) {
+    if (best === null || held.size > best.words.length) best = { id: documentId(id), words: [...held] };
+  }
+  return best;
 }
 
 function requireTask(db: Database, id: TaskId): void {

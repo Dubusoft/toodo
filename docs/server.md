@@ -740,8 +740,9 @@ The MCP server has 56 tools:
   freed), or `due` (the task's own due date, none last); `brief: true` lists only the
   fields needed to choose, with links as IDs. `search_tasks` replies
   `{ "tasks": [...], "omitted": [...] }` in at most 20,000 characters: each task carries an
-  `excerpt` of its conclusion or of the text that matched, and `omitted` lists the IDs of
-  the tasks that did not fit.
+  `excerpt` of its conclusion or of the text that matched and, when only a document of it
+  has some of the words, that `document` (`id`, `name`, and the passage as `text`);
+  `omitted` lists the IDs of the tasks that did not fit.
 - Task outputs: `attach_to_task` for files, `put_task_document` and `get_task_document`
   for [long texts](agents.md#closing-out). MCP and web `get_task` include `documents`
   without bodies. Web clients, including read-only devices, can call `list_task_documents`

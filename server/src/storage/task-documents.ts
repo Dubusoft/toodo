@@ -5,10 +5,9 @@
 
 import type { Database } from "bun:sqlite";
 import { documentId, taskId } from "../domain/model.ts";
-import type { DocumentId, TaskDocument, TaskDocumentPart, TaskId, WorkspaceId } from "../domain/model.ts";
+import type { DocumentId, TaskDocument, TaskDocumentPart, TaskId } from "../domain/model.ts";
 import { byteLength, charCount, isControl, trim } from "../domain/rust.ts";
 import { StorageError } from "./errors.ts";
-import { TRIGRAM, ftsString, likePattern } from "./search.ts";
 import type { Storage } from "./storage.ts";
 import { LIVE_TASK } from "./task-sql.ts";
 
@@ -25,22 +24,6 @@ export type NewDocument = {
   readonly body: string;
 };
 
-export type DocumentSearch = {
-  /** Non-empty words, matched as case-insensitive substrings of the name or body, never as operators. */
-  readonly words: readonly string[];
-  readonly workspace: WorkspaceId | null;
-  readonly limit: number;
-};
-
-export type DocumentHit = {
-  readonly task: TaskId;
-  readonly document: DocumentId;
-  /** How many of the distinct words the document contains, at least 1. */
-  readonly matched: number;
-  /** The bm25 rank over the words of three or more characters, lower is better; 0 when it contains none of them. */
-  readonly rank: number;
-};
-
 type DocumentRow = {
   readonly id: number;
   readonly task_id: number;
@@ -55,7 +38,6 @@ type DocumentRow = {
 // SQLite counts characters as code points, so neither length() nor substr() splits a surrogate pair.
 const DOCUMENT_COLUMNS =
   "d.id, d.task_id, d.name, d.source, d.revision, length(d.body) AS length, d.created_at, d.updated_at";
-const BM25_WEIGHTS = "5.0, 1.0";
 
 function documentFromRow(row: DocumentRow): TaskDocument {
   return {
@@ -156,44 +138,4 @@ export function listDocuments(storage: Storage, id: TaskId): TaskDocument[] {
   return storage.db.query<DocumentRow, [TaskId]>(
     `SELECT ${DOCUMENT_COLUMNS} FROM task_documents d WHERE d.task_id = ?1 ORDER BY d.id`,
   ).all(id).map(documentFromRow);
-}
-
-/**
- * The documents of live tasks that contain any of the words: those with the most words first, then by rank, then
- * the newer document. A task has one hit per matching document.
- */
-export function searchDocuments(storage: Storage, search: DocumentSearch): DocumentHit[] {
-  const words = [...new Set(search.words)];
-  if (words.length === 0) return [];
-  const isIndexed = (word: string) => charCount(word) >= TRIGRAM;
-  const indexed = words.filter(isIndexed).map(ftsString);
-  const contained = words.map((word) => isIndexed(word)
-    ? "(d.id IN (SELECT rowid FROM task_document_search WHERE task_document_search MATCH ?))"
-    : "((d.name || char(10) || d.body) LIKE ? ESCAPE '\\')").join(" + ");
-  const ranked = indexed.length === 0
-    ? "SELECT NULL AS id, NULL AS rank"
-    : `SELECT rowid AS id, bm25(task_document_search, ${BM25_WEIGHTS}) AS rank
-       FROM task_document_search WHERE task_document_search MATCH ?`;
-  const rows = storage.db.query<
-    { readonly id: number; readonly task_id: number; readonly matched: number; readonly rank: number },
-    (number | string)[]
-  >(`
-    WITH ranked AS MATERIALIZED (${ranked}),
-    scored AS MATERIALIZED (
-      SELECT d.id, d.task_id, ${contained} AS matched
-      FROM task_documents d JOIN tasks t ON t.id = d.task_id
-      WHERE ${LIVE_TASK}${search.workspace === null ? "" : " AND t.workspace_id = ?"}
-    )
-    SELECT s.id, s.task_id, s.matched, coalesce(r.rank, 0) AS rank
-    FROM scored s LEFT JOIN ranked r ON r.id = s.id
-    WHERE s.matched > 0 ORDER BY s.matched DESC, rank, s.id DESC LIMIT ?
-  `).all(
-    ...(indexed.length === 0 ? [] : [indexed.join(" OR ")]),
-    ...words.map((word) => (isIndexed(word) ? ftsString(word) : likePattern(word))),
-    ...(search.workspace === null ? [] : [search.workspace]),
-    search.limit,
-  );
-  return rows.map((row) => ({
-    task: taskId(row.task_id), document: documentId(row.id), matched: row.matched, rank: row.rank,
-  }));
 }

@@ -191,6 +191,21 @@ test("Short words only rank by how many of them the title contains", () => {
   expect(search(storage, "\uac80\uc0c9 \uae30\ub2a5")).toEqual([both.id, newer.id]);
 });
 
+test("Words of a task's text and documents count together, after tasks with every word in their own text", () => {
+  const storage = memoryStorage();
+  const ws = workspace(storage);
+  const own = storage.createTask(newTask(ws, "Other", { description: "alpha bravo charlie" }));
+  const spread = storage.createTask(newTask(ws, "alpha"));
+  const [document] = storage.putDocument(spread.id, { name: "report", source: "", body: "alpha Bravo and charlie" });
+  const some = storage.createTask(newTask(ws, "alpha bravo"));
+  expect(search(storage, "alpha bravo charlie")).toEqual([own.id, spread.id, some.id]);
+  const hits = storage.searchTaskHits({ query: "alpha bravo charlie", workspace: null, status: null, limit: 20 });
+  // Only the words that the task's own text lacks are the document's.
+  expect(hits.map((hit) => hit.document)).toEqual([null, { id: document.id, words: ["bravo", "charlie"] }, null]);
+  expect(search(storage, "alpha bravo charlie", { limit: 1 })).toEqual([own.id]);
+  expect(search(storage, "bravo", { status: "done" })).toEqual([]);
+});
+
 test("Search strips surrounding punctuation without interpreting operators or wildcards", () => {
   const storage = memoryStorage();
   const ws = workspace(storage);

@@ -534,18 +534,22 @@ An agent can write a short summary of a period with the MCP tool `save_review_su
   - `delete_task`, `delete_done_tasks`, `reopen_task`, and `archive_workspace` change
     nothing unless called with `confirm: true`; without it the reply says what the change would do.
   - `search_tasks` finds tasks of all workspaces (or one, or one status) by words in their
-    title, description, completion note, notes, and refs; tasks containing every word come first, then
-    (when fewer than the limit do) tasks containing at least half of the words, those with
-    more words first, and
-    results come best match first with their `depends_on`, `dependents`, and `related`
-    IDs. A task number alone (`431` or `#431`) puts that task first. Each result has an
-    `excerpt` of up to 200 characters (`tools/excerpt.ts`): the start of its completion note,
-    else the part of a note or the description that matches, else the start of its newest
-    note or description. The reply, `{ "tasks", "omitted" }`, is at most 20,000 characters;
+    title, description, completion note, notes, refs, and documents. Tasks whose own text has
+    every word come first. When fewer than the limit do, tasks with some of the words follow,
+    counting those of their documents: first the tasks with most of the words in their own text
+    or all of them together with their documents, then by score, where rarer words and words in
+    the title count more and words that only a document has count half. Results come best match
+    first with their `depends_on`, `dependents`, and `related` IDs. A task number alone (`431`
+    or `#431`) puts that task first. Each result has an `excerpt` of up to 200 characters
+    (`tools/excerpt.ts`): the start of its completion note, else the part of a note or the
+    description that matches, else the start of its newest note or description. When a document has words of the query that the task's own text
+    lacks, `document` gives its `id`, `name`, and the matching passage as `text`; otherwise
+    it is null. The reply, `{ "tasks", "omitted" }`, is at most 20,000 characters;
     `omitted` lists the IDs of the tasks that did not fit. `get_task` returns
     one task with its whole history and its linked tasks. Search runs on `task_search`,
     an FTS5 table with the trigram tokenizer, ranked by bm25 with the title weighted
-    highest; words shorter than three characters are matched with `LIKE`.
+    highest, and on `task_document_search`, the same for the documents;
+    words shorter than three characters are matched with `LIKE`.
   - Tool failures come back as tool errors with the error's kind, code, and message as
     structured content `{ "error": { "kind", "code", "message" } }`; unknown arguments
     are rejected, naming the ones the tool accepts.
