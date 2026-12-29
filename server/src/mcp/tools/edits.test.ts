@@ -288,7 +288,7 @@ test("Refs are kept in order, appended, removed, and searched", () => {
   expect(toolFailure(() => edit({ title: "Renamed", refs: ["a\nb"] })).kind).toBe("invalidInput");
   expect(taskShape(stored(storage, taskId(task.id)))).toEqual(changed);
 
-  const search = () => searchTasks(storage, R.searchTasks({ query: "pr:7" }));
+  const search = () => searchTasks(storage, R.searchTasks({ query: "pr:7" })).tasks;
   expect(search().map((hit) => hit.id)).toEqual([task.id]);
   edit({ remove_refs: ["pr:7"] });
   expect(search()).toEqual([]);

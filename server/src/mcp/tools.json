@@ -1206,7 +1206,7 @@
   },
   {
     "name": "get_task",
-    "description": "Read one task with its whole history: description, refs, status timeline with the reasons given for starts, pauses, and completions, progress, decision, and blocker notes, completion note (the conclusion of a task done as not_adopted), pull request, and the tasks it depends on, that depend on it, and that are related to it (id, title, status). ready says whether it can start (or resume) now, and blockedBy which of the tasks it depends on keep it from that: those not done yet (a task done as not_adopted no longer holds it back). Use it to learn what an earlier task decided, and follow its links with further get_task calls. attachments lists the files attached to the task, such as the outputs of earlier work; read each with GET /mcp/attachments/<id> (same bearer token).",
+    "description": "Read one task with its whole history: description, refs, status timeline with the reasons given for starts, pauses, and completions, progress, decision, and blocker notes, completion note (the conclusion of a task done as not_adopted), pull request, and the tasks it depends on, that depend on it, and that are related to it (id, title, status). ready says whether it can start (or resume) now, and blockedBy which of the tasks it depends on keep it from that: those not done yet (a task done as not_adopted no longer holds it back). Use it to learn what an earlier task decided, such as one whose excerpt in search_tasks looks relevant, and follow its links with further get_task calls. attachments lists the files attached to the task, such as the outputs of earlier work; read each with GET /mcp/attachments/<id> (same bearer token).",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -2368,7 +2368,7 @@
   },
   {
     "name": "search_tasks",
-    "description": "Search tasks of all workspaces (or one) by words in their title, description, notes, completion note, branch, refs, and pull request, best match first. Tasks containing every word come first; when fewer than the limit do, tasks containing at least half of the words follow, those containing more words first. Words match as substrings in any language and are literal, not operators. A task number alone (431 or #431) returns that task first, in any workspace. Use it before planning or create_task to find earlier tasks on the same subject, then get_task to read what was decided. Each result lists its depends_on, dependents, and related task IDs.",
+    "description": "Search tasks of all workspaces (or one) by words in their title, description, notes, completion note, branch, refs, and pull request, best match first. Tasks containing every word come first; when fewer than the limit do, tasks containing at least half of the words follow, those containing more words first. Words match as substrings in any language and are literal, not operators. A task number alone (431 or #431) returns that task first, in any workspace. Use it before planning or create_task to find earlier tasks on the same subject. Replies {\"tasks\": [...], \"omitted\": [...]}. Each task lists its dependsOn, dependents, and related task IDs, and has excerpt, up to 200 characters of its text: with from completionNote, the start of its conclusion; for a task without one, the part of a note (from decision, progress, or blocker) or of the description that matches the query, or the start of its newest note or description when only its title or refs match. An excerpt only tells whether a task matters: call get_task on those that do, to read the whole conclusion and the decision notes, before you rely on what was decided. The reply is at most 20,000 characters; omitted lists the IDs of the found tasks that did not fit, to read with get_task or to find with a narrower query.",
     "inputSchema": {
       "$defs": {
         "TaskStatus": {
@@ -2385,7 +2385,7 @@
       "additionalProperties": false,
       "properties": {
         "limit": {
-          "description": "At most this many results, best match first: 20 when omitted, at most 100; 0\nreturns none.",
+          "description": "At most this many results, best match first: 20 when omitted, at most 100; 0\nreturns none. A higher limit does not lengthen the reply past its 20,000 characters.",
           "format": "uint32",
           "minimum": 0,
           "type": [
