@@ -325,6 +325,21 @@ export const details = {
       filesServerOutdated: "Update Toodo on the server to list files here.",
       filesRunnerOutdated:
         "This lane's runner cannot list files yet. Update Dori on its machine and check that the runner is connected.",
+      // The composer's `/` menu of the commands the lane's agent takes.
+      commandsMenu: "Commands",
+      commandsLoading: "Loading commands...",
+      commandsFailed: (reason: string) => `Could not list the commands: ${reason}`,
+      commandsServerOutdated: "Update Toodo on the server to list commands here.",
+      commandsRunnerOutdated:
+        "This lane's runner cannot list commands yet. Update Dori on its machine and check that the runner is connected.",
+      commandsNoBridge:
+        "This lane's agent cannot list its commands here. Use them in the terminal, or open a new lane once Dori is up to date.",
+      // Under a sent text that ran as a command, by what became of it.
+      commandOutcome: {
+        started: "Started in the lane",
+        ran: "Done. The command said nothing.",
+        terminal: "Not run: this command works only in the lane's terminal. Use it in the Terminal tab.",
+      },
       // The question or approval prompt the lane waits on, as a card in the composer's place that the owner answers.
       questionLabel: "The lane's question",
       // The card's title when the prompt has no header of its own.

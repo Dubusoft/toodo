@@ -1119,6 +1119,7 @@ export function LaneConversation(
                     text={message.text}
                     delivery={message.delivery}
                     laneKey={message.laneKey}
+                    command={message.command}
                     onRetry={() => sends.retry(message.key)}
                   />
                 ))}

@@ -303,6 +303,19 @@ export const details: Partial<Messages["details"]> = {
       filesServerOutdated: "파일 목록을 보려면 서버의 Toodo를 업데이트하세요.",
       filesRunnerOutdated:
         "이 레인의 러너는 아직 파일 목록을 보여 줄 수 없습니다. 레인 컴퓨터의 Dori를 업데이트하고 러너가 연결되어 있는지 확인하세요.",
+      commandsMenu: "명령어",
+      commandsLoading: "명령어를 불러오는 중...",
+      commandsFailed: (reason) => `명령어 목록을 읽지 못했습니다: ${reason}`,
+      commandsServerOutdated: "명령어 목록을 보려면 서버의 Toodo를 업데이트하세요.",
+      commandsRunnerOutdated:
+        "이 레인의 러너는 아직 명령어 목록을 보여 줄 수 없습니다. 레인 컴퓨터의 Dori를 업데이트하고 러너가 연결되어 있는지 확인하세요.",
+      commandsNoBridge:
+        "이 레인의 에이전트는 여기서 명령어 목록을 보여 줄 수 없습니다. 터미널에서 쓰거나, Dori를 업데이트한 뒤 새 레인을 여세요.",
+      commandOutcome: {
+        started: "레인에서 시작했습니다",
+        ran: "실행했습니다. 명령이 남긴 내용은 없습니다.",
+        terminal: "실행하지 않았습니다: 레인의 터미널에서만 되는 명령입니다. 터미널 탭에서 사용하세요.",
+      },
       questionLabel: "레인의 질문",
       questionTitle: "답변을 기다리는 중",
       questionCount: (count) => `질문 ${count}개 중 하나`,
