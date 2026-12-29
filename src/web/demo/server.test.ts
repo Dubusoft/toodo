@@ -79,6 +79,19 @@ describe("demoServer", () => {
     expect(listed.status === "ok" && listed.data[0]?.milestones).toMatchObject({ startedAt: NOW + 60, completedAt: NOW + 120, activeSeconds: 60 });
   });
 
+  it("closes a task's blockers when it finishes, and writes the note of a reopening itself", async () => {
+    const commands = commandsOf(demoServer(() => NOW));
+    const blocked = await commands.listTasks({ ids: [3] });
+    if (blocked.status !== "ok") throw new Error("listing tasks failed");
+    expect(blocked.data[0]?.notes.at(-1)).toMatchObject({ kind: "blocker", author: "agent", closedAt: null });
+    const done = await commands.concludeTask(3, "Not needed", null, null);
+    expect(done.status === "ok" && done.data.notes.map((note) => note.closedAt)).toEqual([null, NOW]);
+    const reopened = await commands.reopenTask(3, "Needed after all");
+    if (reopened.status !== "ok") throw new Error("reopening the task failed");
+    expect(reopened.data.notes.at(-1)).toMatchObject({ body: "Needed after all", author: "toodo", closedAt: null });
+    expect(new Set(reopened.data.notes.map((note) => note.id)).size).toBe(3);
+  });
+
   it("refuses to start a task whose prerequisites are not done, and a dependency that makes a cycle", async () => {
     const commands = commandsOf(demoServer(() => NOW));
     expect(await commands.startTask(4, null, null)).toMatchObject({ status: "error", error: { code: "dependenciesNotDone" } });

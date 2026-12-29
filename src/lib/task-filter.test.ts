@@ -120,6 +120,12 @@ describe("matchesFilter", () => {
     expect(matchesFilter(pausedTask("blocker"), ready, noTasks)).toBe(true);
     // Paused by hand through MCP, which records the reason as a progress note.
     expect(matchesFilter(pausedTask("progress"), paused, noTasks)).toBe(true);
+    // A server that keeps the state of notes closes that blocker, and says when an agent wrote it.
+    const noted = (author: "agent" | "toodo", closedAt: number | null) =>
+      task({ id: 9, milestones, notes: [{ kind: "blocker", body: "Waiting on #3", at: 30, author, closedAt }] });
+    expect(matchesFilter(noted("toodo", 40), ready, noTasks)).toBe(true);
+    expect(matchesFilter(noted("toodo", null), paused, noTasks)).toBe(true);
+    expect(matchesFilter(noted("agent", 40), paused, noTasks)).toBe(true);
   });
 
   it("shows a task that waits until a time as waiting, neither ready nor blocked, until the wait ends", () => {

@@ -29,6 +29,7 @@ const concludeOutcome = variants("not_adopted", "shipped_with");
 export const reviewPeriodKind = variants("week", "month", "quarter", "year", "custom");
 export const reportFormat = variants("markdown", "brief", "csv");
 const progressNoteKind = variants("progress", "decision");
+const decidedBy = variants("owner", "agent");
 /** The orders list_tasks lists tasks in: by ID, by what finishing each one frees, or by due date. */
 const listOrder = variants("id", "unblocks", "due");
 export const threadStatus = variants("open", "closed");
@@ -218,6 +219,18 @@ export const addProgressNote = struct("AddProgressNote", {
   task_id: required(i64),
   note: required(string),
   kind: optional(progressNoteKind),
+  decided_by: optional(decidedBy),
+  supersedes: optional(i64),
+  effect_key: optional(string),
+  verbose: optional(bool),
+});
+
+export type AddProgressNote = ReturnType<typeof addProgressNote>;
+
+export const closeNote = struct("CloseNote", {
+  task_id: required(i64),
+  note_id: required(i64),
+  note: optional(string),
   verbose: optional(bool),
 });
 

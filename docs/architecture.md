@@ -143,6 +143,14 @@ its status. There are three kinds:
 | `decision` | `add_progress_note` with `kind: "decision"` | A choice made and why. |
 | `blocker` | `report_blocker` | What stops the work. |
 
+Each note keeps who wrote it (`author`: `agent` over MCP, `user` in the web app, `toodo` for
+the notes the server words itself, `null` when it is older than authors) and whether it still
+stands (`closedAt`, with `closedNote` saying why). A decision closes when another one replaces
+it (`supersedes`, kept as `closedBy`) or `close_note` withdraws it. A blocker closes with
+`close_note`, when its task starts, resumes, or is done, and, for the server's own blocker on
+unfinished prerequisites, once none is left. `decidedBy` says whether the owner or an agent took
+a decision.
+
 Decisions are the task's work memory. `get_task` returns them with the other notes and
 the review report lists them, so a later task (found with
 `search_tasks` and read with `get_task`) can see what was decided and why without going
@@ -510,7 +518,7 @@ An agent can write a short summary of a period with the MCP tool `save_review_su
     `archive_workspace`, `list_tasks`, `search_tasks`, `get_task`, `add_related`,
     `remove_related`, `current_task`, `create_task`, `create_plan`, `check_criterion`,
     `add_criterion`, `remove_criterion`, `update_task`, `move_task`, `add_dependency`,
-    `remove_dependency`, `add_progress_note`, `report_blocker`, `pause_task`,
+    `remove_dependency`, `add_progress_note`, `report_blocker`, `close_note`, `pause_task`,
     `resume_task`, `delete_task`, `delete_done_tasks`, `reopen_task`, `start_task`,
     `complete_task`, `conclude_task`, `review_report`, `get_review_summary`, and
     `save_review_summary`. They reuse the storage rules, so cycles are rejected.

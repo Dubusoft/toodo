@@ -94,6 +94,7 @@ const WRITE_TOOLS = new Set([
   "check_criterion",
   "add_progress_note",
   "report_blocker",
+  "close_note",
   "pause_task",
   "wait_task",
   "save_review_summary",

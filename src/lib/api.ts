@@ -1409,7 +1409,7 @@ export type Task = {
 	 */
 	timeline: TaskEvent[],
 	milestones: TaskMilestones,
-	/**  Notes agents left on the task through the MCP server, oldest first. */
+	/**  Notes agents left on the task through the MCP server and those the server wrote, oldest first. */
 	notes: TaskNote[],
 	/**  What has to hold for the task to be done, in order. */
 	criteria: Criterion[],
@@ -1521,12 +1521,35 @@ export type TaskMilestones = {
 	pauseCount: number,
 };
 
-/**  A note an agent left on a task while working on it. */
+/**  Who wrote a note: a person in the web app, an agent over MCP, or the server itself. */
+export type NoteAuthor = "user" | "agent" | "toodo";
+
+/**  Who took a decision. */
+export type DecidedBy = "owner" | "agent";
+
+/**
+ *  A note left on a task while working on it. This server always sends every field; one older than
+ *  the state of notes leaves out all but `kind`, `body`, and `at`.
+ */
 export type TaskNote = {
+	id?: number,
 	kind: NoteKind,
 	/**  Markdown. */
 	body: string,
 	at: Timestamp,
+	/**  `null` on a note recorded before authors were kept. */
+	author?: NoteAuthor | null,
+	/**  Who took the decision; `null` when not recorded, and on the other kinds. */
+	decidedBy?: DecidedBy | null,
+	/**
+	 *  When the blocker was resolved, or the decision replaced or withdrawn; `null` while it stands,
+	 *  and on progress notes.
+	 */
+	closedAt?: Timestamp | null,
+	/**  ID of the decision that replaced this one; `null` when none did. */
+	closedBy?: number | null,
+	/**  How the blocker was resolved or why the decision was withdrawn; `null` when not said. */
+	closedNote?: string | null,
 };
 
 /**

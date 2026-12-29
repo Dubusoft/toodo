@@ -92,6 +92,7 @@ function demoCommands(data: DemoData, now: () => Timestamp): Map<string, (args: 
     workspace: Math.max(...data.workspaces.map((workspace) => workspace.id)) + 1,
     task: Math.max(...data.tasks.map((task) => task.id)) + 1,
     criterion: Math.max(0, ...data.tasks.flatMap((task) => task.criteria.map((criterion) => criterion.id))) + 1,
+    note: Math.max(0, ...data.tasks.flatMap((task) => task.notes.map((note) => note.id ?? 0))) + 1,
     message: Math.max(0, ...data.messages.map((message) => message.id)) + 1,
   };
 
@@ -118,6 +119,9 @@ function demoCommands(data: DemoData, now: () => Timestamp): Map<string, (args: 
     target.status = status;
     target.timeline.push({ status, at: now(), reopened, reason: reason?.trim() || null });
     target.milestones = milestonesOf(target.timeline);
+    if (status === "in_progress" || status === "done") {
+      for (const note of target.notes) if (note.kind === "blocker") note.closedAt ??= now();
+    }
     return target;
   };
   const expect = (target: Task, allowed: readonly TaskStatus[], action: string) => {
@@ -389,7 +393,17 @@ function demoCommands(data: DemoData, now: () => Timestamp): Map<string, (args: 
       const { id, reason } = args as { id: TaskId; reason: string };
       const target = task(id);
       expect(target, ["done"], "reopen");
-      target.notes.push({ kind: "progress", body: reason.trim(), at: now() });
+      target.notes.push({
+        id: next.note++,
+        kind: "progress",
+        body: reason.trim(),
+        at: now(),
+        author: "toodo",
+        decidedBy: null,
+        closedAt: null,
+        closedBy: null,
+        closedNote: null,
+      });
       target.resolution = null;
       target.completionNote = null;
       return move(target, "planned", reason, true);

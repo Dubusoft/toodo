@@ -187,15 +187,18 @@ export function writeTaskNote(storage: Storage, id: TaskId, input: NewNote): Not
   }, "immediate");
 }
 
-export function addTaskNote(storage: Storage, id: TaskId, kind: NoteKind, body: string): Task {
-  // Automatic blockers use addNote inside their own transaction, never this legacy entry point.
-  return writeTaskNote(storage, id, { kind, body, author: kind === "blocker" ? "agent" : "toodo" }).task;
+/** Adds a note the server words itself, such as the decision that keeps a removed criterion. */
+export function addTaskNote(storage: Storage, id: TaskId, kind: Exclude<NoteKind, "blocker">, body: string): Task {
+  return writeTaskNote(storage, id, { kind, body, author: "toodo" }).task;
 }
 
 export function closeTaskNote(storage: Storage, id: TaskId, noteId: number, text: string | null = null): TaskNote {
   return storage.transaction(() => {
     const note = requireTask(storage.db, id).notes.find((n) => n.id === noteId);
-    if (!note) noteRejected(`task ${id} has no note ${noteId}; choose a note from get_task ${id}`);
+    if (!note) {
+      noteRejected(`task ${id} has no note with id ${noteId}; pass the id of one of its notes from get_task ${id} ` +
+        "(noteId in a receipt is a position; note.id is the id)");
+    }
     if (note.kind === "progress") {
       noteRejected(`progress notes cannot be closed; choose an open blocker or decision from get_task ${id}`);
     }

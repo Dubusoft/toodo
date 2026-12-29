@@ -134,9 +134,24 @@
   },
   {
     "name": "add_progress_note",
-    "description": "Record progress or a decision (what and why) on a task's history, e.g. your current task. Call it at every milestone of your task: when you start (your plan, before your first edit), when you take a decision (kind \"decision\", which the app and reviews list apart as the task's decisions), when you finish a meaningful step, and when you open the pull request (with its URL); use report_blocker for what stops you. task_id is a number, e.g. {\"task_id\": 5, \"note\": \"Plan: ...\"} or {\"task_id\": 5, \"kind\": \"decision\", \"note\": \"Chose SQLite over files: ...\"}; kind is progress when omitted. When the call is rejected, fix the arguments and call it again. Returns a receipt {id, status, ready, noteId, at} of the note, where noteId is its position in the task's notes (from 0, oldest first); pass verbose true for the whole task with its notes instead.",
+    "description": "Record progress or a decision (what and why) on a task's history, e.g. your current task. Call it at every milestone of your task: when you start (your plan, before your first edit), when you take a decision (kind \"decision\", which the app and reviews list apart as the task's decisions), when you finish a meaningful step, and when you open the pull request (with its URL); use report_blocker for what stops you. task_id is a number, e.g. {\"task_id\": 5, \"note\": \"Plan: ...\"} or {\"task_id\": 5, \"kind\": \"decision\", \"note\": \"Chose SQLite over files: ...\"}; kind is progress when omitted. A decision stands until it is replaced or withdrawn: pass supersedes with its id when the new one replaces it, and use close_note to withdraw it. With effect_key, sending the same write again returns the stored note with replayed true and adds nothing. When the call is rejected, fix the arguments and call it again. Returns a receipt {id, status, ready, noteId, at, note} of the note: note is {id, closedAt, closedBy, closedNote}, whose note.id close_note and supersedes take, while noteId is only its position in the task's notes (from 0, oldest first); pass verbose true for the whole task with its notes instead.",
     "inputSchema": {
       "$defs": {
+        "DecidedBy": {
+          "description": "Who took a decision.",
+          "oneOf": [
+            {
+              "const": "owner",
+              "description": "The person who owns the task, e.g. in an answer you got.",
+              "type": "string"
+            },
+            {
+              "const": "agent",
+              "description": "An agent on its own.",
+              "type": "string"
+            }
+          ]
+        },
         "ProgressNoteKind": {
           "description": "What add_progress_note records.",
           "oneOf": [
@@ -156,6 +171,25 @@
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
       "properties": {
+        "decided_by": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DecidedBy"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Who took the decision; only with kind decision."
+        },
+        "effect_key": {
+          "default": null,
+          "description": "A name you choose for this one write, unique in the task, e.g. \"run-7:3\". Sending the key again returns the note stored with it, even a closed one, and ignores the other arguments; use a new key for a new note.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "kind": {
           "anyOf": [
             {
@@ -170,6 +204,16 @@
         "note": {
           "description": "What happened, in GitHub-flavored Markdown.",
           "type": "string"
+        },
+        "supersedes": {
+          "default": null,
+          "description": "The id of the task's open decision this one replaces, which closes it; only with kind decision.",
+          "pattern": "^[0-9]+$",
+          "type": [
+            "integer",
+            "string",
+            "null"
+          ]
         },
         "task_id": {
           "description": "The task the note is about, usually your current task.",
@@ -374,6 +418,52 @@
       "required": [
         "id",
         "notice"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "close_note",
+    "description": "Resolve an open blocker, or withdraw an open decision that no longer holds, e.g. {\"task_id\": 5, \"note_id\": 31, \"note\": \"Access granted\"}. The note stays in the task's history as closed. To replace a decision with another, call add_progress_note with supersedes instead; to take up a withdrawn one again, add it again. Starting, resuming, or finishing the task closes its blockers on its own. Returns a receipt {id, status, ready, noteId, at, note} of the closed note, where note is {id, closedAt, closedBy, closedNote}; pass verbose true for the whole task with its notes instead.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "note": {
+          "default": null,
+          "description": "How the blocker was resolved or why the decision is withdrawn, in GitHub-flavored Markdown.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "note_id": {
+          "description": "The blocker or decision to close: note.id of the receipt that added it, or the id of a note in get_task.",
+          "pattern": "^[0-9]+$",
+          "type": [
+            "integer",
+            "string"
+          ]
+        },
+        "task_id": {
+          "description": "The task the note is on.",
+          "pattern": "^[0-9]+$",
+          "type": [
+            "integer",
+            "string"
+          ]
+        },
+        "verbose": {
+          "description": "true replies with the whole task as it is now; omitted, the reply is the receipt.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "task_id",
+        "note_id"
       ],
       "type": "object"
     }
@@ -1966,7 +2056,7 @@
   },
   {
     "name": "report_blocker",
-    "description": "Record on a task's history what blocks the work on it and what is needed to continue. Does not change the task's status. Returns a receipt {id, status, ready, noteId, at} of the note, where noteId is its position in the task's notes (from 0, oldest first); pass verbose true for the whole task with its notes instead.",
+    "description": "Record on a task's history what blocks the work on it and what is needed to continue. Does not change the task's status. The blocker stays open until close_note resolves it or the task starts, resumes, or finishes. Returns a receipt {id, status, ready, noteId, at, note} of the note: note is {id, closedAt, closedBy, closedNote}, whose note.id close_note and supersedes take, while noteId is only its position in the task's notes (from 0, oldest first); pass verbose true for the whole task with its notes instead.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,

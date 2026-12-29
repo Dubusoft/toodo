@@ -102,8 +102,18 @@ that every fragment appears in both texts and that no placeholder is left.
    work stops. `resume_task` continues it. `wait_task` pauses it until a time, after
    which it returns on its own; `end_wait` returns it sooner. These tools reply with a
    receipt, the task's `id`, `status`, and `ready` with what the call added (such as
-   `noteId` or `criterionId`), and the whole task with `"verbose": true`; see
+   `note` with its `id`, or `criterionId`), and the whole task with `"verbose": true`; see
    [Agent MCP Tools](server.md#agent-mcp-tools).
+
+   A new decision that replaces an earlier one names it in `supersedes`, and
+   `decided_by` says who took it (`owner` or `agent`). `close_note` resolves a blocker, or
+   withdraws a decision, with an optional note. An executor that may send a note twice gives
+   it an `effect_key`, so the repeat returns the stored note:
+
+   ```json
+   { "task_id": 42, "kind": "decision", "note": "Send through the gateway: no keys on the server.",
+     "decided_by": "owner", "supersedes": 31, "effect_key": "run-7:3" }
+   ```
 
 5. When the work awaits review, move the task with `update_task`:
 
@@ -116,8 +126,9 @@ that every fragment appears in both texts and that no placeholder is left.
 - `list_tasks` with `status` (e.g. `["in_progress", "in_review"]`) and `limit` (50 when
   omitted) keeps the overview short; `more: true` says the limit left tasks out, and by
   ID you page back with `before_id`.
-- `get_task` shows a task's notes, refs, criteria, and status history. A blocker note
-  means the worker needs someone; answer it or tell the user.
+- `get_task` shows a task's notes, refs, criteria, and status history. An open
+  blocker note (`closedAt` is `null`) means the worker needs someone; answer it or tell the
+  user.
 - `review_report` renders the review of a week, month, quarter, year, or custom period as
   Markdown or CSV, the same report the app's Recap exports, e.g. `{"period": "week"}`
   for a weekly status update. Chat apps can call it with the `toodo.read` scope.

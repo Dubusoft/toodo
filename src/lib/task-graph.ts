@@ -38,10 +38,16 @@ export function isPaused(task: Task): boolean {
 
 /**
  * Whether paused `task` was paused by a new prerequisite: the server records the prerequisites
- * it waits on as a blocker note at the time of the pause.
+ * it waits on as a blocker note at the time of the pause, and closes it once they no longer block
+ * the task. A server too old to send `closedAt` tells neither that nor who wrote the note.
  */
 function pausedByPrerequisite(task: Task, pausedAt: Timestamp): boolean {
-  return task.notes.some((note) => note.kind === "blocker" && note.at === pausedAt);
+  return task.notes.some(
+    (note) =>
+      note.kind === "blocker" &&
+      note.at === pausedAt &&
+      (note.closedAt === undefined || (note.closedAt !== null && note.author !== "agent")),
+  );
 }
 
 /**

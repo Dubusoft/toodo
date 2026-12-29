@@ -724,7 +724,7 @@ names the instance in `serverInfo.title`.
 
 ### Agent MCP Tools
 
-The MCP server has 53 tools:
+The MCP server has 54 tools:
 
 - Skill: `read_toodo_skill`.
 - Workspaces: `list_workspaces`, `create_workspace`, `update_workspace`,
@@ -744,7 +744,7 @@ The MCP server has 53 tools:
 - Planning: `create_task`, `create_plan`, `update_task`, `move_task`, `add_dependency`,
   `remove_dependency`, `add_related`, `remove_related`, `add_criterion`,
   `remove_criterion`.
-- Recording work: `start_task`, `add_progress_note`, `report_blocker`, `check_criterion`,
+- Recording work: `start_task`, `add_progress_note`, `report_blocker`, `close_note`, `check_criterion`,
   `pause_task`, `resume_task`, `wait_task`, `end_wait`, `complete_task`, `conclude_task`,
   `reopen_task`, `delete_task`, `delete_done_tasks`.
 - Review: `review_report`, `get_review_summary`, `save_review_summary`.
@@ -769,9 +769,11 @@ task's fields, criteria, notes, or status reply with a small receipt rather than
 task: `{ "id", "status", "ready" }` of the task, `ready` computed as `list_tasks` computes
 it, plus what the call changed:
 
-- `add_progress_note`, `report_blocker`: `noteId` and `at` of the note added. Notes have no
-  ID of their own, so `noteId` is the note's position in the task's `notes` (from 0,
-  oldest first).
+- `add_progress_note`, `report_blocker`, `close_note`: `at` and `note` of the note added or
+  closed, with `note` its `{ "id", "closedAt", "closedBy", "closedNote" }`. `close_note` and
+  `supersedes` take `note.id`. `noteId` is only the note's position in the task's `notes` (from
+  0, oldest first). A repeated `effect_key` adds nothing and replies with the stored note and
+  `replayed: true`.
 - `add_criterion`, `check_criterion`: `criterionId` and `state` of the new or checked
   criterion; `remove_criterion`: `criterionId` of the removed one.
 - `update_task`, `start_task`, `pause_task`, `end_wait`, `resume_task`: nothing more;
@@ -1017,7 +1019,7 @@ on loopback as before and still see every tool.
 - `toodo.write`: the read tools, plus `create_workspace`, `create_task`, `create_plan`,
   `update_task`, `move_task`, `add_dependency`, `remove_dependency`, `add_related`,
   `remove_related`, `add_criterion`, `remove_criterion`, `check_criterion`, `add_progress_note`,
-  `report_blocker`, `pause_task`, `wait_task`, and `save_review_summary`.
+  `report_blocker`, `close_note`, `pause_task`, `wait_task`, and `save_review_summary`.
 
 The other tools stay local: `current_task`, `start_task`, `resume_task`, `end_wait`,
 `complete_task`, `conclude_task`, `delete_task`, `delete_done_tasks`, `reopen_task`,

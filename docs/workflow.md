@@ -149,10 +149,11 @@ stays the time of the first start.
 While work goes on, the executor writes down what matters for later:
 
 - `add_progress_note` with kind `progress` for a milestone, or kind `decision` for a
-  choice and its reason. The review report lists decisions on their own.
+  choice and its reason. The review report lists decisions on their own. A decision stands
+  until another replaces it (`supersedes`) or `close_note` withdraws it.
 - `report_blocker` when the work needs someone. A blocker shows as a "Blocker" chip and
-  puts the task under "Needs attention" until a later progress note, a resume, or the
-  task's completion.
+  puts the task under "Needs attention" until `close_note` resolves it, the task starts or
+  resumes, or the task is done. A progress note leaves it open.
 - `pause_task` with a required reason when the work stops for now, and `resume_task`
   when it can go on.
 - `wait_task` with a time when the work can only go on later, e.g. after a reply; the
@@ -160,8 +161,9 @@ While work goes on, the executor writes down what matters for later:
 
 Work found during a task that the task needs before it can finish becomes a
 **prerequisite** of that task, never a dependent. Adding a prerequisite that isn't done
-to an `in_progress` task pauses it, and a blocker note names what it waits on. It shows
-as ready again once those prerequisites are done.
+to an `in_progress` task pauses it, and a blocker note names what it waits on. The
+blocker closes, and the task shows as ready again, once those prerequisites are done, or
+are removed.
 
 ### 5. Review
 
