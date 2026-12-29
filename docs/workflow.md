@@ -178,8 +178,10 @@ then `resume_task`, because `in_review` can't go straight back to `in_progress`.
 
 The owner can also work with an agent without a task: Open lane, in a workspace or on the Agents page, opens a Dori lane
 there with its folder prepared. The machine it opens on shows beside the button, where the owner may pick another; a
-machine that cannot open it says why. A lane never moves off a picked machine. The owner writes to it in its
-conversation and ends it with End lane; no task is created or changed while it is open.
+machine that cannot open it says why. While the workspace's machine has no room or is away, the lane opens on another
+connected machine that has the workspace's repository; when none has room, it does not open and the app says why. A lane
+never moves off a picked machine. The owner writes to it in its conversation and ends it with End lane; no task is
+created or changed while it is open.
 
 Once a lane the owner opened ends, by End lane or because its agent exited, Dori records it. A separate lane reads a copy
 of the conversation with its secrets masked, over every session the owner started or resumed in the lane and only for the

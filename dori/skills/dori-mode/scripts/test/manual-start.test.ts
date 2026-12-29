@@ -167,6 +167,27 @@ test("each workspace is told where its lane opens and why a machine cannot open 
   expect(h.starts().at(-1)?.machine).toBeUndefined();
 });
 
+test("a lane whose workspace machine has no room opens where the repository is, and nowhere when no such machine has room", async () => {
+  const h = machinesWorld();
+  // The default machine is the one without the repository.
+  const at = (maxLanes: Record<string, number>): ManualStartDeps => ({ ...h.deps, config: { ...h.deps.config, placement: { ...h.deps.config.placement, defaultMachine: "bare", maxLanes } } });
+  const shown = async (deps: ManualStartDeps, machine: string, repository: string | null) => (await laneMachines(deps, { workspaces: [{ id: 3, machine, repository }] }))[0]?.machine;
+  const open = (deps: ManualStartDeps, machine: string, repository: string | null, requestId: string) => startManualLane({ ...inWorkspace(h, repository, machine), config: deps.config, ops: deps.ops }, { workspace: 3, requestId });
+  // This host and ready each have room for one lane: the first two lanes take them, and the third is held.
+  const tight = at({ local: 1, ready: 1 });
+  expect(await shown(tight, "full", "acme/app")).toBe("local");
+  expect(await shown(tight, "gone", "acme/app")).toBe("local");
+  expect((await open(tight, "gone", "acme/app", "req-1001-abcdef")).outcome).toBe("staged");
+  expect(await shown(tight, "full", "acme/app")).toBe("ready");
+  expect((await open(tight, "full", "acme/app", "req-1002-abcdef")).outcome).toBe("staged");
+  expect(await shown(tight, "full", "acme/app")).toBe("full");
+  expect(await open(tight, "full", "acme/app", "req-1003-abcdef")).toMatchObject({ outcome: "held", detail: expect.stringContaining("machine=full") });
+  // A lane that needs no repository still moves to the default machine.
+  expect(await shown(tight, "full", null)).toBe("bare");
+  expect((await open(tight, "full", null, "req-1004-abcdef")).outcome).toBe("staged");
+  expect(h.starts().map((s) => s.machine)).toEqual([undefined, "ready", "bare"]);
+});
+
 test("a lane opens on the machine its owner picked or on none, and one without room gets no worktree", async () => {
   const h = machinesWorld(), deps = inWorkspace(h, "acme/app", "local");
   expect(await startManualLane(deps, { workspace: 3, requestId: REQUEST, machine: "full" })).toMatchObject({ outcome: "held", detail: expect.stringContaining("machine=full") });
