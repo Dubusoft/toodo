@@ -232,7 +232,8 @@ export type LaunchOutcome =
 
 /**
  * Admits a placed launch: a held machine queues it in launch-hold.json (a web-manual launch and one that continues a
- * closed lane are answered held and never queued: the owner starts them again); otherwise it launches there and leaves
+ * closed lane are answered held and never queued, as the owner starts them again, and so is one that records a session,
+ * which the supervisor starts again); otherwise it launches there and leaves
  * the queue. A held task lane keeps its task and flags, not a brief: `dori launch <key> --task <id>` renders it again
  * from the task when there is room. A held internal lane keeps its brief file, its parent task and its review profile.
  * A sandbox refusal reaches the owner (its notice lines go to `err`) before it is rethrown.
@@ -243,7 +244,7 @@ export const admitLaunch = async (deps: FlowDeps, input: LaunchInput, placed: Pl
     ? claimSlot(stateDir, placed.plan.check, input.key, deps.clock.now())
     : placed.plan.check.verdict;
   if (!verdict.ok) {
-    if (input.kind === "manual" || (input.kind === "internal" && input.internal === "continue")) {
+    if (input.kind === "manual" || (input.kind === "internal" && (input.internal === "continue" || input.internal === "record"))) {
       return { kind: "held", target: placed.target, verdict, queued: 0 };
     }
     const repos = doneRepos(input.done);

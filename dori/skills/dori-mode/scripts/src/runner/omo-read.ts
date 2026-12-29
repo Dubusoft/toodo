@@ -196,13 +196,23 @@ const TITLE_KEYS = [
   "task", "phase", "to", "op",
 ] as const;
 
+/** The questions a call of omo's question tool asks its owner. */
+const questionsOf = (args: Obj): { readonly question: string }[] =>
+  !Array.isArray(args.questions) ? [] : args.questions.flatMap((value) => {
+    const question = record(value)?.question;
+    return typeof question === "string" ? [{ question }] : [];
+  });
+
 /**
- * A tool call's one-line title from its `arguments`, or undefined when none of TITLE_KEYS holds text. A string `op` is
+ * A tool call's one-line title from its `arguments`: the questions it asks, else the first of TITLE_KEYS that holds
+ * text, or undefined when none does. A string `op` is
  * put before another key's value (a todo's `done X`), and a path inside the lane's `cwd` is shown relative to it. Runs
  * of whitespace become one space, and the line is cut to LANE_CONVERSATION_TITLE_MAX.
  */
 export const titleOf = (args: Obj | undefined, cwd?: string): string | undefined => {
   if (!args) return undefined;
+  const asked = cwd === undefined ? "" : questionsOf(args).map(({ question }) => question).join(" / ").replace(/\s+/g, " ").trim();
+  if (asked !== "") return cut(asked, LANE_CONVERSATION_TITLE_MAX).text;
   const key = TITLE_KEYS.find((k) => typeof args[k] === "string" && args[k].trim() !== "");
   if (key === undefined) return undefined;
   const raw = args[key];
@@ -241,6 +251,12 @@ export const toolCallsOf = (
 
 /** The JSON bytes one entry adds to the answer (its separating comma included). */
 const entryBytes = (entry: LaneConversationEntry): number => Buffer.byteLength(JSON.stringify(entry), "utf8") + 1;
+
+/** A message that calls a skill as omo stores it: the skill's whole text first, longer than an entry may be. */
+const SKILL_CALL = /^The user explicitly invoked the "[^"]+" skill\.[\s\S]*<\/skill-instruction>\s*<user-request>\n([\s\S]*)\n<\/user-request>\s*$/;
+
+/** What the user wrote in a user message, without the skill text omo puts before it. */
+const userWords = (text: string): string => SKILL_CALL.exec(text)?.[1] ?? text;
 
 /**
  * Sanitizes one window of omo items, oldest first, into conversation entries. User items (the delivered messages
@@ -333,7 +349,7 @@ export const sanitizeConversation = (
         ...(thinkingText ? thinkingTextOf(value) : {}),
       }, item.offset);
     }
-    const text = cut(full, LANE_CONVERSATION_TEXT_MAX);
+    const text = cut(item.role === "user" ? userWords(full) : full, LANE_CONVERSATION_TEXT_MAX);
     if (text.text.trim() !== "") {
       add({ kind: item.role, id, text: text.text, ...(text.truncated ? { truncated: true as const } : {}), ...time }, item.offset);
     }
@@ -420,7 +436,11 @@ const itemContent = (role: string, content: unknown): string => {
     }
     if (b?.type !== "toolCall") return [];
     const args = record(b.arguments);
-    const kept = args && Object.fromEntries(TITLE_KEYS.flatMap((key) => typeof args[key] === "string" ? [[key, args[key]]] : []));
+    const questions = args ? questionsOf(args) : [];
+    const kept = args && {
+      ...Object.fromEntries(TITLE_KEYS.flatMap((key) => typeof args[key] === "string" ? [[key, args[key]]] : [])),
+      ...(questions.length ? { questions } : {}),
+    };
     return [{ type: b.type, id: b.id, name: b.name, arguments: kept }];
   }));
 };

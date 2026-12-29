@@ -81,17 +81,20 @@ export type TaskLaunch = LaunchCommon & {
 };
 
 /**
- * A lane dori starts for its own work: a review lane (the review profile, an ordinary slot), a CI merge lane, or a lane
- * that continues closed lane `continues` for the owner (lane-continue.ts). Its brief is the file its generator wrote;
- * it records the task it serves as `parentTask` and never starts or completes a task.
+ * A lane dori starts for its own work: a review lane (the review profile, an ordinary slot), a CI merge lane, a lane
+ * that continues closed lane `continues` for the owner (lane-continue.ts), or one that records the session of closed
+ * lane `records` (session-record.ts). Its brief is the file its generator wrote; it records the task it serves as
+ * `parentTask` and never starts or completes a task.
  */
 export type InternalLaunch = LaunchCommon & {
   readonly kind: "internal";
-  readonly internal: "review" | "merge" | "continue";
+  readonly internal: "review" | "merge" | "continue" | "record";
   readonly brief: string;
   readonly parentTask?: number;
   /** The closed lane a `continue` lane goes on from, recorded as `continues`. */
   readonly continues?: string;
+  /** The closed lane a `record` lane records, recorded as `records`. */
+  readonly records?: string;
 };
 
 /**
@@ -610,6 +613,7 @@ export const launchLane = async (deps: FlowDeps, input: LaunchInput, existing?: 
     ...(task !== undefined ? { task } : {}), ...(parentTask !== undefined ? { parentTask } : {}),
     ...(launchReview(input) ? { review: true as const } : {}),
     ...(input.kind === "internal" && input.continues !== undefined ? { continues: input.continues } : {}),
+    ...(input.kind === "internal" && input.records !== undefined ? { records: input.records } : {}),
     ...(input.kind === "manual" ? { webManual: true as const, manualRequest: input.manualRequest, ...(input.workspace !== undefined ? { workspace: input.workspace } : {}) } : {}),
     ...(!existing ? { fileRun: prepared.files.run } : {}),
     reportVia: "cli" as const, // every lane reports through its runner; an old-footer lane moves onto dori report when recovery relaunches it
@@ -640,7 +644,7 @@ export const launchLane = async (deps: FlowDeps, input: LaunchInput, existing?: 
       key: input.key, cmdId, briefText: brief, files: prepared.files, done: input.done, thread: draft.thread, ...(dir !== undefined ? { cwd: dir } : {}), sandbox, mode, model,
       ...((launchReview(input) || existing?.review) ? { review: true as const } : {}),
       // A web-manual lane opens on no keywords: nothing is typed, the agent waits for its owner.
-      keywords: webManual ? "" : mode === "mass-ulw" ? deps.tunables.massLaunchKeywords : deps.tunables.launchKeywords,
+      keywords: webManual ? "" : draft.records !== undefined ? deps.tunables.recordKeywords : mode === "mass-ulw" ? deps.tunables.massLaunchKeywords : deps.tunables.launchKeywords,
       ...(webManual ? { webManual: true as const } : {}),
       ...(input.machine ? { machine: input.machine } : { heavySlots: deps.config.heavySlots, heavyMaxLoad: deps.config.heavyMaxLoad }),
       ...(input.session !== undefined ? { session: input.session } : {}),

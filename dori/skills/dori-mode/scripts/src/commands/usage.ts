@@ -66,6 +66,7 @@ export const USAGE = `dori <command> [options]
   object-done <key> --reason TEXT [--reason TEXT ...]
   lane status [<key>]                  a lane's status, its last objection's reasons and its done claim (JSON); inside a lane its own (from its runner), the lead names the lane
   lane send <key> --text TEXT          (--text - <<'EOF' reads TEXT from stdin, backticks, quotes, $ and line breaks as written) types TEXT into the lane once through its runner (local or remote) as a lead message it acks; refused while the lane shows a question prompt; prints LANE_SEND_DELIVERED, LANE_SEND_UNCONFIRMED, or LANE_SEND_REFUSED/LANE_SEND_FAILED (exit 1, nothing typed, not retried)
+  lane record <key>                    has the supervisor record a closed lane its owner opened in Toodo, after LANE_RECORD_FAILED or when it closed before lanes were recorded
   ops [list] [--lane KEY] [--all] [--json]   operation rows: open, failed and ambiguous ones; --all adds verified
   ops resolve <id> --as verified|retry  the lead's answer for an ambiguous or failed operation after checking the world by hand
   close  <key> --cancelled --reason TEXT [--force]   lead-only, on the owner's word: close a lane whose work was cancelled or whose Done can never hold;

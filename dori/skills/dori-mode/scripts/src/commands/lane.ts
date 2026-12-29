@@ -1,15 +1,17 @@
 import { statusOf } from "../registry.ts";
 import { answerLane } from "../lane-answer.ts";
 import { sendToLane } from "../lane-send.ts";
+import { retrySessionRecord } from "../session-record.ts";
 import { type CliCommand, die } from "./context.ts";
 
 const ANSWER_USAGE = "usage: dori lane answer <key> --option N | --text TEXT | --text - (reads stdin) [--question KEY]";
-const USAGE = `usage: dori lane status <key> | dori lane send <key> --text TEXT | dori lane answer <key> --option N | --text TEXT (inside a lane: dori lane status)`;
+const USAGE = `usage: dori lane status <key> | dori lane send <key> --text TEXT | dori lane answer <key> --option N | --text TEXT | dori lane record <key> (inside a lane: dori lane status)`;
 
 /**
  * `dori lane status <key> | dori lane send <key> --text TEXT | dori lane answer <key> (--option N | --text TEXT)
  * [--question KEY]` (`--text -` reads the text from stdin). `answer` picks the prompt's option N (from 1) or types TEXT
- * as its own answer; `--question` names the prompt by its key, so another prompt is never answered.
+ * as its own answer; `--question` names the prompt by its key, so another prompt is never answered. `dori lane record
+ * <key>` has the supervisor record a closed lane its owner opened, once its record was given up or never asked for.
  */
 export const laneCommand: CliCommand = {
   options: {
@@ -46,6 +48,14 @@ export const laneCommand: CliCommand = {
       const sent = await sendToLane(deps, target, text);
       console.log(sent.line);
       if (!sent.ok) process.exit(1);
+      return;
+    }
+    if (action === "record") {
+      if (!laneKey || extra.length || Object.keys(flags.values).length) die("usage: dori lane record <key>");
+      const target = (await deps.registry.read(laneKey ?? "")) ?? die(`no registered lane "${laneKey}"`);
+      const queued = retrySessionRecord(deps, target);
+      console.log(queued.line);
+      if (!queued.ok) process.exit(1);
       return;
     }
     if (action !== "status" || !laneKey || extra.length || Object.keys(flags.values).length) die(USAGE);

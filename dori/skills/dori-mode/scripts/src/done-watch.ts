@@ -345,10 +345,11 @@ const watchLane = async (deps: FlowDeps, listed: Lane, push: Emit): Promise<void
   let lane = listed;
   let claim = lane.claim;
   if (statusOf(lane) !== "done-claimed" || !claim) return;
-  // A review lane's claim is the review gate's to take in and close (D7); the done watcher never settles it. Nor a
+  // A review lane's claim is the review gate's to take in and close (D7), a recording lane's is session-record.ts's:
+  // the done watcher never settles them. Nor a
   // web-manual lane's: its owner drives it and completes its task. A lane the owner took over keeps its claim as it is
   // (not announced, objected to, settled or closed) until the owner releases it; the next pass after that goes on.
-  if (lane.review || ownerDriven(lane)) return;
+  if (lane.review || lane.records !== undefined || ownerDriven(lane)) return;
   const machine = machineClose(lane);
   if (!claim.emitted) {
     // Enqueued before the emitted mark is saved: a crash in between repeats the announcement instead of losing it

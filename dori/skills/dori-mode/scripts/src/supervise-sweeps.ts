@@ -11,6 +11,7 @@ import { freshnessTick, sweepActLine } from "./freshness.ts";
 import { recoverLanes, type RecoveryEnqueue } from "./recover.ts";
 import { sweepContinuations } from "./lane-continue.ts";
 import { sweepManualLanes } from "./lane-end.ts";
+import { sweepSessionRecords } from "./session-record.ts";
 import { memorySizeTrigger, memorySweep } from "./memory-check.ts";
 import { receiptSweep } from "./memory-receipts.ts";
 import { alertReasons, type GuardState, guardTick, type HostSample, memIsLow } from "./host-guard.ts";
@@ -144,6 +145,7 @@ export const supervisorSweeps = (
     ["recover", async () => recoverLanes(deps, undefined, enqueueRecovery, view)],
     ["manual-ended", async () => sweepManualLanes(deps)],
     ["lane-continue", async () => sweepContinuations(deps)],
+    ["session-record", async (emit) => sweepSessionRecords(deps, emit)],
     // A lane that parked its goal on its own blocking ask gets it resumed once the answer reached it and its turn ended.
     ["decision-resume", async () => resumeAnsweredGoals(deps, view, admitted)],
     ["freshness", async () => (await freshnessTick(deps, view, laneReports(), admitted)).map(sweepActLine)],

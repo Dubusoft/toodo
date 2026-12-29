@@ -25,6 +25,7 @@ import { GitHubAuthError } from "./github-types.ts";
 import { eventText, unpushedIn } from "./done-claim.ts";
 import { releaseClosedFinalReport, pushClaimClose, finishSupervisorClose } from "./done-finish.ts";
 import { claimHold } from "./owner-withdrawal.ts";
+import { requestSessionRecord } from "./session-record-store.ts";
 
 /**
  * The lane's own cwd as a worktree, when it is one the lane's worktrees do not already hold. With `linked`, a main
@@ -213,6 +214,8 @@ export const closeLane = async (deps: FlowDeps, lane: Lane, note: string, opts: 
         return refused;
       }
       finishing = finishTask;
+      // Asked for before the lane ends, so a crash in between loses no record; it starts only once the lane is closed.
+      if (fresh.webManual) requestSessionRecord(deps.config.stateDir, fresh.key, deps.clock.now());
       const data = JSON.stringify({ note, force: Boolean(force), cancelled, notAdopted, reported, preserveWork, verifiedClaim, ...(finishTask ? { finishTask } : {}) });
       if (!prior) plan(store, deps.clock.now(), { lane: lane.key, action: CLOSE_ACTION, target: lane.key, data });
       else store.put({ ...prior, state: "planned", detail: "close planned", data, updatedAt: deps.clock.now() });
