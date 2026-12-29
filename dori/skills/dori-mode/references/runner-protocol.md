@@ -130,6 +130,7 @@ all, and an answer whose connection has closed is dropped: the caller times out 
 | `q.machine.observe` | `{qid, tools?}` | `{os, sampledAt, sample, panes, guard?, profiles?}`; with `tools`, also `tools {hc, omo}` (`null`: not installed), and `toolJobs: true`, `windowsToolJobs: true` (it runs them on Windows too; a Windows runner without it refuses them) and `accounts` (the providers omo lists, each `{id, name, authType, configured, source, envName, accounts, needsSignIn, signedIn, canAdd, blocked}`, `signedIn` its accounts `{name, displayName, email, plan, state, environment}`, `canAdd` whether `tool.job` `add` can add another, absent while its accounts are not known; `null` when omo cannot be asked) from a runner that carries out `tool.job` |
 | `q.lane.dag` | `{qid, key}` | `{dag?}`: lane `key`'s workflow runs as its DAG bridge last wrote them (`~/.cache/dori/lane-dag/<key>.json`, `src/lane-dag.ts`), since protocol 14; absent when the lane has no readable file |
 | `q.lane.sessions` | `{qid, key}` | `{sessions}`: the omo sessions lane `key` had open, each `{session, at}`, oldest first (`~/.cache/dori/lane-dag/<key>.json.sessions`, `src/lane-sessions.ts`), from a runner that announces `lane-sessions-v1` |
+| `q.lane.outputs` | `{qid, key, path?}` | `{list}`: the files of lane `key`'s output folder (`files`: `path`, `bytes`, `unsafe` for a link or a file not the lane's own; `more` when there are more than listed), or with `path` that `{file}` (`path`, `bytes`, `sha256`, `base64`), from a runner that announces `lane-outputs-v1` |
 | `q.tool.job` | `{qid, job}` | `{state: running\|succeeded\|failed\|cancelled, log, signIn, exitCode, version}` of tool job `job` |
 
 A `q.result` must fit one frame (1 MiB). `ok: false` carries the reason in `detail`.
@@ -1041,6 +1042,11 @@ reaches back to its session's start, and a lane without a list answers as withou
 takes `session` on `q.lane.tool-output`, for a call of an earlier session. The supervisor asks when the app did, of such
 a connection only. A closed lane's newest session is the last one on its list that omo saved; only a lane without a list
 is read from the newest session file of its folder.
+The query `q.lane.outputs {key, path}` grows the same way: a runner announces `lane-outputs-v1` when it lists the files
+of lane `key`'s output folder and reads them one at a time. Unlike `q.lane.files` it needs no record of the lane, so it
+answers for a closed lane whose folder was kept, and a file that is too large (256 KB) or unsafe holds up no other. Files
+and folders whose name starts with a dot are neither listed nor read. The supervisor attaches a closed lane's result
+files through it (`scripts/src/session-record-files.ts`).
 The query `q.lane.dir {key, path}` grows the same way: a runner announces `lane-dir-v1` when it lists folder `path`
 ("" for the folder itself) of lane `key`'s working folder for the web app's `@` mention, without hidden entries and what
 git ignores there, refusing a path that leaves the working folder (`RUNNER_LANE_DIR_NOT_FOUND`, through a link too) or

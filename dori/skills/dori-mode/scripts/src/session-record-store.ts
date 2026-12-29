@@ -2,6 +2,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { writeFileAtomic } from "./durable-write.ts";
+import type { OutputsMissing, RecordOutput } from "./session-record-files.ts";
 import type { TopicWrite } from "./session-record-write.ts";
 import { withStateLockSync } from "./state-lock.ts";
 
@@ -12,11 +13,12 @@ import { withStateLockSync } from "./state-lock.ts";
 
 export type SessionRecord = {
   /**
-   * `waiting` for a recording lane, `running` in lane `recorder`, `writing` its checked `topics` to Toodo, or settled:
-   * `recorded` on `tasks`, `empty` when the session held nothing to record, `failed` when every try failed. A try that
-   * failed is made again at `nextAt`.
+   * `waiting` for a recording lane, `running` in lane `recorder`, `writing` its checked `topics` to Toodo,
+   * `attaching` the lane's `outputs` to the tasks of those topics, or settled: `recorded` on `tasks`,
+   * `empty` when the session held nothing to record, `failed` when every try failed. A try that failed is made again at
+   * `nextAt`.
    */
-  readonly state: "waiting" | "running" | "writing" | "recorded" | "empty" | "failed";
+  readonly state: "waiting" | "running" | "writing" | "attaching" | "recorded" | "empty" | "failed";
   /** The failed tries of the state it is in. */
   readonly attempts: number;
   readonly nextAt: number;
@@ -32,6 +34,9 @@ export type SessionRecord = {
   readonly topics?: readonly TopicWrite[];
   /** The tasks of the topics that are written whole, in the topics' order. */
   readonly tasks?: readonly number[];
+  /** The result files of the lane's output folder, and why some may not be among them. */
+  readonly outputs?: readonly RecordOutput[];
+  readonly missing?: OutputsMissing;
   readonly error?: string;
   /** An event line that the next sweep still has to hand over. */
   readonly line?: string;

@@ -51,16 +51,17 @@ const absent = (path: string): Stats | undefined => {
 const runValid = (run: LaneFileRun): boolean =>
   typeof run?.id === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(run.id) && typeof run.requiredReport === "boolean";
 
+const obj = (x: unknown): x is Record<string, unknown> => typeof x === "object" && x !== null && !Array.isArray(x);
+const keys = (x: Record<string, unknown>, names: string[]): boolean => Object.keys(x).length === names.length && names.every((n) => n in x);
+export const isLaneFile = (f: unknown): f is LaneFile => obj(f) && keys(f, ["path", "bytes", "sha256", "base64"]) && typeof f.path === "string"
+  && Number.isSafeInteger(f.bytes) && (f.bytes as number) >= 0 && typeof f.sha256 === "string" && typeof f.base64 === "string";
 /** Structural q.result guard; semantic errors remain permanent event refusals at the consumer. */
 export const isLaneOutputFiles = (v: unknown): v is LaneOutputFiles => {
-  const obj = (x: unknown): x is Record<string, unknown> => typeof x === "object" && x !== null && !Array.isArray(x);
-  const keys = (x: Record<string, unknown>, names: string[]): boolean => Object.keys(x).length === names.length && names.every((n) => n in x);
   if (!obj(v) || !keys(v, ["run", "revision", "sha256", "tree"]) || !obj(v.run) || !keys(v.run, ["id", "requiredReport"])
     || typeof v.run.id !== "string" || typeof v.run.requiredReport !== "boolean" || !Number.isSafeInteger(v.revision) || (v.revision as number) < 0 || typeof v.sha256 !== "string"
     || !obj(v.tree) || !keys(v.tree, ["directories", "files"]) || !Array.isArray(v.tree.directories) || !v.tree.directories.every((p) => typeof p === "string")
     || !Array.isArray(v.tree.files)) return false;
-  return v.tree.files.every((f) => obj(f) && keys(f, ["path", "bytes", "sha256", "base64"]) && typeof f.path === "string"
-    && Number.isSafeInteger(f.bytes) && (f.bytes as number) >= 0 && typeof f.sha256 === "string" && typeof f.base64 === "string");
+  return v.tree.files.every(isLaneFile);
 };
 export const validateLaneOutput = (key: string, files: LaneOutputFiles, expected: LaneFileRun): void => {
   if (!isLaneOutputFiles(files) || !runValid(files.run)) throw invalidFiles(key, "run-id");

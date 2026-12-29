@@ -3,6 +3,7 @@ import { homedir, hostname } from "node:os";
 import { join } from "node:path";
 import { laneCliMain } from "./lane-cli.ts";
 import { type LaneSighting, pruneCommandRecords, resolveInterrupted } from "./durability.ts";
+import { listOutput, readOutput } from "./lane-files.ts";
 import { laneActivityPass, laneSendRpc, REVIEW_PROFILE, RunnerLanes, type LaneRecord } from "./lanes.ts";
 import { sendMessageId } from "./omo-send.ts";
 import { browserWindowCheck } from "./browser-window.ts";
@@ -352,6 +353,7 @@ const serveMain = async (values: { label?: string; enroll?: boolean; "enroll-onl
     const onQuery = queryDispatcher({
       omoWatch,
       files: (key) => runnerLanes.reportFiles(key),
+      outputs: { list: (key) => listOutput(runnerDir, key), read: (key, path) => readOutput(runnerDir, key, path) },
       run, clock: realClock, policy, log, dataPath, os: process.platform, toolJobs, omoConfig,
       lane: (key) => {
         const r = runnerLanes.records()[key];

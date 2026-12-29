@@ -357,6 +357,8 @@ const QUERY_SCHEMAS = {
   "q.machine.observe": query({ tools: opt("bool") }),
   /** Since proto 5: the runner's current DORI_LANE_OUT snapshot of lane `key`. */
   "q.lane.files": query({ key: req("string") }),
+  /** With LANE_OUTPUTS_FEATURE: the files of lane `key`'s output folder, open or closed, or file `path` of them. */
+  "q.lane.outputs": query({ key: req("string"), path: opt("string") }),
   /** Since proto 14: lane `key`'s workflow runs, as its DAG bridge last wrote them (lane-dag.ts). */
   "q.lane.dag": query({ key: req("string") }),
   /** With LANE_CONVERSATION_FEATURE: lane `key`'s omo session conversation, read and sanitized on the runner's host. */

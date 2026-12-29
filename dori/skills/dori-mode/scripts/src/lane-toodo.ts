@@ -522,9 +522,13 @@ export const laneTaskFiles = (stateDir: string, key: string): ToodoFile[] =>
 
 /**
  * Attaches `files` to task `task` of lane `key`. A file the task has already, by name and size, is not attached again.
- * A file whose upload fails is logged as TOODO_TASK_UPLOAD_FAILED and left out; reading the task or attaching throws.
+ * A file that holds a secret, or whose upload fails (logged as TOODO_TASK_UPLOAD_FAILED), is left out and returned with
+ * why; reading the task or attaching throws.
  */
-const attachTaskFiles = async (deps: Pick<FlowDeps, "tunables">, task: number, key: string, files: readonly ToodoFile[]): Promise<void> => {
+export const attachTaskFiles = async (
+  deps: Pick<FlowDeps, "tunables">, task: number, key: string, files: readonly ToodoFile[],
+): Promise<readonly { readonly file: ToodoFile; readonly why: "secret" | "upload" }[]> => {
+  const left: { file: ToodoFile; why: "secret" | "upload" }[] = [];
   const mcp = new ToodoMcp(deps.tunables.toodoWriter);
   const read = await mcp.call("get_task", { id: task });
   const listed = isRecord(read) && Array.isArray(read.attachments) ? read.attachments : [];
@@ -534,15 +538,18 @@ const attachTaskFiles = async (deps: Pick<FlowDeps, "tunables">, task: number, k
     const secret = fileSecretKind(file);
     if (secret) {
       console.error(`TOODO_FILE_SECRET_SKIPPED ${key} ${file.name}: it holds ${secret === "stored" ? "a value from the secret store" : "a credential"}; not attached`);
+      left.push({ file, why: "secret" });
       continue;
     }
     try { ids.push((await mcp.uploadAttachment(file)).id); } catch (e) {
+      left.push({ file, why: "upload" });
       console.error(`TOODO_TASK_UPLOAD_FAILED ${key} ${file.name}: ${toodoErrorText(e)}`);
     }
   }
   for (let i = 0; i < ids.length; i += TOODO_FILES_MAX) {
     await mcp.call("attach_to_task", { task_id: task, attachments: ids.slice(i, i + TOODO_FILES_MAX) });
   }
+  return left;
 };
 
 /**

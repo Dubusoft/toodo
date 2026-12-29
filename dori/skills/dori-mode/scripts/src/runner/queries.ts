@@ -41,7 +41,7 @@ import { laneStatus } from "./serve.ts";
 import type { RunnerOmoConfig } from "./omo-config.ts";
 import type { RunnerToolJobs } from "./tool-jobs.ts";
 import { checkLaneFilesBody, LaneFileError } from "../lane-file-contract.ts";
-import type { LaneOutputFiles } from "./protocol.ts";
+import type { LaneFile, LaneOutputFiles, LaneOutputList } from "./protocol.ts";
 
 /**
  * The runner's answers to the supervisor's read-only `q.*` queries (design 0.3, 2.4): control frames that are never
@@ -62,6 +62,8 @@ export type QueryLane = { readonly pane?: string; readonly cwd?: string; readonl
 export type QueryDeps = {
   readonly omoWatch?: Pick<OmoWatch, "wait"> & Partial<Pick<OmoWatch, "live" | "messages">>;
   readonly files?: (key: string) => LaneOutputFiles | undefined;
+  /** Lists a lane's output folder and reads one file of it, for `q.lane.outputs` (runner/lane-files.ts). */
+  readonly outputs?: { readonly list: (key: string) => LaneOutputList; readonly read: (key: string, path: string) => LaneFile };
   readonly currentPane?: (key: string, panes: readonly Pane[]) => Promise<Pane | undefined>;
   readonly run: Runner;
   /** Starts the watch-only viewer a `styled` screen is read from (default: `hc attach --observe`). */
@@ -617,6 +619,11 @@ export const answerQuery = async (deps: QueryDeps, query: AnySupervisorControl):
         if (!deps.files) throw new Error("RUNNER_QUERY_UNSUPPORTED q.lane.files");
         const files = deps.files((body as Body<"q.lane.files">).key);
         return files ? { files } : {};
+      }
+      case "q.lane.outputs": {
+        if (!deps.outputs) throw new Error("RUNNER_QUERY_UNSUPPORTED q.lane.outputs");
+        const { key, path } = body as Body<"q.lane.outputs">;
+        return path === undefined ? { list: deps.outputs.list(key) } : { file: deps.outputs.read(key, path) };
       }
       case "q.lane.dag": return queryLaneDag(deps, body as Body<"q.lane.dag">);
       case "q.lane.conversation": return queryLaneConversation(deps, body as Body<"q.lane.conversation">);

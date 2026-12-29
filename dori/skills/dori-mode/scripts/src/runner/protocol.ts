@@ -228,6 +228,12 @@ export const LANE_KEEP_OUTPUT_FEATURE = "lane-keep-output-v1";
  * connection that announced it and refuses the input otherwise (runner/call.ts).
  */
 export const LANE_OWNER_INPUT_FEATURE = "lane-owner-input-v1";
+/**
+ * A runner that answers `q.lane.outputs`: the files of a lane's output folder, and one of them at a time, also once the
+ * lane closed (runner/lane-files.ts listOutput). A supervisor asks only a connection that announced it, as an older
+ * runner refuses the query.
+ */
+export const LANE_OUTPUTS_FEATURE = "lane-outputs-v1";
 /** The features this runner build announces in its hello. */
 export const RUNNER_FEATURES: readonly string[] = [
   LANE_ANSWER_FEATURE, LANE_CONVERSATION_FEATURE, LANE_CONVERSATION_STREAM_FEATURE, LANE_CONVERSATION_TOOL_STATUS_FEATURE,
@@ -240,7 +246,7 @@ export const RUNNER_FEATURES: readonly string[] = [
   LANE_PROMPT_ANSWER_FEATURE, LANE_DIR_FEATURE, LANE_ACTIVITY_FEATURE,
   LANE_QUESTION_RESPONSE_FEATURE, LANE_QUESTION_DISMISS_FEATURE, LANE_QUESTION_CLOSED_FEATURE,
   LANE_QUESTION_TIMEOUT_FEATURE, LANE_SESSION_FEATURE, LANE_SESSION_FORK_FEATURE,
-  LANE_KEEP_OUTPUT_FEATURE, LANE_OWNER_INPUT_FEATURE, LANE_COMMANDS_FEATURE,
+  LANE_KEEP_OUTPUT_FEATURE, LANE_OWNER_INPUT_FEATURE, LANE_COMMANDS_FEATURE, LANE_OUTPUTS_FEATURE,
 ];
 /** The first protocol version with the secret frames (`secret.get`, `secret.value`, `secret.run`, `secret.run.result`). */
 export const SECRET_PROTO = 6;
@@ -343,6 +349,11 @@ export type LaneFileReceipt = {
 export type LaneOutputFiles = LaneFileReceipt & {
   readonly tree: LaneFileTree;
 };
+
+/** A file of a lane's output folder by its `/`-separated path; `unsafe` for a link or a file not the lane's own. */
+export type LaneOutputEntry = { readonly path: string; readonly bytes: number; readonly unsafe?: true };
+/** The files of a lane's output folder; `more` when it holds more than are listed. */
+export type LaneOutputList = { readonly files: readonly LaneOutputEntry[]; readonly more: boolean };
 
 export type LaneGitOp = "worktree-remove" | "branch-delete" | "remote-branch-delete" | "fetch-branch" | "worktree-add" | "leftover-remove" | "worktree-prune";
 export type PauseStep = "goal" | "stop" | "both";
@@ -549,6 +560,8 @@ export type QueryResults = {
   readonly "q.machine.observe": MachineObservation;
   /** `files` is absent for a lane without a file run (a legacy lane). */
   readonly "q.lane.files": { readonly files?: LaneOutputFiles };
+  /** With LANE_OUTPUTS_FEATURE only: the files of the lane's output folder (`list`), or the one asked for (`file`). */
+  readonly "q.lane.outputs": { readonly list: LaneOutputList } | { readonly file: LaneFile };
   /** Since proto 14 (LANE_DAG_PROTO); `dag` is absent for a lane whose DAG bridge has written no readable file. */
   readonly "q.lane.dag": { readonly dag?: SupervisorLaneDag };
   /** With LANE_CONVERSATION_FEATURE only: the newest window of the lane's omo session, sanitized. */
