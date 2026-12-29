@@ -113,6 +113,31 @@ test("a deduplicated answer still reads delivered", async () => {
   expect((await t.lanes.send("lane-a", "hello", true)).result).toEqual({ delivery: "delivered" });
 });
 
+test("a text omo keeps for a session nothing runs is not delivered, nor is its retry until omo applied it", async () => {
+  const kept = { kind: "ok", delivery: { kind: "queued_offline", queue_position: 1 } };
+  const answers = [
+    { ...kept, deduplicated: false }, { ...kept, deduplicated: true, outcome: { kind: "pending" } },
+    { ...kept, deduplicated: true, outcome: { kind: "applied" } },
+  ];
+  const t = await setup(() => ({ code: 0, out: JSON.stringify(answers.shift()), err: "" }));
+  const send = async () => (await t.lanes.send("lane-a", "hello", true, { messageId: "m1" })).result;
+  const refused = { delivery: "failed" as const, refusal: expect.stringContaining("omo delivery queued_offline") };
+  expect([await send(), await send(), await send()]).toEqual([refused, refused, { delivery: "delivered" }]);
+});
+
+test("a text first tried on another session goes to the lane's session under a key of its own, the same on each retry", async () => {
+  const key = omoSendKey("lane-a", "hello", "m1");
+  const t = await setup((argv) => (argv.includes(key)
+    ? { code: 1, out: JSON.stringify({ kind: "error", error: { code: "idempotency_conflict", message: "used" } }), err: "" }
+    : { code: 0, out: OK, err: "" }));
+  for (let i = 0; i < 2; i++) {
+    expect((await t.lanes.send("lane-a", "hello", true, { messageId: "m1" })).result).toEqual({ delivery: "delivered" });
+  }
+  const keys = t.omoCalls.map(({ argv }) => argv[argv.indexOf("--idempotency-key") + 1]);
+  expect(keys).toEqual([key, keys[1], key, keys[1]]);
+  expect(keys[1]).not.toBe(key);
+});
+
 test("omo not finding the thread retries once across scopes, then refuses without typing", async () => {
   const t = await setup(() => ({ code: 1, out: NOT_FOUND, err: "" }));
   const sent = await t.lanes.send("lane-a", "hello", false, { mode: "guarded" });

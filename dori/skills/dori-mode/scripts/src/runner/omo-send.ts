@@ -19,7 +19,8 @@ const TAKEN = new Set(["started", "queued", "steered", "new_turn", "steer", "fol
 
 /**
  * - `delivered`: omo took the text (`delivery` is omo's delivery kind; `deduplicated` when the key was already applied).
- * - `unavailable`: omo did not take it, or did not say so in time (`reason` says why); never retry by typing.
+ * - `unavailable`: omo did not take it, or did not say so in time (`reason` says why); never retry by typing. A text
+ *   omo keeps for a session that nothing runs (`queued_offline`) is one too, also when a retry finds it still kept.
  */
 export type OmoSendResult =
   | { readonly kind: "delivered"; readonly delivery: string; readonly deduplicated: boolean }
@@ -40,7 +41,9 @@ export const omoSendKey = (lane: string, text: string, messageId?: string): stri
 const record = (value: unknown): Record<string, unknown> | undefined =>
   typeof value === "object" && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
 
-const once = async (run: Runner, input: OmoSendInput, allScope: boolean): Promise<OmoSendResult & { readonly notFound?: true }> => {
+const once = async (
+  run: Runner, input: OmoSendInput, allScope: boolean,
+): Promise<OmoSendResult & { readonly notFound?: true; readonly conflict?: true }> => {
   const argv = ["omo", "thread", "send", input.session, input.text, "--mode", "auto", "--idempotency-key", input.key, "--json", ...(allScope ? ["--all-scope"] : [])];
   let ran;
   try {
@@ -54,12 +57,14 @@ const once = async (run: Runner, input: OmoSendInput, allScope: boolean): Promis
   const error = record(answer?.error);
   if (answer?.kind === "error" && error) {
     const code = typeof error.code === "string" ? error.code : "unknown";
-    return { kind: "unavailable", reason: `omo ${code}`, ...(code === "not_found" || code === "scope_denied" ? { notFound: true as const } : {}) };
+    return { kind: "unavailable", reason: `omo ${code}`, ...(code === "not_found" || code === "scope_denied" ? { notFound: true as const } : {}),
+      ...(code === "idempotency_conflict" ? { conflict: true as const } : {}) };
   }
   if (ran.code !== 0) return { kind: "unavailable", reason: `omo exit ${ran.code}${ran.err ? `: ${ran.err.slice(0, 160)}` : ""}` };
   if (answer?.kind !== "ok") return { kind: "unavailable", reason: "omo answered no ok JSON" };
   const delivery = record(answer.delivery)?.kind;
-  if (answer.deduplicated === true) return { kind: "delivered", delivery: typeof delivery === "string" ? delivery : "applied", deduplicated: true };
+  const kept = typeof delivery === "string" && !TAKEN.has(delivery) && record(answer.outcome)?.kind !== "applied";
+  if (answer.deduplicated === true && !kept) return { kind: "delivered", delivery: typeof delivery === "string" ? delivery : "applied", deduplicated: true };
   if (typeof delivery === "string" && TAKEN.has(delivery)) return { kind: "delivered", delivery, deduplicated: false };
   return { kind: "unavailable", reason: `omo delivery ${typeof delivery === "string" ? delivery : "missing"}` };
 };
@@ -69,11 +74,16 @@ const once = async (run: Runner, input: OmoSendInput, allScope: boolean): Promis
  * the caller's workspace), retrying once with `--all-scope` when omo finds no such thread there (`not_found`) or finds
  * it outside that workspace (`scope_denied`). Anything short of a delivery omo reports reads `unavailable`: a missing binary, a non-zero exit, a timeout, unparsable output, an omo
  * error (`host_unavailable` when the host runs no omo session, `not_found`, `not_resumable`, ...), or a conflict or
- * hold.
+ * hold. omo refuses a key it took for another session (`idempotency_conflict`): the lane switched sessions since the
+ * message was first tried, so it goes to this one under a key of its own.
  */
 export const omoThreadSend = async (run: Runner, input: OmoSendInput): Promise<OmoSendResult> => {
-  const first = await once(run, input, false);
-  if (!("notFound" in first)) return first;
-  const { notFound: _scoped, ...second } = await once(run, input, true);
-  return second;
+  const attempt = async (key: string) => {
+    const first = await once(run, { ...input, key }, false);
+    return first.kind === "unavailable" && first.notFound ? once(run, { ...input, key }, true) : first;
+  };
+  const sent = await attempt(input.key);
+  const last = sent.kind === "unavailable" && sent.conflict
+    ? await attempt(omoSendKey(input.session, input.text, input.key)) : sent;
+  return last.kind === "unavailable" ? { kind: last.kind, reason: last.reason } : last;
 };
