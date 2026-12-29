@@ -20,12 +20,24 @@ export const CLI_SOCKET = "cli";
 /** `<runnerDir>/sock/cli`. */
 export const cliSocketPath = (runnerDir: string): string => join(runnerDir, RUNNER_PATHS.sock, CLI_SOCKET);
 
+type FeatureCheck = Extract<keyof RunnerCall, `${string}Supported`>;
 /**
- * The feature checks the relay answers from the supervisor's live view of the runner connections: a boolean each.
+ * The op that asks each feature check of a `RunnerCall`, which the relay answers with a boolean from the supervisor's
+ * live view of the runner connections. A check added to `RunnerCall` does not compile until it has its op here.
  */
-const FEATURE_OPS = ["lane-answer", "lane-conversation", "lane-conversation-stream", "lane-prompt-answer", "lane-session-fork"] as const;
-type FeatureOp = typeof FEATURE_OPS[number];
-const isFeatureOp = (op: unknown): op is FeatureOp => FEATURE_OPS.some((feature) => feature === op);
+const FEATURE_OPS = {
+  laneAnswerSupported: "lane-answer",
+  laneConversationSupported: "lane-conversation",
+  laneConversationStreamSupported: "lane-conversation-stream",
+  laneConversationOlderSupported: "lane-conversation-older",
+  laneConversationForkSupported: "lane-conversation-fork",
+  laneToolOutputSupported: "lane-tool-output",
+  lanePromptAnswerSupported: "lane-prompt-answer",
+  laneDirSupported: "lane-dir",
+  laneSessionForkSupported: "lane-session-fork",
+} as const satisfies Record<FeatureCheck, string>;
+type FeatureOp = typeof FEATURE_OPS[FeatureCheck];
+const FEATURE_CHECKS = new Map<unknown, FeatureCheck>(Object.entries(FEATURE_OPS).map(([check, op]) => [op, check as FeatureCheck]));
 
 type RelayRequest = {
   readonly id: string;
@@ -51,18 +63,13 @@ const handle = async (request: unknown, calls: RunnerCall): Promise<RelayReply> 
   const raw = isObject(request) ? request : {};
   const id = typeof raw.id === "string" ? raw.id : "";
   const label = typeof raw.label === "string" ? raw.label : "";
-  if (!isObject(request) || !id || !label || (raw.op !== "call" && raw.op !== "query" && raw.op !== "connected" && !isFeatureOp(raw.op))) {
+  const check = FEATURE_CHECKS.get(raw.op);
+  if (!isObject(request) || !id || !label || (raw.op !== "call" && raw.op !== "query" && raw.op !== "connected" && !check)) {
     return { id, ok: false, code: "LANE_OP_FAILED", label, detail: "malformed relay request" };
   }
   try {
     if (raw.op === "connected") return { id, ok: true, value: await calls.connected(label) };
-    if (raw.op === "lane-answer") return { id, ok: true, value: (await calls.laneAnswerSupported?.(label)) ?? false };
-    if (raw.op === "lane-conversation") return { id, ok: true, value: (await calls.laneConversationSupported?.(label)) ?? false };
-    if (raw.op === "lane-conversation-stream") {
-      return { id, ok: true, value: (await calls.laneConversationStreamSupported?.(label)) ?? false };
-    }
-    if (raw.op === "lane-prompt-answer") return { id, ok: true, value: (await calls.lanePromptAnswerSupported?.(label)) ?? false };
-    if (raw.op === "lane-session-fork") return { id, ok: true, value: (await calls.laneSessionForkSupported?.(label)) ?? false };
+    if (check) return { id, ok: true, value: (await calls[check]?.(label)) ?? false };
     if (typeof raw.type !== "string" || !isObject(raw.body)) return { id, ok: false, code: "LANE_OP_FAILED", label, detail: "malformed relay request" };
     const opts = isObject(raw.opts) ? raw.opts : {};
     const timeoutMs = isTimeout(opts.timeoutMs) ? opts.timeoutMs : undefined;
@@ -102,7 +109,7 @@ export const serveCliRelay = (listener: Listener, calls: RunnerCall, log: (line:
   };
 };
 
-export interface CliRunnerCall extends RunnerCall {
+export interface CliRunnerCall extends Required<RunnerCall> {
   /** Asks the supervisor whether `label` is connected now; throws `RunnerUnavailable` when it cannot be asked. */
   connected(label: string): Promise<boolean>;
 }
@@ -170,6 +177,8 @@ export const cliRunnerCall = (socketPath: string, deps: RelayClientDeps = {}): C
     }
     throw new QueryFailed(label, reply.detail);
   };
+  const supported = (check: FeatureCheck) => async (label: string): Promise<boolean> =>
+    (await request(label, { op: FEATURE_OPS[check] }, QUERY_TIMEOUT_MS)) === true;
 
   return {
     call: <T extends DurableCommandType>(label: string, type: T, body: Omit<SupervisorCommandBodies[T], "cmdId">, opts?: CallOptions) =>
@@ -180,10 +189,14 @@ export const cliRunnerCall = (socketPath: string, deps: RelayClientDeps = {}): C
         (opts?.timeoutMs ?? (type === "q.lane.conversation" && "after" in body ? LANE_CONVERSATION_HELD_TIMEOUT_MS : QUERY_TIMEOUTS[type] ?? QUERY_TIMEOUT_MS))
           + CLIENT_SLACK_MS) as Promise<QueryResults[T]>,
     connected: async (label) => (await request(label, { op: "connected" }, QUERY_TIMEOUT_MS)) === true,
-    laneAnswerSupported: async (label) => (await request(label, { op: "lane-answer" }, QUERY_TIMEOUT_MS)) === true,
-    laneConversationSupported: async (label) => (await request(label, { op: "lane-conversation" }, QUERY_TIMEOUT_MS)) === true,
-    laneConversationStreamSupported: async (label) => (await request(label, { op: "lane-conversation-stream" }, QUERY_TIMEOUT_MS)) === true,
-    lanePromptAnswerSupported: async (label) => (await request(label, { op: "lane-prompt-answer" }, QUERY_TIMEOUT_MS)) === true,
-    laneSessionForkSupported: async (label) => (await request(label, { op: "lane-session-fork" }, QUERY_TIMEOUT_MS)) === true,
+    laneAnswerSupported: supported("laneAnswerSupported"),
+    laneConversationSupported: supported("laneConversationSupported"),
+    laneConversationStreamSupported: supported("laneConversationStreamSupported"),
+    laneConversationOlderSupported: supported("laneConversationOlderSupported"),
+    laneConversationForkSupported: supported("laneConversationForkSupported"),
+    laneToolOutputSupported: supported("laneToolOutputSupported"),
+    lanePromptAnswerSupported: supported("lanePromptAnswerSupported"),
+    laneDirSupported: supported("laneDirSupported"),
+    laneSessionForkSupported: supported("laneSessionForkSupported"),
   };
 };
