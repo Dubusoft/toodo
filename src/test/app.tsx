@@ -39,6 +39,7 @@ vi.mock("@/lib/bindings", () => ({
     endWait: vi.fn(),
     setCompletionNote: vi.fn(),
     checkCriterion: vi.fn(),
+    closeNote: vi.fn(),
     deleteTask: vi.fn(),
     addDependency: vi.fn(),
     removeDependency: vi.fn(),

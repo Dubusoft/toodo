@@ -154,11 +154,13 @@ describe("arguments", () => {
     const created = await announced("create_task", { task: fields }, app);
     expect(created.changed).toEqual(byApp);
     const { id, criteria } = created.body;
+    const decision = server.services.storage.writeTaskNote(id, { kind: "decision", body: "Cache the token", author: "agent" }).note;
     for (const [command, args] of [
       ["start_task", { id }],
       ["pause_task", { id }],
       ["start_task", { id }],
       ["check_criterion", { taskId: id, criterionId: criteria[0].id, met: true }],
+      ["close_note", { taskId: id, noteId: decision.id }],
       ["complete_task", { id }],
       ["reopen_task", { id, reason: "Not finished" }],
     ] as const) {

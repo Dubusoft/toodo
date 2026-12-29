@@ -132,6 +132,7 @@ const TASK_COMMANDS: ReadonlySet<string> = new Set([
   "set_task_outcome",
   "set_completion_note",
   "check_criterion",
+  "close_note",
   "delete_task",
   "delete_done_tasks",
   "restore_task",
@@ -232,6 +233,8 @@ const ENTRIES: readonly Entry[] = [
   def("createTask", ["task:object:NewTask"], (s, task) => tasks.createTask(s.storage, task)),
   def("checkCriterion", ["taskId:int", "criterionId:int", "met:bool", "evidence:string?"], (s, task, criterion, met, evidence) =>
     tasks.checkCriterion(s.storage, task, criterion, met, evidence)),
+  def("closeNote", ["taskId:int", "noteId:int", "note:string?"], (s, task, noteId, note) =>
+    tasks.closeNote(s.storage, task, noteId, note)),
   def("updateTask", ["task:object:TaskEdit"], (s, edit) => tasks.updateTask(s.storage, edit)),
   def("moveTask", ["id:int", "workspaceId:int"], (s, id, workspace) => tasks.moveTask(s.storage, id, workspace)),
   def("pauseTask", ["id:int"], (s, id) => tasks.pauseTask(s.storage, id)),

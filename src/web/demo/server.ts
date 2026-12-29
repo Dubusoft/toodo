@@ -391,6 +391,15 @@ function demoCommands(data: DemoData, now: () => Timestamp): Map<string, (args: 
       }
       return target;
     },
+    close_note: (args) => {
+      const { taskId, noteId, note } = args as { taskId: TaskId; noteId: number; note: string | null };
+      const target = task(taskId);
+      const open =
+        target.notes.find(({ id, kind, closedAt }) => id === noteId && kind !== "progress" && closedAt === null) ??
+        refuse("rejected", "rejected", `task ${taskId} has no open note ${noteId}`);
+      Object.assign(open, { closedAt: now(), closedNote: note?.trim() || null });
+      return target;
+    },
     complete_task: (args) => {
       const { id, note, refs } = args as { id: TaskId; note: string | null; refs: string[] | null };
       const target = task(id);

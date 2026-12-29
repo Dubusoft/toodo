@@ -92,6 +92,16 @@ describe("demoServer", () => {
     expect(new Set(reopened.data.notes.map((note) => note.id)).size).toBe(3);
   });
 
+  it("resolves an open blocker once, with how it was resolved", async () => {
+    const commands = commandsOf(demoServer(() => NOW));
+    const blocked = await commands.listTasks({ ids: [3] });
+    if (blocked.status !== "ok") throw new Error("listing tasks failed");
+    const blocker = blocked.data[0]!.notes.at(-1)!.id!;
+    const resolved = await commands.closeNote(3, blocker, " Access granted ");
+    expect(resolved.status === "ok" && resolved.data.notes.at(-1)).toMatchObject({ closedAt: NOW, closedNote: "Access granted" });
+    expect(await commands.closeNote(3, blocker, null)).toMatchObject({ status: "error", error: { code: "rejected" } });
+  });
+
   it("lists a task's documents and reads one in parts of code points to its end", async () => {
     const commands = commandsOf(demoServer(() => NOW));
     const listed = await commands.listTaskDocuments(7);
