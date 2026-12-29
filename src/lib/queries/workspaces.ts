@@ -8,6 +8,8 @@ export function useWorkspaces() {
   return useQuery({
     queryKey: queryKeys.workspaces,
     queryFn: () => unwrap(commands.listWorkspaces()),
+    // Every change is announced or made here, so a view that opens on a list just loaded need not load it again.
+    staleTime: 30_000,
   });
 }
 

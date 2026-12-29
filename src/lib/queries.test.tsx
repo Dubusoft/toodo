@@ -4,7 +4,7 @@ import type { ReactNode } from "react";
 import { expect, onTestFinished, test, vi } from "vitest";
 // First, so the queries below load the mocked bindings.
 import { mocked, mockedEvents } from "@/test/app";
-import type { ChatMessage, ChatPlace, ChatView, TasksChanged } from "@/lib/bindings";
+import type { ChatMessage, ChatPlace, ChatView, TasksChanged, WorkspacesChanged } from "@/lib/bindings";
 import { appLanguageKey } from "@/lib/i18n";
 import { queryKeys, useChat, useChatChannels, useChatThreads, useServerEvents } from "@/lib/queries";
 import { notify } from "@/lib/task-alerts";
@@ -76,6 +76,25 @@ test("a change made in an app loads the tasks again in the other apps only, with
 
   await changed({ workspaceId: 1 });
   expect(notify).toHaveBeenCalledTimes(1);
+});
+
+test("workspaces changed in an app load again in the other apps only", () => {
+  for (const event of Object.values(mockedEvents)) event.listen.mockResolvedValue(() => {});
+  const client = new QueryClient();
+  client.setQueryData(queryKeys.workspaces, []);
+  renderHook(() => useServerEvents(), {
+    wrapper: ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    ),
+  });
+  const changed = (payload: WorkspacesChanged) =>
+    mockedEvents.workspacesChanged.listen.mock.lastCall?.[0]({ event: "workspaces-changed", id: 1, payload });
+
+  changed({ client: clientId });
+  expect(client.getQueryState(queryKeys.workspaces)?.isInvalidated).toBe(false);
+
+  changed({ client: "another-app" });
+  expect(client.getQueryState(queryKeys.workspaces)?.isInvalidated).toBe(true);
 });
 
 test("a chat-changed event refetches the chat and nothing else", () => {

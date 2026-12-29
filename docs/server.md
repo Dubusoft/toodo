@@ -1181,9 +1181,9 @@ data: {"taskId":13,"workspaceId":2,"unblockedBy":12,"at":1794190000}
 ```
 
 The stream also carries the events the web app uses (`tasks-changed`,
-`workspaces-changed`); skip the names you do not handle. A `tasks-changed` event with a
-`client` field tells of a change made in an app: the id that app sent in the `x-toodo-client`
-request header, or `null` when it sent none. To resume
+`workspaces-changed`); skip the names you do not handle. A `tasks-changed` or
+`workspaces-changed` event with a `client` field tells of a change made in an app: the id that
+app sent in the `x-toodo-client` request header, or `null` when it sent none. To resume
 after a disconnect, send the id of the last event you handled as `Last-Event-ID`: the
 server replays the events after it. A `resync` event instead means some were lost (the
 server restarted or more than 256 events went by); read the current state with

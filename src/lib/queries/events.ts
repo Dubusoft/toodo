@@ -39,9 +39,11 @@ export function useServerEvents() {
           console.error("toodo: failed to show status notifications", error),
         );
       }),
-      events.workspacesChanged.listen(() =>
-        queryClient.invalidateQueries({ queryKey: queryKeys.workspaces, exact: true }),
-      ),
+      events.workspacesChanged.listen(({ payload }) => {
+        // As with the tasks, this app loads the workspaces again after its own change without the event.
+        if (payload?.client === clientId) return;
+        return queryClient.invalidateQueries({ queryKey: queryKeys.workspaces, exact: true });
+      }),
       events.chatChanged.listen(() => {
         void clearSettledNotifications();
         return queryClient.invalidateQueries({ queryKey: queryKeys.chat });

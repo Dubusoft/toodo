@@ -137,6 +137,18 @@ const TASK_COMMANDS: ReadonlySet<string> = new Set([
   "remove_task_relation",
   "attach_to_task",
   "remove_task_attachment",
+  "delete_workspace",
+  "restore_workspace",
+  "purge_workspace",
+]);
+
+/** The commands that change workspaces, which the other open apps then load again. */
+const WORKSPACE_COMMANDS: ReadonlySet<string> = new Set([
+  "create_workspace",
+  "update_workspace",
+  "delete_workspace",
+  "restore_workspace",
+  "purge_workspace",
 ]);
 
 /** Whether `command` may change data. Commands that only read leave the notifications'
@@ -528,8 +540,9 @@ async function dispatch(s: Services, command: string, args: unknown): Promise<Re
 }
 
 /** `POST /api/rpc/<command>` with the request body `body`, from the app `client` (its `CLIENT_HEADER`). A command that
- * changed tasks then tells the open apps so. Any other that may change data announces the status changes it made, and
- * moves the notifications' baseline: changes the user makes in the app are not news to them. */
+ * changed workspaces or tasks then tells the open apps so. One that may change data but changes no tasks announces the
+ * status changes it made, and moves the notifications' baseline: changes the user makes in the app are not news to
+ * them. */
 export async function handle(s: Services, command: string, body: string, client: string | null): Promise<Response> {
   let args: unknown = {};
   if (body !== "") {
@@ -540,6 +553,7 @@ export async function handle(s: Services, command: string, body: string, client:
     }
   }
   const reply = await dispatch(s, command, args);
+  if (reply.ok && WORKSPACE_COMMANDS.has(command)) s.workspacesChangedInApp(client);
   if (reply.ok && TASK_COMMANDS.has(command)) {
     s.tasksChangedInApp(client);
   } else if (changesData(command)) {
