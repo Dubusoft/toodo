@@ -177,7 +177,7 @@ test("supervise starts the local runner child before SUPERVISOR_READY and serves
   const spawn: Spawn = (argv, env) => {
     spawned.push({ argv, env, readyBefore: logged.some((l) => l.startsWith("SUPERVISOR_READY")), relayUp: existsSync(relay) });
     // The relay answers a CLI request; the supervisor stops once it has.
-    relayAnswer = cliRunnerCall(relay).refresh("local").finally(() => { controller.abort(); });
+    relayAnswer = cliRunnerCall(relay).connected("local").finally(() => { controller.abort(); });
     let exit = (_code: number) => {};
     const exited = new Promise<number>((resolve) => { exit = resolve; });
     return { pid: 4242, exited, kill: (sig) => { killed = sig; exit(0); } };

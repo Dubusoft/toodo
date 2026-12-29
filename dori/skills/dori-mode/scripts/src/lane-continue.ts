@@ -188,7 +188,7 @@ const unread = (e: unknown): ContinueRefusal => new ContinueRefusal(
 /** Reads what closed lane `closed` left on its runner, or throws the ContinueRefusal that says why it cannot go on. */
 const readSource = async (deps: FlowDeps, closed: Lane, input: InternalLaunch): Promise<Source> => {
   if (closed.webManual) throw new ContinueRefusal("manual", `lane ${closed.key} was opened by hand; its session belongs to its owner`);
-  if (!deps.ops.connected(closed.machine)) throw new ContinueRefusal("runner-away", `the runner on ${closed.machine ?? LOCAL_MACHINE} is not connected`);
+  if (!(await deps.ops.connected(closed.machine))) throw new ContinueRefusal("runner-away", `the runner on ${closed.machine ?? LOCAL_MACHINE} is not connected`);
   const read = (before?: number): Promise<LaneConversation> =>
     deps.ops.conversation(closed, undefined, before, true, before === undefined).catch((e: unknown) => { throw unread(e); });
   const conversation = await read();

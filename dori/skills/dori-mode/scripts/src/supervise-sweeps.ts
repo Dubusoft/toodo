@@ -76,7 +76,7 @@ export const supervisorSweeps = (
   // The watch, dead-panes and freshness sweeps read a machine only through an admitted runner connection. A runner
   // without one (right after a restart, before its hello, or gone) is one RUNNER_UNAVAILABLE line per outage, by
   // runner label (the machine it serves as value), instead of one warning per lane and sweep every round.
-  const admitted = (machine?: string): boolean => deps.ops.connected(machine);
+  const admitted = (machine?: string): Promise<boolean> => deps.ops.connected(machine);
   const unavailable = new Map<string, string | undefined>();
   // A Toodo release (dori-src/ beside bin/toodo, no checkout) follows its npm channel instead of dori's merges.
   const release = releaseInstallOf(join(PACKAGE_DIR, "..", "..", "..", ".."), process.env);
@@ -99,7 +99,7 @@ export const supervisorSweeps = (
         [machineRunner(undefined), undefined], ...open.flatMap((l) => l.machine ? [[machineRunner(l.machine), l.machine] as const] : []), ...unavailable,
       ]);
       for (const [label, machine] of machines) {
-        if (admitted(machine)) unavailable.delete(label);
+        if (await admitted(machine)) unavailable.delete(label);
         else if (!unavailable.has(label)) {
           unavailable.set(label, machine);
           await emit(`RUNNER_UNAVAILABLE runner=${label} no admitted connection: watch, dead-panes and freshness skip its lanes until it says hello`);
@@ -110,7 +110,7 @@ export const supervisorSweeps = (
     }],
     ["watch", async (emit) => {
       // The archive's lanes are local: their pass waits for the local runner, so it runs right after its hello.
-      const archived = deps.clock.now() - lastArchive >= ARCHIVE_SWEEP_MS && admitted(undefined);
+      const archived = deps.clock.now() - lastArchive >= ARCHIVE_SWEEP_MS && await admitted(undefined);
       await watchTick(deps, emit, archived, admitted, pendingCleanup);
       if (archived) lastArchive = deps.clock.now();
       return [];

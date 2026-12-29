@@ -275,11 +275,11 @@ describe("laneOps: one runner call per method", () => {
     expect([...outdated.seen, ...away.seen]).toEqual([]);
   });
 
-  test("connected asks the machine's runner", () => {
+  test("connected asks about the machine's runner; a call that cannot tell answers false", async () => {
     const asked: string[] = [];
-    const ops = laneOps(recording({ connected: (l) => { asked.push(l); return l === "box"; } }), clock());
-    expect([ops.connected("box"), ops.connected()]).toEqual([true, false]);
-    expect(asked).toEqual(["box", LOCAL_RUNNER]);
+    const ops = laneOps(recording({ connected: (l) => { asked.push(l); if (l === "gone") throw new Error("relay down"); return l === "box"; } }), clock());
+    expect([await ops.connected("box"), await ops.connected(), await ops.connected("gone")]).toEqual([true, false, false]);
+    expect(asked).toEqual(["box", LOCAL_RUNNER, "gone"]);
   });
 
   test("laneAnswerSupported asks the machine's runner live; a call without that view or a failing one answers false", async () => {
@@ -785,6 +785,6 @@ describe("fakeLaneOps", () => {
     await expect(ops.panes()).rejects.toMatchObject({ code: "RUNNER_UNAVAILABLE" });
     expect(await ops.send(local, "x")).toBe("failed");
     expect((await ops.status({ pane: "w1:p1" })).error).toContain("RUNNER_UNAVAILABLE");
-    expect(ops.connected()).toBe(false);
+    expect(await ops.connected()).toBe(false);
   });
 });

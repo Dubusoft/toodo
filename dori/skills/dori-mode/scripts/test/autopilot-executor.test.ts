@@ -148,7 +148,7 @@ const harness = (initial = task(), attempt = 1) => {
       return `${placed.machine ? "/remote/wt" : "/wt"}/${repo.split("/").pop()}-${input.key}`;
     },
     notify: (id, line) => { checkpoint(); calls.notify++; notices.set(id, line); },
-    connected: (runner) => { expect(runner).toBe("local"); return connected; },
+    connected: async (runner) => { expect(runner).toBe("local"); return connected; },
     repoFacts: async (repo) => { factsAsked.push(repo); return facts; },
   });
   return {

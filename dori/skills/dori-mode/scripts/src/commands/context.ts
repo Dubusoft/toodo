@@ -106,7 +106,7 @@ export const leadContext = (
     key: flags.positionals[0],
     loopMin: Number(opt("loop") ?? 0),
     needSupervisor: async () => {
-      try { await relay().refresh(LOCAL_RUNNER); }
+      try { await relay().connected(LOCAL_RUNNER); }
       catch (e) { if (e instanceof RunnerUnavailable) die(e.message, 2); throw e; }
     },
     lane: async (k) => {

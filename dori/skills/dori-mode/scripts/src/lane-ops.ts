@@ -236,7 +236,8 @@ export type LaneOps = {
   readonly observe: (lane: LaneRef) => Promise<LaneStatus>;
   /** An idle lane's last stopped turn as its runner recorded it (`lane.observe`); undefined when it has none to give. */
   readonly turn: (lane: LaneRef) => Promise<TurnEvidence | undefined>;
-  readonly connected: (machine?: string) => boolean;
+  /** Whether that machine's runner is connected now; false when that cannot be known. */
+  readonly connected: (machine?: string) => Promise<boolean>;
   /** Whether that machine's runner is connected now with LANE_ANSWER_FEATURE in its hello; false when that cannot be known. */
   readonly laneAnswerSupported: (machine?: string) => Promise<boolean>;
   /**
@@ -490,6 +491,10 @@ export const laneOps = (call: RunnerCall, deps: { readonly now: () => number; re
     return "failed";
   };
 
+  const connected = async (label: string): Promise<boolean> => {
+    try { return await call.connected(label); } catch { return false; }
+  };
+
   const panes = async (machine?: string): Promise<Pane[]> => [...(await query(machineRunner(machine), "q.panes", {})).panes];
 
   return {
@@ -507,7 +512,7 @@ export const laneOps = (call: RunnerCall, deps: { readonly now: () => number; re
       let supported: boolean;
       try { supported = (await call.laneConversationSupported?.(label)) ?? false; } catch { supported = false; }
       if (!supported) {
-        const why = call.connected(label) ? "the runner does not announce lane-conversation-v1" : "the runner is not connected";
+        const why = await connected(label) ? "the runner does not announce lane-conversation-v1" : "the runner is not connected";
         throw new LaneOpsError("RUNNER_CONVERSATION_UNSUPPORTED", label, why);
       }
       let older: boolean;
@@ -546,7 +551,7 @@ export const laneOps = (call: RunnerCall, deps: { readonly now: () => number; re
       let supported: boolean;
       try { supported = (await call.laneToolOutputSupported?.(label)) ?? false; } catch { supported = false; }
       if (!supported) {
-        const why = call.connected(label) ? "the runner does not announce lane-tool-output-v1" : "the runner is not connected";
+        const why = await connected(label) ? "the runner does not announce lane-tool-output-v1" : "the runner is not connected";
         throw new LaneOpsError("RUNNER_TOOL_OUTPUT_UNSUPPORTED", label, why);
       }
       try {
@@ -562,7 +567,7 @@ export const laneOps = (call: RunnerCall, deps: { readonly now: () => number; re
       let supported: boolean;
       try { supported = (await call.laneDirSupported?.(label)) ?? false; } catch { supported = false; }
       if (!supported) {
-        throw new LaneOpsError("RUNNER_DIR_UNSUPPORTED", label, call.connected(label) ? "the runner does not announce lane-dir-v1" : "the runner is not connected");
+        throw new LaneOpsError("RUNNER_DIR_UNSUPPORTED", label, await connected(label) ? "the runner does not announce lane-dir-v1" : "the runner is not connected");
       }
       try {
         return await query(label, "q.lane.dir", { key: lane.key, path });
@@ -676,7 +681,7 @@ export const laneOps = (call: RunnerCall, deps: { readonly now: () => number; re
       let supported: boolean;
       try { supported = (await call.lanePromptAnswerSupported?.(label)) ?? false; } catch { supported = false; }
       if (!supported) {
-        if (!call.connected(label)) throw new LaneOpsError("RUNNER_UNAVAILABLE", label, "the runner is not connected");
+        if (!(await connected(label))) throw new LaneOpsError("RUNNER_UNAVAILABLE", label, "the runner is not connected");
         throw new LaneOpsError("RUNNER_OUTDATED", label, "the runner does not announce lane-prompt-answer-v1");
       }
       return effect(label, "lane.answer", {
@@ -740,7 +745,7 @@ export const laneOps = (call: RunnerCall, deps: { readonly now: () => number; re
     kill: async (machine, keys) => [...(await effect(machineRunner(machine), "guard.kill", { keys: [...keys] })).killed],
     observe: async (lane) => (await effect(runnerOf(lane), "lane.observe", { key: lane.key })).status,
     turn: async (lane) => (await effect(runnerOf(lane), "lane.observe", { key: lane.key })).turn,
-    connected: (machine) => call.connected(machineRunner(machine)),
+    connected: (machine) => connected(machineRunner(machine)),
     laneAnswerSupported: async (machine) => {
       try { return (await call.laneAnswerSupported?.(machineRunner(machine))) ?? false; } catch { return false; }
     },

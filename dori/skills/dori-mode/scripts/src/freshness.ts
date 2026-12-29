@@ -47,7 +47,7 @@ const lastRowAt = (reports: LaneReportStore): Map<string, number> => {
  * answer wakes it. Once that wait ends its silence counts from the close (or the direct answer), not from the question.
  * One lane's failure is a `warn` act and never stops the others.
  */
-export const freshnessTick = async (deps: FlowDeps, view?: SweepView, reports?: LaneReportStore, admitted: (machine?: string) => boolean = () => true): Promise<SweepAct[]> => {
+export const freshnessTick = async (deps: FlowDeps, view?: SweepView, reports?: LaneReportStore, admitted: (machine?: string) => Promise<boolean> = async () => true): Promise<SweepAct[]> => {
   const acts: SweepAct[] = [];
   const now = deps.clock.now();
   const reads: LaneReads = view ?? deps.ops;
@@ -57,7 +57,7 @@ export const freshnessTick = async (deps: FlowDeps, view?: SweepView, reports?: 
   for (const lane of open) {
     try {
       // A web-manual lane waits for its owner, and so does one the owner took over: never escalated or interrupted. A released takeover's silence counts from the release (registry.ts takeoverReleased).
-      if (!admitted(lane.machine) || ownerDriven(lane)) continue;
+      if (!(await admitted(lane.machine)) || ownerDriven(lane)) continue;
       if (statusOf(lane) === "paused") {
         const checked = view ? await checkPausedLane(deps, lane, view) : await checkPausedLane(deps, lane);
         if (checked && checked.lane.lastFreshnessNote !== "working-while-paused") {
@@ -90,7 +90,7 @@ export const freshnessTick = async (deps: FlowDeps, view?: SweepView, reports?: 
       acts.push({ kind: "idle-escalate", lane: lane.key, detail: `${silentMin} min silent and idle (escalation ${count + 1}); read its pane, message it, or dori close ${lane.key} --cancelled --reason TEXT` });
     } catch (e) {
       // As in watchTick: a lane whose runner dropped its connection mid-tick is the supervisor's RUNNER_UNAVAILABLE line.
-      if ((e as { code?: unknown } | null)?.code === "RUNNER_UNAVAILABLE" && !admitted(lane.machine)) continue;
+      if ((e as { code?: unknown } | null)?.code === "RUNNER_UNAVAILABLE" && !(await admitted(lane.machine))) continue;
       acts.push({ kind: "warn", lane: lane.key, detail: (e instanceof Error ? e.message : String(e)).replace(/\s+/g, " ").slice(0, 200) });
     }
   }
