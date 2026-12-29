@@ -21,6 +21,7 @@ const setup = (over: {
   toolProgress?: boolean; entryTime?: boolean; thinkingTime?: boolean; sessionStatus?: boolean; liveThought?: boolean;
   thinkingText?: boolean; older?: boolean; toolOutput?: boolean; promptAnswer?: boolean; questionResponse?: boolean;
   questionDismiss?: boolean;
+  keepOutput?: boolean;
 } = {}) => {
   const sent: { label: string; type: string; body: Record<string, unknown> }[] = [];
   const controls: { label: string; type: string; body: Record<string, unknown> }[] = [];
@@ -48,6 +49,7 @@ const setup = (over: {
       lanePromptAnswerSupported: () => over.promptAnswer ?? false,
       laneQuestionResponseSupported: () => over.questionResponse ?? false,
       laneQuestionDismissSupported: () => over.questionDismiss ?? false,
+      laneKeepOutputSupported: () => over.keepOutput ?? false,
     },
     proto: () => "proto" in over ? over.proto : MIN_PROTO,
     now: () => 1000,
@@ -353,6 +355,16 @@ test("outputs on demand are asked, and one output read, only of a connection tha
   expect([...older.controls, ...current.controls].map((c) => c.body)).toEqual([
     { key: "a", qid: "q:1000:1" }, { ...ask, qid: "q:1000:1" }, { ...one, qid: "q:1000:2" },
   ]);
+});
+
+test("a lane.close's keepOutput reaches only a runner that announced lane-keep-output-v1; any other still closes the lane", async () => {
+  const close = { key: "a", worktreeChecks: false, keepOutput: true };
+  const old = setup();
+  void old.calls.call("box", "lane.close", close);
+  expect(old.sent.map((c) => c.body)).toEqual([{ key: "a", worktreeChecks: false, cmdId: expect.any(String) }]);
+  const current = setup({ keepOutput: true });
+  void current.calls.call("box", "lane.close", close);
+  expect(current.sent.map((c) => c.body.keepOutput)).toEqual([true]);
 });
 
 test("a lane.send's answer reaches only a runner that announced lane-question-response-v1; any other gets the text alone", async () => {
