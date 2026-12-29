@@ -15,11 +15,11 @@ import {
   LANE_TERMINAL_TICKET_HEADER,
   LANE_TERMINAL_WINDOW_BYTES,
   LANE_WATCH_SCROLL_MAX_LINES,
+  type LaneEndReply,
   type LaneTerminalAction,
   type LaneTerminalEvent,
   type LaneTerminalLease,
   type LaneTerminalOpen,
-  type ManualLaneEndReply,
   type ManualLaneStartReply,
   type ManualLaneStartRequest,
   type TaskId,
@@ -48,11 +48,12 @@ export async function startManualLane(task: TaskId, requestId: string): Promise<
 }
 
 /**
- * Ends manual lane `laneKey` of task `task`: its agent stops, the task pauses if it is still in progress on the lane, and
- * the lane's worktree and branch stay. `ended` once the lane is closed, now or before; otherwise why it may not be.
+ * Ends lane `laneKey`: its agent stops, its task pauses, and its worktree, branch and pull request stay. `ended` once the
+ * lane is closed, now or before; otherwise why it may not be. Only a server that ends no lane but web-manual ones reads
+ * `task`, the lane's task.
  */
-export async function endManualLane(laneKey: string, task: number): Promise<ManualLaneEndReply> {
-  return (await (await post(`${lanePath(laneKey)}/end`, { task })).json()) as ManualLaneEndReply;
+export async function endLane(laneKey: string, task: number | null): Promise<LaneEndReply> {
+  return (await (await post(`${lanePath(laneKey)}/end`, { task })).json()) as LaneEndReply;
 }
 
 /** Reserves the one writer of lane `key`'s terminal at `size`; the lease's ticket opens its stream, once and soon. */

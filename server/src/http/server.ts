@@ -341,8 +341,8 @@ export function createHandler(options: RouterOptions): Handler {
     ["POST", /^\/api\/supervisor\/lanes\/([^/]+)\/answer$/, (request, caller, [key], connection) =>
       lanes.refuseControl(caller, connection)
         ?? laneKey(key!, async (decoded) => laneAnswer(options.lanes ?? null, decoded, await smallBody(request, LANE_SEND_BODY_LIMIT)))],
-    ["POST", /^\/api\/lanes\/([^/]+)\/end$/, (request, caller, [key], connection) =>
-      laneKey(key!, async (decoded) => lanes.endManualLane(caller, connection, decoded, await smallBody(request, LANE_OPEN_BODY_LIMIT)))],
+    ["POST", /^\/api\/lanes\/([^/]+)\/end$/, (_request, caller, [key], connection) =>
+      laneKey(key!, async (decoded) => lanes.endLane(caller, connection, decoded))],
     ["POST", /^\/api\/lanes\/([^/]+)\/terminal$/, (request, caller, [key], connection) =>
       laneKey(key!, async (decoded) => lanes.open(caller, connection, decoded, await smallBody(request, LANE_OPEN_BODY_LIMIT)))],
     ["POST", /^\/api\/lanes\/([^/]+)\/terminal\/watch$/, (request, caller, [key], connection) =>

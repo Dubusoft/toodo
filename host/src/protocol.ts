@@ -1,7 +1,7 @@
 // Messages between the host (main thread) and the supervisor Worker. Both sides import this file, so it holds types
 // and constants only: the Worker entry lives in dori/ and must not pull host code onto its thread.
 import type {
-  LaneTerminalOutput, LaneTerminalReply, LaneTerminalRequest, ManualLaneDiscard, ManualLaneDiscardReply, ManualLaneEnd, ManualLaneEndReply, ManualLaneStage, ManualLaneStageReply,
+  LaneTerminalOutput, LaneTerminalReply, LaneTerminalRequest, LaneEnd, LaneEndCause, LaneEnded, LaneEndReply, ManualLaneDiscard, ManualLaneDiscardReply, ManualLaneStage, ManualLaneStageReply,
   ServerUpdateStatus,
 } from "../../src/lib/api.ts";
 import type {
@@ -48,7 +48,7 @@ export type HostToWorker =
 export type LaneHostToWorker =
   | { readonly type: "manual-start"; readonly id: number; readonly request: ManualLaneStage }
   | { readonly type: "manual-discard"; readonly id: number; readonly request: ManualLaneDiscard }
-  | { readonly type: "manual-end"; readonly id: number; readonly request: ManualLaneEnd }
+  | { readonly type: "lane-end"; readonly id: number; readonly request: LaneEnd }
   | { readonly type: "lane-terminal"; readonly id: number; readonly request: LaneTerminalRequest }
   | { readonly type: "lane-conversation"; readonly id: number; readonly request: LaneConversationRequest }
   | { readonly type: "lane-tool-output"; readonly id: number; readonly request: LaneToolOutputRequest }
@@ -60,7 +60,7 @@ export type LaneHostToWorker =
  * Worker to host; `machine-job` is unasked: a machines job's latest state, sent while it runs and once it ends.
  * `lane-terminal-output` is unasked too: an attached web terminal lease's output, then its end.
  */
-export type ManualLaneEnded = ManualLaneEnd & { readonly type: "manual-lane-ended"; readonly cause: "owner" | "exited" };
+export type LaneEndedMessage = LaneEnded & { readonly type: "lane-ended"; readonly cause: LaneEndCause };
 
 export type WorkerToHost =
   | { readonly type: "ready" }
@@ -73,8 +73,8 @@ export type WorkerToHost =
   | { readonly type: "server-update"; readonly id: number; readonly reply: ServerUpdateReply }
   | { readonly type: "manual-start"; readonly id: number; readonly reply: ManualLaneStageReply }
   | { readonly type: "manual-discard"; readonly id: number; readonly reply: ManualLaneDiscardReply }
-  | { readonly type: "manual-end"; readonly id: number; readonly reply: ManualLaneEndReply }
-  | ManualLaneEnded
+  | { readonly type: "lane-end"; readonly id: number; readonly reply: LaneEndReply }
+  | LaneEndedMessage
   | { readonly type: "lane-terminal"; readonly id: number; readonly reply: LaneTerminalReply }
   | { readonly type: "lane-conversation"; readonly id: number; readonly reply: LaneConversationReply }
   | { readonly type: "lane-tool-output"; readonly id: number; readonly reply: LaneToolOutputReply }

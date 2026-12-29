@@ -255,8 +255,8 @@ export const runHost = async (): Promise<void> => {
         lanes: {
           stage: (request) => supervisor?.manualStart(request) ?? Promise.reject(new Error("the supervisor has not started")),
           discard: (request) => supervisor?.manualDiscard(request) ?? Promise.reject(new Error("the supervisor has not started")),
-          end: (request) => supervisor?.manualEnd(request) ?? Promise.reject(new Error("the supervisor has not started")),
-          onEnded: (listener) => supervisor?.onManualLaneEnded((event) => listener(event, event.cause)) ?? (() => {}),
+          end: (request) => supervisor?.endLane(request) ?? Promise.reject(new Error("the supervisor has not started")),
+          onEnded: (listener) => supervisor?.onLaneEnded((event) => listener(event, event.cause)) ?? (() => {}),
           terminal: (request) => supervisor?.terminal(request) ?? Promise.reject(new Error("the supervisor has not started")),
           conversation: (request) => supervisor?.conversation(request) ?? Promise.reject(new Error("the supervisor has not started")),
           toolOutput: (request) => supervisor?.toolOutput(request) ?? Promise.reject(new Error("the supervisor has not started")),

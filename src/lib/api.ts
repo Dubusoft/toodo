@@ -1666,8 +1666,14 @@ export type ManualLaneDiscard = { laneKey: string, requestId: string };
 
 export type ManualLaneDiscardReply = { outcome: "closed" } | { outcome: "unconfirmed", detail: string };
 
-export type ManualLaneEnd = { readonly task: number; readonly laneKey: string };
-export type ManualLaneEndReply = { readonly outcome: "ended" } | { readonly outcome: "unconfirmed" | "failed"; readonly detail: string };
+/** End lane `laneKey` for its owner, whatever opened it. */
+export type LaneEnd = { readonly laneKey: string };
+/** Why a lane ended: its owner ended it in the app, or the agent of a lane the owner drives exited. */
+export type LaneEndCause = "owner" | "exited";
+/** A lane that ended, and the task that ends with it: `null` when it has none, or when the task goes on without it. */
+export type LaneEnded = { readonly laneKey: string; readonly task: number | null };
+/** `ended`: the lane is closed, now or before; `unconfirmed`: it is still open or that is not known, so try again. */
+export type LaneEndReply = { readonly outcome: "ended" } | { readonly outcome: "unconfirmed" | "failed"; readonly detail: string };
 
 /**
  * A web terminal operation on a manual lane. `check` attests lane `laneKey` (a web-manual lane, its runner and hc

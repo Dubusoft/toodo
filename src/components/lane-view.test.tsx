@@ -12,8 +12,8 @@ import {
   type ChatMessage,
   type ChatThread,
   type ChatView,
+  type LaneEndReply,
   type LaneTerminalCloseReason,
-  type ManualLaneEndReply,
   type ManualLaneStartReply,
   type Task,
   type TaskId,
@@ -576,8 +576,9 @@ function serveStart({ ends = [], controls: replies = [] }: { ends?: Response[]; 
       }
       if (path.endsWith("/end")) {
         endings.push({ path, body: JSON.parse(String(init.body)) });
-        return ends.shift() ?? Response.json({ outcome: "ended" } satisfies ManualLaneEndReply);
+        return ends.shift() ?? Response.json({ outcome: "ended" } satisfies LaneEndReply);
       }
+      if (path.startsWith("/api/rpc/")) return new Response("Toodo API: not found.\n", { status: 404 });
       controls.push(`${init.method ?? "GET"} ${path}`);
       return init.method === "POST"
         ? (replies.shift() ?? Response.json(LEASE))
@@ -838,12 +839,13 @@ function modalDialogs() {
   };
 }
 
-describe("LaneView end of a web-manual lane", () => {
+describe("LaneView end of a lane", () => {
   // xterm.js loads with the first lane terminal shown; load it once here, outside any test's wait.
   beforeAll(() => Promise.all([import("@/components/lane-watch"), import("@/components/manual-terminal")]));
   beforeAll(modalDialogs);
 
-  const ended = en.details.lane.controlEnded.ended;
+  const ended = en.details.lane.laneEnded;
+  const exited = en.details.lane.controlEnded.ended;
 
   it("ends the lane of its task only once confirmed, then says it ended and offers neither control nor End lane", async () => {
     const lane = await showStartedLane();
@@ -861,7 +863,7 @@ describe("LaneView end of a web-manual lane", () => {
   });
 
   it("says why an end was not confirmed, and ends the lane when tried again", async () => {
-    const lane = await showStartedLane([Response.json({ outcome: "unconfirmed", detail: "runner unreachable" } satisfies ManualLaneEndReply)]);
+    const lane = await showStartedLane([Response.json({ outcome: "unconfirmed", detail: "runner unreachable" } satisfies LaneEndReply)]);
     fireEvent.click(await screen.findByRole("button", { name: "End lane" }));
     fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "End lane" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("runner unreachable");
@@ -881,9 +883,8 @@ describe("LaneView end of a web-manual lane", () => {
     await vi.waitFor(() => expect(lane.controls).toEqual([`POST /api/lanes/${STARTED}/terminal`, `GET /api/lanes/${STARTED}/terminal`]));
 
     lane.closeControl("ended");
-    expect(await screen.findByText(ended)).toHaveAttribute("role", "status");
+    expect(await screen.findByText(exited)).toHaveAttribute("role", "status");
     expect(screen.queryByRole("button", { name: "Type here" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "End lane" })).toBeNull();
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
@@ -895,7 +896,40 @@ describe("LaneView end of a web-manual lane", () => {
     lane.closeControl("lost");
     expect(await screen.findByRole("button", { name: "Type here" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "End lane" })).toBeInTheDocument();
-    expect(screen.queryByText(ended)).toBeNull();
+    expect(screen.queryByText(exited)).toBeNull();
+  });
+});
+
+describe("LaneView end of any open lane", () => {
+  beforeAll(modalDialogs);
+
+  it.each<[string, SupervisorLaneStatus]>([
+    ["working", "working"], ["paused", "paused"], ["done claimed", "done-claimed"], ["not done", "not-done"],
+  ])("ends an autopilot lane that is %s with one confirmation, beside its conversation", async (_name, status) => {
+    const lane = serveStart();
+    const shown = snapshot();
+    lane.publish({ ...shown, lanes: shown.lanes.map((each) => (each.key === "ap-7-1" ? { ...each, status } : each)) });
+    render(
+      <ul>
+        <LiveLane laneKey="ap-7-1" />
+      </ul>,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "End lane" }));
+    fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "End lane" }));
+    expect(await screen.findByText(en.details.lane.laneEnded)).toHaveAttribute("role", "status");
+    expect(lane.endings).toEqual([{ path: "/api/lanes/ap-7-1/end", body: { task: 7 } }]);
+    expect(screen.queryByRole("button", { name: "End lane" })).toBeNull();
+  });
+
+  it("offers no end of a closed lane", async () => {
+    serveStart().publish(snapshot());
+    render(
+      <ul>
+        <LiveLane laneKey="ap-9-1" />
+      </ul>,
+    );
+    expect(await screen.findByText(en.app.machines.laneStatus.closed)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "End lane" })).toBeNull();
   });
 });
 
@@ -959,7 +993,6 @@ describe("LaneView takeover of an autopilot lane", () => {
     expect(screen.queryByRole("alertdialog")).toBeNull();
     expect(lane.controls).toEqual([]);
     expect(screen.queryByRole("button", { name: t.takeControl })).toBeNull();
-    expect(screen.queryByRole("button", { name: t.endLane })).toBeNull();
 
     await takeOver(lane);
     expect(screen.queryByRole("alertdialog")).toBeNull();
@@ -968,7 +1001,6 @@ describe("LaneView takeover of an autopilot lane", () => {
     lane.readyControl();
     expect(await screen.findByText(t.inControl)).toBeInTheDocument();
     expect(screen.getByText(t.takenOverNote)).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: t.endLane })).toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: t.releaseTakeover }));
     expect(await screen.findByRole("group", { name: "Live screen of ap-7-1" })).toBeInTheDocument();
@@ -1442,8 +1474,9 @@ describe("LaneView workflow and subagents", () => {
     // width.
     const view = screen.getByRole("region", { name: "Lane ap-7-1" });
     expect(view).toHaveClass("grid-cols-2");
-    expect(panels.parentElement).toHaveClass("col-span-2");
-    expect(panels.parentElement).toContainElement(lane.getByRole("button", { name: /^Details/ }));
+    const facts = panels.parentElement!;
+    expect(facts.parentElement).toHaveClass("col-span-2");
+    expect(facts).toContainElement(lane.getByRole("button", { name: /^Details/ }));
     const workflow = heading.parentElement!.parentElement!.parentElement!.parentElement!;
     expect(workflow.parentElement).toBe(view);
     expect(workflow.previousElementSibling).toContainElement(talk);

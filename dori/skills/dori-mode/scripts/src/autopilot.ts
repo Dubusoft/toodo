@@ -377,13 +377,14 @@ export const settledDoneOutcome = (store: OperationStore, laneKey: string): stri
  * its PR merged) marks it done. Returns the line for the lead, or undefined when no launch attempt names the lane (not an
  * autopilot lane), the row already has an outcome, or the launch itself was settled failed or ambiguous. A failed task
  * is not relaunched as it is: the predicate holds or refuses it until the owner covers the attempt (a re-arm, or a pause
- * and then a wait that ends) or its contract changes (ledgerState `changed`, up to AUTO_RETRY_LIMIT attempts).
+ * and then a wait that ends) or its contract changes (ledgerState `changed`, up to AUTO_RETRY_LIMIT attempts). `quiet` is
+ * for a lane its owner ended (lane-end.ts): the lead gets no line and no later reminder of it.
  */
-export const settleLaneOutcome = (store: OperationStore, now: number, laneKey: string, failed?: string): string | undefined => {
+export const settleLaneOutcome = (store: OperationStore, now: number, laneKey: string, failed?: string, quiet = false): string | undefined => {
   const op = ledgerRows(store).find((row) => laneKeyOf(row) === laneKey);
   if (!op || outcomeOf(op) !== undefined || op.state === "failed" || op.state === "ambiguous") return undefined;
   const data = JSON.stringify({
-    ...(JSON.parse(op.data ?? "{}") as Record<string, unknown>), outcome: failed === undefined ? "done" : "failed", followUp: "due",
+    ...(JSON.parse(op.data ?? "{}") as Record<string, unknown>), outcome: failed === undefined ? "done" : "failed", ...(quiet ? {} : { followUp: "due" }),
   });
   if (failed === undefined) {
     store.put({ ...op, state: "verified", detail: `lane ${laneKey} closed done`, data, updatedAt: now });
@@ -393,6 +394,7 @@ export const settleLaneOutcome = (store: OperationStore, now: number, laneKey: s
   const why = redactSecrets(failed.replace(/\s+/g, " ").trim()).slice(0, 200);
   const head = `#${taskId} lane=${laneKey} attempt=${op.target}`;
   store.put({ ...op, state: "failed", detail: `lane ${laneKey} closed without finishing${why ? `: ${why}` : ""}`, data, updatedAt: now });
+  if (quiet) return undefined;
   return `${LANE_FAILED_EVENT} ${head}${why ? ` ${why}` : ""}: tell the owner; autopilot retries it once the task's description, refs or criteria change (up to ${AUTO_RETRY_LIMIT} attempts since the last re-arm)`;
 };
 

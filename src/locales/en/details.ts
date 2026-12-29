@@ -208,10 +208,26 @@ export const details = {
     ownerInControlHint: "Another browser or tab took over this lane's terminal, so Dori's automatic input waits. Release control there to take over here.",
     endLane: "End lane",
     endLaneTitle: "End this lane?",
-    endLaneQuestion: "Its agent stops and its task is paused. Work done so far is kept.",
+    // What ending the lane does, said before the owner confirms it. The server's rule for the task is `stopEndedTask`.
+    endOutcome: {
+      agent: "Its agent stops now. You can still read its conversation.",
+      noTask: "No task changes: this lane has none.",
+      taskInOtherLane: (task: number) => `Task #${task} stays as it is: another open lane works on it.`,
+      taskIfOpen: (task: number) => `Task #${task}, if still open, is paused, and no agent starts it again by itself.`,
+      taskStays: (task: number) => `Task #${task} stays as it is.`,
+      taskPaused: (task: number) => `Task #${task} is paused.`,
+      taskPausedOffAutopilot: (task: number) =>
+        `Task #${task} is paused and its agent auto-start is turned off, so no agent starts it again by itself.`,
+      taskOffAutopilot: (task: number) =>
+        `Task #${task} stays paused and its agent auto-start is turned off, so no agent starts it again by itself.`,
+      pullRequest: "An open pull request stays open. Dori neither merges nor closes it.",
+      merged: "If it is merged already, Dori finishes the task as usual instead of pausing it.",
+      work: "Work not committed or pushed stays in the lane's folder.",
+    },
     endingLane: "Ending...",
     endFailed: (reason: string) => `Could not end the lane: ${reason}`,
     endUnconfirmed: (detail: string) => `Could not confirm that the lane ended: ${detail}`,
+    laneEnded: "The lane ended. Its work is kept.",
     terminal: "Terminal",
     // The terminal's tab beside the conversation, which an open lane's panel shows first.
     terminalDebug: "Terminal (debug)",

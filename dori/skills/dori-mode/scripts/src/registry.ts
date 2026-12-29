@@ -227,6 +227,10 @@ export type Lane = {
 
 export const statusOf = (lane: Pick<Lane, "closedAt" | "status">): LaneStatus => (lane.closedAt ? "closed" : (lane.status ?? "working"));
 
+/** The Toodo task a lane shows under: its own, or for one that continues a closed lane for the owner, that lane's. */
+export const shownTask = (lane: Pick<Lane, "task" | "continues" | "parentTask">): number | undefined =>
+  lane.task ?? (lane.continues === undefined ? undefined : lane.parentTask);
+
 /** Driven by its owner, so no automatic input reaches it: a web-manual lane, or one the owner took over (ownerTakeover). */
 export const ownerDriven = (lane: Pick<Lane, "webManual" | "ownerTakeover">): boolean => lane.webManual === true || lane.ownerTakeover !== undefined;
 

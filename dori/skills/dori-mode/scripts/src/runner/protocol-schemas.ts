@@ -228,7 +228,8 @@ export const COMMAND_SCHEMAS = {
     key: req("string"), op: req({ enum: ["worktree-remove", "branch-delete", "remote-branch-delete", "fetch-branch", "worktree-add", "leftover-remove", "worktree-prune"] }), root: req("string"),
     path: opt("string"), branch: opt("string"), remote: opt("string"), sha: opt("string"), ref: opt("string"),
   }),
-  "lane.close": cmd({ key: req("string"), worktreeChecks: req("bool") }),
+  /** `keepOutput`: leave the lane's output directory (DORI_LANE_OUT), which nobody collected; an older runner ignores it. */
+  "lane.close": cmd({ key: req("string"), worktreeChecks: req("bool"), keepOutput: opt("bool") }),
   "lane.observe": cmd(laneKey),
   "wait.check": cmd({ waitId: req("string"), signal: req("string"), cwd: req("string") }),
   "job.run": cmd({

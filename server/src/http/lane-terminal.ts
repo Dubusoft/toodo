@@ -1,7 +1,7 @@
 // The owner-only web terminal of a lane: `POST /api/lanes/:key/terminal` reserves the lane's one writer (a lease and a
 // single-use ticket), `GET /api/lanes/:key/terminal` with the ticket attaches it and streams the terminal's output as
 // server-sent events, and `POST /api/lanes/:key/terminal/:id/actions` sends input, resizes, credits rendered output, or
-// closes. `POST /api/lanes/:key/end` closes a manual lane (`manual-lane.ts` opens one). A manual lane's writer (a
+// closes. `POST /api/lanes/:key/end` ends any open lane (`manual-lane.ts` opens manual ones). A manual lane's writer (a
 // `wm-<task>-<hex10>` key) needs the task its start linked still in progress on it. The writer of any other lane is the owner taking over an autopilot lane, which
 // no task links: the supervisor treats the lane as a web-manual one while that writer stays attached and hands it back
 // to its automatic flow once the writer detaches, and it alone decides whether the lane can be taken over.
@@ -29,6 +29,10 @@ import {
   LANE_TERMINAL_WINDOW_BYTES,
   LANE_WATCH_MAX,
   LANE_WATCH_SCROLL_MAX_LINES,
+  type LaneEnd,
+  type LaneEndCause,
+  type LaneEnded,
+  type LaneEndReply,
   type LaneTerminalAction,
   type LaneTerminalCloseReason,
   type LaneTerminalEvent,
@@ -39,8 +43,6 @@ import {
   type LaneTerminalRequest,
   type ManualLaneDiscard,
   type ManualLaneDiscardReply,
-  type ManualLaneEnd,
-  type ManualLaneEndReply,
   type ManualLaneStage,
   type ManualLaneStageReply,
 } from "../../../src/lib/api.ts";
@@ -49,19 +51,20 @@ import type {
   LaneSendReply, LaneSendRequest, LaneToolOutputReply, LaneToolOutputRequest,
 } from "../../../src/lib/lane-conversation.ts";
 import { isExpiredAt } from "../domain/device.ts";
-import { type Task, taskId } from "../domain/model.ts";
+import { type Task, type TaskId, taskId, type WorkspaceId } from "../domain/model.ts";
 import { listDevices } from "../storage/devices.ts";
+import type { Storage } from "../storage/storage.ts";
 import { json, text } from "../surface/auth.ts";
 import type { Caller } from "./auth.ts";
 import { keyTask } from "./manual-lane.ts";
 import type { Services } from "./services.ts";
 
-/** What the core asks the supervisor for manual lanes (the host's `SupervisorHost`); each call rejects when it cannot answer. */
+/** What the core asks the supervisor for lanes (the host's `SupervisorHost`); each call rejects when it cannot answer. */
 export type LaneBridge = {
   readonly stage: (request: ManualLaneStage) => Promise<ManualLaneStageReply>;
   readonly discard: (request: ManualLaneDiscard) => Promise<ManualLaneDiscardReply>;
-  readonly end: (request: ManualLaneEnd) => Promise<ManualLaneEndReply>;
-  readonly onEnded: (listener: (end: ManualLaneEnd, cause: "owner" | "exited") => void) => () => void;
+  readonly end: (request: LaneEnd) => Promise<LaneEndReply>;
+  readonly onEnded: (listener: (ended: LaneEnded, cause: LaneEndCause) => void) => () => void;
   readonly terminal: (request: LaneTerminalRequest) => Promise<LaneTerminalReply>;
   /** The newest window of an open lane's omo conversation, read on its runner (`lane-conversation.ts`). */
   readonly conversation: (request: LaneConversationRequest) => Promise<LaneConversationReply>;
@@ -216,6 +219,22 @@ type Lease = {
 const encoder = new TextEncoder();
 const event = (sent: LaneTerminalEvent): Uint8Array => encoder.encode(`event: ${sent.type}\ndata: ${JSON.stringify(sent)}\n\n`);
 
+/**
+ * Stops task `id` as lane `laneKey` it is linked to ended: a task still open is paused, and a wait on it that would put
+ * it back in progress ends. A lane its owner ended also takes the task off autopilot, so no executor starts it again
+ * until someone asks for it. Returns the task's workspace when the task changed.
+ */
+const stopEndedTask = (storage: Storage, id: TaskId, laneKey: string, cause: LaneEndCause): WorkspaceId | undefined => {
+  const linked = storage.getTask(id);
+  if (linked === null || linked.status === "done" || !linked.refs.includes(`lane:${laneKey}`)) return undefined;
+  const reason = cause === "owner" ? `Lane ended by owner: ${laneKey}` : `Lane agent exited: ${laneKey}`;
+  const found = linked.wait === null ? linked : storage.endTaskWait(id, reason);
+  const flagged = cause === "owner" && found.autopilotAt !== null;
+  if (flagged) storage.updateTask({ ...found, autopilotAt: null });
+  if (found.status !== "planned") storage.pauseTask(id, flagged ? `${reason}; autopilot turned off` : reason);
+  return linked.wait !== null || flagged || found.status !== "planned" ? found.workspaceId : undefined;
+};
+
 export class LaneRoutes {
   readonly #services: Services;
   readonly #bridge: LaneBridge | null;
@@ -227,45 +246,35 @@ export class LaneRoutes {
     this.#services = services;
     this.#bridge = bridge;
     this.#now = now;
-    bridge?.onEnded((end, cause) => this.#manualLaneEnded(end, cause));
+    bridge?.onEnded((ended, cause) => this.#laneEnded(ended, cause));
     // A task change can end a manual lane's link at once: a finished or paused task closes its writer.
     services.onChange(() => {
       for (const lease of this.#leases.values()) if (lease.attached) this.#recheck(lease);
     });
   }
 
-  /** `POST /api/lanes/:key/end`. A stale task ref never authorizes a close. */
-  async endManualLane(caller: Caller, reach: Reach, key: string, body: string | null): Promise<Response> {
+  /**
+   * `POST /api/lanes/:key/end`: the owner ends lane `key`, whatever opened it. The supervisor closes it and says so
+   * (`onEnded`) before it answers.
+   */
+  async endLane(caller: Caller, reach: Reach, key: string): Promise<Response> {
     const refusal = this.#refuse(caller, reach);
     if (refusal !== null) return refusal;
-    if (body === null) return text(413, `Toodo API: a manual lane end is at most ${LANE_OPEN_BODY_LIMIT} bytes.\n`, NO_STORE);
-    const parsed = parseJson(body);
-    const task = isObject(parsed) ? parsed.task : undefined;
-    if (typeof task !== "number" || !Number.isSafeInteger(task) || task <= 0)
-      return text(400, "Toodo API: the body is not a manual lane end: send { \"task\": <task id> }.\n", NO_STORE);
-    const found = this.#services.storage.getTask(taskId(task));
-    if (found === null) return text(404, `Toodo API: there is no task ${task}.\n`, NO_STORE);
-    if (keyTask(key) !== task || !found.refs.includes(`lane:${key}`))
-      return text(409, `Toodo API: task ${task} does not name this manual lane.\n`, NO_STORE);
     if (this.#bridge === null) return UNAVAILABLE();
-    const end = { task, laneKey: key };
-    let reply: ManualLaneEndReply;
-    try { reply = await this.#bridge.end(end); } catch { return UNAVAILABLE(); }
-    if (reply.outcome === "ended") this.#manualLaneEnded(end, "owner");
+    let reply: LaneEndReply;
+    try { reply = await this.#bridge.end({ laneKey: key }); } catch { return UNAVAILABLE(); }
+    audit(`end ${reply.outcome}`, { caller: callerName(caller), lane: key });
     return json(200, reply, NO_STORE);
   }
 
-  #manualLaneEnded({ task, laneKey }: ManualLaneEnd, cause: "owner" | "exited"): void {
+  /** Closes the ended lane's terminals, then stops the task that ends with it. */
+  #laneEnded({ laneKey, task }: LaneEnded, cause: LaneEndCause): void {
     for (const [ticket, held] of this.#tickets) if (held.laneKey === laneKey) this.#tickets.delete(ticket);
     // Deliver "ended" before tasksChanged can revoke a writer as an unlinked lane.
     for (const lease of this.#leases.values()) if (lease.laneKey === laneKey) this.#end(lease, "ended", true);
+    if (task === null) return;
     const { storage } = this.#services;
-    const workspace = storage.transaction(() => {
-      const found = storage.getTask(taskId(task));
-      if (found?.status !== "in_progress" || !found.refs.includes(`lane:${laneKey}`)) return undefined;
-      const reason = cause === "owner" ? "Web-manual lane ended by owner" : "Web-manual lane agent exited";
-      return storage.pauseTask(found.id, `${reason}: ${laneKey}`).workspaceId;
-    }, "immediate");
+    const workspace = storage.transaction(() => stopEndedTask(storage, taskId(task), laneKey, cause), "immediate");
     if (workspace !== undefined) this.#services.tasksChanged(workspace);
   }
 

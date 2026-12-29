@@ -19,7 +19,8 @@ import { laneLinks, sendReply, sendToClosedLane, withOwnerTexts } from "./lane-c
 import { sendToLane } from "./lane-send.ts";
 import { isLaneDirPath, type LaneLinks } from "../../../../../src/lib/lane-conversation.ts";
 import { errText } from "./line-text.ts";
-import { discardManualLane, endManualLane, startManualLane } from "./manual-start.ts";
+import { endLane } from "./lane-end.ts";
+import { discardManualLane, startManualLane } from "./manual-start.ts";
 import { Registry } from "./registry.ts";
 import { handleScheduleRequest } from "./schedule-admin.ts";
 import { realClock, run, setDefaultRunTimeout } from "./run.ts";
@@ -57,12 +58,9 @@ const handleLaneRequest = async (message: LaneHostToWorker): Promise<void> => {
       try { post({ type, id, reply: await discardManualLane(deps, message.request) }); }
       catch { post({ type, id, reply: { outcome: "unconfirmed", detail: "Manual lane discard could not be confirmed" } }); }
       return;
-    case "manual-end":
-      try {
-        const reply = await endManualLane(deps, message.request, "owner");
-        if (reply.outcome === "ended") terminals.endLane(message.request.laneKey);
-        post({ type, id, reply });
-      } catch { post({ type, id, reply: { outcome: "unconfirmed", detail: "Manual lane end could not be confirmed" } }); }
+    case "lane-end":
+      try { post({ type, id, reply: await endLane(deps, message.request.laneKey, "owner") }); }
+      catch { post({ type, id, reply: { outcome: "unconfirmed", detail: "The lane's end could not be confirmed" } }); }
       return;
     case "lane-terminal":
       try { post({ type, id, reply: await terminals.handle(message.request) }); }
@@ -180,7 +178,7 @@ self.addEventListener("message", (event: MessageEvent<HostToWorker | LaneHostToW
   }
   // The Toodo web app's scheduled-jobs panel, relayed by the host: applied to sources.json, which the next pass reads.
   else if (message.type === "schedules") void configured.then((config) => { post({ type: "schedules", id: message.id, reply: handleScheduleRequest(config.stateDir, config.displayTimeZone, message.request, Date.now()) }); });
-  else if (message.type === "manual-start" || message.type === "manual-discard" || message.type === "manual-end" || message.type === "lane-terminal" || message.type === "lane-conversation"
+  else if (message.type === "manual-start" || message.type === "manual-discard" || message.type === "lane-end" || message.type === "lane-terminal" || message.type === "lane-conversation"
     || message.type === "lane-tool-output" || message.type === "lane-dir" || message.type === "lane-send" || message.type === "lane-answer") {
     void handleLaneRequest(message);
   }
@@ -213,11 +211,11 @@ const registry = new Registry(config.stateDir);
 // No web terminal lease outlives the worker: an owner takeover a previous worker left recorded is over.
 for (const key of await clearOwnerTakeovers(registry, realClock.now())) console.error(`LANE_OWNER_RELEASED ${key} (supervisor restarted): automatic input resumes`);
 const context = leadContext(config, registry, "supervise", [], { values: {}, positionals: [] });
-const deps: Parameters<typeof endManualLane>[0] = {
+const deps: Parameters<typeof endLane>[0] = {
   ...context.deps,
-  manualLaneEnded: ({ task, laneKey }, cause) => {
+  laneEnded: ({ laneKey, task }, cause) => {
     terminals.endLane(laneKey);
-    post({ type: "manual-lane-ended", task, laneKey, cause });
+    post({ type: "lane-ended", laneKey, task, cause });
   },
 };
 const terminals = new WebTerminals({
@@ -225,7 +223,7 @@ const terminals = new WebTerminals({
   registry, ops: deps.ops, hcMachine: (runner) => readHcMachines(config.stateDir)[runner],
   // hc routes remote attachments through this same local core using machine/tN.
   connect: () => HcTerminalConnection.open({ hcPath: hcExecutable(), env: process.env }),
-  laneEnded: async (laneKey, task) => (await endManualLane(deps, { task, laneKey }, "exited")).outcome === "ended",
+  laneEnded: async (laneKey) => (await endLane(deps, laneKey, "exited")).outcome === "ended",
   post: (output) => { post({ type: "lane-terminal-output", output }); }, now: realClock.now,
 });
 if (controller.signal.aborted) terminals.closeAll();
