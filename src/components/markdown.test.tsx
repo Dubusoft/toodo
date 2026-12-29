@@ -121,6 +121,67 @@ describe("Markdown", () => {
     });
   });
 
+  describe("un-indented lines right after a list item", () => {
+    // What a reader sees from top to bottom: each block's tag and text, an ordered item's with the number written for it.
+    const blocksOf = (source: string, variant?: "chat") => {
+      const { container } = render(<Markdown source={source} variant={variant} />);
+      const textOf = (element: Element) => element.textContent.trim().replace(/\n+/g, "\n");
+      const describeBlock = (block: Element): unknown => {
+        if (!block.matches("ol, ul, blockquote")) return `${block.localName}: ${textOf(block)}`;
+        return [block.localName, ...[...block.children].map((child) => {
+          if (child.localName !== "li") return describeBlock(child);
+          const number = child.getAttribute("value") ?? (block as HTMLOListElement).start;
+          return block.localName === "ol" ? `${number}. ${textOf(child)}` : textOf(child);
+        })];
+      };
+      return [...container.firstElementChild!.children].map(describeBlock);
+    };
+
+    it("stand outside the list in a chat, between questions with numbered choices", () => {
+      const source = "Q1. Keep the old photos?\n1. Keep\n2. Leave out\nQ2. Where to start?\n1. Cover\n2. Index\nTell me both.";
+
+      expect(blocksOf(source, "chat")).toEqual([
+        "p: Q1. Keep the old photos?",
+        ["ol", "1. Keep", "2. Leave out"],
+        "p: Q2. Where to start?",
+        ["ol", "1. Cover", "2. Index"],
+        "p: Tell me both.",
+      ]);
+      expect(blocksOf(`> ${source.replaceAll("\n", "\n> ")}`, "chat")).toEqual([
+        ["blockquote", "p: Q1. Keep the old photos?", ["ol", "1. Keep", "2. Leave out"], "p: Q2. Where to start?",
+          ["ol", "1. Cover", "2. Index"], "p: Tell me both."],
+      ]);
+    });
+
+    it("leave a nested list, and the items after them keep their numbers", () => {
+      expect(blocksOf("3. a\n   - x\nAside with **bold**\nand more.\n4. b\n5. c", "chat")).toEqual([
+        ["ol", "3. a\nx"],
+        "p: Aside with bold\nand more.",
+        ["ol", "4. b", "5. c"],
+      ]);
+    });
+
+    it("start a new line after a hard break too", () => {
+      expect(blocksOf("- a  \nAside.", "chat")).toEqual([["ul", "a"], "p: Aside."]);
+    });
+
+    it.each([
+      ["an indented line", "1. a\n   more\n2. b\n more"],
+      ["a line indented to the outer item", "- a\n  - b\n  more"],
+      ["nested lists", "1. a\n   - x\n   - y\n2. b"],
+      ["a code block", "1. a\n   ```\n   1. x\n   Q\n   ```\n2. b\n\n```\n1. a\nQ\n```"],
+      ["a quote", "- > a\nmore\n\n> b\nmore"],
+    ])("change nothing for %s", (_, source) => {
+      const html = (variant?: "chat") => render(<Markdown source={source} variant={variant} />).container.innerHTML;
+
+      expect(html("chat")).toBe(html());
+    });
+
+    it("stay in the item outside a chat, where text may be wrapped at a fixed width", () => {
+      expect(blocksOf("- a sentence that\ngoes on")).toEqual([["ul", "a sentence that\ngoes on"]]);
+    });
+  });
+
   describe("document images", () => {
     const source = "![a](http://example.com/a.png)";
     afterEach(() => vi.unstubAllGlobals());
