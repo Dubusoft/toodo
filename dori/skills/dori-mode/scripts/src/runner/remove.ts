@@ -10,7 +10,7 @@ import { HC_RUNNER_TERMINAL, hcDetail } from "./install.ts";
 import { readRunnerEndpoints } from "./endpoints.ts";
 import { HUB_FILE, readRunnerRows } from "./hub.ts";
 import { readRunnerMachines } from "./machines.ts";
-import { WIN_KILL_RUNNER, WIN_TASK_NAME, WIN_TASK_PATH } from "./service.ts";
+import { WIN_RUNNER_FUNCTIONS } from "./service.ts";
 import { RUNNER_LAUNCHD_LABEL, RUNNER_UNIT } from "./unit-names.ts";
 import { stepper, type Progress } from "./steps.ts";
 
@@ -84,17 +84,16 @@ export const removeScript = (): string => [
   "",
 ].join("\n");
 
-const TASK = `-TaskPath '${WIN_TASK_PATH}' -TaskName '${WIN_TASK_NAME}'`;
-
 /** The Windows uninstall, as templates/uninstall.ps1 -Purge does it. */
 export const windowsRemoveScript = (): string => [
   "$ErrorActionPreference = 'Continue'",
-  `if (Get-ScheduledTask ${TASK} -ErrorAction SilentlyContinue) {`,
-  `  Stop-ScheduledTask ${TASK} -ErrorAction SilentlyContinue`,
-  `  Unregister-ScheduledTask ${TASK} -Confirm:$false`,
-  "}",
-  WIN_KILL_RUNNER,
   RUNNER_DIR_PS1,
+  WIN_RUNNER_FUNCTIONS,
+  "try {",
+  "  Stop-DoriRunner",
+  "  Invoke-DoriTask '/Query' -Try",
+  "  if ($LASTEXITCODE -eq 0) { Invoke-DoriTask '/Delete', '/F' }",
+  "} catch { [Console]::Error.WriteLine($_.Exception.Message); exit 1 }",
   "$L = Join-Path $R 'relay\\link.json'",
   "if (Test-Path -LiteralPath $L) {",
   "  $K = Get-Content -Raw -LiteralPath $L | ConvertFrom-Json",

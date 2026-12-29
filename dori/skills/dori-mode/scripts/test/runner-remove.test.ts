@@ -50,8 +50,7 @@ test("on a Windows worker the uninstall is an encoded PowerShell command that pu
   expect(calls[0]!.argv.at(-1)).toBe(encodedPowerShell(windowsRemoveScript()));
   expect(calls[0]!.opts?.stdin).toBeUndefined();
   const ps = windowsRemoveScript();
-  expect(ps).toContain("Unregister-ScheduledTask -TaskPath '\\dori\\' -TaskName 'dori-runner' -Confirm:$false");
-  expect(ps).toContain("taskkill.exe");
+  expect(ps.indexOf("Invoke-DoriTask '/Delete', '/F'")).toBeGreaterThan(ps.indexOf("\n  Stop-DoriRunner\n"));
   expect(ps).toContain("Remove-Item -LiteralPath $R -Recurse -Force");
 });
 
