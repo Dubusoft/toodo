@@ -6,6 +6,7 @@ import { treeDigest } from "../src/lane-file-contract.ts";
 import { join } from "node:path";
 import { routeReports } from "../src/lane-reports.ts";
 import { openLaneReports } from "../src/lane-report-store.ts";
+import { openLaneMessages } from "../src/lane-messages.ts";
 import type { Lane } from "../src/registry.ts";
 import type { Ran } from "../src/run.ts";
 import { Database } from "bun:sqlite";
@@ -179,19 +180,74 @@ test("one runner event stored twice (an evacuate import of an event that already
   expect(t.store.list({ lane: "lane-a" })).toHaveLength(1);
 });
 
-test("runner logs missing result once at receipt and still routes the done claim", async () => {
+test("an adopted runner lane without a file run can still claim done", async () => {
+  const t = await setup();
+  await t.deps.registry.patch("lane-a", { pane: "p7", resultBrief: { version: 1, criteria: [] } });
+  await acceptLaneEvent(t.hub, "worker-a", t.event("lane.report", { key: "lane-a", kind: "done", text: "ready" }));
+  await t.route();
+  const lane = await t.deps.registry.read("lane-a");
+  expect(lane?.status).toBe("done-claimed");
+  expect(lane?.claim?.resultSha).toBeUndefined();
+  expect(t.emitted).toEqual([]);
+});
+
+test("runner refuses missing results before routing and queues one system message per claim even on replay", async () => {
   const t = await setup(), run = { id: "00000000-0000-4000-8000-000000000001", requiredReport: false };
-  await t.deps.registry.patch("lane-a", { fileRun: run, pane: "p7", resultBrief: { version: 1, criteria: [] } });
+  await t.deps.registry.patch("lane-a", { fileRun: run, pane: "p7", resultBrief: { version: 1, criteria:
+    [1, 2].map((id) => ({ id, text: `Requirement ${id}`, kind: "manual", target: null })) } });
   const tree = { directories: [], files: [] };
   const files = { run, revision: 1, tree, sha256: treeDigest(tree) };
   const log = spyOn(console, "error").mockImplementation(() => {});
   try {
-    await acceptLaneEvent(t.hub, "worker-a", t.event("lane.report", { key: "lane-a", kind: "done", text: "done", files }));
+    const body = { key: "lane-a", kind: "done", text: "done" };
+    const frame = t.event("lane.report", { ...body, files });
+    await acceptLaneEvent(t.hub, "worker-a", frame);
     expect(log).toHaveBeenCalledWith(expect.stringContaining("LANE_RESULT_PROBLEM lane-a result.json"));
     await t.route();
-    expect(log).toHaveBeenCalledTimes(1);
-    expect((await t.deps.registry.read("lane-a"))?.status).toBe("done-claimed");
+    expect(log).toHaveBeenCalledTimes(3);
+    await acceptLaneEvent(t.hub, "worker-a", frame);
+    await acceptLaneEvent(t.hub, "worker-a", t.event("lane.report", body));
+    expect(t.store.list({ lane: "lane-a" })).toHaveLength(0);
+    expect((await t.deps.registry.read("lane-a"))?.claim).toBeUndefined();
+    const store = openLaneMessages(t.deps.config);
+    cleanups.push(() => store.close());
+    const messages = store.list({ lane: "lane-a" });
+    expect(messages).toHaveLength(2);
+    for (const m of messages) {
+      expect(m.state).toBe("queued");
+      expect(m.text).toStartWith("[system] done claim not recorded");
+      expect(m.text).toContain("fix result.json");
+      for (const id of [1, 2]) expect(m.text).toContain(`#${id}: add evidence or unverified`);
+    }
   } finally { log.mockRestore(); }
+});
+
+test("a runner can correct a partial result and claim once through the stored receipt", async () => {
+  const t = await setup(), run = FILES.run;
+  await t.deps.registry.patch("lane-a", { fileRun: run, pane: "p7", resultBrief: { version: 1, criteria:
+    [1, 2, 3].map((id) => ({ id, text: `Requirement ${id}`, kind: "manual", target: null })) } });
+  const send = (revision: number, ids: number[]) => {
+    const data = Buffer.from(JSON.stringify({ conclusion: "Done.", why: "Needed.", limits: "None.",
+      criteria: ids.map((id) => ({ id, evidence: `Test ${id} passed` })) }));
+    const tree = { directories: [], files: [{ path: "result.json", bytes: data.length, base64: data.toString("base64"),
+      sha256: createHash("sha256").update(data).digest("hex") }] };
+    return t.event("lane.report", { key: "lane-a", kind: "done", text: "ready", files: { run, revision, tree, sha256: treeDigest(tree) } });
+  };
+  await acceptLaneEvent(t.hub, "worker-a", send(1, [1]));
+  const store = openLaneMessages(t.deps.config);
+  cleanups.push(() => store.close());
+  const messages = store.list({ lane: "lane-a" });
+  expect(messages).toHaveLength(1);
+  for (const id of [2, 3]) expect(messages[0]?.text).toContain(`#${id}: add evidence or unverified`);
+  expect(t.store.list()).toHaveLength(0);
+  const fixed = send(2, [1, 2, 3]);
+  await acceptLaneEvent(t.hub, "worker-a", fixed);
+  await t.route();
+  const claimed = (await t.deps.registry.read("lane-a"))?.claim;
+  expect(claimed?.resultSha).toHaveLength(64);
+  await acceptLaneEvent(t.hub, "worker-a", fixed);
+  await t.route();
+  expect((await t.deps.registry.read("lane-a"))?.claim).toEqual(claimed);
 });
 
 test("durable managed binary bytes install before their report row and claim, with no runner query", async () => {

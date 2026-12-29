@@ -178,6 +178,26 @@ test("a lane its owner ends is recorded once: a finished task with its decisions
   expect(retrySessionRecord(h.deps, (await h.deps.registry.read(KEY))!).ok).toBe(false);
 });
 
+test("a recording lane writes only the conclusion on completion and keeps the details in progress", async () => {
+  const h = await setup();
+  const listed = h.toodo.add("Login");
+  const conclusion = "Login now keeps the session.";
+  await endLane(h.deps, KEY, "owner");
+  await h.step();
+  expect(h.starts()[0]?.briefText).toContain("conclusion");
+  await h.claim({ ...topic, conclusion }, { ...topic, conclusion, task: listed.id });
+  await h.step();
+  await h.step();
+  const saved = h.toodo.world.tasks[1]!;
+  expect(saved.completion).toBe(conclusion);
+  expect(listed.status).toBe("planned");
+  expect(listed.completion).toBeUndefined();
+  for (const task of [saved, listed]) {
+    expect(task.notes.map((n) => n.kind)).toEqual(["decision", "decision", "progress"]);
+    for (const text of [PULL, "The form keeps its session.", "What remains"]) expect(task.notes[2]?.body).toContain(text);
+  }
+});
+
 test("unfinished work is paused, and work of a listed task or of the lane's own task goes to that task's notes", async () => {
   const h = await setup();
   const listed = h.toodo.add("Login");

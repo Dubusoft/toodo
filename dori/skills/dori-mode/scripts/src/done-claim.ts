@@ -16,7 +16,7 @@ import type { LaneOps } from "./lane-ops.ts";
 import { deliverLaneMessage, queueSteering } from "./ci-follow.ts";
 import { openLaneMessages } from "./lane-messages.ts";
 import { checkLaneReportText, installLaneReports, validateLaneOutput, verifyLaneFileReceipt } from "./lane-files.ts";
-import { logLaneResult } from "./lane-result.ts";
+import { installedResult, resultRefusal, snapshotRefusal } from "./lane-result.ts";
 import { LaneFileError } from "./lane-file-contract.ts";
 import type { LaneFileReceipt } from "./runner/protocol.ts";
 import { readLane } from "./flow-io.ts";
@@ -88,27 +88,34 @@ export const claimBindings = async (ops: Pick<LaneOps, "inspect">, lane: Lane, g
  * `reportedAt` when the lane wrote that report.
  */
 export const claimDone = async (
-  deps: FlowDeps, lane: Lane, evidence: string, fileReceipt?: LaneFileReceipt, text?: string, reportedAt?: number,
+  deps: FlowDeps, lane: Lane, evidence: string, fileReceipt?: LaneFileReceipt, text?: string, reportedAt?: number, reportSeq?: number,
 ): Promise<string> => {
+  const refuse = async (reason: string): Promise<string> => {
+    await steerLane(deps, lane, "claim", `[system] done claim not recorded: ${reason}`,
+      reportSeq === undefined ? randomUUID() : `report-${reportSeq}`);
+    return reason;
+  };
   const stale = (): LaneFileError => new LaneFileError("LANE_REPORT_STALE", lane.key, "the report belongs to an older lane run; claim done again from the current lane");
   const options = { now: deps.clock.now, checkCurrent: () => deps.registry.read(lane.key),
     emit: deps.fileNote ?? ((_id: string, line: string) => console.error(line)) };
   const active = await deps.registry.read(lane.key);
   if ((lane.fileRun && !active?.fileRun) || (active?.fileRun && active.closedAt)) throw stale();
   if (active?.fileRun) {
+    lane = active;
     checkLaneReportText(lane.key, "", evidence);
     if (!fileReceipt) {
       const snapshot = await deps.ops.files(active);
+      if (active.resultBrief && (!snapshot || (snapshot.run.id === active.fileRun.id && !snapshot.tree.files.length))) {
+        return refuse(snapshotRefusal(active)!);
+      }
       if (!snapshot) throw new LaneFileError("LANE_REPORT_FILES_MISSING", lane.key, "this managed lane's done report has no file snapshot; claim done again through its runner");
       validateLaneOutput(lane.key, snapshot, active.fileRun);
+      const refused = snapshotRefusal(active, snapshot);
+      if (refused) return refuse(refused);
       fileReceipt = await installLaneReports(deps.config.stateDir, lane.key, snapshot, options);
-      logLaneResult(active, snapshot);
     }
-    lane = active;
   } else if (fileReceipt) {
     throw stale();
-  } else if (active && !active.closedAt && reportedAt === undefined) {
-    logLaneResult(active);
   }
   const admit = async (): Promise<string> => {
   // A repeated claim with the same evidence is the claim already recorded: it keeps that claim (and its single
@@ -118,7 +125,11 @@ export const claimDone = async (
   if (fileReceipt && (!recorded || recorded.closedAt || recorded.fileRun?.id !== fileReceipt.run.id))
     throw stale();
   const status = recorded ? statusOf(recorded) : undefined;
-  if (recorded?.claim && (status === "done-claimed" || status === "verified-done") && recorded.claim.evidence === evidence) {
+  // An adopted pane has no output channel. Admit the claim, but never infer a result from files on the lead.
+  const result = fileReceipt && lane.resultBrief && installedResult(deps.config.stateDir, lane, lane.resultBrief);
+  if (result?.problems.length) return refuse(resultRefusal(lane, result.problems));
+  if (recorded?.claim && (status === "done-claimed" || status === "verified-done") && recorded.claim.evidence === evidence
+    && recorded.claim.resultSha === result?.sha) {
     if (status === "done-claimed") await announceClaim(deps, recorded, recorded.claim);
     return `LANE_DONE_ALREADY_CLAIMED ${lane.key} ${recorded.claim.at} ${eventText(evidence)}`;
   }
@@ -142,6 +153,10 @@ export const claimDone = async (
     return refused;
   }
   const at = iso(deps.clock);
+  if (lane.resultBrief && result?.conclusionOnly && pulls.length) {
+    const full = installedResult(deps.config.stateDir, lane, lane.resultBrief, false);
+    if (full.problems.length) return refuse(resultRefusal(lane, full.problems));
+  }
   let closed = false;
   const claimed = await deps.registry.update(lane.key, (current) => {
     if (fileReceipt && (!current || current.closedAt || current.fileRun?.id !== fileReceipt.run.id))
@@ -151,6 +166,7 @@ export const claimDone = async (
     return withStatus(current ?? lane, "done-claimed", evidence, at, {
       claim: {
         at, id: randomUUID(), evidence, emitted: false, pulls, ...(text ? { text } : {}),
+        ...(result?.sha ? { resultSha: result.sha } : {}),
         ...(reportedAt !== undefined ? { reportedAt: new Date(reportedAt).toISOString() } : {}),
       },
     });

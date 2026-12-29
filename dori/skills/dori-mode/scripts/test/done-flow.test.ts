@@ -60,7 +60,7 @@ beforeEach(async () => {
 // Installed lane files sit beside the state dir (laneOutputDir), outside the test's own directory.
 afterEach(() => { rmSync(laneOutputDir(state.dir, "ap-12-1"), { recursive: true, force: true }); state.done(); });
 
-test("direct claims log missing fields without refusing, but ignore a pre-result brief", async () => {
+test("direct claims ignore a pre-result brief but refuse bad results before admitting repeated evidence", async () => {
   const d = depsFor(world, fakeClock(T0), join(state.dir, "state"));
   const run = { id: "00000000-0000-4000-8000-000000000001", requiredReport: false };
   const managed = { ...lane, fileRun: run };
@@ -72,8 +72,15 @@ test("direct claims log missing fields without refusing, but ignore a pre-result
   try {
     expect(await claimDone(d, managed, "same")).toStartWith("LANE_DONE_CLAIMED");
     expect(log).not.toHaveBeenCalled();
-    await d.registry.patch(lane.key, { resultBrief: { version: 1, criteria: [] } });
-    expect(await claimDone(d, managed, "same")).toStartWith("LANE_DONE_ALREADY_CLAIMED");
+    const prior = (await d.registry.read(lane.key))?.claim;
+    await d.registry.patch(lane.key, { resultBrief: { version: 1, criteria: [1, 2].map((id) =>
+      ({ id, text: `Requirement ${id}`, kind: "manual", target: null })) } });
+    livePane();
+    expect(await claimDone(d, managed, "same")).toStartWith("LANE_DONE_NOT_CLAIMED");
+    expect((await d.registry.read(lane.key))?.claim).toEqual(prior);
+    const messages = sent(world).filter((m) => m.startsWith("[system] done claim not recorded"));
+    expect(messages).toHaveLength(1);
+    for (const id of [1, 2]) expect(messages[0]).toContain(`#${id}: add evidence or unverified`);
     for (const key of ["conclusion", "why", "limits"]) expect(log).toHaveBeenCalledWith(expect.stringContaining(key));
   } finally { log.mockRestore(); }
 });

@@ -14,6 +14,8 @@ export type LaneMode = (typeof LANE_MODES)[number];
 
 export type LaneStatus = "working" | "paused" | "done-claimed" | "verified-done" | "not-done" | "closed";
 export type Claim = {
+  /** The installed result admitted with this claim. */
+  readonly resultSha?: string;
   readonly at: string;
   /** When the lane wrote the done report behind the claim, a few seconds before `at`. Absent for `dori claim-done`. */
   readonly reportedAt?: string;

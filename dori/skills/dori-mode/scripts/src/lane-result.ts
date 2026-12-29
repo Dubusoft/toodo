@@ -1,8 +1,12 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { isRecord } from "./guards.ts";
-import { LANE_NOT_ADOPTED_NAME } from "./lane-files.ts";
+import { hash } from "./lane-file-contract.ts";
+import { installedLaneFiles, laneOutputDir, LANE_NOT_ADOPTED_NAME } from "./lane-files.ts";
 import { secretKind } from "./redact.ts";
 import type { Lane } from "./registry.ts";
 import type { LaneOutputFiles } from "./runner/protocol.ts";
+import { hasPrSignal } from "./launch-footer.ts";
 
 export type ResultBrief = {
   readonly version: 1;
@@ -31,12 +35,15 @@ type Check = { problems: string[]; result?: LaneResult };
 
 /** Never quote submitted text or JSON parser errors: the diagnostic itself may be logged. */
 export const checkLaneResult = (raw: string | undefined, brief: ResultBrief, notAdopted = false): Check => {
-  if (raw === undefined) return { problems: [`Write $DORI_LANE_OUT/${RESULT} before claiming done.`] };
+  const invalid = (reason: string): Check => ({ problems: [reason, ...brief.criteria
+    .filter((c) => !notAdopted && c.kind === "manual")
+    .map((c) => `criterion #${c.id}: add evidence or unverified with the reason.`)] });
+  if (raw === undefined) return invalid(`Write $DORI_LANE_OUT/${RESULT} before claiming done.`);
   let value: unknown;
   try { value = JSON.parse(raw); } catch {
-    return { problems: [`Fix invalid JSON in ${RESULT}; use the object in the brief as a template.`] };
+    return invalid(`Fix invalid JSON in ${RESULT}; use the object in the brief as a template.`);
   }
-  if (!isRecord(value)) return { problems: [`Write ${RESULT} as a JSON object.`] };
+  if (!isRecord(value)) return invalid(`Write ${RESULT} as a JSON object.`);
   const problems: string[] = [];
   const text = (slot: string, input: unknown): string => {
     if (typeof input !== "string" || !input.trim()) {
@@ -108,12 +115,36 @@ export const checkLaneResult = (raw: string | undefined, brief: ResultBrief, not
   return problems.length ? { problems } : { problems, result };
 };
 
-/** Inspect the validated snapshot once, at receipt, not when replaying a stored receipt. Never gate admission. */
-export const logLaneResult = (lane: Lane, output?: LaneOutputFiles): void => {
+export const resultRefusal = (lane: Lane, problems: readonly string[]): string =>
+  `LANE_DONE_NOT_CLAIMED ${lane.key}: fix result.json and claim done again. ${problems.join(" ")}`;
+
+/** Only a missing branch PR can be replaced by not-adopted.md (done-close.ts noPrClose). */
+const canDecline = (lane: Lane, files: readonly { path: string }[] = []): boolean =>
+  files.some((f) => f.path === LANE_NOT_ADOPTED_NAME) && hasPrSignal(lane.done);
+
+/** Check before installation so a refused report cannot replace a pending claim's files. */
+export const snapshotRefusal = (lane: Lane, output?: LaneOutputFiles): string | undefined => {
   if (!lane.resultBrief) return;
   const files = output?.tree.files ?? [];
   const file = files.find((f) => f.path === RESULT);
   const raw = file && Buffer.from(file.base64, "base64").toString("utf8");
-  const check = checkLaneResult(raw, lane.resultBrief, files.some((f) => f.path === LANE_NOT_ADOPTED_NAME));
+  const check = checkLaneResult(raw, lane.resultBrief, canDecline(lane, files));
   for (const problem of check.problems) console.error(`LANE_RESULT_PROBLEM ${lane.key} ${RESULT}: ${problem}`);
+  if (check.problems.length) return resultRefusal(lane, check.problems);
+};
+
+/** Only receipt-owned, unchanged bytes count. A lead file of the same name is never a result. */
+export const installedResult = (stateDir: string, lane: Lane, brief: ResultBrief, notAdopted?: boolean) => {
+  const root = laneOutputDir(stateDir, lane.key);
+  const files = installedLaneFiles(root, lane.key);
+  const file = files?.find((f) => f.path === RESULT);
+  let raw: string | undefined;
+  if (file) {
+    try {
+      const bytes = readFileSync(join(root, file.installed));
+      if (hash(bytes) === file.sha256) raw = bytes.toString("utf8");
+    } catch { /* Missing at admission or close. */ }
+  }
+  const conclusionOnly = notAdopted ?? canDecline(lane, files);
+  return { ...checkLaneResult(raw, brief, conclusionOnly), sha: file?.sha256, conclusionOnly };
 };

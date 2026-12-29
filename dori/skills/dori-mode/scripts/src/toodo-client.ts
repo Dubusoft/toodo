@@ -388,7 +388,10 @@ export type ToodoTaskRecord = {
   /** Oldest first; `kind` is `progress`, `decision` or `blocker`. */
   readonly notes: readonly { readonly kind: string; readonly body: string }[];
   /** `state` is `pending`, `met` or `failed`; `text` is empty when toodo sent none. */
-  readonly criteria: readonly { readonly id: number; readonly text: string; readonly kind: string; readonly state: string; readonly evidence: string | null }[];
+  readonly criteria: readonly {
+    readonly id: number; readonly text: string; readonly kind: string; readonly target?: string | null;
+    readonly state: string; readonly evidence: string | null;
+  }[];
 };
 
 /** A confirmed write: `wrote` is false when the task already was in the wanted state and nothing was sent. */
@@ -412,12 +415,14 @@ const toTaskRecord = (reply: unknown): ToodoTaskRecord => {
   if (!Array.isArray(notes) || !notes.every((n) => isRecord(n) && typeof n.kind === "string" && typeof n.body === "string")) return bad(`unreadable notes (#${id})`);
   const criteria = raw.criteria ?? [];
   if (!Array.isArray(criteria) || !criteria.every((c) => isRecord(c) && isId(c.id) && typeof c.kind === "string" && typeof c.state === "string"
+    && (c.target == null || typeof c.target === "string")
     && (c.evidence === undefined || c.evidence === null || typeof c.evidence === "string"))) return bad(`unreadable criteria (#${id})`);
   return {
     id, status: raw.status as ToodoTask["status"], resolution: resolution as ToodoTask["resolution"], refs: refs as string[],
     notes: (notes as Record<string, unknown>[]).map((n) => ({ kind: n.kind as string, body: n.body as string })),
     criteria: (criteria as Record<string, unknown>[]).map((c) => ({
       id: c.id as number, text: typeof c.text === "string" ? c.text : "", kind: c.kind as string, state: c.state as string, evidence: (c.evidence as string | null | undefined) ?? null,
+      ...(typeof c.target === "string" ? { target: c.target } : {}),
     })),
   };
 };
@@ -644,9 +649,10 @@ export class ToodoWriter {
   private async write(
     id: number, written: (task: ToodoTaskRecord) => boolean, name: string,
     args: Record<string, unknown> | ((before: ToodoTaskRecord) => Record<string, unknown>),
+    allow?: (before: ToodoTaskRecord) => boolean,
   ): Promise<ToodoWrite> {
     const before = await this.read(id);
-    if (written(before)) return { wrote: false, task: before };
+    if (written(before) || (allow && !allow(before))) return { wrote: false, task: before };
     let failure: ToodoWriteFailed | undefined;
     try { await this.tool(name, typeof args === "function" ? args(before) : args); } catch (e) {
       if (!(e instanceof ToodoWriteFailed)) throw e;
@@ -708,20 +714,22 @@ export class ToodoWriter {
   }
 
   /** Checks a manual criterion with its evidence (`met` false unchecks it); already written when it shows that state and evidence. */
-  checkCriterion(taskId: number, criterionId: number, evidence: string, met = true): Promise<ToodoWrite> {
+  checkCriterion(taskId: number, criterionId: number, evidence: string, met = true,
+    allow?: (before: ToodoTaskRecord) => boolean): Promise<ToodoWrite> {
     const shown = evidence.trim();
     return this.write(taskId, (t) => {
       const c = t.criteria.find((x) => x.id === criterionId);
       return c !== undefined && (met ? c.state === "met" && c.evidence === shown : c.state === "pending");
-    }, "check_criterion", { task_id: taskId, criterion_id: criterionId, met, evidence: shown });
+    }, "check_criterion", { task_id: taskId, criterion_id: criterionId, met, evidence: shown }, allow);
   }
 
   /** Completes the task (`done`, `completed`) and appends `refs`; toodo refuses while a criterion is not met. */
-  completeTask(id: number, opts: { readonly note?: string; readonly refs?: readonly string[] } = {}): Promise<ToodoWrite> {
+  completeTask(id: number, opts: { readonly note?: string; readonly refs?: readonly string[];
+    readonly allow?: (before: ToodoTaskRecord) => boolean } = {}): Promise<ToodoWrite> {
     const refs = (opts.refs ?? []).map((r) => r.trim());
     return this.write(id, (t) => t.status === "done" && t.resolution === "completed" && hasRefs(t, refs), "complete_task", {
       id, refs, ...(opts.note === undefined ? {} : { note: opts.note }),
-    });
+    }, opts.allow);
   }
 
   /** Concludes the task not adopted (`done`, `not_adopted`) with its required note; already written when it reads so. */

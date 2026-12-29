@@ -40,7 +40,7 @@ export const writeTopic = async (config: ToodoClientConfig, workspace: number | 
   const mcp = new ToodoMcp(config);
   const writer = new ToodoWriter(config);
   const refs = [...topic.refs, `lane:${lane}`];
-  const { note, decisions, started, paused } = topic.text;
+  const { note, conclusion, decisions, started, paused } = topic.text;
   const decide = async (id: number): Promise<void> => {
     for (const decision of decisions) await writer.addProgressNote(id, decision, "decision");
   };
@@ -60,10 +60,8 @@ export const writeTopic = async (config: ToodoClientConfig, workspace: number | 
   if (task.notes.some((n) => n.body === note) && task.status === "planned") return id;
   await writer.startTask(id, { reason: started });
   await decide(id);
-  if (topic.finished) await writer.completeTask(id, { note });
-  else {
-    await writer.addProgressNote(id, note);
-    await writer.pause(id, paused);
-  }
+  if (!topic.finished || conclusion) await writer.addProgressNote(id, note);
+  if (topic.finished) await writer.completeTask(id, { note: conclusion ?? note });
+  else await writer.pause(id, paused);
   return id;
 };

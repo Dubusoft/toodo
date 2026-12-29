@@ -20,7 +20,7 @@ export const RUNNER_LANE_CLI = "~/.toodo/runner/bin/dori";
 const hasMergedSignal = (done: string): boolean => splitDone(done).some((part) => /^merged\s/i.test(part.trim()));
 
 /** Whether a `Done =` line names a `pr <repo> <branch>` signal. */
-const hasPrSignal = (done: string): boolean => splitDone(done).some((part) => {
+export const hasPrSignal = (done: string): boolean => splitDone(done).some((part) => {
   try { return parseSignal(part).kind === "pr"; } catch { return false; }
 });
 

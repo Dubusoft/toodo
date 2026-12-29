@@ -159,6 +159,9 @@ test("recovers a missing pane through its runner with persisted attempt and orig
   expect(control.attempted).toBe(1);
   expect(opsOf(world, "recover", "start", "close").map((e) => e.op)).toEqual(["recover"]);
   expect(await deps.registry.read(lane.key)).toMatchObject({ pane: "new:p1", tab: "new:t1", model: lane.model, brief: lane.brief, cwd: lane.cwd, openedAt: lane.openedAt, recoveryAttempts: 1, lastRecoveryAt: 0 });
+  const recovered = await deps.registry.read(lane.key);
+  expect(recovered?.fileRun).toBeDefined();
+  expect(recovered?.resultBrief).toBeUndefined();
   // A recovery is a lead event only: nothing is posted to the owner's thread for it.
   expect(world.calls.filter((call) => call[0] === "notify")).toEqual([]);
 });
