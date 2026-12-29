@@ -12,10 +12,10 @@ import { sharedQuotaLookup } from "./quota-cache.ts";
 import { ageText, type QuotaCacheNote } from "./quota-presentation.ts";
 import type { FlowDeps } from "./done-flow.ts";
 import { OPEN_STATES, type OperationState, type OperationStore, plan, settleOperation } from "./operations.ts";
-import { machinePin, planTask } from "./autopilot-plan.ts";
+import { machinePin, planTask, workspaceRepo } from "./autopilot-plan.ts";
 import { laneReportFile, missingLaneFiles } from "./lane-files.ts";
 import { hostSummary, machineHosts } from "./launch-service.ts";
-import { checkMachine, type WorkspaceHome } from "./placement.ts";
+import { checkMachine, type PlacementInput } from "./placement.ts";
 import { ToodoClient, ToodoUnreadable } from "./toodo-client.ts";
 import { replaceFileAtomic } from "./durable-write.ts";
 import { pendingBlockingDecisions, readDecisions } from "./decision-store.ts";
@@ -146,13 +146,17 @@ const hostTasks = (tasks: ReadonlyMap<number, ToodoTask>, ids: readonly number[]
   return { taskId, ...(machine ? { machine } : {}), ...(task ? { workspaceId: task.workspaceId } : {}) };
 });
 
-/** Each workspace's machine (WorkspaceHome) among `tasks`' workspaces; one that cannot be read, or names none, is left out. */
-const workspaceHomes = async (client: ToodoClient, tasks: readonly HostTask[]): Promise<Map<number, WorkspaceHome>> => {
+type WorkspacePlacement = Pick<PlacementInput, "home" | "repo">;
+
+/** The machine and the repo each of `tasks`' workspaces names; a workspace that cannot be read is left out. */
+const workspacePlacements = async (client: ToodoClient, tasks: readonly HostTask[]): Promise<Map<number, WorkspacePlacement>> => {
   const ids = [...new Set(tasks.flatMap((t) => (t.workspaceId === undefined ? [] : [t.workspaceId])))];
   const read = await Promise.all(ids.map(async (id) => { try { return await client.workspace(id); } catch { return undefined; } }));
   return new Map(ids.flatMap((id, i) => {
-    const machine = read[i]?.machine?.trim();
-    return machine ? [[id, { machine, repository: read[i]!.repository }] as const] : [];
+    const workspace = read[i];
+    if (!workspace) return [];
+    const machine = workspace.machine?.trim(), repo = workspaceRepo(workspace.repository);
+    return [[id, { ...(machine ? { home: { machine, repository: workspace.repository } } : {}), ...(repo ? { repo } : {}) }] as const];
   }));
 };
 
@@ -211,9 +215,10 @@ const QUOTA_PROBE_MS = 30_000;
 /**
  * JudgeDeps over the live world: toodo-server, the registry's open lanes, the Claude quota and the can-launch check of
  * every machine a task's launch may be placed on (launch-service's machineHosts, without recording a launch verdict).
- * `dori autopilot` and the supervisor's tick share it. A task carries no repo or checkout, so it is placed like a launch
- * without one, the way the executor launches it: its `machine:` pin, else its workspace's machine (resolvePlacement), else
- * placement.defaultMachine, then the fallback machines. A workspace that cannot be read places as if it named no machine.
+ * `dori autopilot` and the supervisor's tick share it. A task carries no Done line or checkout, so it is placed like
+ * a launch without one: its `machine:` pin, else its workspace's machine (resolvePlacement), else
+ * placement.defaultMachine, then the machines it may move to, which have its workspace's repository when that names
+ * one. A workspace that cannot be read places as if it named neither.
  */
 export const liveJudgeDeps = (flow: Pick<FlowDeps, "ops" | "config" | "registry" | "tunables" | "clock">, store: OperationStore): JudgeDeps => ({
   config: flow.config.autopilot, store, pauseFile: autopilotPausePath(flow.config.stateDir),
@@ -229,11 +234,10 @@ export const liveJudgeDeps = (flow: Pick<FlowDeps, "ops" | "config" | "registry"
     const { defaultMachine } = flow.config.placement;
     const probe = (machine: string) => within(PROBE_MS, async () => hostSummary(await checkMachine(flow.ops, flow.config, machine), flow.config.stateDir, flow.clock.now()), (why): HostSummary => ({ ok: false, reason: why }));
     try {
-      const homes = await within(PROBE_MS, () => workspaceHomes(new ToodoClient(flow.tunables.toodoEvents), tasks), () => new Map<number, WorkspaceHome>());
-      const inputs = tasks.map((t) => {
-        const home = t.workspaceId === undefined ? undefined : homes.get(t.workspaceId);
-        return { done: "", ...(t.machine ? { machine: t.machine } : {}), ...(home ? { home } : {}) };
-      });
+      const workspaces = await within(PROBE_MS, () => workspacePlacements(new ToodoClient(flow.tunables.toodoEvents), tasks), () => new Map<number, WorkspacePlacement>());
+      const inputs = tasks.map((t): PlacementInput => ({
+        done: "", ...(t.machine ? { machine: t.machine } : {}), ...(t.workspaceId === undefined ? {} : workspaces.get(t.workspaceId)),
+      }));
       const found = await machineHosts(flow, inputs, probe);
       return { defaultMachine, machines: found.machines, targets: new Map(tasks.map((t, i) => [t.taskId, found.targets[i]!])) };
     } catch (e) {

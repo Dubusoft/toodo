@@ -113,7 +113,7 @@ export const laneMachines = async (deps: ManualStartDeps, request: LaneMachinesR
   return await Promise.all(request.workspaces.map(async (workspace) => {
     const key = `ws-${workspace.id}`, repo = workspaceRepo(workspace.repository);
     const place = (picked?: string) =>
-      placeLaunch(cached, { kind: "manual", key, title: key, brief: "", done: "", manualRequest: "", workspace: workspace.id, ...workspacePlacement(workspace, picked) });
+      placeLaunch(cached, { kind: "manual", key, title: key, brief: "", done: "", manualRequest: "", workspace: workspace.id, ...(repo ? { repo } : {}), ...workspacePlacement(workspace, picked) });
     const blocked = async (label: string): Promise<LaneMachineBlock | null> => {
       const { machine, plan: { check } } = await place(label);
       const detail = check.verdict.reasons.join(" | ");
@@ -197,12 +197,12 @@ export const startManualLane = async (deps: ManualStartDeps, stage: ManualLaneSt
     const brief = join(deps.config.stateDir, "manual", key, "brief.md");
     mkdirSync(dirname(brief), { recursive: true });
     writeFileSync(brief, task === undefined ? workspaceBrief(id, wanted.title) : manualBrief(task, wanted.title), { mode: 0o600 });
+    const repo = workspaceRepo(wanted.repository);
     const input: ManualLaunch = {
-      kind: "manual", title: wanted.title, brief, done: "", thread: "none", manualRequest: requestId, ...target,
+      kind: "manual", title: wanted.title, brief, done: "", thread: "none", manualRequest: requestId, ...target, ...(repo ? { repo } : {}),
       // A task launch reads its workspace's machine itself (placeLaunch).
       ...(task === undefined ? workspacePlacement(wanted, picked) : {}),
     };
-    const repo = workspaceRepo(wanted.repository);
     let outcome: LaunchOutcome;
     let made: { readonly path: string; readonly checkout: string; readonly line: string } | undefined;
     let placed: PlacedLaunch | undefined;

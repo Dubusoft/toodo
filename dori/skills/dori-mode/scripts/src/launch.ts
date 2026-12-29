@@ -107,6 +107,8 @@ export type ManualLaunch = LaunchCommon & {
   readonly task?: number;
   readonly workspace?: number;
   readonly home?: WorkspaceHome;
+  /** The workspace's repository, which the lane's worktree is made of; its Done line is empty. */
+  readonly repo?: string;
   readonly brief: string;
   /** The ManualLaneStage request id. */
   readonly manualRequest: string;

@@ -7,7 +7,7 @@ import { runnerWorktreeRoot } from "./runner/hub.ts";
 import { doneRepos } from "./signals.ts";
 import { readRepoFacts, repoBase } from "./repo-facts.ts";
 import {
-  checkMachine, type LaunchPlan, LOCAL_MACHINE, type MachineCheck, type PlacementInput, placementTargets, planLaunch, resolvePlacement,
+  checkMachine, checkoutOf, type LaunchPlan, LOCAL_MACHINE, type MachineCheck, type PlacementInput, placementTargets, planLaunch,
   type RunnerPlacement, runnerPlacements, type WorkspaceHome,
 } from "./placement.ts";
 import { ToodoClient } from "./toodo-client.ts";
@@ -137,7 +137,7 @@ export const placeLaunch = async (
   const { home, note } = task === undefined || !read ? {} : workspaceHome(task, read);
   const { refusal, warning } = task === undefined || !read ? {} : taskRepoCheck(input, task, read, worktree);
   if (refusal) throw new LaunchError(refusal);
-  const plan = await planLaunch({ ...input, ...(home ? { home } : {}) }, config.placement, async (machine) => {
+  const plan = await planLaunch({ ...input, ...(home ? { home } : {}), ...(worktree ? { repo: worktree } : {}) }, config.placement, async (machine) => {
     const check = await checkMachine(deps.ops, config, machine);
     if (!check.verdict.ok) return check;
     const refusal = launchReview(input) ? await reviewRefusal(deps.ops, machine) : undefined;
@@ -187,11 +187,9 @@ export class WorktreePlaceError extends LaunchError {
  * or detected, and the runner's worktree root (for this host, config.worktreeRoot while its runner reported none).
  */
 export const worktreePlace = async (deps: Pick<FlowDeps, "config" | "runnerWorktreeRoot">, key: string, machine: string | undefined, repo: string): Promise<{ readonly checkout: string; readonly root: string }> => {
-  const name = repo.split("/").pop()?.toLowerCase() ?? "";
   const label = machineRunner(machine);
   const report = (await placementReports(deps.config.stateDir)).find((r) => r.machine === label);
-  const matches = (found: string): boolean => repo.includes("/") ? found.toLowerCase() === repo.toLowerCase() : found.split("/").pop()?.toLowerCase() === name;
-  const checkout = [...(report?.declared ?? []), ...(report?.detected ?? [])].find((e) => matches(e.repo))?.path;
+  const checkout = report && checkoutOf(report, repo);
   if (!checkout) throw new WorktreePlaceError("checkout", `LAUNCH_WORKTREE_NO_CHECKOUT ${key}: the runner on machine ${label} declares or detects no checkout of ${repo} (dori placement lists them)`);
   const reported = (deps.runnerWorktreeRoot ?? ((l) => runnerWorktreeRoot(deps.config.stateDir, l)))(label);
   const root = (reported || (machine ? undefined : deps.config.worktreeRoot) || "").replace(/[\\/]+$/, "");
@@ -312,7 +310,7 @@ export const machineHosts = async (
 ): Promise<MachineHosts> => {
   const { placement } = deps.config;
   const reports = await placementReports(deps.config.stateDir);
-  const targets = inputs.map((input) => placementTargets(resolvePlacement(input, placement, reports), placement));
+  const targets = inputs.map((input) => placementTargets(input, placement, reports));
   const names = [...new Set(targets.flat())];
   const summaries = await Promise.all(names.map(check));
   return { defaultMachine: placement.defaultMachine, machines: new Map(names.map((m, i) => [m, summaries[i]!])), targets };
