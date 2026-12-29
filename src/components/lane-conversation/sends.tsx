@@ -15,6 +15,7 @@ import { type TaskId } from "@/lib/bindings";
 import { errorMessage } from "@/lib/error-messages";
 import { useMessages } from "@/lib/i18n";
 import {
+  type LaneCommandRun,
   type LaneContinuation,
   type LaneContinueRefusal,
   type LaneConversationEntry,
@@ -32,11 +33,13 @@ const COPY_START = 80;
 
 /**
  * Whether `entry` is the lane's copy of `text`, a text the owner sent it: a message the lane received that holds the
- * text under the line Dori puts above it, or, cut short (`truncated`), holds the text from its start up to the cut.
+ * text under the line Dori puts above it, or, cut short (`truncated`), holds the text from its start up to the cut. A
+ * skill's command shows there as the words after its name.
  */
 export function isCopyOf(entry: LaneConversationEntry, text: string): boolean {
   if (entry.kind !== "user") return false;
   if (entry.text.includes(text)) return true;
+  if (entry.text.trim() === /^\/skill:\S+\s+([\s\S]+)$/.exec(text)?.[1]) return true;
   const start = entry.truncated === true ? entry.text.indexOf(text.slice(0, COPY_START)) : -1;
   return start !== -1 && text.startsWith(entry.text.slice(start));
 }
@@ -87,10 +90,10 @@ export function useLaneSends(laneKey: string): LaneSends {
     changeKeptTexts(laneKey, change);
     show(change);
   };
-  const settle = (clientId: string, delivery: Sent["delivery"], to?: string) =>
+  const settle = (clientId: string, delivery: Sent["delivery"], to?: string, command?: LaneCommandRun) =>
     update((current) =>
       current.map((message) =>
-        message.clientId === clientId ? { ...message, delivery, ...(to === undefined ? {} : { laneKey: to }) } : message,
+        message.clientId === clientId ? { ...message, delivery, command, ...(to === undefined ? {} : { laneKey: to }) } : message,
       ),
     );
   // The closed lane's read says from now on that the new lane starts, so that a failure it read of an earlier start is
@@ -109,6 +112,7 @@ export function useLaneSends(laneKey: string): LaneSends {
     deliveries.current = deliveries.current.then(async () => {
       let delivery: Sent["delivery"];
       let to: string | undefined;
+      let command: LaneCommandRun | undefined;
       try {
         const reply = await sendLaneMessage(laneKey, text, clientId);
         delivery = reply.ok
@@ -118,12 +122,12 @@ export function useLaneSends(laneKey: string): LaneSends {
             : isContinueRefusal(reply.code)
               ? { code: "not-continued", why: reply.code, reason: reply.error }
               : { code: "failed", reason: reply.error };
-        if (reply.ok) to = reply.laneKey;
+        if (reply.ok) ({ laneKey: to, command } = reply);
         if (reply.ok && reply.delivery === "starting" && to !== undefined) await startsIn(to);
       } catch (error) {
         delivery = { code: "failed", reason: errorMessage(error instanceof Error ? error : new Error(String(error)), m) };
       }
-      settle(clientId, delivery, to);
+      settle(clientId, delivery, to, command);
       if (typeof delivery !== "object" && to === undefined) {
         void queryClient.refetchQueries({ queryKey: ["lane-conversation", laneKey], exact: true, type: "active" });
       }
@@ -135,7 +139,8 @@ export function useLaneSends(laneKey: string): LaneSends {
       const message: SentText = { clientId: randomId(), text, delivery: "sending", seen: new Set(seen) };
       const key = ++keys.current;
       keepSentText(laneKey, message);
-      show((current) => [...current, { ...message, key }]);
+      // What became of an earlier command was read by now, and nothing in the conversation replaces it.
+      show((current) => [...current.filter(({ command }) => command === undefined), { ...message, key }]);
       deliver(message.clientId, text);
     },
     retry: (key) => {
@@ -166,17 +171,20 @@ export function useLaneSends(laneKey: string): LaneSends {
  * colour then. It shows as soon as it is sent and says it is sending until the copy comes, and that it is not confirmed
  * when it is not known whether the lane took it. One the lane refused or that did not reach it says why. Both offer a
  * retry that sends it again (`onRetry`), which types nothing twice. A text sent from a closed lane says that a new lane
- * starts for it, then which lane took it (`laneKey`), with a button that opens that lane.
+ * starts for it, then which lane took it (`laneKey`), with a button that opens that lane. One that ran as a command of
+ * the lane says what became of it (`command`), with what the command said.
  */
 export function SentMessage({
   text,
   delivery,
   laneKey,
+  command,
   onRetry,
 }: {
   text: string;
   delivery: Sent["delivery"];
   laneKey?: string;
+  command?: LaneCommandRun;
   onRetry: () => void;
 }) {
   const m = useMessages();
@@ -199,7 +207,16 @@ export function SentMessage({
         metadata={
           <ChatMessageMetadata
             footer={
-              refusal === null ? (
+              command !== undefined ? (
+                <span role="status" className="flex min-w-0 flex-col gap-1">
+                  {command.output !== undefined && (
+                    <span className="max-h-60 overflow-y-auto text-start whitespace-pre-wrap wrap-anywhere">{command.output}</span>
+                  )}
+                  {(command.outcome !== "ran" || command.output === undefined) && (
+                    <span className="break-words-keep">{t.commandOutcome[command.outcome]}</span>
+                  )}
+                </span>
+              ) : refusal === null ? (
                 delivery === "unconfirmed" ? (
                   <span className="flex flex-wrap items-center gap-1">
                     {t.notConfirmed}

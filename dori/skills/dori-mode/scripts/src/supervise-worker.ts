@@ -126,6 +126,21 @@ const handleLaneRequest = async (message: LaneHostToWorker): Promise<void> => {
       }
       return;
     }
+    case "lane-commands": {
+      // The commands of the lane's omo for the composer's `/` menu, asked of its runner on each request, never kept.
+      const { laneKey } = message.request;
+      try {
+        const lane = (await deps.registry.open()).find((l) => l.key === laneKey);
+        if (!lane) { post({ type, id, reply: { ok: false, code: "not-found", error: `No open lane ${laneKey}` } }); return; }
+        post({ type, id, reply: { ok: true, commands: await deps.ops.commands(lane) } });
+      } catch (e) {
+        const error = errText(e);
+        const code = e instanceof LaneOpsError && e.code === "RUNNER_COMMANDS_UNSUPPORTED" ? "unsupported"
+          : error.includes("RUNNER_LANE_NO_BRIDGE") ? "no-bridge" : "unavailable";
+        post({ type, id, reply: { ok: false, code, error } });
+      }
+      return;
+    }
     case "lane-file":
       try { post({ type, id, reply: await attachOwnerFile(deps, message.request) }); }
       catch (e) { post({ type, id, reply: { ok: false, code: "unavailable", error: errText(e) } }); }
@@ -184,7 +199,7 @@ self.addEventListener("message", (event: MessageEvent<HostToWorker | LaneHostToW
   // The Toodo web app's scheduled-jobs panel, relayed by the host: applied to sources.json, which the next pass reads.
   else if (message.type === "schedules") void configured.then((config) => { post({ type: "schedules", id: message.id, reply: handleScheduleRequest(config.stateDir, config.displayTimeZone, message.request, Date.now()) }); });
   else if (message.type === "manual-start" || message.type === "manual-discard" || message.type === "lane-end" || message.type === "lane-terminal" || message.type === "lane-conversation"
-    || message.type === "lane-tool-output" || message.type === "lane-dir" || message.type === "lane-file" || message.type === "lane-send" || message.type === "lane-answer") {
+    || message.type === "lane-tool-output" || message.type === "lane-dir" || message.type === "lane-commands" || message.type === "lane-file" || message.type === "lane-send" || message.type === "lane-answer") {
     void handleLaneRequest(message);
   }
   // The web app's order for a period's summary: spooled, so the next pass wakes the lead with it.

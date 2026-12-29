@@ -1,4 +1,4 @@
-import { type LaneContinueRefusal } from "@/lib/lane-conversation";
+import { type LaneCommandRun, type LaneContinueRefusal } from "@/lib/lane-conversation";
 
 /**
  * The texts the owner sent a lane from its conversation that the lane is not known to have taken, kept per lane in
@@ -31,6 +31,8 @@ export type SentText = {
   readonly delivery: "sending" | "starting" | "delivered" | "unconfirmed" | Refusal;
   /** The lane that continues this closed one, which the text went to. */
   readonly laneKey?: string;
+  /** What became of a `delivered` text that ran as one of the lane's commands, of which the lane shows no copy. */
+  readonly command?: LaneCommandRun;
 };
 
 /** A change to a lane's sent texts, made alike to those shown and to those kept. */

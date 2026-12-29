@@ -204,10 +204,12 @@ export const COMMAND_SCHEMAS = {
    * dismisses the call, then sends `text` as without `answer`.
    * `owner` only to a runner that announced LANE_OWNER_INPUT_FEATURE: the owner wrote `text` in the lane's
    * conversation, so a web-manual lane takes it.
+   * `command` only to a runner that announced LANE_COMMANDS_FEATURE: when `text` names a command of the lane's omo, it
+   * runs as that command (`command` in the result); any other text is sent as without the field.
    */
   "lane.send": cmd({
     key: req("string"), text: req("string"), verify: req("bool"), mode: opt({ enum: ["verified", "guarded"] }), refuseWhileAsking: opt("bool"),
-    rpcOnly: opt("bool"), owner: opt("bool"),
+    rpcOnly: opt("bool"), owner: opt("bool"), command: opt("bool"),
     answer: opt({ object: {
       questions: req("string[]"), answers: req({ list: { id: req("string"), selected: req("string[]") } }), cancelled: opt("bool"),
     } }),
@@ -368,6 +370,8 @@ const QUERY_SCHEMAS = {
   "q.lane.tool-output": query({ key: req("string"), entry: req("string"), line: opt("int") }),
   /** With LANE_DIR_FEATURE: folder `path` ("" for itself) of lane `key`'s working folder, on the runner's host. */
   "q.lane.dir": query({ key: req("string"), path: req("string") }),
+  /** With LANE_COMMANDS_FEATURE: the commands the omo of lane `key` offers, as its bridge lists them. */
+  "q.lane.commands": query({ key: req("string") }),
   /** The state and log so far of the runner's tool job `job` (`tool.job`). */
   "q.tool.job": query({ job: req("string") }),
   /**

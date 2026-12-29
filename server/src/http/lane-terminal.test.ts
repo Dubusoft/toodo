@@ -68,6 +68,7 @@ class FakeLanes {
       return this.terminalReply(request);
     },
     conversation: async () => ({ ok: false, code: "unsupported", error: "the lane's runner cannot read conversations" }),
+    commands: async () => ({ ok: false, code: "unsupported", error: "the lane's runner cannot list commands" }),
     toolOutput: async () => ({ ok: false, code: "unavailable", error: "the terminal tests read no tool output" }),
     dir: async () => ({ ok: false, code: "unavailable", error: "the terminal tests read no folder" }),
     file: async () => ({ ok: false, code: "unavailable", error: "the terminal tests attach no file" }),

@@ -23,6 +23,7 @@ const recording = (answers: {
   readonly older?: (label: string) => boolean;
   readonly promptAnswer?: (label: string) => boolean;
   readonly dir?: (label: string) => boolean;
+  readonly commands?: (label: string) => boolean;
   readonly toolOutput?: (label: string) => boolean;
 } = {}): RunnerCall & { readonly seen: Invocation[] } => {
   const seen: Invocation[] = [];
@@ -47,6 +48,7 @@ const recording = (answers: {
     lanePromptAnswerSupported: (label) => answers.promptAnswer?.(label) ?? true,
     laneToolOutputSupported: (label) => answers.toolOutput?.(label) ?? true,
     laneDirSupported: (label) => answers.dir?.(label) ?? true,
+    laneCommandsSupported: (label) => answers.commands?.(label) ?? true,
   };
 };
 
@@ -84,6 +86,7 @@ const DAG = {
   }],
 };
 
+const COMMANDS = [{ name: "goal", description: "Set the goal" }, { name: "todo" }];
 const DIR = { entries: [{ name: "src", dir: true as const }, { name: "README.md" }], more: false };
 const CONVERSATION = {
   entries: [
@@ -137,6 +140,7 @@ const ALL = {
     "q.lane.sessions": () => ({ sessions: [{ session: "01a2532f", at: 5 }] }),
     "q.lane.tool-output": () => ({ output: "built" }),
     "q.lane.dir": () => DIR,
+    "q.lane.commands": () => ({ commands: COMMANDS }),
     "q.tool.job": () => TOOL_JOB,
     "q.omo.config": () => OMO_VIEW,
     "q.lane.web-terminal": () => WEB_TERMINAL,
@@ -177,6 +181,7 @@ describe("laneOps: one runner call per method", () => {
     ["toolOutput", (o) => o.toolOutput(remote, "0123456789abcdef", 7),
       { fn: "query", label: "box", type: "q.lane.tool-output", body: { key: "far", entry: "0123456789abcdef", line: 7 } }, { output: "built" }],
     ["dir", (o) => o.dir(remote, "src"), { fn: "query", label: "box", type: "q.lane.dir", body: { key: "far", path: "src" } }, DIR],
+    ["commands", (o) => o.commands(remote), { fn: "query", label: "box", type: "q.lane.commands", body: { key: "far" } }, COMMANDS],
     ["send", (o) => o.send(remote, "hi", { mode: "guarded", refuseWhileAsking: true, inputCheck: false, cmdId: "op:9" }),
       { fn: "call", label: "box", type: "lane.send", body: { key: "far", text: "hi", verify: false, mode: "guarded", refuseWhileAsking: true }, opts: { cmdId: "op:9" } }, "delivered"],
     ["answer", (o) => o.answer(remote, { question: "k1", option: 1 }), { fn: "call", label: "box", type: "lane.answer", body: { key: "far", question: "k1", option: 1 } },
@@ -348,6 +353,16 @@ describe("laneOps routing", () => {
     for (const value of [{ entries: [{ name: "a", dir: false }], more: false }, { entries: [], more: false, extra: 1 }, { entries: [] }]) {
       const call = recording({ queries: { "q.lane.dir": () => value } });
       await expect(laneOps(call, clock()).dir(remote, "")).rejects.toThrow("malformed q.result q.lane.dir");
+    }
+  });
+
+  test("commands are refused unsupported without the runner's feature, and a malformed list is rejected", async () => {
+    const unsupported = recording({ commands: () => false });
+    await expect(laneOps(unsupported, clock()).commands(remote)).rejects.toThrow(/^RUNNER_COMMANDS_UNSUPPORTED runner=box the runner does not announce/);
+    expect(unsupported.seen).toEqual([]);
+    for (const value of [{ commands: [{ name: "" }] }, { commands: [{ name: "goal", path: "/x" }] }, {}]) {
+      const call = recording({ queries: { "q.lane.commands": () => value } });
+      await expect(laneOps(call, clock()).commands(remote)).rejects.toThrow("malformed q.result q.lane.commands");
     }
   });
 

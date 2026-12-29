@@ -398,7 +398,9 @@ export const sweepContinuations = async (deps: FlowDeps): Promise<string[]> => {
 };
 
 export const sendReply = (sent: LaneSendResult): LaneSendReply =>
-  sent.ok ? { ok: true, delivery: sent.delivery ?? "delivered" } : { ok: false, code: sent.refusal ?? "unavailable", error: sent.line };
+  sent.ok
+    ? { ok: true, delivery: sent.delivery ?? "delivered", ...(sent.command ? { command: sent.command } : {}) }
+    : { ok: false, code: sent.refusal ?? "unavailable", error: sent.line };
 
 /**
  * The owner's text to closed lane `closed`: recorded, and answered `starting` while the one lane that continues it

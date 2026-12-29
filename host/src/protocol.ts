@@ -5,7 +5,7 @@ import type {
   ServerUpdateStatus,
 } from "../../src/lib/api.ts";
 import type {
-  LaneAnswerReply, LaneAnswerRequest, LaneConversationReply, LaneConversationRequest, LaneDirReply, LaneDirRequest, LaneFileReply, LaneFileRequest,
+  LaneAnswerReply, LaneAnswerRequest, LaneCommandsReply, LaneCommandsRequest, LaneConversationReply, LaneConversationRequest, LaneDirReply, LaneDirRequest, LaneFileReply, LaneFileRequest,
   LaneSendReply, LaneSendRequest, LaneToolOutputReply, LaneToolOutputRequest,
 } from "../../src/lib/lane-conversation.ts";
 import type { MachineJob, MachineReply, MachineRequest } from "../../src/lib/machines.ts";
@@ -53,6 +53,7 @@ export type LaneHostToWorker =
   | { readonly type: "lane-conversation"; readonly id: number; readonly request: LaneConversationRequest }
   | { readonly type: "lane-tool-output"; readonly id: number; readonly request: LaneToolOutputRequest }
   | { readonly type: "lane-dir"; readonly id: number; readonly request: LaneDirRequest }
+  | { readonly type: "lane-commands"; readonly id: number; readonly request: LaneCommandsRequest }
   | { readonly type: "lane-file"; readonly id: number; readonly request: LaneFileRequest }
   | { readonly type: "lane-send"; readonly id: number; readonly request: LaneSendRequest }
   | { readonly type: "lane-answer"; readonly id: number; readonly request: LaneAnswerRequest };
@@ -80,6 +81,7 @@ export type WorkerToHost =
   | { readonly type: "lane-conversation"; readonly id: number; readonly reply: LaneConversationReply }
   | { readonly type: "lane-tool-output"; readonly id: number; readonly reply: LaneToolOutputReply }
   | { readonly type: "lane-dir"; readonly id: number; readonly reply: LaneDirReply }
+  | { readonly type: "lane-commands"; readonly id: number; readonly reply: LaneCommandsReply }
   | { readonly type: "lane-file"; readonly id: number; readonly reply: LaneFileReply }
   | { readonly type: "lane-send"; readonly id: number; readonly reply: LaneSendReply }
   | { readonly type: "lane-answer"; readonly id: number; readonly reply: LaneAnswerReply }

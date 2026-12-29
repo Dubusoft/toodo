@@ -4,10 +4,12 @@
  * (`src/lib/lane-conversation.ts`), signed in as the scheduled jobs panel's calls are. It answers the question prompt
  * the lane shows with `POST /api/supervisor/lanes/<key>/answer` the same way, reads what one tool call put out, as its
  * row is unfolded, with `GET /api/supervisor/lanes/<key>/tool-output`, and lists a folder of the lane's working
- * folder for the composer's `@` menu with `GET /api/supervisor/lanes/<key>/dir?path=<path>`.
+ * folder for the composer's `@` menu with `GET /api/supervisor/lanes/<key>/dir?path=<path>` and the commands the
+ * lane's agent takes for its `/` menu with `GET /api/supervisor/lanes/<key>/commands`.
  */
 import {
   laneAnswerPath,
+  laneCommandsPath,
   laneConversationPath,
   laneDirPath,
   laneFilesPath,
@@ -15,6 +17,7 @@ import {
   laneToolOutputPath,
   type LaneAnswerReply,
   type LaneAnswerRequest,
+  type LaneCommandsReply,
   type LaneConversationReply,
   type LaneDirReply,
   type LaneFileReply,
@@ -68,6 +71,10 @@ const isDirReply = (body: unknown): body is LaneDirReply =>
       "entries" in answer.dir &&
       Array.isArray(answer.dir.entries),
   );
+
+/** Whether `body` reads as the core's answer to a read of the lane's commands: the list, or a refusal. */
+const isCommandsReply = (body: unknown): body is LaneCommandsReply =>
+  readsAs(body, (answer) => "commands" in answer && Array.isArray(answer.commands));
 
 /** Whether `body` reads as the core's answer to a file: the path it has on the lane's machine, or a refusal. */
 const isFileReply = (body: unknown): body is LaneFileReply =>
@@ -200,4 +207,9 @@ export function readLaneDir(
   options: { readonly signal?: AbortSignal } = {},
 ): Promise<LaneDirReply> {
   return laneRequest(laneDirPath(key, path), { signal: options.signal }, isDirReply);
+}
+
+/** Lists the commands lane `key`'s agent takes now. A refusal is the reply too, as for `readLaneDir`. */
+export function readLaneCommands(key: string): Promise<LaneCommandsReply> {
+  return laneRequest(laneCommandsPath(key), {}, isCommandsReply);
 }

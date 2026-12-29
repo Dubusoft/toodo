@@ -25,7 +25,7 @@ import type { Pane } from "../panes.ts";
 import type { ProviderAccount, SignIn } from "../provider-login.ts";
 import type { Check } from "../signals.ts";
 import type { SupervisorLaneDag } from "../../../../../../src/lib/supervisor-status.ts";
-import type { LaneConversation, LaneDir, LaneToolOutput } from "../../../../../../src/lib/lane-conversation.ts";
+import type { LaneCommand, LaneCommandRun, LaneConversation, LaneDir, LaneToolOutput } from "../../../../../../src/lib/lane-conversation.ts";
 
 export * from "./protocol-schemas.ts";
 export * from "./protocol-codec.ts";
@@ -158,6 +158,13 @@ export const LANE_PROMPT_ANSWER_FEATURE = "lane-prompt-answer-v1";
  */
 export const LANE_DIR_FEATURE = "lane-dir-v1";
 /**
+ * The hello feature of a runner that answers `q.lane.commands` (the commands the lane's omo offers, for the composer's
+ * `/` menu) and whose `lane.send` takes `command`: a text that names one of them runs as it. A feature rather than a
+ * proto bump; the supervisor sends the query and the field only to a live connection that announced it (runner/call.ts
+ * drops the field otherwise), since an older runner refuses both.
+ */
+export const LANE_COMMANDS_FEATURE = "lane-commands-v1";
+/**
  * The hello feature of a runner whose `lane.send` takes `answer`: it answers the lane's open question tool call in omo
  * with it, and steers the text only when omo refuses or cannot be reached. A feature rather than a proto bump; the
  * supervisor sends `answer` only to a live connection that announced it (runner/call.ts drops it otherwise), since an
@@ -219,7 +226,7 @@ export const RUNNER_FEATURES: readonly string[] = [
   LANE_PROMPT_ANSWER_FEATURE, LANE_DIR_FEATURE, LANE_ACTIVITY_FEATURE,
   LANE_QUESTION_RESPONSE_FEATURE, LANE_QUESTION_DISMISS_FEATURE, LANE_QUESTION_CLOSED_FEATURE,
   LANE_QUESTION_TIMEOUT_FEATURE, LANE_SESSION_FEATURE, LANE_SESSION_FORK_FEATURE,
-  LANE_KEEP_OUTPUT_FEATURE, LANE_OWNER_INPUT_FEATURE,
+  LANE_KEEP_OUTPUT_FEATURE, LANE_OWNER_INPUT_FEATURE, LANE_COMMANDS_FEATURE,
 ];
 /** The first protocol version with the secret frames (`secret.get`, `secret.value`, `secret.run`, `secret.run.result`). */
 export const SECRET_PROTO = 6;
@@ -387,6 +394,8 @@ export type CommandResults = {
      * nowhere. Optional: older supervisors ignore it.
      */
     readonly answeredOnScreen?: true;
+    /** The text ran as a command of the lane's omo, so no message went. Only for a send with `command`. */
+    readonly command?: LaneCommandRun;
   };
   /**
    * `answered`: the keys were pressed and the prompt left the screen. `stale`: the screen shows no prompt, or another
@@ -536,6 +545,8 @@ export type QueryResults = {
   readonly "q.lane.tool-output": LaneToolOutput;
   /** With LANE_DIR_FEATURE only: one folder of the lane's working folder, without hidden or git-ignored entries. */
   readonly "q.lane.dir": LaneDir;
+  /** With LANE_COMMANDS_FEATURE only: the commands the lane's omo offers now, in its order. */
+  readonly "q.lane.commands": { readonly commands: readonly LaneCommand[] };
   readonly "q.tool.job": ToolJobView;
   /** The runner host's omo.jsonc categories and the models omo there can run (`where` is the file's path there). */
   readonly "q.omo.config": OmoConfigView;

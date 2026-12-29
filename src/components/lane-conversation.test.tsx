@@ -16,6 +16,8 @@ import {
   type LaneConversationEntry,
   type LaneConversationReply,
   type LaneDirEntry,
+  type LaneCommand,
+  type LaneCommandsReply,
   type LaneDirReply,
   type LaneSendReply,
   type LaneSessionStatus,
@@ -2880,6 +2882,114 @@ describe("LaneConversation's @ menu", () => {
     typeInComposer("@notes2");
     await waitFor(() => expect(within(menu).getByText(t.filesServerOutdated)).toBeVisible());
     expect(reads).toEqual([DIR]);
+  });
+});
+
+describe("LaneConversation's / menu", () => {
+  const COMMANDS = "/api/supervisor/lanes/ap-7-1/commands";
+  const commands: LaneCommand[] = [
+    { name: "goal", description: "Set the goal" },
+    { name: "todo", description: "Show the to-do list" },
+    { name: "reload-goal" },
+    { name: "skill:goal-review", description: "Review the goal" },
+  ];
+
+  /** Answers the reads of the lane's commands with `reply`; returns the paths read. */
+  function serveCommands(reply: LaneCommandsReply): string[] {
+    const reads: string[] = [];
+    const other = globalThis.fetch;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (path: string, init?: RequestInit) => {
+        if (path !== COMMANDS) return other(path, init);
+        reads.push(path);
+        return Response.json(reply, { status: reply.ok ? 200 : 503 });
+      }),
+    );
+    return reads;
+  }
+
+  const menu = () => screen.queryByRole("listbox", { name: t.commandsMenu });
+  const listed = () =>
+    within(screen.getByRole("listbox", { name: t.commandsMenu }))
+      .queryAllByRole("option")
+      .map((option) => within(option).getAllByText(/./)[0].textContent);
+
+  it("lists the lane's commands with what they do, narrows them, and picks one that takes arguments", async () => {
+    serve(windowOf(brief));
+    const reads = serveCommands({ ok: true, commands });
+    const sends = answerSends({ ok: true, delivery: "delivered", command: { outcome: "started" } });
+    renderConversation();
+    await screen.findByText(brief.text);
+    const input = composerInput();
+
+    typeInComposer("/");
+    await waitFor(() => expect(listed()).toEqual(["/goal", "/todo", "/reload-goal", "/skill:goal-review"]));
+    expect(screen.getByText("Show the to-do list")).toBeVisible();
+    // Names, a skill's too, that start with the text come first.
+    typeInComposer("/go");
+    await waitFor(() => expect(listed()).toEqual(["/goal", "/skill:goal-review", "/reload-goal"]));
+    expect(reads).toHaveLength(1);
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    fireEvent.keyDown(input, { key: "Tab" });
+    expect(input.textContent).toBe("/skill:goal-review ");
+
+    typeInComposer("/skill:goal-review the plan");
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => expect(sends).toEqual([sentAs("/skill:goal-review the plan")]));
+    expect(await screen.findByText(t.commandOutcome.started)).toBeVisible();
+  });
+
+  it("stays shut for a / further on, a path and a name no command has, which Enter sends", async () => {
+    serve(windowOf(brief));
+    serveCommands({ ok: true, commands });
+    serveDir({ "": [{ name: "src", dir: true }] });
+    const sends = answerSends({ ok: true, delivery: "delivered" });
+    renderConversation();
+    await screen.findByText(brief.text);
+
+    typeInComposer("/");
+    await waitFor(() => expect(menu()).not.toBeNull());
+    for (const text of ["look in /", "/repo/src/a.ts", "/goal do /"]) {
+      typeInComposer(text);
+      await waitFor(() => expect(menu()).toBeNull());
+    }
+    // The `@` menu still opens after a command.
+    typeInComposer("/goal @");
+    expect(await screen.findByRole("listbox", { name: t.filesMenu })).toBeVisible();
+    typeInComposer("/nothing");
+    await waitFor(() => expect(menu()).toBeNull());
+    fireEvent.keyDown(composerInput(), { key: "Enter" });
+    await waitFor(() => expect(sends).toEqual([sentAs("/nothing")]));
+  });
+
+  it("says why there is no list and sends what was typed", async () => {
+    serve(windowOf(brief));
+    serveCommands({ ok: false, code: "no-bridge", error: "RUNNER_LANE_NO_BRIDGE ap-7-1" });
+    const sends = answerSends({ ok: true, delivery: "delivered" });
+    renderConversation();
+    await screen.findByText(brief.text);
+
+    typeInComposer("/goal");
+    expect(await screen.findByText(t.commandsNoBridge)).toBeVisible();
+    fireEvent.keyDown(composerInput(), { key: "Enter" });
+    await waitFor(() => expect(sends).toEqual([sentAs("/goal")]));
+  });
+
+  it("shows what a command said, or that it needs the terminal, until the next text is sent", async () => {
+    serve(windowOf(brief));
+    answerSends({ ok: true, delivery: "delivered", command: { outcome: "ran", output: "No goal is set." } });
+    renderConversation();
+    await screen.findByText(brief.text);
+
+    typeInComposer("/goal show");
+    fireEvent.keyDown(composerInput(), { key: "Enter" });
+    expect(await screen.findByText("No goal is set.")).toBeVisible();
+    answerSends({ ok: true, delivery: "delivered", command: { outcome: "terminal" } });
+    typeInComposer("/model x");
+    fireEvent.keyDown(composerInput(), { key: "Enter" });
+    expect(await screen.findByText(t.commandOutcome.terminal)).toBeVisible();
+    expect(screen.queryByText("No goal is set.")).toBeNull();
   });
 });
 

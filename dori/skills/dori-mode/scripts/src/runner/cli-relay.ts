@@ -34,6 +34,7 @@ const FEATURE_OPS = {
   laneToolOutputSupported: "lane-tool-output",
   lanePromptAnswerSupported: "lane-prompt-answer",
   laneDirSupported: "lane-dir",
+  laneCommandsSupported: "lane-commands",
   laneSessionForkSupported: "lane-session-fork",
 } as const satisfies Record<FeatureCheck, string>;
 type FeatureOp = typeof FEATURE_OPS[FeatureCheck];
@@ -197,6 +198,7 @@ export const cliRunnerCall = (socketPath: string, deps: RelayClientDeps = {}): C
     laneToolOutputSupported: supported("laneToolOutputSupported"),
     lanePromptAnswerSupported: supported("lanePromptAnswerSupported"),
     laneDirSupported: supported("laneDirSupported"),
+    laneCommandsSupported: supported("laneCommandsSupported"),
     laneSessionForkSupported: supported("laneSessionForkSupported"),
   };
 };

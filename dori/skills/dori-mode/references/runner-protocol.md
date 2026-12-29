@@ -1035,6 +1035,13 @@ The query `q.lane.dir {key, path}` grows the same way: a runner announces `lane-
 git ignores there, refusing a path that leaves the working folder (`RUNNER_LANE_DIR_NOT_FOUND`, through a link too) or
 is no folder path (`RUNNER_LANE_DIR_INVALID`). The supervisor refuses to send it to a live connection that did not
 announce it (`RUNNER_UNAVAILABLE outdated`), and the listing is then `unsupported`.
+The query `q.lane.commands {key}` grows the same way: a runner announces `lane-commands-v1` when it lists the commands
+lane `key`'s omo offers now (`commands`: `name`, `description`) for the web app's `/` menu, as the bridge extension in
+the lane's own omo process gives them (`scripts/src/lane-commands.ts`), refusing with `RUNNER_LANE_NO_BRIDGE` for a lane
+whose agent has no such bridge. The same feature lets `lane.send` take `command`: a text that names one of the commands
+runs as it, and the result's `command` says what became of it (`outcome`: `started`, `ran` or `terminal`; `output`); any
+other text is sent as a message. The supervisor sets it for the owner's own texts, drops it for a live connection that
+did not announce the feature, and refuses to send that connection the query (the list is then `unsupported`).
 The command `lane.answer` grows the same way: a runner announces `lane-prompt-answer-v1` when it takes it, and the
 supervisor refuses to send it to a live connection that did not (`RUNNER_UNAVAILABLE outdated` from the call), since an
 older runner would refuse it `RUNNER_CMD_REJECTED unknown-type`; the owner's answer from the web app is then

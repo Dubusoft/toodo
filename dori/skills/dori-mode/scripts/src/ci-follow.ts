@@ -1,6 +1,7 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
+import { isLaneCommandText, type LaneCommandRun } from "../../../../../src/lib/lane-conversation.ts";
 import { latestChecks, type RollupCheck } from "./check-rollup.ts";
 import type { FlowDeps } from "./done-flow.ts";
 import { githubTargets, MERGEABILITY_PAUSE_MS, MERGEABILITY_READS, type OpenPull, sameRepoHead } from "./github-events.ts";
@@ -307,6 +308,8 @@ const attemptDelivery = async (
   let pending = false;
   let unconfirmed = false;
   let answeredOnScreen = false;
+  let command: LaneCommandRun | undefined;
+  const ownerText = message.subject === ownerTextSubject(message.id);
   const send = () => {
     refused = undefined;
     // An answer to the lane's own question tool closes its open call in omo; the text is steered only as a fallback.
@@ -316,6 +319,7 @@ const attemptDelivery = async (
       onFailed: (detail) => { refused = detail; },
       onPending: () => { pending = true; },
       onAnsweredOnScreen: () => { answeredOnScreen = true; },
+      ...(ownerText && isLaneCommandText(message.text) ? { command: true, onCommand: (run) => { command = run; } } : {}),
       ...(owner ? { owner: true } : {}),
       // A late answer queued to wait behind another prompt carries one only once the lane asked its question again.
       ...(message.refuseWhileAsking && !answer ? { refuseWhileAsking: true } : {}), ...(answer ? { answer } : {}),
@@ -359,11 +363,11 @@ const attemptDelivery = async (
   if (lostQuestion) return updateLaneMessage(messages, current, { state: "superseded", blocked: lostQuestion }, deps.clock.now());
   if (op.state === "verified") {
     // Neither a choice keyed into the question tool nor the owner's own words carry an instruction to report ack.
-    const confirmed = answeredOnScreen || current.subject === ownerTextSubject(current.id);
+    const confirmed = answeredOnScreen || ownerText;
     const at = deps.clock.now();
     return updateLaneMessage(messages, current, {
       state: confirmed ? "acked" : "delivered", deliveredAt: at, blocked: undefined, failingSince: undefined,
-      ...(confirmed ? { ackedAt: at } : {}), ...(unconfirmed ? { unconfirmed } : {}),
+      ...(confirmed ? { ackedAt: at } : {}), ...(unconfirmed ? { unconfirmed } : {}), ...(command ? { command } : {}),
     }, at);
   }
   const panes = await panesOf(lane);

@@ -1,5 +1,8 @@
+import { createHash } from "node:crypto";
+
 import { answerSteps, ASK_SCREEN_LINES, questionKey, reviewShown, screenQuestion, type ScreenAnswer } from "../ask-user.ts";
 import { omoSessionsDir } from "../config.ts";
+import { callLane } from "../lane-commands.ts";
 import { readScreen, sendGuarded, sendVerified } from "../panes.ts";
 import type { Runner } from "../run.ts";
 import { sessionRuntime } from "../runtime/index.ts";
@@ -44,7 +47,7 @@ export const webManualRefusal = (key: string, what: string): string => `RUNNER_W
  * `RUNNER_LANE_ABSENT`).
  */
 export type LaneSendContext = LaneQuestionContext & {
-  readonly deps: Pick<RunnerLanesDeps, "run" | "clock" | "policy" | "publish" | "sendRpc" | "sessionsDir" | "platform" | "respond" | "steer" | "log">;
+  readonly deps: Pick<RunnerLanesDeps, "run" | "clock" | "callLane" | "policy" | "publish" | "sendRpc" | "sessionsDir" | "platform" | "respond" | "steer" | "log">;
   readonly record: (key: string) => LaneRecord;
   readonly requirePane: (record: LaneRecord) => Promise<void>;
 };
@@ -55,7 +58,31 @@ export type LaneSendOptions = {
   readonly answer?: LaneQuestionAnswer;
   /** The owner wrote the text in the lane's conversation: a web-manual lane takes it. */
   readonly owner?: true;
+  /** The text may name a command of the lane's omo, which then runs instead of a message going. */
+  readonly command?: true;
 };
+
+/**
+ * Runs `text` as a command of the lane's omo, through the bridge in its process (lane-commands.ts). Undefined when it
+ * names none there, or when the lane has no such bridge: the text then goes as a message.
+ */
+async function runCommand(ctx: LaneSendContext, key: string, text: string, messageId: string): Promise<Effect<"lane.send"> | undefined> {
+  // Repeated under the same id, the command does not run again.
+  const id = createHash("sha256").update(messageId).digest("hex").slice(0, 32);
+  const result = await (ctx.deps.callLane ?? callLane)(ctx.deps, key, id, { run: text });
+  const refuse = (why: string): Effect<"lane.send"> =>
+    ({ detail: `command refused: ${why}`, result: { delivery: "failed", refusal: `RUNNER_LANE_COMMAND ${key} not run: ${why}` } });
+  switch (result.kind) {
+    case "absent": return undefined;
+    case "unanswered": return refuse("the lane's omo did not take the command");
+    case "lost": return { detail: "command unconfirmed", result: { delivery: "unconfirmed" } };
+    case "reply": {
+      const { reply } = result;
+      if ("run" in reply) return { detail: `command ${reply.run.outcome}`, result: { delivery: "delivered", command: reply.run } };
+      return "error" in reply ? refuse(reply.error) : undefined;
+    }
+  }
+}
 
 export function requiresRpc(deps: Pick<RunnerLanesDeps, "policy" | "sendRpc">, record: LaneRecord): boolean {
   const argv = deps.policy.agents[record.profile];
@@ -107,6 +134,10 @@ export async function send(ctx: LaneSendContext, key: string, text: string, veri
   await ctx.requirePane(record);
   if (opts.answer && !opts.answer.cancelled && await answerOnScreen(ctx, record, opts.answer)) {
     return { detail: "answered on screen", result: { delivery: "delivered", answeredOnScreen: true } };
+  }
+  if (opts.command && opts.messageId !== undefined) {
+    const ran = await runCommand(ctx, key, text, opts.messageId);
+    if (ran) return ran;
   }
   if (requiresRpc(ctx.deps, record)) {
     const sent = ctx.deps.sendRpc === false ? undefined : await sendRpc(ctx, record, text, opts.messageId, opts.refuseWhileAsking);

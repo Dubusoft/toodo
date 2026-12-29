@@ -133,6 +133,7 @@ export const runnerEffects = (deps: {
       },
     } : {}),
     messageId: sendMessageId(command.body.cmdId), ...(command.body.owner ? { owner: true as const } : {}),
+    ...(command.body.command ? { command: true as const } : {}),
   }),
   "lane.answer": async (command) => deps.lanes.answer(command.body.key, {
     ...(command.body.question !== undefined ? { question: command.body.question } : {}),

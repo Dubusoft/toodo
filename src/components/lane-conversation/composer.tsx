@@ -3,6 +3,7 @@ import { Plus, SendHorizontal, SquareTerminal } from "lucide-react";
 import { ChatComposerInput, type ChatComposerInputHandle } from "@astryxdesign/core/Chat";
 import { Button, IconButton } from "@/components/button";
 import { hasTouchKeyboard, namedPaste, useTriggerMenuAboveComposer } from "@/components/chat/composer";
+import { laneCommandTrigger, mayNameCommand } from "@/components/lane-conversation/commands";
 import { laneDirTrigger } from "@/components/lane-conversation/mention";
 import { QuestionCard } from "@/components/lane-conversation/question-card";
 import { type LaneSends } from "@/components/lane-conversation/sends";
@@ -26,8 +27,9 @@ import { sendLaneFile } from "@/web/lane-conversation";
  * text leaves the input for the conversation at once (`onSend`), which delivers it to the lane and says there what
  * became of it, so the next one can be typed and sent meanwhile.
  * An `@` opens a menu just above the input box that completes the path of a file or folder in the lane's working
- * folder (`laneDirTrigger`); while it lists any, Enter or Tab picks the one highlighted. A closed lane has no such
- * folder any more, and so no menu.
+ * folder (`laneDirTrigger`); while it lists any, Enter or Tab picks the one highlighted. A `/` typed first opens one of
+ * the commands the lane's agent takes the same way (`laneCommandTrigger`). A closed lane has neither the folder nor the
+ * agent any more, and so no menu.
  * While the lane waits on a question or approval prompt that the status lists (`question`), a card that answers it
  * takes the composer's place (`QuestionCard`). While it waits on one the status does not list (`asking` from an older
  * supervisor, or a send refused for one until the lane lists the prompt answered, `refusedAsking`), a hint to answer it
@@ -55,11 +57,18 @@ export function Composer({
   const m = useMessages();
   const t = m.details.lane.conversation;
   const reach = useSyncExternalStore(subscribeReachability, reachability);
-  // The `@` menu opens above the input box, as the chat's `#` menu does, and keeps the folders it read while it lasts.
+  // The menus open above the input box, as the chat's `#` menu does, and keep what they read while they last.
   const box = useRef<HTMLDivElement>(null);
   useTriggerMenuAboveComposer(box);
-  const triggers = useMemo(() => (closed ? [] : [laneDirTrigger(laneKey, m, box)]), [closed, laneKey, m]);
   const { asking, question, questionInForm, draft, onDraftChange } = lane;
+  const files = useMemo(() => laneDirTrigger(laneKey, m, box), [laneKey, m]);
+  const commands = useMemo(() => laneCommandTrigger(laneKey, m, box), [laneKey, m]);
+  // Only while the text may name a command: the `/` menu takes the `@` typed after a `/` for its own query otherwise.
+  const naming = mayNameCommand(draft);
+  const triggers = useMemo(
+    () => (closed ? [] : naming ? [commands, files] : [files]),
+    [closed, naming, commands, files],
+  );
   const text = draft.trim();
   const tooLong = text.length > LANE_SEND_TEXT_MAX;
   const ready = text !== "" && !tooLong && reach !== "unreachable" && reach !== "retrying";
