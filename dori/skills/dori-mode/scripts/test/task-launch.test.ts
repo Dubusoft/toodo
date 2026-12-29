@@ -17,7 +17,7 @@ afterEach(() => state.done());
 
 const task = (id: number, over: Partial<ToodoTask> = {}): ToodoTask => ({
   id, workspaceId: 1, title: `Task ${id}`, description: `## Purpose\nDo ${id}.`, status: "planned", resolution: null,
-  dependsOn: [], refs: [], criteria: [{ text: "report written", kind: "manual" }], wait: null, autopilot: false,
+  dependsOn: [], refs: [], criteria: [{ id: 31, text: "report written", kind: "manual" }], wait: null, autopilot: false,
   dueDate: null, pausedAt: null, waitSetAt: null, ...over,
 });
 
@@ -29,6 +29,15 @@ const deps = (tasks: readonly ToodoTask[], repository: string | null = null, fai
     tasksByIds: async (ids) => tasks.filter((t) => ids.includes(t.id)),
     workspaceRepository: async () => repository,
   }),
+});
+
+test("a lead launch snapshots full criteria apart from its rendered result instructions", async () => {
+  const text = "Check ".repeat(500) + "the last line";
+  const criteria = [{ id: 10, text, kind: "manual" }, { id: 12, text: "health", kind: "url", target: "https://example.org" }] as const;
+  const { launch } = await taskLaunch(deps([task(5, { criteria })]), { key: "work-5", task: 5 });
+  expect(launch.briefText).toContain(`#10: ${text}`);
+  expect(launch.briefText).toContain("$DORI_LANE_OUT/result.json");
+  expect(launch.resultBrief).toEqual({ version: 1, criteria: [{ ...criteria[0], target: null }, criteria[1]] });
 });
 
 test("a task renders its brief in memory with the policy from its refs, and nothing is written", async () => {

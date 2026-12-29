@@ -5,6 +5,7 @@ import { blogCheck } from "./autopilot-blog.ts";
 import { oracleCheck } from "./autopilot-oracle.ts";
 import { githubRepoFromRemote } from "./git-remote.ts";
 import { LANE_NOT_ADOPTED_NAME, LANE_REPORT_NAME } from "./lane-files.ts";
+import { type ResultBrief, resultInstructions } from "./lane-result.ts";
 import { LANE_MODES, type LaneMode } from "./registry.ts";
 import { type RepoFacts, repoBase } from "./repo-facts.ts";
 import { LABEL_PATTERN } from "./runner/protocol.ts";
@@ -173,7 +174,8 @@ type PlanInput = {
 };
 
 export type Plan =
-  | { readonly kind: "ready"; readonly contract: AutopilotContract; readonly brief: string; readonly policy: LanePolicy }
+  | { readonly kind: "ready"; readonly contract: AutopilotContract; readonly brief: string; readonly policy: LanePolicy;
+      readonly resultBrief: ResultBrief }
   | { readonly kind: "review"; readonly taskId: number; readonly version: string; readonly reasons: readonly ReviewReason[] };
 
 const sha = (value: unknown): string => createHash("sha256").update(JSON.stringify(value)).digest("hex").slice(0, VERSION_LENGTH);
@@ -330,7 +332,10 @@ export const taskContract = (input: PlanInput, options: ContractOptions): Plan =
     ...(oracle.applies ? { oracle: oracle.reason } : {}), ...(blog.applies ? { blog: blog.reason } : {}),
     approvedVersion,
   };
-  return { kind: "ready", contract, brief: renderBrief(task, contract, input, allowedBase), policy };
+  const resultBrief: ResultBrief = {
+    version: 1, criteria: task.criteria.map(({ id, text, kind, target }) => ({ id, text, kind, target: target ?? null })),
+  };
+  return { kind: "ready", contract, brief: renderBrief(task, contract, input, allowedBase), policy, resultBrief };
 };
 
 const bullet = (text: string): string => `- ${text.trim().replace(/\n/g, "\n  ")}`;
@@ -349,7 +354,7 @@ const renderBrief = (
   task: ToodoTask, contract: AutopilotContract, { tasks, plans, config: { mergeBase } }: PlanInput, ownBase: string,
 ): string => {
   const out: string[] = [`# ${task.title.trim()} (Toodo #${task.id})`, "", task.description.trim(), "", "## 완료 기준"];
-  out.push(...task.criteria.map((c) => bullet(`${c.text} (${c.kind}${c.target ? `: ${c.target}` : ""})`)));
+  out.push(resultInstructions, "", ...task.criteria.map((c) => bullet(`#${c.id}: ${c.text} (${c.kind}${c.target ? `: ${c.target}` : ""})`)));
   const deps = [...new Set(task.dependsOn)].sort((a, b) => a - b);
   if (deps.length > 0) {
     out.push("", "## 의존성");

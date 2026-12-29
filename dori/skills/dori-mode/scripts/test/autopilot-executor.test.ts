@@ -26,7 +26,7 @@ const T0 = Date.parse("2026-01-01T12:00:00.000Z");
 const KEY = "ap-12-1";
 const task = (over: Partial<ToodoTask> = {}): ToodoTask => ({
   id: 12, workspaceId: 7, title: "Build the feature", description: "Ship the complete feature.", status: "planned", resolution: null,
-  dependsOn: [], refs: ["owner:discord:c/m", "repo:owner/repo"], criteria: [{ text: "tests pass", kind: "manual" }],
+  dependsOn: [], refs: ["owner:discord:c/m", "repo:owner/repo"], criteria: [{ id: 11, text: "tests pass", kind: "manual" }],
   wait: null, autopilot: true, dueDate: null, pausedAt: null, waitSetAt: null, ...over,
 });
 

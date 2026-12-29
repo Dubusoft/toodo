@@ -89,7 +89,7 @@ export const taskLaunch = async (deps: TaskLaunchDeps, request: TaskLaunchReques
     launch: {
       kind: "task", key, task: id, title: request.title ?? task.title, done: contract.done, mode: contract.mode,
       ...(contract.model ? { model: contract.model } : {}), ...(contract.machine ? { machine: contract.machine } : {}),
-      briefText: planned.brief, policy: planned.policy,
+      briefText: planned.brief, policy: planned.policy, resultBrief: planned.resultBrief,
     },
     ...(contract.repo !== null ? { base: contract.base } : {}),
   };

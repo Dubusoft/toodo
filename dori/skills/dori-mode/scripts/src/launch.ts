@@ -77,6 +77,7 @@ export type TaskLaunch = LaunchCommon & {
   readonly kind: "task";
   readonly task: number;
   readonly briefText: string;
+  readonly resultBrief?: Lane["resultBrief"];
   readonly policy: LanePolicy;
 };
 
@@ -408,6 +409,7 @@ const laneDirs = (machine: string | undefined, dir: string | undefined): Pick<La
 const baseDraft = (deps: FlowDeps, input: LaunchInput, dir: string | undefined, existing?: Lane): Lane => ({
   ...(existing ?? {}), key: input.key, title: input.title, thread: input.thread ?? "none", ...(input.machine ? { machine: input.machine } : {}),
   runner: machineRunner(input.machine), runnerAdoptedAt: existing?.runnerAdoptedAt ?? deps.clock.now(),
+  ...(input.kind === "task" && input.resultBrief ? { resultBrief: input.resultBrief } : {}),
   brief: launchBrief(deps.config.stateDir, input), done: input.done, ...laneDirs(input.machine, dir), openedAt: existing?.openedAt ?? iso(deps.clock),
 });
 

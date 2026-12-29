@@ -16,6 +16,7 @@ import type { LaneOps } from "./lane-ops.ts";
 import { deliverLaneMessage, queueSteering } from "./ci-follow.ts";
 import { openLaneMessages } from "./lane-messages.ts";
 import { checkLaneReportText, installLaneReports, validateLaneOutput, verifyLaneFileReceipt } from "./lane-files.ts";
+import { logLaneResult } from "./lane-result.ts";
 import { LaneFileError } from "./lane-file-contract.ts";
 import type { LaneFileReceipt } from "./runner/protocol.ts";
 import { readLane } from "./flow-io.ts";
@@ -101,10 +102,13 @@ export const claimDone = async (
       if (!snapshot) throw new LaneFileError("LANE_REPORT_FILES_MISSING", lane.key, "this managed lane's done report has no file snapshot; claim done again through its runner");
       validateLaneOutput(lane.key, snapshot, active.fileRun);
       fileReceipt = await installLaneReports(deps.config.stateDir, lane.key, snapshot, options);
+      logLaneResult(active, snapshot);
     }
     lane = active;
   } else if (fileReceipt) {
     throw stale();
+  } else if (active && !active.closedAt && reportedAt === undefined) {
+    logLaneResult(active);
   }
   const admit = async (): Promise<string> => {
   // A repeated claim with the same evidence is the claim already recorded: it keeps that claim (and its single

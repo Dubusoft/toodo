@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, spyOn, test } from "bun:test";
 import { chmodSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { laneDagFile } from "../src/lane-dag.ts";
@@ -177,6 +177,21 @@ test("one runner event stored twice (an evacuate import of an event that already
   await acceptLaneEvent(t.hub, "worker-a", frame);
   await acceptLaneEvent(t.hub, "worker-a", frame);
   expect(t.store.list({ lane: "lane-a" })).toHaveLength(1);
+});
+
+test("runner logs missing result once at receipt and still routes the done claim", async () => {
+  const t = await setup(), run = { id: "00000000-0000-4000-8000-000000000001", requiredReport: false };
+  await t.deps.registry.patch("lane-a", { fileRun: run, pane: "p7", resultBrief: { version: 1, criteria: [] } });
+  const tree = { directories: [], files: [] };
+  const files = { run, revision: 1, tree, sha256: treeDigest(tree) };
+  const log = spyOn(console, "error").mockImplementation(() => {});
+  try {
+    await acceptLaneEvent(t.hub, "worker-a", t.event("lane.report", { key: "lane-a", kind: "done", text: "done", files }));
+    expect(log).toHaveBeenCalledWith(expect.stringContaining("LANE_RESULT_PROBLEM lane-a result.json"));
+    await t.route();
+    expect(log).toHaveBeenCalledTimes(1);
+    expect((await t.deps.registry.read("lane-a"))?.status).toBe("done-claimed");
+  } finally { log.mockRestore(); }
 });
 
 test("durable managed binary bytes install before their report row and claim, with no runner query", async () => {

@@ -17,6 +17,7 @@ import type { SupervisorLaneActivity } from "../../../../../../src/lib/superviso
 import { journalId, type AnyRunnerEvent, type CommandStatusState, type InventoryLane } from "./protocol.ts";
 import type { LaneBriefFiles, LaneFileReceipt } from "./protocol.ts";
 import { installLaneReports, validateLaneOutput, checkLaneReportText } from "../lane-files.ts";
+import { logLaneResult } from "../lane-result.ts";
 import { invalidFiles, LaneFileError, checkLaneFilesBody } from "../lane-file-contract.ts";
 import { RunnerUnavailable } from "./call.ts";
 import { recoveryFields } from "../launch.ts";
@@ -359,6 +360,7 @@ const onReport = async (deps: LaneHubDeps, label: string, frame: LaneEventFrame<
           now: deps.now, emit: deps.emit, checkCurrent: () => deps.registry.read(key), step: deps.fileStep,
         });
       }
+      logLaneResult(lane, b.files);
     }
   } catch (e) {
     if (!(e instanceof LaneFileError)) throw e;

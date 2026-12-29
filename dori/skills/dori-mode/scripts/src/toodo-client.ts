@@ -109,7 +109,8 @@ const toTask = (raw: unknown): ToodoTask => {
   const refs = raw.refs ?? [];
   if (!Array.isArray(refs) || !refs.every((r) => typeof r === "string")) return bad(`unreadable refs (#${id})`);
   const criteria = raw.criteria ?? [];
-  if (!Array.isArray(criteria) || !criteria.every((c) => isRecord(c) && typeof c.text === "string" && typeof c.kind === "string")) return bad(`unreadable criteria (#${id})`);
+  if (!Array.isArray(criteria) || !criteria.every((c) => isRecord(c) && isId(c.id) && typeof c.text === "string"
+    && typeof c.kind === "string" && (c.target == null || typeof c.target === "string"))) return bad(`unreadable criteria (#${id})`);
   const wait = raw.wait ?? null;
   if (wait !== null && (!isRecord(wait) || typeof wait.until !== "number" || typeof wait.status !== "string")) return bad(`unreadable wait (#${id})`);
   const autopilot = raw.autopilot ?? false;
@@ -131,7 +132,7 @@ const toTask = (raw: unknown): ToodoTask => {
     id, workspaceId: raw.workspaceId, title: raw.title, description: raw.description, status: raw.status as ToodoTask["status"],
     resolution: resolution as ToodoTask["resolution"], dependsOn: dependsOn as number[], refs: refs as string[],
     criteria: (criteria as Record<string, unknown>[]).map((c) => ({
-      text: c.text as string, kind: c.kind as string, ...(typeof c.target === "string" ? { target: c.target } : {}),
+      id: c.id as number, text: c.text as string, kind: c.kind as string, ...(typeof c.target === "string" ? { target: c.target } : {}),
     })),
     wait: wait === null ? null : { until: (wait as { until: number }).until, status: (wait as { status: string }).status },
     autopilot, dueDate, pausedAt, waitSetAt: waitSet.length ? Math.max(...waitSet) : null,

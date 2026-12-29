@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { DEFAULT_AUTOPILOT, type ToodoTask } from "../src/autopilot.ts";
 import { contractVersion, type Plan, planTask, taskContract, taskRepo, validBranch } from "../src/autopilot-plan.ts";
 import type { RepoFacts } from "../src/repo-facts.ts";
+import { resultInstructions } from "../src/lane-result.ts";
 import { doneSyntaxErrors, parseSignal } from "../src/signals.ts";
 import { ToodoClient, type ToodoFetch, ToodoUnreadable } from "../src/toodo-client.ts";
 
@@ -13,7 +14,7 @@ const WS = 7;
 
 const task = (id: number, over: Partial<ToodoTask> = {}): ToodoTask => ({
   id, workspaceId: WS, title: `task ${id}`, description: `## Purpose\ndo ${id}\n\n## Background\nwhy ${id}`, status: "planned", resolution: null,
-  dependsOn: [], refs: ["owner:discord:c/m", "repo:Dubusoft/dori-mode"], criteria: [{ text: "tests pass", kind: "manual" }],
+  dependsOn: [], refs: ["owner:discord:c/m", "repo:Dubusoft/dori-mode"], criteria: [{ id: 11, text: "tests pass", kind: "manual" }],
   wait: null, autopilot: true, dueDate: null, pausedAt: null, waitSetAt: null, ...over,
 });
 
@@ -69,7 +70,7 @@ test("without a mode: ref the mode is judged from the content: investigation or 
   expect(mode({ title: "읽기 전용 RPC가 검토 대기 알림을 삼킴" })).toMatchObject({ mode: "ulw" });
   // One weak signal is not enough; two are.
   expect(mode({ description: "Measure first." })).toMatchObject({ mode: "ulw" });
-  const five = Array.from({ length: 5 }, (_, i) => ({ text: `criterion ${i}`, kind: "manual" as const }));
+  const five = Array.from({ length: 5 }, (_, i) => ({ id: i + 1, text: `criterion ${i}`, kind: "manual" as const }));
   expect(mode({ description: "Split it across repos.", criteria: five }))
     .toMatchObject({ mode: "mass-ulw", modeReason: "judged from the task: wide scope (\"across repos\"), 5 criteria" });
 });
@@ -226,7 +227,7 @@ test("an approval binds to its version: it holds while the content does and is s
   const approved = { ...t, refs: [...t.refs, `approved:${version}`] };
   expect(ready(plan(approved)).contract.approvedVersion).toBe(version);
   expect(contractVersion({ ...approved, refs: [...approved.refs, "lane:ap-1-1"], status: "in_progress" })).toBe(version);
-  const rescoped = { ...approved, criteria: [...t.criteria, { text: "docs updated", kind: "manual" }] };
+  const rescoped = { ...approved, criteria: [...t.criteria, { id: 12, text: "docs updated", kind: "manual" }] };
   expect(contractVersion(rescoped)).not.toBe(version);
   expect(plan(rescoped)).toEqual({ kind: "review", taskId: 1, version: contractVersion(rescoped), reasons: ["approval-stale"] });
 });
@@ -242,7 +243,7 @@ test("the brief carries the title, description, criteria, dependencies, refs and
   const dep = task(5, { title: "prerequisite", status: "done", resolution: "merged" });
   const t = task(958, {
     title: "Execution contract", dependsOn: [5], refs: ["owner:discord:c/m", "repo:dubusoft/dori-mode", "branch:feat/x", "see:#12"],
-    criteria: [{ text: "tests pass", kind: "manual" }, { text: "health", kind: "url", target: "https://x.test/health" }],
+    criteria: [{ id: 11, text: "tests pass", kind: "manual" }, { id: 12, text: "health", kind: "url", target: "https://x.test/health" }],
   });
   const { brief, contract } = ready(plan(t, { tasks: [dep, t] }));
   expect(brief).toBe([
@@ -251,8 +252,10 @@ test("the brief carries the title, description, criteria, dependencies, refs and
     "## Purpose\ndo 958\n\n## Background\nwhy 958",
     "",
     "## 완료 기준",
-    "- tests pass (manual)",
-    "- health (url: https://x.test/health)",
+    resultInstructions,
+    "",
+    "- #11: tests pass (manual)",
+    "- #12: health (url: https://x.test/health)",
     "",
     "## 의존성",
     "- #5 prerequisite (done, merged)",

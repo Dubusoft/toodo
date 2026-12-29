@@ -50,7 +50,7 @@ const lane = (key: string, patch: Partial<Lane> = {}): Lane => ({
 });
 const flagged = (n: number): ToodoTask[] => Array.from({ length: n }, (_, i) => ({
   id: i + 1, workspaceId: 1, title: `task ${i + 1}`, description: "Do it", status: "planned", resolution: null, dependsOn: [],
-  refs: ["owner:discord:c/m"], criteria: [{ text: "tests pass", kind: "manual" }], wait: null, autopilot: true, dueDate: null, pausedAt: null, waitSetAt: null,
+  refs: ["owner:discord:c/m"], criteria: [{ id: 11, text: "tests pass", kind: "manual" }], wait: null, autopilot: true, dueDate: null, pausedAt: null, waitSetAt: null,
 }));
 const judgeDeps = (h: ReturnType<typeof world>, store: SqliteOperations, tasks: ToodoTask[]) => ({
   ...liveJudgeDeps(h.deps, store), toodo: () => ({ flaggedTasks: async () => tasks, tasksByIds: async () => [], ownerRefFailures: async () => new Map() }),

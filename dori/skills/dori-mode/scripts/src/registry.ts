@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { acquireStateLock } from "./state-lock.ts";
 import { replaceFileDurable, syncDir } from "./durable-write.ts";
 import type { LaneFileRun } from "./runner/protocol.ts";
+import type { ResultBrief } from "./lane-result.ts";
 
 export const LANE_KEY = /^[a-z0-9][a-z0-9._-]{1,60}$/;
 
@@ -86,6 +87,8 @@ export type Lane = {
    */
   readonly omoSession?: string;
   readonly brief: string;
+  /** Absent on older briefs. Keep the original criteria here, not in the lane-writable Markdown alone. */
+  readonly resultBrief?: ResultBrief;
   readonly done: string;
   /** `machine`: the brief declared its Done signals settle it alone; its claim and close are digest. */
   readonly autoClose?: "machine";

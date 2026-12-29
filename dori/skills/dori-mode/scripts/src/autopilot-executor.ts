@@ -134,6 +134,7 @@ type Execution = {
   readonly title: string;
   readonly contract: AutopilotContract;
   readonly brief: string;
+  readonly resultBrief?: TaskLaunch["resultBrief"];
   /** The lane policy from the task's refs (planTask). Absent in executions planned before it. */
   readonly policy?: LanePolicy;
   readonly input?: LaunchInput;
@@ -397,6 +398,7 @@ const resume = async (deps: ExecutorDeps, row: Operation, prepared = false): Pro
   const machine = data.input?.machine ?? data.contract.machine;
   const input: TaskLaunch = {
     kind: "task", key: data.laneKey, title: data.title, briefText: data.brief,
+    ...(data.resultBrief ? { resultBrief: data.resultBrief } : {}),
     // An execution planned before the policy was recorded: a repo-less task always required its report.
     policy: data.policy ?? { requiredReport: data.contract.repo === null },
     done: data.contract.done, mode: data.contract.mode, ...(data.contract.model ? { model: data.contract.model } : {}),
@@ -528,6 +530,7 @@ export const runExecutor = async (deps: ExecutorDeps, taskIds: readonly number[]
       const laneKey = autopilotLaneKey(taskId, attempt);
       const data: Execution = {
         taskId, laneKey, title: ready.task.title, contract: ready.contract, brief: ready.brief, policy: ready.policy,
+        resultBrief: ready.resultBrief,
       };
       row = plan(deps.store, deps.now(), { lane: `toodo:${taskId}`, action: EXECUTE, target: String(attempt), data: JSON.stringify(data) });
       results.push(await resume(deps, row, true));

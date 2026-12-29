@@ -3,7 +3,7 @@ import { expect, test } from "bun:test";
 import { oracleCheck } from "../src/autopilot-oracle.ts";
 
 const check = (description: string, refs: string[] = [], title = "Update the report") =>
-  oracleCheck({ title, description, refs, criteria: [{ text: "tests pass", kind: "manual" }] });
+  oracleCheck({ title, description, refs, criteria: [{ id: 11, text: "tests pass", kind: "manual" }] });
 
 const slot = (implementation: string, inputs: string, comparison: string) =>
   `Regenerate the report.\n\n## 기준 구현\n- 구현: ${implementation}\n- 입력: ${inputs}\n- 대조: ${comparison}\n\n## Background\nwhy`;

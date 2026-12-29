@@ -60,6 +60,24 @@ beforeEach(async () => {
 // Installed lane files sit beside the state dir (laneOutputDir), outside the test's own directory.
 afterEach(() => { rmSync(laneOutputDir(state.dir, "ap-12-1"), { recursive: true, force: true }); state.done(); });
 
+test("direct claims log missing fields without refusing, but ignore a pre-result brief", async () => {
+  const d = depsFor(world, fakeClock(T0), join(state.dir, "state"));
+  const run = { id: "00000000-0000-4000-8000-000000000001", requiredReport: false };
+  const managed = { ...lane, fileRun: run };
+  const tree = { directories: [], files: [{ path: "result.json", bytes: 2, base64: "e30=",
+    sha256: createHash("sha256").update("{}").digest("hex") }] };
+  world.files = { run, revision: 1, tree, sha256: treeDigest(tree) };
+  await d.registry.write(managed);
+  const log = spyOn(console, "error").mockImplementation(() => {});
+  try {
+    expect(await claimDone(d, managed, "same")).toStartWith("LANE_DONE_CLAIMED");
+    expect(log).not.toHaveBeenCalled();
+    await d.registry.patch(lane.key, { resultBrief: { version: 1, criteria: [] } });
+    expect(await claimDone(d, managed, "same")).toStartWith("LANE_DONE_ALREADY_CLAIMED");
+    for (const key of ["conclusion", "why", "limits"]) expect(log).toHaveBeenCalledWith(expect.stringContaining(key));
+  } finally { log.mockRestore(); }
+});
+
 test("managed direct claims query before admission and repeated evidence updates bytes without moving the claim window", async () => {
   const d = depsFor(world, fakeClock(T0), join(state.dir, "state"));
   const run = { id: "00000000-0000-4000-8000-000000000001", requiredReport: false };
