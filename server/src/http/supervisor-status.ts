@@ -168,6 +168,8 @@ const isLane = (value: unknown): boolean =>
   isOptionalLink(value.prUrl) &&
   (value.webManual === undefined || value.webManual === true) &&
   (value.workspace === undefined || Number.isSafeInteger(value.workspace)) &&
+  (value.recordedTasks === undefined ||
+    (Array.isArray(value.recordedTasks) && value.recordedTasks.every(Number.isSafeInteger))) &&
   (value.takeover === undefined || value.takeover === true) &&
   (value.omoSession === undefined || (isText(value.omoSession) && value.omoSession !== "")) &&
   isDag(value.dag) &&

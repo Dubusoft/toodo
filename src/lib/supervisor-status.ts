@@ -176,6 +176,12 @@ export type SupervisorLane = {
    */
   readonly workspace?: number;
   /**
+   * The tasks the work of a closed lane the owner opened was recorded on, in the order of its topics, each once: the
+   * first names a lane with no `task`. For showing alone: the lane never worked on them, so nothing it does moves them.
+   * Absent until the record wrote a task, when there was nothing to record, and from an older supervisor.
+   */
+  readonly recordedTasks?: readonly number[];
+  /**
    * The owner took this lane (not web-manual) over as the writer of its web terminal: while this is set no automatic input
    * (steering, goal resume, claim settlement or merges) reaches it, and the lane goes back to its automatic flow
    * once the writer detaches. Absent on every other lane, and from an older supervisor.

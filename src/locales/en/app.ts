@@ -127,6 +127,10 @@ export const app = {
     needsAnswer: "Needs answer",
     blocked: "Blocked",
     noReport: "No report yet",
+    /** After the task that heads a lane, how many other tasks its work was recorded on. */
+    moreRecorded: (count: number) => `+${count} more`,
+    /** Names those other tasks in the lane's task details. */
+    alsoRecorded: "Also recorded in",
     /** What a finished lane's card says when it has no final result report, by how the lane finished. */
     finishedLine: { closed: "Closed without a result report.", "verified-done": "Verified as done." },
     /** What the card of a lane waiting on the owner's answer says for a progress report while no prompt is read. */

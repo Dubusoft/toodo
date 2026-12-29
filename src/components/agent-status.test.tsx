@@ -451,6 +451,36 @@ describe("AgentStatus: a lane opened in a workspace without a task", () => {
     expect(screen.getByText(en.details.lane.closedDirectNote)).toBeInTheDocument();
     expect(document.querySelector("[contenteditable]")).toBeNull();
   });
+
+  describe("once its work was recorded on tasks", () => {
+    const recorded = archived(direct.key, 2000, { workspace: 1, recordedTasks: [21, 22] });
+
+    beforeEach(() => {
+      vi.mocked(useTasks).mockReturnValue({ data: [task(21, "Fix the header"), task(22, "Tidy the footer")] } as ReturnType<typeof useTasks>);
+    });
+
+    it("is named by the first of them in the list, which loads them all", () => {
+      show({ snapshot: snapshot([], [recorded]) });
+      expect(cardOf(direct.key)).toHaveTextContent("#21 Fix the header");
+      expect(cardOf(direct.key)).not.toHaveTextContent(en.app.openLane.lane);
+      expect(useTasks).toHaveBeenCalledWith(expect.arrayContaining([21, 22]));
+    });
+
+    it("is headed by the first even when opened from another, stays read only, and opens the others over it", () => {
+      showLaneScreen({ laneKey: direct.key, task: 22 as Task["id"], start: false });
+      const { onSelectTask } = show({ snapshot: snapshot([], [recorded]) }, [], direct.key);
+      const heading = within(screen.getByRole("heading", { level: 3 })).getByRole("button");
+      expect(heading).toHaveTextContent("#21 Fix the header");
+      expect(heading).toHaveTextContent(en.app.agents.moreRecorded(1));
+      expect(screen.getByText(en.details.lane.closedDirectNote)).toBeInTheDocument();
+
+      fireEvent.click(heading);
+      const others = within(screen.getByRole("list", { name: en.app.agents.alsoRecorded }));
+      expect(others.getAllByRole("listitem")).toHaveLength(1);
+      fireEvent.click(others.getByRole("button", { name: en.tasks.openLinkedTask("#22") }));
+      expect(onSelectTask).toHaveBeenCalledWith(22);
+    });
+  });
 });
 
 describe("AgentStatus: the lane screen", () => {

@@ -66,6 +66,7 @@ import { watchSecretStore } from "./supervise-secrets.ts";
 import { decisionDeliveryTick, reconcileDecisionsAtStart } from "./decision-delivery.ts";
 import { closeStaleDecisions, type DecisionContext, openLaneDecision, ownerDecisionTick } from "./owner-decisions.ts";
 import { closeDismissedDecisions, relayLine, retryDecisionRelays } from "./decision-relay.ts";
+import { readSessionRecord } from "./session-record-store.ts";
 
 export { RUNNER_HUB_RETRY_MS } from "./supervise-runners.ts";
 
@@ -889,6 +890,7 @@ export const supervise = async (
           if (!lane) throw new Error(`lane ${key} is not open`);
           return deps.ops.dag(lane);
         },
+        recordedTasks: (key) => readSessionRecord(deps.config.stateDir, key)?.tasks,
         machines: () => readRunnerRows(deps.config.stateDir).map((row) => row.label),
         activities: async () => hub.activities.snapshot(await deps.registry.open()),
         asking: async () => (await deps.registry.open()).filter((lane) => lane.asking).map((lane) => lane.key),
