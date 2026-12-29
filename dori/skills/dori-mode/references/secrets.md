@@ -116,7 +116,7 @@ The shape is `secretCommands` without `secrets`: a worker op gets no store value
 
 ## Masking
 
-Stored values are registered with dori's output masking. The supervisor loads all of them at start and reloads when `~/.toodo/secrets` changes (`SECRET_STORE_WATCH_FAILED` if that fails); runners load them at start and add each value they hand out. Values shorter than 8 characters aren't masked. Masking is a safety net: a transformed value (encoded, split) won't match.
+Stored values are registered with dori's output masking. The supervisor loads all of them at start and reloads when `~/.toodo/secrets` changes (`SECRET_STORE_WATCH_FAILED` if that fails); runners load them at start and add each value they hand out. Values shorter than 8 characters aren't masked. A value is found as stored, and a longer one also with its spacing, line breaks or backslash escapes changed, and by its parts: each long line, each JSON string under a credential name, and any 12 characters in a row of a PEM body or of a long base64 or hex string. The other strings of a JSON value (a project id, a public URL) stay readable on their own. Masking is a safety net: an encoded value (base64, hex, URL encoding) won't match.
 
 ## Lane sandbox
 

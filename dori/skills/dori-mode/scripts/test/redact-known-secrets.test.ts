@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { addKnownSecrets, fileSecretKind, redactSecrets, replaceKnownSecrets, secretKind } from "../src/redact.ts";
+import { ACCOUNT, PEM, readable, SHAPES, STORED } from "./fixtures/fake-service-account.ts";
 
 afterEach(() => replaceKnownSecrets([]));
 
@@ -26,6 +27,32 @@ describe("known secret-store values", () => {
     replaceKnownSecrets([]);
     expect(redactSecrets("x throwawayvalue y")).toBe("x throwawayvalue y");
   });
+});
+
+describe("a stored private key", () => {
+  const stored = { "in its JSON file": STORED, "as a PEM file": PEM, "on one line": PEM.replaceAll("\n", "\\n") };
+
+  describe.each(Object.entries(stored))("%s", (_how, value) => {
+    test.each(Object.entries(SHAPES))("shows no key when printed as %s", (_shape, text) => {
+      addKnownSecrets([value]);
+      expect(readable(text)).not.toEqual([]);
+      expect(readable(redactSecrets(text))).toEqual([]);
+      expect(secretKind(text)).toBe("stored");
+    });
+  });
+
+  test("leaves ordinary text as it is, the public words of its JSON file included", () => {
+    addKnownSecrets([STORED]);
+    const text = `${ACCOUNT.type} ${ACCOUNT.client_email}\r\n\tC:\\new\\users /srv/app/src/main.ts 3dc2f10f0fc948e935f37d4cbf83cb1f60890eed "\\u00e9" 한국어 🟢`;
+    expect(redactSecrets(text)).toBe(text);
+    expect(secretKind(text)).toBeUndefined();
+  });
+});
+
+test("a stored file path is masked whole, not wherever one of its folders is named", () => {
+  addKnownSecrets(["/srv/example/services/worker/credentials/current"]);
+  expect(redactSecrets("/srv/example/services/worker/credentials/current")).toBe("[REDACTED]");
+  expect(redactSecrets("/srv/example/services/worker/logs")).toBe("/srv/example/services/worker/logs");
 });
 
 describe("secretKind and fileSecretKind", () => {
