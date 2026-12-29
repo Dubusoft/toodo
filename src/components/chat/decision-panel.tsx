@@ -168,7 +168,7 @@ function LeadDecision({ note }: { note: string | null }) {
           <dt className="text-xs font-medium">{m.chat.leadAnswer}</dt>
           <dd>
             <Suspense fallback={<span className="whitespace-pre-wrap break-words-keep">{breakAtHyphens(note)}</span>}>
-              <Markdown source={note} />
+              <Markdown source={note} variant="chat" />
             </Suspense>
           </dd>
         </dl>
@@ -250,7 +250,7 @@ export function DecisionPanel({
         readOnly={readOnly}
         question={
           <Suspense fallback={<span className="whitespace-pre-wrap break-words-keep">{breakAtHyphens(question)}</span>}>
-            <Markdown source={question} className="text-inherit" />
+            <Markdown source={question} variant="chat" className="text-inherit" />
           </Suspense>
         }
         onAnswer={(value) => setGiven(value ?? undefined)}

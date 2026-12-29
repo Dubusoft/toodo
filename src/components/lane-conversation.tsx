@@ -224,7 +224,7 @@ const Entry = memo(function Entry({
     <ChatMessage sender="assistant">
       <ChatMessageBubble variant="ghost" width="100%" metadata={cut}>
         <Suspense fallback={plain}>
-          <Markdown source={entry.text} className="text-inherit" />
+          <Markdown source={entry.text} variant="chat" className="text-inherit" />
         </Suspense>
       </ChatMessageBubble>
     </ChatMessage>
@@ -249,7 +249,7 @@ function LiveMessage({ text }: { text: string }) {
       <ChatMessageBubble variant="ghost" width="100%">
         <div aria-live="polite" aria-busy>
           <Suspense fallback={plain}>
-            <Markdown source={text} className="text-inherit" />
+            <Markdown source={text} variant="chat" className="text-inherit" />
           </Suspense>
         </div>
       </ChatMessageBubble>
@@ -388,7 +388,7 @@ function ThoughtLine({
           </summary>
           <div className={thoughtBox}>
             <Suspense fallback={plain}>
-              <Markdown source={text} />
+              <Markdown source={text} variant="chat" />
             </Suspense>
           </div>
           {truncated && <p className="ms-5 px-2 py-1 text-xs text-muted-foreground">{t.truncated}</p>}

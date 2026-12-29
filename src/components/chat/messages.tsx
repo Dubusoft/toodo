@@ -618,7 +618,7 @@ function AgentMessage({
       <>
         {!filesAlone(message) && (
           <Suspense fallback={<span className="whitespace-pre-wrap break-words-keep">{breakAtHyphens(message.body)}</span>}>
-            <Markdown source={message.body} className="text-inherit" onShowTask={onShowTask} />
+            <Markdown source={message.body} variant="chat" className="text-inherit" onShowTask={onShowTask} />
           </Suspense>
         )}
         <Actions message={message} inLane={inLane} />
