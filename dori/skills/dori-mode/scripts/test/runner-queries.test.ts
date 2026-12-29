@@ -6,6 +6,8 @@ import { dirname, join } from "node:path";
 import { LANE_DAG_MAX_BYTES, laneDagFile } from "../src/lane-dag.ts";
 
 import { run as realRun, type Ran, type Runner } from "../src/run.ts";
+import { laneOps, webTerminalGone } from "../src/lane-ops.ts";
+import { QueryFailed, type RunnerCall } from "../src/runner/call.ts";
 import { defaultRunnerDir } from "../src/runner/fs-safety.ts";
 import type { RunnerControlBodies } from "../src/runner/protocol.ts";
 import { LaneFileError, treeDigest } from "../src/lane-file-contract.ts";
@@ -358,6 +360,24 @@ test("queryDispatcher answers each query with one q.result carrying its qid", as
   expect(t.replies[0]?.qid).toBe("q1");
   expect(t.replies[0]?.ok).toBe(true);
   expect((t.replies[0]?.result as { panes: { pane_id: string }[] }).panes[0]?.pane_id).toBe("hc:t1");
+});
+
+test("only a terminal the runner proved gone reads as an ended agent; a pane list it could not read does not", async () => {
+  let listing: Ran = { code: 0, out: JSON.stringify({ terminals: [] }), err: "" };
+  const query: RunnerCall["query"] = (label, type, body) => new Promise((resolve, reject) => {
+    queryDispatcher({
+      ...depsOf(async () => listing), policy: { jobs: "allow" }, log: () => {},
+      lane: () => ({ pane: "hc:t1", gen: 1, webManual: true }), currentPane: async () => undefined,
+      reply: (r) => { if (r.ok) resolve(r.result as never); else reject(new QueryFailed(label, r.detail)); },
+    })(frame(type, { qid: "q1", ...body }));
+  });
+  const ops = laneOps({ call: async () => { throw new Error("unused"); }, query, connected: () => true }, { now: () => T0 });
+  const failure = () => ops.webTerminal({ key: "wm-1" }, "hc:t1").then(() => undefined, (e: unknown) => e);
+  const gone = await failure();
+  expect(webTerminalGone(gone, "wm-1")).toBe(true);
+  expect(webTerminalGone(gone, "wm-10")).toBe(false);
+  listing = { code: 1, out: "", err: "hc down" };
+  expect(webTerminalGone(await failure(), "wm-1")).toBe(false);
 });
 
 test("queryDispatcher: a failed read is ok:false with its error; jobs deny refuses an inspect with done; no qid is dropped", async () => {

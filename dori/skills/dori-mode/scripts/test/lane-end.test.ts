@@ -11,7 +11,7 @@ import { LAUNCH_ACTION, plan, settleOperation } from "../src/operations.ts";
 import { claimHold } from "../src/owner-withdrawal.ts";
 import { type Lane, statusOf } from "../src/registry.ts";
 import { closedLanesOf } from "../src/runner/cleanup.ts";
-import { depsFor, fakeClock, newWorld, storePath, withState, type World } from "./fakes.ts";
+import { depsFor, fakeClock, newWorld, storePath, terminalGone, withState, type World } from "./fakes.ts";
 
 const T0 = Date.parse("2026-01-01T12:00:00.000Z");
 const SHA = "a".repeat(40);
@@ -90,7 +90,7 @@ test("the owner's end of a manual lane is recorded on the task's latest attempt;
   await attempt("ap-3-1", 3);
   await withOperations(deps, async (store) => { plan(store, T0, { lane: "toodo:4", action: LAUNCH_ACTION, target: "1", data: JSON.stringify({ laneKey: "ap-4-1" }) }); });
   await endLane(deps, "wm-3-0123456789", "owner");
-  const gone: FlowDeps = { ...deps, ops: { ...deps.ops, webTerminal: async (l) => { throw new LaneOpsError("LANE_OP_FAILED", "local", `RUNNER_WEB_TERMINAL_GONE ${l.key}`); } } };
+  const gone: FlowDeps = { ...deps, ops: { ...deps.ops, webTerminal: async (l) => { throw terminalGone(l.key); } } };
   await endLane(gone, "wm-4-0123456789", "exited");
   const rows = await withOperations(deps, async (store) => ledgerRows(store));
   expect(rows.map((op) => [op.lane, JSON.parse(op.data!)]).sort()).toEqual([
@@ -164,7 +164,7 @@ test("the viewer-independent sweep ends a web-manual lane only on confirmed pane
   await add(lane("wm-2-0123456789", { task: 2, webManual: true, done: "" }), lane("plain-1", { task: 1 }));
   await sweepManualLanes(deps);
   expect(closes()).toEqual([]);
-  const gone: FlowDeps = { ...deps, ops: { ...deps.ops, webTerminal: async (l) => { throw new LaneOpsError("LANE_OP_FAILED", "local", `RUNNER_WEB_TERMINAL_GONE ${l.key}`); } } };
+  const gone: FlowDeps = { ...deps, ops: { ...deps.ops, webTerminal: async (l) => { throw terminalGone(l.key); } } };
   await sweepManualLanes(gone);
   expect((await deps.registry.open()).map((l) => l.key)).toEqual(["plain-1"]);
   expect(ended).toEqual([{ laneKey: "wm-2-0123456789", task: 2, cause: "exited" }]);

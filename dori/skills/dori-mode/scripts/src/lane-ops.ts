@@ -110,11 +110,14 @@ export class LaneOpsError extends Error {
   }
 }
 
-export const webTerminalGone = (error: unknown, key: string): boolean => {
-  const detail = error instanceof LaneOpsError ? error.detail : error instanceof Error ? error.message : "";
-  const prefix = `RUNNER_WEB_TERMINAL_GONE ${key}`;
-  return detail === prefix || detail.startsWith(`${prefix} `);
-};
+/**
+ * Whether `LaneOps.webTerminal` failed because the lane's runner proved its terminal is gone (runner/queries.ts
+ * queryWebTerminal), as its query dispatcher words a failed read. Any other failure, such as an unreachable runner or
+ * a terminal it could not read, says nothing about the agent.
+ */
+export const webTerminalGone = (error: unknown, key: string): boolean =>
+  error instanceof LaneOpsError && error.code === "LANE_OP_FAILED"
+  && error.detail === `RUNNER_QUERY_FAILED q.lane.web-terminal RUNNER_WEB_TERMINAL_GONE ${key}`;
 
 /** The runner that owns a lane: `Lane.runner`, else its machine, else the local runner. */
 export const runnerOf = (lane: Pick<Lane, "runner" | "machine">): string => lane.runner ?? lane.machine ?? LOCAL_RUNNER;

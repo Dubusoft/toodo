@@ -241,6 +241,10 @@ export const withState = (root = tmpdir()): { dir: string; done: () => void } =>
   return { dir, done: () => rmSync(dir, { recursive: true, force: true }) };
 };
 
+/** How LaneOps.webTerminal fails once the lane's runner found its terminal gone. */
+export const terminalGone = (key: string): LaneOpsError =>
+  new LaneOpsError("LANE_OP_FAILED", "local", `RUNNER_QUERY_FAILED q.lane.web-terminal RUNNER_WEB_TERMINAL_GONE ${key}`);
+
 /**
  * A LaneOps over the World: panes from w.panes, screens from w.screens/w.screen, send applies w.onEnterStatus and logs,
  * close drops the pane, git worktree-remove pushes w.removed, inspect derives git facts from w.dirty/w.aheadCount/w.removed
