@@ -375,7 +375,8 @@ export type LaneDirReply =
 // The commands the agent of an open lane takes, for the composer's `/` menu:
 // `GET /api/supervisor/lanes/<key>/commands`. The Worker asks the lane's runner (`q.lane.commands`, sent only to a runner that announced `lane-commands-v1`), which
 // asks the bridge extension in the lane's own omo process, so the list is what that omo offers now. A text the owner
-// sends that starts with one of them runs as the command there (`LaneSendReply.command`), not as a message.
+// sends that starts with one of them runs as the command there (`LaneSendReply.command`), not as a message. The bridge
+// itself runs those of omo's own commands that need no terminal, such as `/compact` and `/model`.
 
 /** The route of lane `key`'s commands. */
 export const laneCommandsPath = (key: string): string => `/api/supervisor/lanes/${encodeURIComponent(key)}/commands`;
@@ -389,15 +390,19 @@ export const LANE_COMMAND_DESCRIPTION_MAX = 300;
 /** The longest output of a command, in characters; a longer one is cut. */
 export const LANE_COMMAND_OUTPUT_MAX = 4_000;
 
-/** One command: its name without the leading `/`, and what its agent says it does. */
+/**
+ * One command: its name without the leading `/`, and what its agent says it does. A name with a space in it is a
+ * command with one of the arguments it takes, such as `model openai/gpt-6`: a choice to offer after the command.
+ */
 export type LaneCommand = { readonly name: string; readonly description?: string };
 
 /**
  * What became of a command. `started`: the agent works on it. `ran`: it ran without the agent, and `output` is what it
  * said, if anything. `terminal`: it needs the lane's terminal (it opens a menu there, or only the terminal has it), so
- * it did nothing.
+ * it did nothing. `busy`: it would end the work the agent is at, so it did nothing. `running`: it still runs without
+ * the agent, and the same text sent again under its `clientId` answers what became of it.
  */
-export type LaneCommandRun = { readonly outcome: "started" | "ran" | "terminal"; readonly output?: string };
+export type LaneCommandRun = { readonly outcome: "started" | "ran" | "terminal" | "busy" | "running"; readonly output?: string };
 
 /** Whether `text` has the shape of a command: a first word that starts with `/` and is no path. */
 export const isLaneCommandText = (text: string): boolean => /^\/[^\s/]+(?:\s|$)/.test(text);

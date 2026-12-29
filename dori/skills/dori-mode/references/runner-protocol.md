@@ -1042,8 +1042,13 @@ The query `q.lane.commands {key}` grows the same way: a runner announces `lane-c
 lane `key`'s omo offers now (`commands`: `name`, `description`) for the web app's `/` menu, as the bridge extension in
 the lane's own omo process gives them (`scripts/src/lane-commands.ts`), refusing with `RUNNER_LANE_NO_BRIDGE` for a lane
 whose agent has no such bridge. The same feature lets `lane.send` take `command`: a text that names one of the commands
-runs as it, and the result's `command` says what became of it (`outcome`: `started`, `ran` or `terminal`; `output`); any
-other text is sent as a message. The supervisor sets it for the owner's own texts, drops it for a live connection that
+runs as it, and the result's `command` says what became of it (`outcome`: `started`, `ran`, `terminal`, `busy` or
+`running`; `output`); any other text is sent as a message. omo runs none of its own commands for an extension, so the
+bridge does what `/compact`, `/model`, `/thinking` and `/rename` do through omo's extension API and lists them first; a
+`name` with a space (`model <provider>/<id>`) is a choice to offer after its command. `/compact` would end the turn under
+way, so it runs only while the agent rests and is `busy` otherwise. The others of omo's own commands are `terminal`. A
+command that takes longer than a send waits is `running`, and the query `q.lane.command-run {key, messageId}`, sent only
+after that answer, tells what became of it (`run`) without running it again; the app asks by sending its text again. The supervisor sets it for the owner's own texts, drops it for a live connection that
 did not announce the feature, and refuses to send that connection the query (the list is then `unsupported`).
 The command `lane.answer` grows the same way: a runner announces `lane-prompt-answer-v1` when it takes it, and the
 supervisor refuses to send it to a live connection that did not (`RUNNER_UNAVAILABLE outdated` from the call), since an

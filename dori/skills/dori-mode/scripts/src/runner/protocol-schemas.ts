@@ -372,6 +372,8 @@ const QUERY_SCHEMAS = {
   "q.lane.dir": query({ key: req("string"), path: req("string") }),
   /** With LANE_COMMANDS_FEATURE: the commands the omo of lane `key` offers, as its bridge lists them. */
   "q.lane.commands": query({ key: req("string") }),
+  /** How the command ended that `lane.send` ran for lane message `messageId` (runner/omo-send.ts `sendMessageId`). */
+  "q.lane.command-run": query({ key: req("string"), messageId: req("string") }),
   /** The state and log so far of the runner's tool job `job` (`tool.job`). */
   "q.tool.job": query({ job: req("string") }),
   /**

@@ -339,6 +339,8 @@ export const details = {
         started: "Started in the lane",
         ran: "Done. The command said nothing.",
         terminal: "Not run: this command works only in the lane's terminal. Use it in the Terminal tab.",
+        busy: "Not run: the lane is working, and this command would cut that work off. Send it again once the lane stops.",
+        running: "Running. The result shows here once it is done.",
       },
       // The question or approval prompt the lane waits on, as a card in the composer's place that the owner answers.
       questionLabel: "The lane's question",

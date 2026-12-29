@@ -147,8 +147,99 @@ const visit = (file, id, event) => {
 const QUIET_MS = 300;
 const SILENT_MS = 3000;
 const LONGEST_MS = 4000;
+// How often the runner's calls are looked for besides when the file system tells of one.
+const LOOK_MS = 500;
 // What a command gets for each menu it would open in the terminal, where nobody sits: what cancelling it answers.
 const MENUS = { select: undefined, input: undefined, editor: undefined, custom: undefined, confirm: false };
+
+const THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
+const ran = (output) => ({ outcome: "ran", output });
+
+// omo's own commands that need no terminal, by name. omo runs none of them for an extension, so each does here what the
+// terminal's does, through omo's functions for extensions; one whose functions this omo lacks is left out. \`run\`
+// gives what became of the command once it is over, and \`choices\` the arguments the owner picks from.
+const ownCommands = (pi, ctx) => {
+  const commands = new Map();
+  const nameOf = (model) => model.provider + "/" + model.id;
+  if (typeof ctx.compact === "function") {
+    commands.set("compact", {
+      description: "Compact the conversation to free up context; words after it say what to keep",
+      run: (words) => new Promise((resolve) => {
+        // Compacting ends the turn under way, and omo does not take that turn up again.
+        if (!ctx.isIdle() || (typeof ctx.isCompacting === "function" && ctx.isCompacting())) {
+          resolve({ outcome: "busy" });
+          return;
+        }
+        ctx.compact({
+          ...(words ? { customInstructions: words } : {}),
+          onComplete: (result) => {
+            const before = result && isCount(result.tokensBefore) ? " It held " + result.tokensBefore.toLocaleString("en-US") + " tokens before." : "";
+            resolve(ran("Compacted the conversation." + before));
+          },
+          onError: (error) => resolve(ran("Not compacted: " + (error && error.message ? error.message : String(error)))),
+        });
+      }),
+    });
+  }
+  // setModel would also change the model that new sessions on this machine start with.
+  if (typeof pi.setSessionModel === "function" && ctx.modelRegistry) {
+    const models = () => {
+      const scoped = Array.isArray(ctx.scopedModels) ? ctx.scopedModels.map((entry) => entry.model) : [];
+      return scoped.length > 0 ? scoped : ctx.modelRegistry.getAvailable();
+    };
+    commands.set("model", {
+      description: "Change this session's model; pick one after it",
+      choices: () => {
+        const now = ctx.model ? nameOf(ctx.model) : undefined;
+        const all = models().map((model) => ({
+          name: nameOf(model), description: (model.name || model.id) + (nameOf(model) === now ? " (current)" : ""),
+        }));
+        return [...all.filter((choice) => choice.name === now), ...all.filter((choice) => choice.name !== now)];
+      },
+      run: async (words) => {
+        const now = () => (ctx.model ? nameOf(ctx.model) : "none");
+        if (!words) return ran("The model is " + now() + ". Name another after /model to change it.");
+        const wanted = words.toLowerCase();
+        const all = models();
+        const named = all.filter((model) => nameOf(model).toLowerCase() === wanted);
+        const found = named.length > 0 ? named : all.filter((model) => model.id.toLowerCase() === wanted);
+        if (found.length === 0) return ran("Not changed: no usable model is named " + words + ".");
+        if (found.length > 1) return ran("Not changed: name one of " + found.map(nameOf).join(", ") + ".");
+        const chosen = nameOf(found[0]);
+        if ((await pi.setSessionModel(found[0])) === false) return ran("Not changed: " + found[0].provider + " is not signed in on this machine.");
+        return ran(now() === chosen ? "The model is now " + chosen + "." : "The model changes to " + chosen + " once the conversation fits it.");
+      },
+    });
+  }
+  if (typeof pi.setSessionThinkingLevel === "function" && typeof pi.getThinkingLevel === "function") {
+    commands.set("thinking", {
+      description: "Change this session's thinking level; pick one after it",
+      choices: () => THINKING_LEVELS.map((name) => (name === pi.getThinkingLevel() ? { name, description: "Current level" } : { name })),
+      run: async (words) => {
+        if (!words) return ran("The thinking level is " + pi.getThinkingLevel() + ".");
+        const level = words.toLowerCase();
+        if (!THINKING_LEVELS.includes(level)) return ran("Not changed: the levels are " + THINKING_LEVELS.join(", ") + ".");
+        await pi.setSessionThinkingLevel(level);
+        const now = pi.getThinkingLevel();
+        return ran("The thinking level is now " + now + "." + (now === level ? "" : " This model has no " + level + "."));
+      },
+    });
+  }
+  if (typeof pi.setSessionName === "function") {
+    const rename = {
+      description: "Rename this session",
+      run: async (words) => {
+        if (!words) return ran("Not renamed: write the name after the command.");
+        await pi.setSessionName(words);
+        return ran("The session is now named " + words + ".");
+      },
+    };
+    commands.set("rename", rename);
+    // omo's other name for it, which the list leaves out.
+    commands.set("name", { ...rename, alias: true });
+  }
+  return commands;
+};
 
 // The command each piece of omo's work belongs to, so that only the menus and notices of a command run here are caught.
 const running = new AsyncLocalStorage();
@@ -157,7 +248,9 @@ const running = new AsyncLocalStorage();
 const serveCalls = (pi, dir, ctx) => {
   mkdirSync(dir, { recursive: true });
   for (const name of readdirSync(dir)) rmSync(join(dir, name), { force: true });
-  // omo's own commands that only its terminal runs. An omo that does not export them leaves such a text a message.
+  const own = ownCommands(pi, ctx);
+  // omo's own commands; those not in \`own\` only its terminal runs. An omo that does not export them leaves such a
+  // text a message.
   let terminalOnly = new Set();
   import("@code-yeongyu/senpi/extension-host").then((host) => {
     terminalOnly = new Set(host.BUILTIN_SLASH_COMMANDS.map((command) => command.name));
@@ -199,15 +292,42 @@ const serveCalls = (pi, dir, ctx) => {
   pi.on("input", turned);
   pi.on("agent_start", turned);
 
-  const list = () => ({
-    commands: pi.getCommands().filter((command) => command.name.length <= ${LANE_COMMAND_NAME_MAX}).slice(0, ${LANE_COMMANDS_MAX}).map((command) => {
-      const description = line(command.description, ${LANE_COMMAND_DESCRIPTION_MAX});
-      return description ? { name: command.name, description } : { name: command.name };
-    }),
-  });
+  // omo's own come first, then its extensions' and skills', then each choice of its own, named with its command.
+  const list = () => {
+    const listed = [...own].filter(([, command]) => !command.alias);
+    const all = [
+      ...listed.map(([name, { description }]) => ({ name, description })),
+      ...pi.getCommands().filter((command) => !own.has(command.name)),
+      ...listed.flatMap(([name, { choices }]) => (choices ? choices() : [])
+        .filter((choice) => !/\\s/.test(choice.name)).map((choice) => ({ ...choice, name: name + " " + choice.name }))),
+    ];
+    return {
+      commands: all.filter((command) => command.name.length <= ${LANE_COMMAND_NAME_MAX}).slice(0, ${LANE_COMMANDS_MAX}).map((command) => {
+        const description = line(command.description, ${LANE_COMMAND_DESCRIPTION_MAX});
+        return description ? { name: command.name, description } : { name: command.name };
+      }),
+    };
+  };
 
-  const run = (text, reply) => {
-    const name = /^\\/(\\S+)/.exec(text)?.[1];
+  // What became of each of omo's own commands run here, by its call's id, once it is over.
+  const over = new Map();
+  const runOwn = (id, command, words, reply) => {
+    const slow = setTimeout(() => reply({ run: { outcome: "running" } }), LONGEST_MS);
+    const end = (result) => {
+      clearTimeout(slow);
+      const body = { run: result.output ? { ...result, output: result.output.slice(0, ${LANE_COMMAND_OUTPUT_MAX}) } : result };
+      over.set(id, body);
+      reply(body);
+    };
+    command.run(words).then(end, (error) => end(ran(error && error.message ? error.message : String(error))));
+  };
+
+  const run = (id, text, reply) => {
+    const [, name, words] = /^\\/(\\S+)\\s*([^]*)$/.exec(text) ?? [];
+    if (own.has(name)) {
+      runOwn(id, own.get(name), words.trim(), reply);
+      return;
+    }
     if (!pi.getCommands().some((command) => command.name === name)) {
       reply(terminalOnly.has(name) ? { run: { outcome: "terminal" } } : { text: true });
       return;
@@ -245,7 +365,7 @@ const serveCalls = (pi, dir, ctx) => {
   };
 
   // The answer of each command run here by its call's id: a call the runner repeats gets it again and runs nothing.
-  const ran = new Map();
+  const answered = new Map();
   const answer = (id, reply) => {
     const temp = join(dir, id + ".tmp");
     writeFileSync(temp, JSON.stringify(reply));
@@ -269,13 +389,15 @@ const serveCalls = (pi, dir, ctx) => {
     try {
       const call = JSON.parse(readFileSync(taken, "utf8"));
       rmSync(taken, { force: true });
-      if (ran.has(id)) ran.get(id).then(reply);
+      if (isText(call.ended)) {
+        reply(over.get(call.ended) ?? (answered.has(call.ended) ? { run: { outcome: "running" } } : { error: "omo no longer knows of the command" }));
+      } else if (answered.has(id)) answered.get(id).then(reply);
       else if (isText(call.run)) {
         const done = Promise.withResolvers();
-        ran.set(id, done.promise);
+        answered.set(id, done.promise);
         done.promise.then(reply);
         try {
-          run(call.run, done.resolve);
+          run(id, call.run, done.resolve);
         } catch (error) {
           done.resolve({ error: String(error) });
         }
@@ -293,9 +415,13 @@ const serveCalls = (pi, dir, ctx) => {
   };
   const watcher = watch(dir, takeAll);
   watcher.on("error", () => {});
+  // A busy machine may tell of a new file only seconds later, when the runner has given the call up.
+  const looking = setInterval(takeAll, LOOK_MS);
+  looking.unref?.();
   takeAll();
   return () => {
     watcher.close();
+    clearInterval(looking);
     for (const [name, { was, now }] of caught) if (ui[name] === now) ui[name] = was;
   };
 };

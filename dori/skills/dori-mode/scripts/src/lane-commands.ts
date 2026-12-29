@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -22,8 +23,8 @@ import type { Clock } from "./run.ts";
 export const LANE_CALLS_SUFFIX = ".calls";
 const laneCallsDir = (key: string, home?: string): string => `${laneDagFile(key, home)}${LANE_CALLS_SUFFIX}`;
 
-/** List the commands, or run the text `run` if it names one. */
-export type LaneCall = { readonly list: true } | { readonly run: string };
+/** List the commands, run the text `run` if it names one, or tell what became of the call `ended` that ran one. */
+export type LaneCall = { readonly list: true } | { readonly run: string } | { readonly ended: string };
 
 /** `text`: the text names no command, so it is a message. `error`: omo refused the call. */
 export type LaneCallReply =
@@ -53,7 +54,7 @@ export const isLaneCommands = (v: unknown): v is readonly LaneCommand[] => Array
     && (c.description === undefined || isText(c.description, LANE_COMMAND_DESCRIPTION_MAX)));
 
 export const isLaneCommandRun = (v: unknown): v is LaneCommandRun => isObj(v) && onlyKeys(v, ["outcome", "output"])
-  && (v.outcome === "started" || v.outcome === "ran" || v.outcome === "terminal")
+  && (v.outcome === "started" || v.outcome === "ran" || v.outcome === "terminal" || v.outcome === "running" || v.outcome === "busy")
   && (v.output === undefined || isText(v.output, LANE_COMMAND_OUTPUT_MAX));
 
 const isReply = (v: unknown): v is LaneCallReply => isObj(v) && Object.keys(v).length === 1
@@ -88,6 +89,23 @@ export const callLane = async (
   } finally {
     await rm(answer, { force: true });
   }
+};
+
+/** The id of the call that runs lane message `messageId` as a command, which repeated under it does not run again. */
+export const commandCallId = (messageId: string): string => createHash("sha256").update(messageId).digest("hex").slice(0, 32);
+
+/**
+ * What became of the command that lane message `messageId` ran, asked under call id `id`. An omo that answers without
+ * knowing of it (it started again, or opened another session) can no longer say; one that does not answer now is still
+ * `running`.
+ */
+export const readLaneCommandRun = async (
+  deps: { readonly clock: Clock; readonly home?: string }, key: string, id: string, messageId: string,
+): Promise<LaneCommandRun> => {
+  const result = await callLane(deps, key, id, { ended: commandCallId(messageId) });
+  if (result.kind === "unanswered" || result.kind === "lost") return { outcome: "running" };
+  if (result.kind === "reply" && "run" in result.reply) return result.reply.run;
+  return { outcome: "ran", output: "It is not known how the command ended: the lane's omo has moved on since." };
 };
 
 /** The commands lane `key`'s omo offers now; an error says why it gave none, `RUNNER_LANE_NO_BRIDGE` for `absent`. */
