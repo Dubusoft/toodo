@@ -4,9 +4,16 @@ import type { ReactNode } from "react";
 import { expect, onTestFinished, test, vi } from "vitest";
 // First, so the queries below load the mocked bindings.
 import { mocked, mockedEvents } from "@/test/app";
-import type { ChatMessage, ChatPlace, ChatView } from "@/lib/bindings";
+import type { ChatMessage, ChatPlace, ChatView, TasksChanged } from "@/lib/bindings";
 import { appLanguageKey } from "@/lib/i18n";
 import { queryKeys, useChat, useChatChannels, useChatThreads, useServerEvents } from "@/lib/queries";
+import { notify } from "@/lib/task-alerts";
+import { clientId } from "@/web/client-id";
+
+vi.mock("@/lib/task-alerts", async (original) => ({
+  ...(await original<typeof import("@/lib/task-alerts")>()),
+  notify: vi.fn(async () => {}),
+}));
 
 test("a tasks-changed event refetches the tasks, their links, the archive, and reviews", () => {
   const client = new QueryClient();
@@ -43,6 +50,32 @@ test("a tasks-changed event refetches the tasks, their links, the archive, and r
 
   for (const key of changed) expect(client.getQueryState(key)?.isInvalidated, JSON.stringify(key)).toBe(true);
   for (const key of unchanged) expect(client.getQueryState(key)?.isInvalidated, JSON.stringify(key)).toBe(false);
+});
+
+test("a change made in an app loads the tasks again in the other apps only, without a notification", async () => {
+  const hasFocus = vi.spyOn(document, "hasFocus").mockReturnValue(false);
+  onTestFinished(() => hasFocus.mockRestore());
+  vi.mocked(notify).mockClear();
+  for (const event of Object.values(mockedEvents)) event.listen.mockResolvedValue(() => {});
+  const client = new QueryClient();
+  client.setQueryData(queryKeys.tasks, { pages: [], pageParams: [] });
+  renderHook(() => useServerEvents(), {
+    wrapper: ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    ),
+  });
+  const changed = (payload: TasksChanged) =>
+    act(async () => mockedEvents.tasksChanged.listen.mock.lastCall?.[0]({ event: "tasks-changed", id: 1, payload }));
+
+  await changed({ workspaceId: null, client: clientId });
+  expect(client.getQueryState(queryKeys.tasks)?.isInvalidated).toBe(false);
+
+  await changed({ workspaceId: null, client: "another-app" });
+  expect(client.getQueryState(queryKeys.tasks)?.isInvalidated).toBe(true);
+  expect(notify).not.toHaveBeenCalled();
+
+  await changed({ workspaceId: 1 });
+  expect(notify).toHaveBeenCalledTimes(1);
 });
 
 test("a chat-changed event refetches the chat and nothing else", () => {

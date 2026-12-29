@@ -16,7 +16,7 @@ import {
 } from "../../../src/lib/api.ts";
 import { commandError } from "../commands/errors.ts";
 import { mergeRefs, task as taskView } from "../commands/types.ts";
-import { type Task, taskId, workspaceId, type WorkspaceId } from "../domain/model.ts";
+import { type Task, taskId, type WorkspaceId } from "../domain/model.ts";
 import { requireTask } from "../storage/task-query.ts";
 import { json, text } from "../surface/auth.ts";
 import type { Caller } from "./auth.ts";
@@ -57,8 +57,8 @@ export class ManualLaneRoutes {
     this.#lanes = lanes;
   }
 
-  /** `POST /api/tasks/:id/manual-start`. */
-  async start(caller: Caller, reach: Reach, id: number, body: string | null): Promise<Response> {
+  /** `POST /api/tasks/:id/manual-start`, from the app `client` (its `CLIENT_HEADER`). */
+  async start(caller: Caller, reach: Reach, id: number, body: string | null, client: string | null): Promise<Response> {
     const refusal = this.#lanes.refuseControl(caller, reach);
     if (refusal !== null) return refusal;
     if (body === null) return text(413, `Toodo API: a manual start is at most ${LANE_OPEN_BODY_LIMIT} bytes.\n`, NO_STORE);
@@ -100,7 +100,7 @@ export class ManualLaneRoutes {
         case "failed":
           return serverFailure(502, `Toodo API: the lane did not start: ${staged.detail}`);
         case "staged":
-          return await this.#commit(bridge, id, requestId, staged.laneKey, current.workspaceId, workspace?.machine ?? null);
+          return await this.#commit(bridge, id, requestId, staged.laneKey, current.workspaceId, workspace?.machine ?? null, client);
       }
     } finally {
       this.#starting.delete(id);
@@ -129,6 +129,7 @@ export class ManualLaneRoutes {
   /** Starts task `id` in lane `laneKey` after one more check of the task and its workspace; on losing it, discards the lane. */
   async #commit(
     bridge: LaneBridge, id: number, requestId: string, laneKey: string, workspace: WorkspaceId, machine: string | null,
+    client: string | null,
   ): Promise<Response> {
     const { storage } = this.#services;
     const reason = `Started from the web app in lane ${laneKey}`;
@@ -145,8 +146,7 @@ export class ManualLaneRoutes {
       started = null;
     }
     if (started !== null) {
-      this.#services.tasksChanged(workspaceId(started.workspaceId));
-      this.#services.pushWorker?.tasksSeen();
+      this.#services.tasksChangedInApp(client);
       return json(200, { outcome: "started", task: started, laneKey } satisfies ManualLaneStartReply, NO_STORE);
     }
     const now = storage.getTask(taskId(id));

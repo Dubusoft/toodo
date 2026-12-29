@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { join } from "node:path";
 
 import {
+  CLIENT_HEADER,
   LANE_TERMINAL_WINDOW_BYTES,
   LANE_WATCH_SCROLL_MAX_LINES,
   type LaneTerminalEvent,
@@ -183,8 +184,13 @@ describe("manual start", () => {
     const server = await start(lanes.bridge);
     const task = await plannedTask(server.base);
     const key = manualLaneKey(task, REQUEST);
+    const events = server.base.services.events.stream(null);
+    events.ready();
 
-    const response = await server.fetch(`/api/tasks/${task}/manual-start`, { body: { requestId: REQUEST } });
+    const response = await server.fetch(`/api/tasks/${task}/manual-start`, { body: { requestId: REQUEST }, headers: { [CLIENT_HEADER]: "app-1" } });
+    expect(events.ready().filter((event) => event.name === "tasks-changed").map((event) => JSON.parse(event.data))).toEqual([
+      { workspaceId: null, client: "app-1" },
+    ]);
     expect(response.headers.get("cache-control")).toBe("no-store");
     const reply = (await response.json()) as { outcome: string; laneKey: string; task: { status: string; refs: string[] } };
     expect(reply).toMatchObject({ outcome: "started", laneKey: key, task: { status: "in_progress", refs: [`lane:${key}`] } });

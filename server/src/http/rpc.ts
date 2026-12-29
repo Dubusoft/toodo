@@ -112,6 +112,33 @@ export const READ_COMMANDS: ReadonlySet<string> = new Set([
   "search_chat",
 ]);
 
+/** The commands that change tasks or what shows with them, which the other open apps then load again. */
+const TASK_COMMANDS: ReadonlySet<string> = new Set([
+  "create_task",
+  "update_task",
+  "move_task",
+  "start_task",
+  "pause_task",
+  "wait_task",
+  "end_wait",
+  "complete_task",
+  "conclude_task",
+  "reopen_task",
+  "set_task_outcome",
+  "set_completion_note",
+  "check_criterion",
+  "delete_task",
+  "delete_done_tasks",
+  "restore_task",
+  "purge_task",
+  "add_dependency",
+  "remove_dependency",
+  "add_task_relation",
+  "remove_task_relation",
+  "attach_to_task",
+  "remove_task_attachment",
+]);
+
 /** Whether `command` may change data. Commands that only read leave the notifications'
  * baseline alone: the app polls some of them, and moving the baseline on each poll would
  * swallow a change an agent just made. */
@@ -500,10 +527,10 @@ async function dispatch(s: Services, command: string, args: unknown): Promise<Re
   }
 }
 
-/** `POST /api/rpc/<command>` with the request body `body`. A command that may change data
- * then announces the status changes it made, and moves the notifications' baseline: changes
- * the user makes in the app are not news to them. */
-export async function handle(s: Services, command: string, body: string): Promise<Response> {
+/** `POST /api/rpc/<command>` with the request body `body`, from the app `client` (its `CLIENT_HEADER`). A command that
+ * changed tasks then tells the open apps so. Any other that may change data announces the status changes it made, and
+ * moves the notifications' baseline: changes the user makes in the app are not news to them. */
+export async function handle(s: Services, command: string, body: string, client: string | null): Promise<Response> {
   let args: unknown = {};
   if (body !== "") {
     try {
@@ -513,7 +540,9 @@ export async function handle(s: Services, command: string, body: string): Promis
     }
   }
   const reply = await dispatch(s, command, args);
-  if (changesData(command)) {
+  if (reply.ok && TASK_COMMANDS.has(command)) {
+    s.tasksChangedInApp(client);
+  } else if (changesData(command)) {
     s.announceStatusChanges();
     s.pushWorker?.tasksSeen();
   }

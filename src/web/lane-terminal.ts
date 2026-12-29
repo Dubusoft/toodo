@@ -24,6 +24,7 @@ import {
   type ManualLaneStartRequest,
   type TaskId,
 } from "@/lib/api";
+import { clientHeader } from "@/web/client-id";
 import { readServerSentEvents } from "@/web/event";
 import { ApiFailure, apiRequest } from "@/web/session";
 
@@ -37,7 +38,7 @@ const lanePath = (key: string) => `/api/lanes/${encodeURIComponent(key)}`;
 const terminalPath = (key: string) => `${lanePath(key)}/terminal`;
 
 function post(path: string, body: unknown): Promise<Response> {
-  return apiRequest(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  return apiRequest(path, { method: "POST", headers: { ...clientHeader, "content-type": "application/json" }, body: JSON.stringify(body) });
 }
 
 /** Opens a lane for planned task `task` with its agent waiting for the owner; `requestId` names the attempt. */

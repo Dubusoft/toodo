@@ -17,6 +17,7 @@ import * as attachments from "./attachments.ts";
 import { type Caller, failed } from "./auth.ts";
 import { FailedAttempts, text } from "../surface/auth.ts";
 import type * as B from "../../../src/lib/api.ts";
+import { CLIENT_HEADER } from "../../../src/lib/api.ts";
 import type { DoriConfigStore } from "../../../src/lib/dori-config.ts";
 import type { DoriSecretStore } from "../../../src/lib/dori-secrets.ts";
 import * as devices from "./devices.ts";
@@ -267,7 +268,7 @@ export function createHandler(options: RouterOptions): Handler {
     ["POST", /^\/api\/rpc\/([^/]+)$/, async (request, _caller, [command]) => {
       const name = segment(command!);
       if (name === null) return text(400, "Invalid URL: the command is not UTF-8");
-      return rpc.handle(services, name, await request.text());
+      return rpc.handle(services, name, await request.text(), request.headers.get(CLIENT_HEADER));
     }],
     ["GET", /^\/api\/events$/, (request, _caller, _params, connection) => {
       connection.keepOpen();
@@ -323,7 +324,8 @@ export function createHandler(options: RouterOptions): Handler {
     ["DELETE", /^\/api\/dori\/secrets\/([^/]+)$/, (request, caller, [name], connection) =>
       doriSecrets ? secretName(name!, async (decoded) => doriSecrets.remove(caller, connection, decoded, await secretsBody(request))) : NOT_FOUND()],
     ["POST", /^\/api\/tasks\/([^/]+)\/manual-start$/, (request, caller, [id], connection) =>
-      int(id!, async (value) => manualLanes.start(caller, connection, value, await smallBody(request, LANE_OPEN_BODY_LIMIT)))],
+      int(id!, async (value) =>
+        manualLanes.start(caller, connection, value, await smallBody(request, LANE_OPEN_BODY_LIMIT), request.headers.get(CLIENT_HEADER)))],
     ["GET", /^\/api\/supervisor\/lanes\/([^/]+)\/conversation$/, (request, caller, [key], connection) =>
       lanes.refuseWatch(caller, connection)
         ?? laneKey(key!, (decoded) => laneConversation(options.lanes ?? null, decoded, request, connection.keepOpen))],

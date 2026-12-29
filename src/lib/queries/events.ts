@@ -4,6 +4,7 @@ import { events } from "@/lib/bindings";
 import { appLanguageKey, useMessages } from "@/lib/i18n";
 import { notify, taskStatusAlerts } from "@/lib/task-alerts";
 import { platform } from "@/platform";
+import { clientId } from "@/web/client-id";
 import { clearSettledNotifications } from "@/web/push";
 import { queryKeys } from "./keys";
 import { watchUnreadChat } from "./chat";
@@ -22,11 +23,15 @@ export function useServerEvents() {
   useEffect(() => platform.onResume(() => void clearSettledNotifications()), []);
   useEffect(() => {
     const subscriptions = [
-      events.tasksChanged.listen(async () => {
+      events.tasksChanged.listen(async ({ payload }) => {
+        // The change this app made itself loads the tasks again once it is answered; loading them here too would
+        // ask for everything twice.
+        if (payload.client === clientId) return;
         const previous = cachedTasks(queryClient);
         await invalidateTasks(queryClient);
-        // The app being in focus means the user already sees the change on the task.
-        if (previous === undefined || document.hasFocus()) {
+        // What the user changed in another app is no news to them, and the app being in focus means they already see
+        // the change on the task.
+        if (payload.client !== undefined || previous === undefined || document.hasFocus()) {
           return;
         }
         const next = cachedTasks(queryClient) ?? [];

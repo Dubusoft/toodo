@@ -137,6 +137,14 @@ export class Services implements Notifier {
     this.pushWorker?.tasksChanged();
   }
 
+  /** Announces tasks a person changed in the app `client` (its `CLIENT_HEADER`), which is no news to their devices:
+   * the notifications' baseline moves without any. */
+  tasksChangedInApp(client: string | null): void {
+    this.emit(EVENT_NAMES.tasksChanged, { workspaceId: null, client } satisfies B.TasksChanged);
+    this.announceStatusChanges();
+    this.pushWorker?.tasksSeen();
+  }
+
   workspacesChanged(): void {
     this.emit(EVENT_NAMES.workspacesChanged, null satisfies B.WorkspacesChanged);
   }
