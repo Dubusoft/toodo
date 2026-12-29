@@ -210,7 +210,8 @@ export const details: Partial<Messages["details"]> = {
     endLane: "레인 종료",
     endLaneTitle: "이 레인을 종료할까요?",
     endOutcome: {
-      agent: "에이전트가 바로 멈춥니다. 대화는 계속 볼 수 있습니다.",
+      agent: "에이전트가 바로 멈춥니다.",
+      conversation: "대화는 계속 볼 수 있습니다.",
       noTask: "이 레인에는 태스크가 없어 바뀌는 태스크가 없습니다.",
       taskInOtherLane: (task) => `태스크(#${task})는 다른 열린 레인이 작업 중이라 그대로 둡니다.`,
       taskIfOpen: (task) => `태스크(#${task})는 아직 끝나지 않았다면 일시 중지되고, 에이전트가 스스로 다시 시작하지 않습니다.`,

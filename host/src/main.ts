@@ -20,6 +20,7 @@ import { DirectListener, type DirectState } from "./relay/direct.ts";
 import type { DoriConfigStore } from "../../src/lib/dori-config.ts";
 import type { DoriSecretStore } from "../../src/lib/dori-secrets.ts";
 import { defaultDataDirs, doriMaxAge, gatewayProbe, healthcheckPaths, healthcheckSwitch, httpProbe, readPingFile, startHealthcheck } from "./healthcheck.ts";
+import type { LaneEndedMessage } from "./protocol.ts";
 import { type SupervisorEvent, SupervisorHost, type SupervisorSnapshot, type SupervisorTunables, workerSpawner } from "./supervisor.ts";
 import { errorMessage } from "./util.ts";
 
@@ -228,6 +229,8 @@ export const runHost = async (): Promise<void> => {
   let core: Core;
   // The core is served before the host starts the supervisor; its scheduled-jobs requests reach the Worker once it runs.
   let supervisor: SupervisorHost | undefined;
+  // The core listens for ended lanes as it opens, before the supervisor exists.
+  const laneEnds = new Set<(event: LaneEndedMessage) => void>();
   // The core's remote port: a free loopback port, opened for the first request the relay uplink forwards.
   let remotePort: Server<undefined> | null = null;
   const remotePortNumber = async () => {
@@ -256,7 +259,11 @@ export const runHost = async (): Promise<void> => {
           stage: (request) => supervisor?.manualStart(request) ?? Promise.reject(new Error("the supervisor has not started")),
           discard: (request) => supervisor?.manualDiscard(request) ?? Promise.reject(new Error("the supervisor has not started")),
           end: (request) => supervisor?.endLane(request) ?? Promise.reject(new Error("the supervisor has not started")),
-          onEnded: (listener) => supervisor?.onLaneEnded((event) => listener(event, event.cause)) ?? (() => {}),
+          onEnded: (listener) => {
+            const hear = (event: LaneEndedMessage) => { listener(event, event.cause); };
+            laneEnds.add(hear);
+            return () => { laneEnds.delete(hear); };
+          },
           terminal: (request) => supervisor?.terminal(request) ?? Promise.reject(new Error("the supervisor has not started")),
           conversation: (request) => supervisor?.conversation(request) ?? Promise.reject(new Error("the supervisor has not started")),
           toolOutput: (request) => supervisor?.toolOutput(request) ?? Promise.reject(new Error("the supervisor has not started")),
@@ -325,6 +332,7 @@ export const runHost = async (): Promise<void> => {
   process.on("SIGINT", stop);
   supervisor = host.supervisor;
   supervisor?.onJob((job) => { core.machineJob(job); });
+  supervisor?.onLaneEnded((event) => { for (const hear of laneEnds) hear(event); });
   core.listening(Number(host.url.port));
   void remote.resume();
   githubFeed?.start();

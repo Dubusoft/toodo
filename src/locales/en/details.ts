@@ -210,7 +210,8 @@ export const details = {
     endLaneTitle: "End this lane?",
     // What ending the lane does, said before the owner confirms it. The server's rule for the task is `stopEndedTask`.
     endOutcome: {
-      agent: "Its agent stops now. You can still read its conversation.",
+      agent: "Its agent stops now.",
+      conversation: "You can still read its conversation.",
       noTask: "No task changes: this lane has none.",
       taskInOtherLane: (task: number) => `Task #${task} stays as it is: another open lane works on it.`,
       taskIfOpen: (task: number) => `Task #${task}, if still open, is paused, and no agent starts it again by itself.`,

@@ -47,6 +47,11 @@ it.each<[string, SupervisorLane, Partial<Task>[] | undefined, SupervisorLane[], 
   const dialog = asked(shown, tasks, others);
   for (const text of [t.agent, outcome, t.pullRequest, t.work]) expect(dialog).toHaveTextContent(text);
   expect(dialog).not.toHaveTextContent(t.merged);
+  expect(dialog).not.toHaveTextContent(t.conversation);
+});
+
+it("says the conversation stays readable only when the lane has one", () => {
+  expect(asked({ ...lane, omoSession: "ses_1" }, [{}])).toHaveTextContent(t.conversation);
 });
 
 it("says a claimed lane's merged pull request finishes its task instead", () => {

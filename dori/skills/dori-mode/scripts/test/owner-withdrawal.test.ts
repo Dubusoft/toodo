@@ -11,6 +11,7 @@ import { answerLane } from "../src/lane-answer.ts";
 import { ackLaneMessage } from "../src/lane-messages.ts";
 import { SqliteLaneReports } from "../src/lane-report-store.ts";
 import { routeReports } from "../src/lane-reports.ts";
+import { endLane } from "../src/lane-end.ts";
 import { laneSendId, sendToLane } from "../src/lane-send.ts";
 import { OwnerQuestions, ownerQuestionMessageId, questionServer } from "../src/owner-questions.ts";
 import { ownerTextSubject, withdrawForOwner } from "../src/owner-withdrawal.ts";
@@ -329,4 +330,16 @@ test("a withdrawal cut short before its side effects is finished by the watcher,
   expect(await pass()).toEqual([]);
   expect(notices()).toHaveLength(1);
   expect(task.calls.map((c) => c[0])).toEqual(["review", "backToInProgress"]);
+});
+
+test("a green pull request of a claimed lane merges, but not once the owner ended the lane", async () => {
+  await claim();
+  expect(await endLane(deps, lane.key, "owner")).toEqual({ outcome: "ended" });
+  for (let i = 0; i < 20; i++) await pass();
+  expect([merges, view.state, await status()]).toEqual([0, "OPEN", "closed"]);
+
+  await deps.registry.write({ ...lane, key: "next-lane" });
+  await claimDone(deps, (await deps.registry.read("next-lane"))!, "PR open");
+  for (let i = 0; i < 20 && merges === 0; i++) await pass();
+  expect(merges).toBe(1);
 });

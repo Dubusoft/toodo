@@ -48,8 +48,9 @@ function EndLaneDialog({
   const task = useTasks([lane.task as TaskId | null]).data?.find(({ id }) => id === lane.task);
   const status = laneStatus(lane);
   const claimed = status === "done-claimed" || status === "verified-done";
+  // A lane whose agent never opened a session, such as one nobody typed in yet, has no conversation to read.
   const outcomes = [
-    t.endOutcome.agent,
+    lane.omoSession === undefined ? t.endOutcome.agent : `${t.endOutcome.agent} ${t.endOutcome.conversation}`,
     taskOutcome(lane, lanes, task, m),
     claimed ? `${t.endOutcome.pullRequest} ${t.endOutcome.merged}` : t.endOutcome.pullRequest,
     t.endOutcome.work,
