@@ -49,7 +49,7 @@ const endLocked = async (deps: FlowDeps, laneKey: string, cause: LaneEndCause): 
     if (helper) return helper;
     const claimed = await claimedPulls(deps, lane);
     if (typeof claimed === "object") return unconfirmed(claimed.unknown);
-    const reason = cause === "owner" ? "ended by its owner" : "its agent exited";
+    const reason = cause === "owner" ? "ended by its owner" : "ended once its agent exited";
     const closed = await closeLane(deps, lane, `lane ${reason}`, {
       force: true, preserveWork: true, ...(claimed === "merged" ? { finishTask: true } : { cancelled: { reason, by: cause } }),
     });

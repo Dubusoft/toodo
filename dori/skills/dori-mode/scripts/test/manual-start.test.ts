@@ -17,7 +17,7 @@ import { SqliteOperations } from "../src/operations.ts";
 import type { Lane } from "../src/registry.ts";
 import { HUB_FILE } from "../src/runner/hub.ts";
 import { launchQueue } from "../src/routing.ts";
-import { depsFor, fakeClock, newWorld, storePath, withState } from "./fakes.ts";
+import { depsFor, fakeClock, newWorld, storePath, terminalGone, withState } from "./fakes.ts";
 import { enrollRunners } from "./runner-guard-world.ts";
 
 const T0 = Date.parse("2026-12-03T09:00:00Z");
@@ -163,7 +163,7 @@ test("a lane without a task ends for its owner or once its agent exited, and kee
   for (const requestId of [REQUEST, OTHER]) await startManualLane(deps, { workspace: 3, requestId });
   const ended: unknown[] = [];
   const ops = { ...h.deps.ops, webTerminal: async (lane: { readonly key: string }) => {
-    if (lane.key === exited) throw new LaneOpsError("LANE_OP_FAILED", "local", `RUNNER_WEB_TERMINAL_GONE ${exited}`);
+    if (lane.key === exited) throw terminalGone(exited);
     return { gen: 1, target: "t", instance: "i" };
   } } as unknown as ManualStartDeps["ops"];
   const live = { ...h.deps, ops, laneEnded: (lane: unknown, cause: unknown) => { ended.push([lane, cause]); } };

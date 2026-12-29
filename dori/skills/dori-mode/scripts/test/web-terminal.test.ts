@@ -11,6 +11,7 @@ import { Registry, type Lane } from "../src/registry.ts";
 import { HC_INITIAL_CREDIT, HcTerminalConnection } from "../src/runtime/hc-terminal.ts";
 import { watchRunnerScreen } from "../src/runner-screen-watch.ts";
 import { clearOwnerTakeovers, WebTerminals } from "../src/web-terminal.ts";
+import { terminalGone } from "./fakes.ts";
 
 // Separate process speaking hc's captured wire contract, including paint before
 // the attach reply and multiple frames in the same write.
@@ -256,7 +257,7 @@ test("confirmed disappearance closes the writer and watcher once and reports one
   const t = await setup({ laneEnded: async (key) => { ended.push(key); return true; } });
   await t.open();
   expect(await t.terminals.handle(watch)).toEqual({ ok: true });
-  t.ops.webTerminal = async () => { throw new Error(`RUNNER_WEB_TERMINAL_GONE ${manual.key}`); };
+  t.ops.webTerminal = async () => { throw terminalGone(manual.key); };
   const writerEnd = t.next((event) => event.type === "end" && event.lease === attach.lease);
   const watchEnd = t.next((event) => event.type === "end" && event.lease === watch.lease);
   await t.input(1, "eof");
