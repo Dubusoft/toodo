@@ -94,6 +94,17 @@ test("A particle match follows the original even when the stem is in the title",
   expect(search(storage, `${original} documentation missing`)).toEqual([exact.id, bare.id]);
 });
 
+test("Distinct title stems can outweigh scattered forms, but repeated inflections cannot", () => {
+  const storage = memoryStorage();
+  const ws = workspace(storage);
+  const title = storage.createTask(newTask(ws, "amber violet indigo"));
+  const body = storage.createTask(newTask(ws, "Colors", {
+    description: "amber\ub97c violet\uc5d0 indigo\ub294 amber\uc740",
+  }));
+  expect(search(storage, "amber\ub97c violet\uc5d0 indigo\ub294 missing")).toEqual([title.id, body.id]);
+  expect(search(storage, "amber\ub97c violet\uc5d0 amber\uc740 missing")).toEqual([body.id, title.id]);
+});
+
 test("A short Korean noun supplies title context but is never searched without its particle", () => {
   const storage = memoryStorage();
   const ws = workspace(storage);

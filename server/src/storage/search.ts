@@ -53,36 +53,25 @@ function unpunctuate(word: string): string {
   return word.replace(/^[([`"'“‘「『【]+|[.,!?;:)\]`"'”’」』】。！？、]+$/gu, "") || word;
 }
 
-// Korean suffixes. Match the whole ending from its earliest start, not just its last particle.
-// Topic, subject, object, location, conjunction, possession, direction and focus.
+// Match one complete Korean ending, starting as far left as possible.
 const particle = /[\uc740\ub294\uc774\uac00\uc744\ub97c\uc5d0\ub3c4\uc640\uacfc\uc758\ub85c\ub9cc\ub791]/u;
-// Location, recipient, direction and range, optionally followed by another focus particle.
-const location = /\uc5d0\uc11c|\uc5d0\uac8c|\uc73c\ub85c|\uae4c\uc9c0|\ubd80\ud130|[\uc5d0\ub85c]/u;
-const focus = /[\ub294\ub3c4\ub9cc]/u;
-// From a place/person, comparison, accompaniment, copula and type.
-const origin = /(?:\uc5d0\uc11c|\uc73c\ub85c)\ubd80\ud130|\uc5d0\uac8c\uc11c/u;
-const nominal = /\ubcf4\ub2e4|\ucc98\ub7fc|\uc774\ub791|\uc778\ub370|\uc778\uac00|\ud615/u;
-// Noun + do/become/cause, including contracted past and the "do for someone" auxiliary.
-const verbalizer = /\ud574\uc8fc|\uc2dc[\ud0a4\ucf30]|[\ud588\ud558\ud574\ub418\ub410\ub3fc]/u;
-// Honorific -(eu)si- / -(eu)syeot-, past and prospective markers.
-const inflection = /(?:\uc73c?[\uc168\uc2dc\uc2ed])?[\uc5c8\uc558\uc600]?\uaca0?/u;
-// Statements, questions and polite endings.
-const formal = /\uc2b5?\ub2c8[\ub2e4\uae4c]|\uc73c?\uc138\uc694|\uc154\uc11c/u;
-const finalEnding = /\uc744\uae4c\uc694?|[\ub098\uc5b4\uc544]\uc694|[\ub2e4\ub098\ub2c8\uc694]/u;
-// Conditionals, connectives, modifiers and nominalizations (-gi, -eum).
-const conditional = /\ub2e4\uba74|\uc73c?\uba74|\uc73c\ub2c8\uae4c/u;
-const connective = /[\uc5b4\uc544]\uc11c|\uc9c0\ub9cc|\uba74\uc11c|\ub294[\ub370\uc9c0]|\ub3c4\ub85d/u;
-const modifier = /\uae30\ub97c?|[\uace0\uc11c\ub358\uac8c\ub294\uc744\uc740\uc74c]/u;
-// Fused modifiers and nominal forms of do/become, optionally followed by a particle.
-const fused = /[\ud55c\ud560\ud568\ub41c\ub420\ub428]/u;
-const predicateEnding = [formal, finalEnding, conditional, connective, modifier].map((part) => part.source).join("|");
-const nounEnding = `${particle.source}|(?:${location.source})${focus.source}?|${origin.source}|${nominal.source}`;
-const suffix = new RegExp([
-  `\ub4e4?(?:${nounEnding})`, // Optional plural -deul.
-  `(?:${verbalizer.source})?${inflection.source}(?:${predicateEnding})`,
-  `[\ud569\ub429]\ub2c8[\ub2e4\uae4c]`, // Formal do/become with the fused -p- marker.
-  `${fused.source}(?:${particle.source}|\uc9c0)?`,
-].map((part) => `${part}$`).join("|"), "u");
+const endings = [
+  // Case particles (optional plural), location, recipient, direction and range.
+  `\ub4e4?${particle.source}`,
+  /(?:\uc5d0\uc11c|\uc5d0\uac8c|\uc73c\ub85c|\uae4c\uc9c0|\ubd80\ud130|\ub85c)(?:[\ub294\ub3c4\ub9cc]|\ubd80\ud130)?/u.source,
+  // Source, comparison, accompaniment, copula and type.
+  /\uc5d0\uac8c\uc11c|\ubcf4\ub2e4|\ucc98\ub7fc|\ud558\uace0|\uc774\ub791|\uc778\ub370|\uc778\uac00|\ud615/u.source,
+  // Fused do/become modifiers, nominalizations, past and polite forms.
+  /[\ud55c\ub41c\ud568\ub428]|\ud560\uc9c0|\ub418\ub294|\ub410\ub294\uc9c0|\ub418\uc5c8\ub2e4/u.source,
+  /\ud588(?:[\ub2e4\ub358]|\ub098\uc694?|\uc744(?:\uae4c\uc694)?|\uc2b5\ub2c8\ub2e4)|\ud574\uc11c|\ud569\ub2c8\ub2e4/u.source,
+  // Noun + do and honorific requests.
+  /\ud558(?:\ub294[\uc9c0\ub370]?|\ub3c4\ub85d|\uae30\ub97c?|[\ub358\ub2e4\uac8c\uba74])/u.source,
+  /(?:\ud558|\ud574\uc8fc)(?:\uc138\uc694|\uc168\ub2e4\uba74|\uc2dc\uaca0\uc5b4\uc694|\uc600\uc2b5\ub2c8\ub2e4)/u.source,
+  // Regular past, conditional, connective and nominal endings.
+  /[\uc558\uc5c8](?:\ub2e4|\uc5b4\uc694|\ub294\ub370|\uc73c\uba74|\ub358)/u.source,
+  /\ub2e4\uba74|\uc73c\uba74|\ub2c8\uae4c|\uc9c0\ub9cc|[\uace0\uba74\uae30\uc74c]/u.source,
+];
+const suffix = new RegExp(`(?:${endings.join("|")})$`, "u");
 
 function stem(word: string): string {
   const bare = word.replace(suffix, "");
@@ -184,12 +173,12 @@ function partialMatches(
   limit: number,
 ): TaskId[] {
   const postings = (condition: string) => `
-    SELECT term, task_search.rowid AS id, weight, task_search.title LIKE pattern ESCAPE '\\' AS in_title,
+    SELECT term, pattern, task_search.rowid AS id, weight, task_search.title LIKE pattern ESCAPE '\\' AS in_title,
       (CASE WHEN task_search.title LIKE context ESCAPE '\\' THEN 2.5 ELSE 1 END) AS proximity,
       (CASE WHEN original IS NULL OR ${SEARCHED_TEXT} LIKE original ESCAPE '\\' THEN 1 ELSE 0.5 END) AS boost
     FROM terms CROSS JOIN task_search WHERE ${condition}`;
-  // Reward multiple subject words together in a title. A single title hit (1.8) still cannot
-  // outweigh the original form in the body when only the stem (0.5) appears in the title.
+  // Reward title coverage from two original matches or three distinct stems. Repeated inflections
+  // of the same stem do not establish a topic. A lone stem in the title still loses to the original.
   return storage.db.query<{ readonly id: number }, (number | string)[]>(`
     WITH terms AS MATERIALIZED (
       SELECT key AS term, value ->> 'phrase' AS phrase, value ->> 'pattern' AS pattern,
@@ -200,7 +189,7 @@ function partialMatches(
       UNION ALL
       ${postings(`phrase IS NULL AND ${SEARCHED_TEXT} LIKE pattern ESCAPE '\\'`)}
     ), scored AS (
-      SELECT id, in_title AND weight = 1 AND boost = 1 AS subject_in_title,
+      SELECT id, CASE WHEN in_title AND weight = 1 THEN pattern END AS subject, boost,
         weight * boost * proximity * (CASE WHEN in_title THEN 1.8 ELSE 1 END) AS relevance,
         ln(1.0 + (SELECT count(*) FROM tasks) / (1.0 + count(*) OVER (PARTITION BY term))) AS idf
       FROM hits
@@ -208,7 +197,10 @@ function partialMatches(
     SELECT t.id FROM scored JOIN tasks t ON t.id = scored.id
     WHERE ${filters.join(" AND ")} AND t.id NOT IN (SELECT value FROM json_each(?))
     GROUP BY t.id
-    ORDER BY sum(relevance * idf * idf) * (1 + 0.2 * max(0, sum(subject_in_title) - 1)) DESC, t.id DESC LIMIT ?
+    ORDER BY sum(relevance * idf * idf) * (
+      1 + 0.2 * max(0, count(DISTINCT subject) FILTER (WHERE boost = 1) - 1)
+        + 0.2 * max(0, count(DISTINCT subject) - 2)
+    ) DESC, t.id DESC LIMIT ?
   `).all(
     JSON.stringify(terms),
     ...filterParameters,
