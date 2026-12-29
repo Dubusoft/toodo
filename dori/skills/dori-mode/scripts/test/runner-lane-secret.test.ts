@@ -308,6 +308,9 @@ test("local secret exec refreshes the child only, redacts both streams, and pass
     await store.update("LOCAL_TOKEN", replacement);
     expect(await exec('test "$LOCAL_TOKEN" = "$EXPECTED" || exit 99; printf "%s|%s" "$LOCAL_TOKEN" "$OLD"',
       { LOCAL_TOKEN: VALUE, OLD: VALUE, EXPECTED: replacement })).toMatchObject({ code: 0, out: "***|***", err: "" });
+    await store.update("LOCAL_TOKEN", JSON.stringify({ private_key: "first line of a fake key\nsecond line of a fake key\n" }, null, 2));
+    expect(await exec('printf "%s" "$LOCAL_TOKEN" | /usr/bin/sed "s/^/> /"; printf "first line of a fake key\\nsecond line of a fake key\\n" >&2'))
+      .toMatchObject({ code: 0, out: '> {\n>   "private_key": "***\\n"\n> }', err: "***" });
     await store.delete("LOCAL_TOKEN");
     expect(await exec('test "${LOCAL_TOKEN+x}" = "" || exit 99; printf "%s" "$OLD"',
       { LOCAL_TOKEN: replacement, OLD: replacement })).toMatchObject({ code: 0, out: "***", err: "" });

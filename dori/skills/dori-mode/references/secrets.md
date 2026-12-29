@@ -33,6 +33,8 @@ There's no `get` or `show`, and no host command prints a value.
 
 A lane's pane command exports its `DORI_LANE_*` variables, then runs `eval "$(<dori> secret env)"`, then the agent. `<dori>` is the lane CLI the footer points at: `dori` from PATH on the supervisor host, `~/.toodo/runner/bin/dori` on a remote runner. That call exports no value, only `DORI_SECRET_NAMES=''`. Every other stored secret stays out of the lane's environment and reaches a process only through `dori secret exec -- <command>`, which hands it to that child alone and masks it in the output. A value that isn't in the shell's environment can't be printed by `env`, `printenv`, `echo` or `env | cut -d= -f1` (a multi-line value slips past `cut`), so it can't land in the session transcript.
 
+In that output a value of 4 or more characters shows as `***` where it is printed as stored. A longer one (16 or more) is also found with its spacing, line breaks or backslash escapes changed, and by its parts: each long line, each long string of a JSON value and each string under a credential name (`password`, `api_key`), and any 12 characters in a row of a PEM body or of a long base64 or hex string. Short words of a value (`service_account`, a project id) stay readable. Masking doesn't recognize a value a command encodes (base64, hex, URL encoding), so don't print one that way.
+
 `dori secret names` prints every stored name, one per line, and never a value. It exits 0; extra arguments are a usage error (exit 2) and it doesn't contact the lane socket.
 
 `dori secret env` works only inside a lane. It asks the runner over the lane socket with the lane's token, and, when `DORI_SECRET_ENV_LOAD=1` is set, prints only the empty names line, since no stored value is exported into a lane:

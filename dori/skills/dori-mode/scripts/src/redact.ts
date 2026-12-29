@@ -4,7 +4,7 @@ import { envFilePath, parseEnvFile } from "./credentials.ts";
 const MASK = "[REDACTED]";
 
 /** Env names whose values are credentials: a name ending in one of these words, or containing WEBHOOK/CREDENTIAL. */
-const SECRET_NAME = /(?:TOKEN|SECRET|KEY|COOKIE|PASSWORD|PASSWD)$|WEBHOOK|CREDENTIAL/i;
+export const SECRET_NAME = /(?:TOKEN|SECRET|KEY|COOKIE|PASSWORD|PASSWD)$|WEBHOOK|CREDENTIAL/i;
 // Decision: store values keep this floor too (a PIN would mask every match in ordinary text); `dori secret add/update` warn SECRET_NOT_MASKED instead.
 export const MIN_KNOWN_SECRET = 8;
 /**
