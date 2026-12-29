@@ -6,7 +6,7 @@ import type { LaneConversation, LaneConversationEntry } from "../../../../../src
 import type { FlowDeps } from "../src/done-flow.ts";
 import { endLane } from "../src/lane-end.ts";
 import { laneOutputDir } from "../src/lane-files.ts";
-import type { LaneOps, StartInput } from "../src/lane-ops.ts";
+import { type LaneOps, LaneOpsError, type StartInput } from "../src/lane-ops.ts";
 import { type Lane, statusOf } from "../src/registry.ts";
 import { launchQueue } from "../src/routing.ts";
 import { RECORD_LANE_MAX_MS, RECORD_RETRY_MS, retrySessionRecord, runSessionRecord, sweepSessionRecords } from "../src/session-record.ts";
@@ -25,13 +25,14 @@ const SECRET = `ghp_${"a1B2".repeat(9)}`;
 const cleanups: (() => void)[] = [];
 afterEach(() => { for (const done of cleanups.splice(0)) done(); });
 
-type Task = { id: number; title: string; status: string; resolution: string | null; refs: string[]; notes: { kind: string; body: string }[]; completion?: string };
+type Task = { id: number; title: string; status: string; resolution: string | null; refs: string[]; notes: { kind: string; body: string }[]; completion?: string; attachments: Attached[] };
+type Attached = { id: number; name: string; contentType: string; size: number };
 
 /** toodo-server as the record uses it: the workspace's tasks over `/api/rpc` and `/mcp`; `down` answers 503. */
 const fakeToodo = (dir: string) => {
-  const world = { tasks: [] as Task[], down: false };
+  const world = { tasks: [] as Task[], down: false, uploads: [] as Attached[] };
   const add = (title: string, refs: string[] = []): Task => {
-    const task: Task = { id: world.tasks.length + 10, title, status: "planned", resolution: null, refs, notes: [] };
+    const task: Task = { id: world.tasks.length + 10, title, status: "planned", resolution: null, refs, notes: [], attachments: [] };
     world.tasks.push(task);
     return task;
   };
@@ -46,6 +47,7 @@ const fakeToodo = (dir: string) => {
     for (const ref of a.refs as string[] | undefined ?? []) if (!task.refs.includes(ref)) task.refs.push(ref);
     if (name === "start_task") task.status = "in_progress";
     if (name === "add_progress_note") task.notes.push({ kind: String(a.kind), body: String(a.note) });
+    if (name === "attach_to_task") task.attachments.push(...(a.attachments as number[]).map((id) => world.uploads[id - 1]!));
     if (name === "pause_task") task.status = "planned";
     if (name === "complete_task") Object.assign(task, { status: "done", resolution: "completed", completion: a.note });
     return task;
@@ -54,8 +56,13 @@ const fakeToodo = (dir: string) => {
     port: 0, hostname: "127.0.0.1",
     async fetch(req) {
       if (world.down) return new Response("down", { status: 503 });
+      const { pathname: path, searchParams } = new URL(req.url);
+      if (path === "/mcp/attachments") {
+        const file = { id: world.uploads.length + 1, name: searchParams.get("name")!, contentType: req.headers.get("content-type")!, size: (await req.bytes()).length };
+        world.uploads.push(file);
+        return Response.json(file, { status: 201 });
+      }
       const body = await req.json() as Record<string, unknown>;
-      const path = new URL(req.url).pathname;
       const shown = (t: Task) => ({ ...t, workspaceId: 1, description: "", dependsOn: [], criteria: [] });
       if (path === "/api/rpc/list_tasks") return Response.json(world.tasks.map(shown));
       if (path === "/api/rpc/get_task") return Response.json(shown(world.tasks.find((t) => t.id === body.id)!));
@@ -109,17 +116,33 @@ const setup = async (entries: LaneConversationEntry[] = worked, patch: Partial<L
   const record = () => readSessionRecord(state.dir, KEY)!;
   const recorder = async () => (await deps.registry.read(record().recorder ?? "none"))!;
   /** The recording lane claims done with `topics` in its record.json. */
-  const claim = async (...topics: unknown[]) => {
+  const claim = (...topics: unknown[]) => claimRecord({ topics });
+  const claimRecord = async (value: unknown) => {
     const { key } = await recorder();
     mkdirSync(laneOutputDir(state.dir, key), { recursive: true });
-    writeFileSync(join(laneOutputDir(state.dir, key), "record.json"), JSON.stringify({ topics }));
+    writeFileSync(join(laneOutputDir(state.dir, key), "record.json"), JSON.stringify(value));
     await deps.registry.patch(key, { status: "done-claimed", claim: { at: new Date(clock.now()).toISOString(), evidence: "record.json" } });
     await step();
   };
   const step = () => runSessionRecord(deps, KEY);
   const starts = () => world.ops.filter((o) => o.op === "start").map((o) => o.args as StartInput);
   const lines = async () => { const out: string[] = []; await sweepSessionRecords(deps, async (line) => { out.push(line); }, () => {}); return out; };
-  return { state, world, clock, deps, toodo, record, recorder, claim, step, starts, lines };
+  /** Fills the lane's output folder; a file is its text, or its listing alone. `folder.away` cuts its runner off. */
+  const folder = { away: false, read: [] as string[] };
+  const outputs = (files: Record<string, string | { bytes: number; unsafe?: true }>) => {
+    const gone = () => { if (folder.away) throw new LaneOpsError("RUNNER_UNAVAILABLE", "local", "disconnected"); };
+    Object.assign(ops, {
+      outputs: async () => ({ more: false, files: Object.entries(files).map(([path, file]) => ({ path, ...(typeof file === "string" ? { bytes: Buffer.byteLength(file) } : file) })) }),
+      output: async (_lane: unknown, path: string) => {
+        gone();
+        folder.read.push(path);
+        const data = Buffer.from(files[path] as string);
+        return { path, bytes: data.length, sha256: "", base64: data.toString("base64") };
+      },
+    } satisfies Pick<LaneOps, "outputs" | "output">);
+    return folder;
+  };
+  return { state, world, clock, deps, toodo, record, recorder, claim, claimRecord, step, starts, lines, outputs };
 };
 
 test("a lane its owner ends is recorded once: a finished task with its decisions, results and conversation", async () => {
@@ -207,6 +230,136 @@ test("every session a lane had open is recorded, each only for the time it was o
   await h.claim({ ...topic, done: [{ text: "Fixed.", sources: ["A2"] }], decisions: [{ what: "Drop the banner", why: null, by: "owner", sources: ["U6"] }], pulls: [], files: [] });
   await h.step();
   expect(h.toodo.world.tasks).toMatchObject([{ status: "done", refs: ["session:first#1", `lane:${KEY}`] }]);
+});
+
+test("each result file is attached to the task of the topic that made it, and one that is not is named there with the reason", async () => {
+  const h = await setup();
+  h.outputs({
+    "plan.md": "# Plan", "schema.sql": "create table a (b);", "a/report.md": "one", "b/report.md": "two", "draft/x.md": "x",
+    "env.md": `token ${SECRET}`, "video.mp4": { bytes: 262_145 }, "link.md": { bytes: 0, unsafe: true },
+  });
+  await endLane(h.deps, KEY, "owner");
+  await h.step();
+  const listed = h.starts()[0]!.files!.tree.files.map((f) => Buffer.from(f.base64, "base64").toString()).join();
+  expect(listed).toContain('- "schema.sql" (19 bytes)');
+  await h.claimRecord({
+    topics: [
+      { ...topic, outputs: ["plan.md", "schema.sql", "env.md", "video.mp4"] },
+      { ...topic, title: "Second", outputs: ["a/report.md", "b/report.md", "link.md"] },
+    ],
+    scratch: ["draft/"],
+  });
+  await h.step();
+  expect(await h.lines()).toEqual([`LANE_RECORDED ${KEY} #10 #11`]);
+  await h.step();
+  await h.step();
+  expect(h.record().state).toBe("recorded");
+  const [first, second] = h.toodo.world.tasks;
+  expect(first!.attachments.map((a) => [a.name, a.contentType])).toEqual([["plan.md", expect.stringContaining("text/markdown")], ["schema.sql", "text/plain;charset=utf-8"]]);
+  expect(second!.attachments.map((a) => a.name)).toEqual(["a-report.md", "b-report.md"]);
+  expect(h.toodo.world.uploads).toHaveLength(4);
+  expect(first!.status).toBe("done");
+  expect(first!.completion).toContain("The form keeps its session.");
+  expect(first!.completion).toContain("- `login.ts`\n- `plan.md`\n- `schema.sql`");
+  expect(first!.notes.at(-1)!.body).toBe(
+    "### Files that are not attached\n\n- `env.md`: it holds a password, key or other secret\n- `video.mp4`: it is larger than 256 KB\n- `draft/x.md`: a draft or working file",
+  );
+  expect(second!.notes.at(-1)!.body).toEndWith("- `link.md`: it is a link or not the lane's own file");
+});
+
+test("files past the limit are named, however many drafts lie beside them", async () => {
+  const h = await setup();
+  const drafts = Array.from({ length: 12 }, (_, i) => `draft/${i}.md`), results = Array.from({ length: 65 }, (_, i) => `r${String(i).padStart(2, "0")}.md`);
+  h.outputs(Object.fromEntries([...drafts, ...results].map((path) => [path, path])));
+  await endLane(h.deps, KEY, "owner");
+  await h.step();
+  await h.claimRecord({ topics: [{ ...topic, outputs: results }], scratch: ["draft/"] });
+  await h.step();
+  await h.step();
+  const [task] = h.toodo.world.tasks;
+  expect(task!.attachments.map((a) => a.name)).toEqual(results.slice(0, 64));
+  const rows = task!.notes.at(-1)!.body.split("\n").slice(2);
+  expect(rows[0]).toBe("- `r64.md`: a lane attaches at most 64 files");
+  expect(rows).toHaveLength(12);
+  expect(rows.at(-1)).toBe("- 2 more drafts or working files");
+});
+
+test("files of a runner that went away are attached once it is back, none twice, and named on the task when it stays away", async () => {
+  const recorded = async () => {
+    const h = await setup();
+    const folder = h.outputs({ "plan.md": "# Plan", "schema.sql": "select 1;" });
+    await endLane(h.deps, KEY, "owner");
+    await h.step();
+    await h.claim({ ...topic, outputs: ["plan.md", "schema.sql"] });
+    await h.step();
+    folder.away = true;
+    await h.step();
+    expect(h.record()).toMatchObject({ state: "attaching", attempts: 1 });
+    expect(h.toodo.world.tasks).toMatchObject([{ status: "done", attachments: [] }]);
+    return { ...h, folder, names: () => h.toodo.world.tasks[0]!.attachments.map((a) => a.name) };
+  };
+  const back = await recorded();
+  back.folder.away = false;
+  // The first try attached the plan, but ended before the record said so.
+  back.toodo.world.tasks[0]!.attachments.push({ id: 99, name: "plan.md", contentType: "text/markdown", size: 6 });
+  back.clock.at += RECORD_RETRY_MS[0]!;
+  await back.step();
+  expect(back.record().state).toBe("recorded");
+  expect(back.names()).toEqual(["plan.md", "schema.sql"]);
+  expect(back.toodo.world.tasks[0]!.notes).toHaveLength(2);
+
+  const away = await recorded();
+  for (const wait of RECORD_RETRY_MS) { away.clock.at += wait; await away.step(); }
+  expect(away.record().state).toBe("recorded");
+  expect(away.names()).toEqual([]);
+  expect(away.toodo.world.tasks[0]!.notes.at(-1)!.body).toEndWith(
+    "- `plan.md`: the computer the lane ran on could not be reached\n- `schema.sql`: the computer the lane ran on could not be reached",
+  );
+});
+
+test("a record given up while its files were attached goes on with them, without another lane or task", async () => {
+  const h = await setup();
+  h.outputs({ "plan.md": "# Plan" });
+  await endLane(h.deps, KEY, "owner");
+  await h.step();
+  await h.claim({ ...topic, outputs: ["plan.md"] });
+  await h.step();
+  h.toodo.world.down = true;
+  for (const wait of [...RECORD_RETRY_MS, 0]) { await h.step(); h.clock.at += wait; }
+  expect(h.record().state).toBe("failed");
+  h.toodo.world.down = false;
+  expect(retrySessionRecord(h.deps, (await h.deps.registry.read(KEY))!).ok).toBe(true);
+  await h.step();
+  expect(h.record().state).toBe("recorded");
+  expect(h.toodo.world.tasks).toMatchObject([{ attachments: [{ name: "plan.md" }] }]);
+  expect(h.starts()).toHaveLength(1);
+});
+
+test("files the recorder does not place are sent back, but never cost the record its text; neither does an unreadable folder", async () => {
+  const h = await setup();
+  h.outputs({ "plan.md": "# Plan", "other.md": "other" });
+  await endLane(h.deps, KEY, "owner");
+  await h.step();
+  const claimed = { ...topic, outputs: ["plan.md", "made-up.md"] };
+  await h.claim(claimed);
+  expect((await h.recorder()).objection!.reasons).toEqual([
+    'topics[0].outputs: "made-up.md" is not in the list of files', 'the file "other.md" is neither in the outputs of a topic nor in scratch',
+  ]);
+  await h.claim(claimed);
+  await h.claim(claimed);
+  await h.step();
+  await h.step();
+  expect(h.toodo.world.tasks).toMatchObject([{ status: "done", attachments: [{ name: "plan.md" }] }]);
+  expect(h.toodo.world.tasks[0]!.notes.at(-1)!.body).toEndWith("- `other.md`: it is not clear which work made it");
+
+  const old = await setup();
+  Object.assign(old.deps.ops, { outputs: async () => { throw new LaneOpsError("RUNNER_OUTDATED", "local", "no lane-outputs-v1"); } });
+  await endLane(old.deps, KEY, "owner");
+  await old.step();
+  await old.claim(topic);
+  await old.step();
+  await old.step();
+  expect(old.toodo.world.tasks[0]).toMatchObject({ status: "done", notes: [{}, {}, { body: expect.stringContaining("output folder could not be read") }] });
 });
 
 test("small talk starts no lane, and a session the recorder finds nothing in makes no task", async () => {

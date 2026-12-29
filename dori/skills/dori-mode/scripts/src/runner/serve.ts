@@ -17,7 +17,7 @@ import {
   LANE_CONVERSATION_ENTRY_TIME_FEATURE, LANE_CONVERSATION_THINKING_TIME_FEATURE, LANE_CONVERSATION_STATUS_FEATURE,
   LANE_CONVERSATION_LIVE_THOUGHT_FEATURE, LANE_CONVERSATION_THINKING_TEXT_FEATURE, LANE_CONVERSATION_OLDER_FEATURE,
   LANE_TOOL_OUTPUT_FEATURE, LANE_CONVERSATION_FORK_FEATURE, LANE_SESSIONS_FEATURE, LANE_CONVERSATION_SESSION_FEATURE,
-  LANE_CONVERSATION_ALL_SESSIONS_FEATURE,
+  LANE_CONVERSATION_ALL_SESSIONS_FEATURE, LANE_OUTPUTS_FEATURE,
   LANE_ACTIVITY_FEATURE, LANE_COMMANDS_FEATURE, LANE_DIR_FEATURE, LANE_PROMPT_ANSWER_FEATURE, LANE_QUESTION_RESPONSE_FEATURE,
   LANE_KEEP_OUTPUT_FEATURE, LANE_OWNER_INPUT_FEATURE, LANE_QUESTION_DISMISS_FEATURE, LANE_SESSION_FORK_FEATURE, MAX_FRAME_BYTES, ProtocolError, supervisorCommand, supervisorControl,
   type AnyRunnerEvent, type AnySupervisorCommand, type ClosedLaneBody, type CommandResults, type Frame, type FrameHead, type InventoryLane, type JsonValue, type LaneStatus,
@@ -244,6 +244,8 @@ export type RunnerAccept = (() => void) & {
   laneConversationSessionSupported(label: string): boolean;
   /** Whether this connection pages back through all of a lane's sessions when asked (`allSessions`, `visit`). */
   laneConversationAllSessionsSupported(label: string): boolean;
+  /** Whether this connection lists and reads the files of a lane's output folder (`q.lane.outputs`). */
+  laneOutputsSupported(label: string): boolean;
   /** Whether this connection answers a lane's on-screen prompt (`lane.answer`). */
   lanePromptAnswerSupported(label: string): boolean;
   /** Whether this connection answers a lane's open question call with a `lane.send`'s `answer`. */
@@ -553,6 +555,7 @@ export const acceptRunners = (hub: RunnerHub, listeners: Listener | readonly Lis
     laneSessionsSupported: (name: string): boolean => announced(name, LANE_SESSIONS_FEATURE),
     laneConversationSessionSupported: (name: string): boolean => announced(name, LANE_CONVERSATION_SESSION_FEATURE),
     laneConversationAllSessionsSupported: (name: string): boolean => announced(name, LANE_CONVERSATION_ALL_SESSIONS_FEATURE),
+    laneOutputsSupported: (name: string): boolean => announced(name, LANE_OUTPUTS_FEATURE),
     lanePromptAnswerSupported: (name: string): boolean => announced(name, LANE_PROMPT_ANSWER_FEATURE),
     laneQuestionResponseSupported: (name: string): boolean => announced(name, LANE_QUESTION_RESPONSE_FEATURE),
     laneQuestionDismissSupported: (name: string): boolean => announced(name, LANE_QUESTION_DISMISS_FEATURE),

@@ -9,7 +9,7 @@ import type {
   SupervisorCommandBodies, ToolJobView, TurnEvidence, WebTerminalAttestation,
 } from "./runner/protocol.ts";
 import { LOCAL_RUNNER } from "./runner/serve.ts";
-import { isLaneOutputFiles } from "./lane-files.ts";
+import { isLaneFile, isLaneOutputFiles } from "./lane-files.ts";
 import { LANE_DAG_VERSION, parseLaneDag } from "./lane-dag.ts";
 import { isLaneCommandRun, isLaneCommands } from "./lane-commands.ts";
 import { isLaneSessionVisit, type LaneSessionVisit } from "./lane-sessions.ts";
@@ -18,9 +18,9 @@ import {
   LANE_CONVERSATION_MAX_ENTRIES, LANE_CONVERSATION_OUTPUT_MAX, LANE_DIR_MAX_ENTRIES, LANE_CONVERSATION_TEXT_MAX, LANE_CONVERSATION_TITLE_MAX,
   LANE_STATUS_NAMES_MAX, LANE_STATUS_TEXT_MAX, type LaneCommand, type LaneCommandRun, type LaneConversation, type LaneDir, type LaneToolOutput,
 } from "../../../../../src/lib/lane-conversation.ts";
-import { checkLaneFilesBody } from "./lane-file-contract.ts";
+import { checkLaneFilesBody, hash } from "./lane-file-contract.ts";
 import type { DecisionQuestionAnswer } from "./decision-delivery.ts";
-import type { LaneBriefFiles, LaneFileTree, LaneOutputFiles } from "./runner/protocol.ts";
+import type { LaneBriefFiles, LaneFile, LaneFileTree, LaneOutputFiles, LaneOutputList } from "./runner/protocol.ts";
 import { errText } from "./line-text.ts";
 
 /**
@@ -180,6 +180,12 @@ export type LaneOps = {
    * runner did not announce LANE_SESSIONS_FEATURE.
    */
   readonly sessions: (lane: LaneRef) => Promise<readonly LaneSessionVisit[]>;
+  /**
+   * The files of the lane's output folder on its machine, also once the lane closed (`q.lane.outputs`), and one of them
+   * by its path there. Both throw RUNNER_OUTDATED for a runner that did not announce LANE_OUTPUTS_FEATURE.
+   */
+  readonly outputs: (lane: LaneRef) => Promise<LaneOutputList>;
+  readonly output: (lane: LaneRef, path: string) => Promise<LaneFile>;
   /**
    * What the tool call of conversation entry `entry` put out, its message starting at `line` of the session's file
    * (`q.lane.tool-output`); throws RUNNER_TOOL_OUTPUT_UNSUPPORTED when the runner is not connected or its connection
@@ -368,6 +374,7 @@ const isTodoPhase = (v: unknown): boolean => isObj(v) && onlyKeys(v, ["name", "t
   && listOf(v.tasks, (task) => isObj(task) && onlyKeys(task, ["content", "status"]) && isStr(task.content)
     && oneOf(["pending", "in_progress", "completed", "dropped"])(task.status));
 /** One LaneDirEntry: a name, and `dir` for a folder, with no other field. */
+const isOutputEntry = (v: unknown): boolean => isObj(v) && isStr(v.path) && Number.isSafeInteger(v.bytes) && (v.unsafe === undefined || v.unsafe === true);
 const isDirEntry = (v: unknown): boolean => isObj(v) && isStr(v.name) && (v.dir === undefined || v.dir === true) && onlyKeys(v, ["name", "dir"]);
 /** A finite number of at least 0. */
 const isNonNegative = (v: unknown): boolean => typeof v === "number" && Number.isFinite(v) && v >= 0;
@@ -407,6 +414,7 @@ const QUERY_GUARDS: { readonly [T in QueryType]: (v: unknown) => boolean } = {
     && (v.version === undefined || (Number.isSafeInteger(v.version) && (v.version as number) >= 0))
     && (v.live === undefined || (isStr(v.live) && v.live.length <= LANE_CONVERSATION_TEXT_MAX)),
   "q.lane.sessions": (v) => isObj(v) && onlyKeys(v, ["sessions"]) && listOf(v.sessions, isLaneSessionVisit),
+  "q.lane.outputs": (v) => isObj(v) && (isObj(v.list) ? isBool(v.list.more) && listOf(v.list.files, isOutputEntry) : isLaneFile(v.file)),
   "q.lane.tool-output": (v) => isObj(v) && onlyKeys(v, ["output", "truncated"]) && (v.truncated === undefined || v.truncated === true)
     && (v.output === null || (isStr(v.output) && v.output.length <= LANE_CONVERSATION_OUTPUT_MAX)),
   "q.lane.dir": (v) => isObj(v) && onlyKeys(v, ["entries", "more"]) && isBool(v.more) && listOf(v.entries, isDirEntry)
@@ -558,6 +566,18 @@ export const laneOps = (call: RunnerCall, deps: { readonly now: () => number; re
         if (e instanceof LaneOpsError && e.code === "RUNNER_OUTDATED") return [];
         throw e;
       }
+    },
+    outputs: async (lane) => {
+      const answer = await query(runnerOf(lane), "q.lane.outputs", { key: lane.key });
+      if (!("list" in answer)) throw new LaneOpsError("LANE_OP_FAILED", runnerOf(lane), "malformed q.result q.lane.outputs");
+      return answer.list;
+    },
+    output: async (lane, path) => {
+      const answer = await query(runnerOf(lane), "q.lane.outputs", { key: lane.key, path });
+      if (!("file" in answer) || answer.file.path !== path || hash(Buffer.from(answer.file.base64, "base64")) !== answer.file.sha256) {
+        throw new LaneOpsError("LANE_OP_FAILED", runnerOf(lane), "malformed q.result q.lane.outputs");
+      }
+      return answer.file;
     },
     conversation: async (lane, after, before, outputOnDemand, forkSource, session, all) => {
       const label = runnerOf(lane);

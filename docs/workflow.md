@@ -193,6 +193,9 @@ checks that against the conversation before it writes it to Toodo:
 - Work in a lane without a task gets a task of its own in the workspace, completed when it is finished and paused when
   something is left. Work on an open task of the workspace is added to that task's notes instead.
 - A conversation in which nothing was worked on or decided makes no task.
+- The result files the lane left in its output folder, such as a plan, a report or SQL, are attached to the task of the
+  work that made them. A file that is not attached is named with the reason in a note on the task: it is a draft, holds a
+  secret, is larger than 256 KB, or could not be fetched.
 
 The task's `lane:<key>` ref opens the original conversation (Open work), which stays on the machine the lane ran on.
 

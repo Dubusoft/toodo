@@ -135,6 +135,7 @@ const ALL = {
     "q.lane.inspect": () => INSPECTION,
     "q.machine.observe": () => OBSERVATION,
     "q.lane.files": () => ({}),
+    "q.lane.outputs": () => ({ list: { files: [{ path: "plan.md", bytes: 4 }], more: false } }),
     "q.lane.dag": () => ({ dag: DAG }),
     "q.lane.conversation": () => CONVERSATION,
     "q.lane.sessions": () => ({ sessions: [{ session: "01a2532f", at: 5 }] }),
@@ -172,6 +173,7 @@ describe("laneOps: one runner call per method", () => {
     ["inspect", (o) => o.inspect(local, { git: true, roots: ["/repo"], branches: ["b1"], session: true, sessionsDir: "/s" }),
       { fn: "query", label: LOCAL_RUNNER, type: "q.lane.inspect", body: { key: "demo", cwd: "/repo/demo", git: true, roots: ["/repo"], branches: ["b1"], session: true, sessionsDir: "/s" } }, INSPECTION],
     ["observeMachine", (o) => o.observeMachine("box"), { fn: "query", label: "box", type: "q.machine.observe", body: {} }, OBSERVATION],
+    ["outputs", (o) => o.outputs(remote), { fn: "query", label: "box", type: "q.lane.outputs", body: { key: "far" } }, { files: [{ path: "plan.md", bytes: 4 }], more: false }],
     ["files", (o) => o.files(remote), { fn: "query", label: "box", type: "q.lane.files", body: { key: "far" } }, undefined],
     ["dag", (o) => o.dag(remote), { fn: "query", label: "box", type: "q.lane.dag", body: { key: "far" } }, DAG],
     ["conversation", (o) => o.conversation(remote), { fn: "query", label: "box", type: "q.lane.conversation", body: {
@@ -271,7 +273,7 @@ describe("laneOps: one runner call per method", () => {
   });
 
   test("every LaneOps method is covered", () => {
-    const covered = new Set([...cases.map(([n]) => n), "connected", "laneAnswerSupported", "sessionForkSupported"]);
+    const covered = new Set([...cases.map(([n]) => n), "output", "connected", "laneAnswerSupported", "sessionForkSupported"]);
     expect(Object.keys(laneOps(recording(), clock())).filter((k) => !covered.has(k as keyof LaneOps))).toEqual([]);
   });
 
@@ -331,6 +333,16 @@ describe("laneOps routing", () => {
       const call = recording({ queries: { "q.lane.files": () => value } });
       await expect(laneOps(call, clock()).files(remote)).rejects.toThrow("malformed q.result q.lane.files");
     }
+  });
+
+  test("output asks for one file of the folder, and rejects another file or bytes that do not match their hash", async () => {
+    const file = { path: "plan.md", bytes: 4, sha256: new Bun.CryptoHasher("sha256").update("plan").digest("hex"), base64: Buffer.from("plan").toString("base64") };
+    const call = recording({ queries: { "q.lane.outputs": () => ({ file }) } });
+    expect(await laneOps(call, clock()).output(remote, "plan.md")).toEqual(file);
+    expect(call.seen).toEqual([{ fn: "query", label: "box", type: "q.lane.outputs", body: { key: "far", path: "plan.md" } }]);
+    await expect(laneOps(call, clock()).output(remote, "other.md")).rejects.toThrow("malformed q.result q.lane.outputs");
+    const altered = recording({ queries: { "q.lane.outputs": () => ({ file: { ...file, base64: Buffer.from("nalp").toString("base64") } }) } });
+    await expect(laneOps(altered, clock()).output(remote, "plan.md")).rejects.toThrow("malformed q.result q.lane.outputs");
   });
 
   test("dag reads none from a lane without one or a runner too old for the query, and rejects a malformed dag", async () => {

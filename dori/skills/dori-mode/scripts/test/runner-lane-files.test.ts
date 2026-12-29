@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { chmodSync, existsSync, fstatSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readSync, readdirSync, rmSync, symlinkSync, writeFileSync, type Stats } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { addInput, captureOutput, checkManagedReport, laneFilePaths, prepareInput, removeLaneTree, rewriteBrief, validateBriefFiles } from "../src/runner/lane-files.ts";
+import { addInput, captureOutput, checkManagedReport, laneFilePaths, listOutput, prepareInput, readOutput, removeLaneTree, rewriteBrief, validateBriefFiles } from "../src/runner/lane-files.ts";
 import { checkLaneFilesBody, FILE_LIMITS, treeDigest, validateFileKey, validateLaneTree } from "../src/lane-file-contract.ts";
 import type { LaneBriefFiles, LaneFileTree } from "../src/runner/protocol.ts";
 import { LANE_SKILL_FILE, LANE_SKILL_PATH, laneSkillText } from "../src/lane-skill.ts";
@@ -134,6 +134,26 @@ test("capture refuses links and hard links, but cleanup unlinks invalid children
   mkdirSync(t.output, { mode: 0o700 });
   linkSync(outside, join(t.output, "hard"));
   expect(() => captureOutput(t.dir, "lane-a", run)).toThrow("(hard-link)");
+});
+test("an output folder is listed and read a file at a time, and a file that cannot be taken holds up no other", () => {
+  const t = setup(), outside = join(t.dir, "outside");
+  writeFileSync(outside, "keep");
+  mkdirSync(join(t.output, "sub"));
+  mkdirSync(join(t.output, ".waves"));
+  writeFileSync(join(t.output, ".waves", "gate.md"), "draft");
+  writeFileSync(join(t.output, "sub", "a.sql"), "select 1;");
+  writeFileSync(join(t.output, "z.md"), "plan");
+  writeFileSync(join(t.output, "big.bin"), Buffer.alloc(262145));
+  symlinkSync(outside, join(t.output, "link"));
+  symlinkSync(t.dir, join(t.output, "up"));
+  expect(listOutput(t.dir, "lane-a")).toEqual({
+    more: false,
+    files: [{ path: "big.bin", bytes: 262145 }, { path: "link", bytes: 0, unsafe: true }, { path: "up", bytes: 0, unsafe: true }, { path: "z.md", bytes: 4 }, { path: "sub/a.sql", bytes: 9 }],
+  });
+  expect(readOutput(t.dir, "lane-a", "sub/a.sql")).toEqual(file("sub/a.sql", Buffer.from("select 1;")));
+  for (const path of ["link", "up/outside", "../lane-a.md", ".waves/gate.md", "sub", "/etc/hosts"]) expect(() => readOutput(t.dir, "lane-a", path)).toThrow("LANE_REPORT_UNSAFE");
+  expect(() => readOutput(t.dir, "lane-a", "big.bin")).toThrow("LANE_REPORT_TOO_LARGE");
+  expect(listOutput(t.dir, "lane-without-folder")).toEqual({ files: [], more: false });
 });
 test("injected growth, file replacement, and directory membership changes are refused with bounded reads", () => {
   const t = setup(), path = join(t.output, "a");

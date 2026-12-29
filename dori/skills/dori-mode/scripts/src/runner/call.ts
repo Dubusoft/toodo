@@ -27,7 +27,7 @@ import { checkLaneFilesBody } from "../lane-file-contract.ts";
  * `q.lane.tool-output` for one that did not announce LANE_TOOL_OUTPUT_FEATURE,
  * a `q.lane.sessions` or a conversation's `session` for one that did not announce LANE_SESSIONS_FEATURE, a
  * conversation's `visit` or a tool output's `session` for one that did not announce
- * LANE_CONVERSATION_ALL_SESSIONS_FEATURE, or
+ * LANE_CONVERSATION_ALL_SESSIONS_FEATURE, a `q.lane.outputs` for one that did not announce LANE_OUTPUTS_FEATURE, or
  * a `lane.answer` for one
  * that did not announce LANE_PROMPT_ANSWER_FEATURE (which would refuse it unknown-type). `lost`: the CLI relay
  * closed after the request was sent, so the command may have reached the runner.
@@ -173,7 +173,7 @@ export type RunnerCallsDeps = {
     | "laneQuestionResponseSupported" | "laneQuestionDismissSupported" | "laneDirSupported" | "laneToolOutputSupported" | "laneCommandsSupported"
     | "laneSessionForkSupported" | "laneConversationForkSupported" | "laneKeepOutputSupported"
     | "laneOwnerInputSupported" | "laneSessionsSupported" | "laneConversationSessionSupported"
-    | "laneConversationAllSessionsSupported">>;
+    | "laneConversationAllSessionsSupported" | "laneOutputsSupported">>;
   readonly attempts?: AttemptLog;
   /** The proto the label said hello with (hub row), undefined when unknown. */
   readonly proto: (label: string) => number | undefined;
@@ -403,6 +403,9 @@ export class RunnerCalls implements RunnerCall {
     if ((type === "q.lane.sessions" || (type === "q.lane.conversation" && "session" in body))
       && !(this.deps.accept.laneSessionsSupported?.(label) ?? false)) {
       throw new RunnerUnavailable(label, "outdated", "a lane's sessions need a runner that announces lane-sessions-v1");
+    }
+    if (type === "q.lane.outputs" && !(this.deps.accept.laneOutputsSupported?.(label) ?? false)) {
+      throw new RunnerUnavailable(label, "outdated", "q.lane.outputs needs a runner that announces lane-outputs-v1");
     }
     const allSessions = this.deps.accept.laneConversationAllSessionsSupported?.(label) ?? false;
     if (!allSessions && ((type === "q.lane.conversation" && "visit" in body) || (type === "q.lane.tool-output" && "session" in body))) {

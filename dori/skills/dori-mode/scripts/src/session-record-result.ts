@@ -32,6 +32,8 @@ export type Topic = {
   readonly pulls: readonly string[];
   readonly commits: readonly string[];
   readonly files: readonly string[];
+  /** The files of the lane's output folder it made, by their paths there. */
+  readonly outputs: readonly string[];
   readonly remaining: readonly string[];
 };
 
@@ -39,10 +41,34 @@ const PULL = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+$/;
 const COMMIT = /^[0-9a-f]{7,40}$/;
 const TITLE_MAX = 120;
 
-type Check = { readonly transcript: Transcript; readonly tasks: ReadonlySet<number> };
+type Check = { readonly transcript: Transcript; readonly tasks: ReadonlySet<number>; readonly outputs?: readonly string[] };
 
-/** Reads and checks `record.json`: its topics, or every problem found, worded for the lane that wrote it. */
-export const parseRecord = (text: string, { transcript, tasks }: Check): { readonly topics: Topic[] } | { readonly problems: string[] } => {
+/** A record's topics, what is wrong with their output files, and the files neither a topic nor `scratch` names. */
+type Placed = { readonly topics: Topic[]; readonly misplaced: string[]; readonly unplaced: string[] };
+
+/** Gives each of the `listed` output files to the topic that names it, the first one when several do. */
+const placeOutputs = (raw: Record<string, unknown>, topics: readonly Topic[], listed: readonly string[]): Placed => {
+  const misplaced: string[] = [];
+  const owner = new Map<string, number>();
+  const placed = topics.map((topic, index): Topic => ({
+    ...topic, outputs: topic.outputs.filter((path) => {
+      if (!listed.includes(path)) misplaced.push(`topics[${index}].outputs: ${JSON.stringify(path)} is not in the list of files`);
+      else if (owner.has(path)) misplaced.push(`topics[${index}].outputs: ${JSON.stringify(path)} belongs to topics[${owner.get(path)}] already; name it in one topic`);
+      else { owner.set(path, index); return true; }
+      return false;
+    }),
+  }));
+  const scratch = Array.isArray(raw.scratch) ? raw.scratch.filter((v) => typeof v === "string") : [];
+  const unplaced = listed.filter((path) => !owner.has(path) && !scratch.some((s) => s === path || (s.endsWith("/") && path.startsWith(s))));
+  misplaced.push(...unplaced.map((path) => `the file ${JSON.stringify(path)} is neither in the outputs of a topic nor in scratch`));
+  return { topics: placed, misplaced, unplaced };
+};
+
+/**
+ * Reads and checks `record.json`: its topics, or every problem found, worded for the lane that wrote it. What is wrong
+ * with its output files alone comes beside the topics (`misplaced`), as it spoils no text.
+ */
+export const parseRecord = (text: string, { transcript, tasks, outputs = [] }: Check): Placed | { readonly problems: string[] } => {
   let raw: unknown;
   try { raw = JSON.parse(text); } catch { return { problems: [`${RECORD_FILE} is not JSON`] }; }
   if (!isRecord(raw) || !Array.isArray(raw.topics)) return { problems: [`${RECORD_FILE} needs a "topics" array`] };
@@ -109,10 +135,11 @@ export const parseRecord = (text: string, { transcript, tasks }: Check): { reado
     return {
       title, type: type ?? "chore", task: task as number | null, finished: topic.finished === true, purpose: words(topic, "purpose"), done, decisions,
       pulls: found("pulls", PULL, "a pull request URL"), commits: found("commits", COMMIT, "a commit hash"), files: found("files", undefined, "a file"),
+      outputs: Array.isArray(topic.outputs) ? topic.outputs.filter((v) => typeof v === "string") : [],
       remaining: rows("remaining").flatMap((v) => (typeof v === "string" && v.trim() ? [redactSecrets(v.trim())] : (bad("remaining must hold texts"), []))),
     };
   });
-  return problems.length ? { problems } : { topics };
+  return problems.length ? { problems } : placeOutputs(raw, topics, outputs);
 };
 
 type Words = {
@@ -165,7 +192,8 @@ export const topicText = (
 ): TopicText => {
   const w = WORDS[factLanguage(config.ownerLanguage)];
   const list = (items: readonly string[]): string => (items.length ? items.map((item) => `- ${item}`).join("\n") : `- ${w.none}`);
-  const results = [...topic.pulls, ...topic.commits.map((sha) => `\`${sha}\``), ...topic.files.map((file) => `\`${file}\``)];
+  const files = [...topic.files, ...topic.outputs.filter((path) => !topic.files.some((file) => file === path || file.endsWith(`/${path}`)))];
+  const results = [...topic.pulls, ...topic.commits.map((sha) => `\`${sha}\``), ...files.map((file) => `\`${file}\``)];
   return {
     note: [
       `### ${w.did}`, list(topic.done), `### ${w.results}`, list(results), `### ${w.remaining}`, list(topic.remaining),
