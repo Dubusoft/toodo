@@ -370,14 +370,19 @@ directory stay there and are no longer listed. There are three kinds:
   the newest 7 kept).
 - `toodo-pre-restore-<time>.sqlite3`: right before a restore or an import replaces or
   adds data.
-- `toodo-pre-migration-<time>.sqlite3`: on start, right before a newer version migrates
-  the database to its schema. If this backup cannot be written, the server does not start
-  and leaves the database unchanged; its error names the directory to fix. When the
+- `toodo-pre-migration-v<version>-<time>.sqlite3`: on start or import, right before a newer
+  version migrates the database from schema `<version>` to its own. The newest 3 of each of the
+  latest 3 schema versions are kept, so a migration that fails on every start neither fills
+  the disk nor pushes out the state from before it. If this backup cannot be written, the
+  server does not start and leaves the database unchanged; its error names the directory to
+  fix. The migration is one-way: to go back to the older server, put this backup in place by
+  hand, which loses what was written after it. When the
   database itself is damaged, restore a backup by hand; see
   [Troubleshooting](troubleshooting.md#the-server-does-not-start-restore-a-backup-by-hand).
 
 Each backup is a `VACUUM INTO` snapshot that must pass `PRAGMA integrity_check` before it
-takes its name; a damaged one is deleted. Automatic backups and exports read the
+takes its name; a damaged one is deleted. Until then its name ends in `.partial`, so one cut
+short by a crash is never taken for a backup. Automatic backups and exports read the
 database through a connection of their own, so requests keep being served while they
 run. When an automatic backup fails, the account button and *Settings > Backup & restore* say so,
 with the reason, until one succeeds again.

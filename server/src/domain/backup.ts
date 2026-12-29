@@ -29,13 +29,15 @@ const SECONDS_PER_DAY = 86_400;
 const SECONDS_PER_HOUR = 3_600;
 
 /** File name of a backup of `kind` taken at `at` (seconds since the Unix epoch), e.g.
- * `toodo-auto-20261014-093000.sqlite3`. The time is UTC. */
-export function fileName(kind: BackupKind, at: number): string {
+ * `toodo-auto-20261014-093000.sqlite3`. The time is UTC. A pre-migration backup also names the
+ * schema version it holds, e.g. `toodo-pre-migration-v90-20261014-093000.sqlite3`. */
+export function fileName(kind: BackupKind, at: number, schemaVersion?: number): string {
   const { year, month, day } = civilFromDays(divEuclid(at, SECONDS_PER_DAY));
   const seconds = remEuclid(at, SECONDS_PER_DAY);
   const hour = Math.trunc(seconds / SECONDS_PER_HOUR);
   const minute = Math.trunc((seconds % SECONDS_PER_HOUR) / 60);
-  return `${PREFIX}${tag(kind)}-${padNumber(year, 4)}${padNumber(month, 2)}${padNumber(day, 2)}-${padNumber(hour, 2)}${padNumber(minute, 2)}${padNumber(seconds % 60, 2)}${EXTENSION}`;
+  const version = schemaVersion === undefined ? "" : `v${schemaVersion}-`;
+  return `${PREFIX}${tag(kind)}-${version}${padNumber(year, 4)}${padNumber(month, 2)}${padNumber(day, 2)}-${padNumber(hour, 2)}${padNumber(minute, 2)}${padNumber(seconds % 60, 2)}${EXTENSION}`;
 }
 
 /** File name a snapshot exported at `at` is saved under, e.g.
@@ -46,10 +48,11 @@ export function exportFileName(at: number): string {
   return `${PREFIX}backup-${padNumber(year, 4)}-${padNumber(month, 2)}-${padNumber(day, 2)}${EXTENSION}`;
 }
 
-/** A backup Toodo wrote: its kind and when it was taken. */
-export type BackupFile = { readonly kind: BackupKind; readonly at: number };
+/** A backup Toodo wrote: its kind, when it was taken, and the schema version in its name. Only
+ * pre-migration backups name one, and those the Rust server wrote do not. */
+export type BackupFile = { readonly kind: BackupKind; readonly at: number; readonly schemaVersion?: number };
 
-/** Kind and time of a backup named by `fileName`; `null` for any other file. */
+/** What the name of a backup named by `fileName` says; `null` for any other file. */
 export function parseFileName(name: string): BackupFile | null {
   if (!name.startsWith(PREFIX)) return null;
   const afterPrefix = name.slice(PREFIX.length);
@@ -58,7 +61,11 @@ export function parseFileName(name: string): BackupFile | null {
   for (const kind of BACKUP_KINDS) {
     const prefix = `${tag(kind)}-`;
     if (!rest.startsWith(prefix)) continue;
-    const match = /^(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2})$/.exec(rest.slice(prefix.length));
+    let stamp = rest.slice(prefix.length);
+    const version = kind === "preMigration" ? /^v(\d+)-/.exec(stamp) : null;
+    if (version !== null) stamp = stamp.slice(version[0].length);
+    const schemaVersion = version === null ? undefined : Number(version[1]);
+    const match = /^(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2})$/.exec(stamp);
     if (match === null) return null;
     const [year, month, day, hour, minute, second] = match.slice(1).map(Number);
     if (
@@ -77,7 +84,8 @@ export function parseFileName(name: string): BackupFile | null {
       minute * 60 +
       second;
     // Out-of-range fields such as month 13 or 25 o'clock do not survive the round trip.
-    return fileName(kind, at) === name ? { kind, at } : null;
+    if (fileName(kind, at, schemaVersion) !== name) return null;
+    return schemaVersion === undefined ? { kind, at } : { kind, at, schemaVersion };
   }
   return null;
 }

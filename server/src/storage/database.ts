@@ -12,6 +12,9 @@
 // waiting for a write in progress.
 
 import { Database } from "bun:sqlite";
+import { dirname, join } from "node:path";
+
+import { backupBeforeMigration } from "./backup.ts";
 import BASELINE_SCHEMA from "./schema.sql" with { type: "text" };
 
 /** The schema `schema.sql` creates: the last version the Rust server migrated to. */
@@ -561,15 +564,20 @@ export function schemaVersion(db: Database): number {
 
 /**
  * Opens the writer connection to the existing database at `path`, migrates it to
- * `SCHEMA_VERSION`, and switches it to write-ahead logging. A database of a version it
+ * `SCHEMA_VERSION`, and switches it to write-ahead logging. An older database is first saved
+ * into `backupDir`; when that fails, it is closed unchanged. A database of a version it
  * cannot migrate is closed unchanged and rejected with `SchemaVersionError`.
  */
-export function openWriter(path: string): Database {
+export function openWriter(path: string, backupDir = join(dirname(path), "backups")): Database {
   const db = new Database(path, { readwrite: true, create: false, strict: true });
   try {
     db.run(`PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS}`);
     checkSchemaVersion(db, path, BASELINE_SCHEMA_VERSION);
-    migrate(db);
+    if (schemaVersion(db) < SCHEMA_VERSION) {
+      const saved = backupBeforeMigration(db, backupDir, Math.floor(Date.now() / 1000));
+      console.log(`toodo: saved the database before migrating it as ${saved.path}`);
+      migrate(db);
+    }
     const mode = pragmaValue(db, "journal_mode = WAL");
     if (mode !== "wal") {
       throw new Error(`${path} could not be switched to write-ahead logging (journal mode ${mode})`);
@@ -615,8 +623,9 @@ export interface Connections {
   close(): void;
 }
 
-export function openConnections(path: string): Connections {
-  const writer = openWriter(path);
+/** The writer, which migrates the database after a backup into `backupDir` (see `openWriter`), and a reader. */
+export function openConnections(path: string, backupDir?: string): Connections {
+  const writer = openWriter(path, backupDir);
   let reader: Database;
   try {
     reader = openReader(path);

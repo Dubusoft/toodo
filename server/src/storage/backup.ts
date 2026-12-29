@@ -1,16 +1,15 @@
 // Backups of the database: consistent snapshots written with `VACUUM INTO` and checked with
 // `PRAGMA integrity_check`, restores that check a backup before it replaces the live data,
-// and the backup directory Toodo keeps automatic and pre-restore backups in.
-//
-// Unlike the Rust server, which migrates an older backup while staging it, the TypeScript
-// server neither migrates nor writes another schema, so it restores only backups at
-// `BASELINE_SCHEMA_VERSION`.
+// and the backup directory Toodo keeps automatic, pre-restore, and pre-migration backups in.
 
 import { Database } from "bun:sqlite";
 import {
+  closeSync,
   existsSync,
+  fsyncSync,
   mkdirSync,
   mkdtempSync,
+  openSync,
   readdirSync,
   renameSync,
   rmSync,
@@ -25,6 +24,9 @@ import { BASELINE_SCHEMA_VERSION, BUSY_TIMEOUT_MS, integrityCheck, migrate, SCHE
 import { StorageError } from "./errors.ts";
 import { liveCycle, replaceWithAttached } from "./restore.ts";
 
+/** How many pre-migration backups of one schema version are kept, and of how many versions. */
+const PRE_MIGRATION_KEEP = 3;
+
 /** A backup Toodo wrote into its backup directory. */
 export interface BackupFile {
   path: string;
@@ -32,7 +34,12 @@ export interface BackupFile {
   /** Unix seconds. */
   createdAt: number;
   sizeBytes: number;
+  /** The schema version in the name of a pre-migration backup. */
+  schemaVersion?: number;
 }
+
+/** Ends the name of a snapshot until it is complete. */
+const PARTIAL = ".partial";
 
 /** A backup that was read and checked, ready to replace the live data with `restore`. */
 export class StagedBackup {
@@ -66,14 +73,21 @@ export class StagedBackup {
 /**
  * Writes a consistent snapshot of the database of `db` to `path`, replacing any file
  * there. The snapshot is written next to `path` first and checked with
- * `PRAGMA integrity_check`, so a failed or damaged snapshot never takes its place.
+ * `PRAGMA integrity_check`, so a failed or damaged snapshot never takes its place. It is on
+ * disk before it is renamed, so neither does one cut short by a power loss.
  */
 export function exportTo(db: Database, path: string): void {
-  const partial = `${path}.partial`;
+  const partial = `${path}${PARTIAL}`;
   rmSync(partial, { force: true });
-  db.run("VACUUM INTO ?", [partial]);
   try {
+    db.run("VACUUM INTO ?", [partial]);
     checkIntegrity(partial);
+    const file = openSync(partial, "r+");
+    try {
+      fsyncSync(file);
+    } finally {
+      closeSync(file);
+    }
     renameSync(partial, path);
   } catch (error) {
     rmSync(partial, { force: true });
@@ -88,13 +102,64 @@ export function exportTo(db: Database, path: string): void {
  */
 export function backupInto(db: Database, dir: string, kind: BackupKind, at: number): BackupFile {
   mkdirSync(dir, { recursive: true });
+  const version = kind === "preMigration" ? { schemaVersion: schemaVersion(db) } : {};
   let createdAt = at;
-  while (existsSync(join(dir, fileName(kind, createdAt)))) {
+  while (existsSync(join(dir, fileName(kind, createdAt, version.schemaVersion)))) {
     createdAt += 1;
   }
-  const path = join(dir, fileName(kind, createdAt));
+  const path = join(dir, fileName(kind, createdAt, version.schemaVersion));
   exportTo(db, path);
-  return { path, kind, createdAt, sizeBytes: statSync(path).size };
+  return { path, kind, createdAt, sizeBytes: statSync(path).size, ...version };
+}
+
+/**
+ * Writes a pre-migration backup of `db`, whose schema is older than `SCHEMA_VERSION`, into
+ * `dir` at time `at`, then deletes the ones no longer kept. The caller migrates `db` only
+ * after this returns.
+ */
+export function backupBeforeMigration(db: Database, dir: string, at: number): BackupFile {
+  try {
+    removePartialPreMigrationBackups(dir);
+    const saved = backupInto(db, dir, "preMigration", at);
+    prunePreMigrationBackups(dir, saved);
+    return saved;
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    throw new Error(
+      `cannot back up ${db.filename} before migrating it from schema version ${schemaVersion(db)} to ${SCHEMA_VERSION}: ${reason}; the database was not changed. Make ${dir} a directory the toodo-server user can write, with free space for a copy of the database, then start again; if the database itself is damaged, restore a backup by hand (docs/troubleshooting.md)`,
+      { cause: error },
+    );
+  }
+}
+
+/** Deletes what pre-migration backups cut short by a crash left in `dir`. */
+function removePartialPreMigrationBackups(dir: string): void {
+  if (!existsSync(dir)) return;
+  for (const name of readdirSync(dir)) {
+    if (name.endsWith(PARTIAL) && parseFileName(name.slice(0, -PARTIAL.length))?.kind === "preMigration") {
+      rmSync(join(dir, name), { force: true });
+    }
+  }
+}
+
+/**
+ * Deletes the pre-migration backups in `dir` beyond the newest `PRE_MIGRATION_KEEP` of each of
+ * the latest `PRE_MIGRATION_KEEP` schema versions. Counting per version keeps the state before
+ * the first of several migrations while a later one fails on every start. `saved`, just
+ * written, always stays, even when the clock was turned back; so do backups that name no version.
+ */
+function prunePreMigrationBackups(dir: string, saved: BackupFile): void {
+  const earlier = listBackups(dir).filter((backup) => backup.path !== saved.path);
+  const kept = new Map<number, number>();
+  for (const { path, schemaVersion: version } of [saved, ...earlier]) {
+    if (version === undefined) continue;
+    const count = kept.get(version) ?? 0;
+    if (count === PRE_MIGRATION_KEEP || (count === 0 && kept.size === PRE_MIGRATION_KEEP)) {
+      rmSync(path, { force: true });
+    } else {
+      kept.set(version, count + 1);
+    }
+  }
 }
 
 /**
@@ -234,7 +299,8 @@ export function listBackups(dir: string): BackupFile[] {
       continue;
     }
     const path = join(dir, entry.name);
-    backups.push({ path, kind: parsed.kind, createdAt: parsed.at, sizeBytes: statSync(path).size });
+    const { at, ...named } = parsed;
+    backups.push({ path, ...named, createdAt: at, sizeBytes: statSync(path).size });
   }
   return backups.sort(
     (a, b) => b.createdAt - a.createdAt || (a.path < b.path ? 1 : a.path > b.path ? -1 : 0),

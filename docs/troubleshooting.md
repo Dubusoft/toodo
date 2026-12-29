@@ -35,8 +35,10 @@ before this default, answers on the server itself only (run `toodo init --listen
 When the database is damaged, the server stops at start and the web app and
 `POST /api/backups/restore` cannot restore a backup. `toodo start` then ends with
 `toodo-server exited (exit status: 1) before it accepted connections`, and the server log
-shows the cause, e.g.
-`cannot back up .../toodo.sqlite3 before migrating it to the schema of this version: database error: file is not a database`.
+shows the cause, e.g. `toodo-server: file is not a database`. An error that starts with
+`cannot back up .../toodo.sqlite3 before migrating it` usually means that the backup directory
+it names cannot be written or its disk is full: fix that and start again, since the database
+was not changed. Restore a backup only when the error says the database is malformed.
 Put a backup in its place by hand:
 
 ```sh
@@ -57,8 +59,10 @@ damaged file, which SQLite would otherwise apply to the backup. Pick the newest 
 from before the trouble; the time in its name is UTC, and anything changed after it is
 lost. When *Settings > Backup & restore* names another directory, the backups are there (the
 `directory` in `backup-settings.json`). A backup of an older version is migrated on
-start, after a pre-migration backup of it. The damaged files stay in `damaged-<time>/`;
-delete them once the restored data looks right.
+start, after a pre-migration backup of it. To go back to an older Toodo after an update,
+install that version before `toodo start` and use the `toodo-pre-migration-v<version>-*` backup
+from right before the update: an older version refuses a newer schema. The damaged files stay
+in `damaged-<time>/`; delete them once the restored data looks right.
 
 ### The sign-in command does not sign the browser in
 

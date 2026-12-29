@@ -36,6 +36,7 @@ describe("backup", () => {
     expect(fileName("preRestore", 0)).toBe("toodo-pre-restore-19700101-000000.sqlite3");
     expect(fileName("automatic", 951_782_400)).toBe("toodo-auto-20000229-000000.sqlite3");
     expect(fileName("preMigration", 0)).toBe("toodo-pre-migration-19700101-000000.sqlite3");
+    expect(fileName("preMigration", at, 90)).toBe("toodo-pre-migration-v90-20261014-093005.sqlite3");
   });
 
   test("file names parse back", () => {
@@ -44,6 +45,7 @@ describe("backup", () => {
         expect(parseFileName(fileName(kind, at))).toEqual({ kind, at });
       }
     }
+    expect(parseFileName(fileName("preMigration", 0, 90))).toEqual({ kind: "preMigration", at: 0, schemaVersion: 90 });
   });
 
   test("other file names are not backups", () => {
@@ -57,6 +59,9 @@ describe("backup", () => {
       "toodo-auto-20260230-093005.sqlite3",
       "toodo-auto-20261014-253005.sqlite3",
       "toodo-auto-2026+014-093005.sqlite3",
+      "toodo-auto-v90-20261014-093005.sqlite3",
+      "toodo-pre-migration-v090-20261014-093005.sqlite3",
+      "toodo-pre-migration-v90-20261014-093005.sqlite3.partial",
       "notes.txt",
     ]) {
       expect([name, parseFileName(name)]).toEqual([name, null]);

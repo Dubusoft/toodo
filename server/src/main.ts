@@ -83,7 +83,7 @@ function address(listen: Listen): string {
 }
 
 /** The database of the data directory, created there when it is missing; opening its
- * writer migrates it. */
+ * writer backs up and migrates an older one. */
 function databasePath(config: Config): string {
   const path = join(config.dataDir, DATABASE_FILE);
   if (!existsSync(path)) {
@@ -95,7 +95,7 @@ function databasePath(config: Config): string {
 function runImport(config: Config, source: string): void {
   createPrivateDir(config.dataDir);
   const backups = Backups.load(config.dataDir);
-  const db = openWriter(databasePath(config));
+  const db = openWriter(databasePath(config), backups.dir());
   try {
     const { safety, summary } = importFile(new Storage(db), backups, source);
     console.log(`Saved the data before the import as ${safety.path}`);
@@ -167,10 +167,10 @@ export type CoreOptions = {
 
 export async function openCore(config: Config, options: CoreOptions = {}): Promise<Core> {
   createPrivateDir(config.dataDir);
-  const connections = openConnections(databasePath(config));
+  const backups = Backups.load(config.dataDir);
+  const connections = openConnections(databasePath(config), backups.dir());
   const storage = new Storage(connections.writer);
   const reader = new Storage(connections.reader);
-  const backups = Backups.load(config.dataDir);
   const mcpTokenPath = join(config.dataDir, MCP_TOKEN_FILE);
   const mcpToken = loadToken(mcpTokenPath);
   const webTokenPath = join(config.dataDir, WEB_TOKEN_FILE);

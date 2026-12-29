@@ -1,9 +1,19 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import {
+  copyFileSync,
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { listBackups, stageBackup } from "./backup.ts";
 import {
   BASELINE_SCHEMA_VERSION,
   BUSY_TIMEOUT_MS,
@@ -714,5 +724,99 @@ describe("schema creation and migrations", () => {
     expect(schemaVersion(db)).toBe(BASELINE_SCHEMA_VERSION);
     expect(db.query("SELECT count(*) AS n FROM tasks").get()).toEqual({ n: 0 });
     db.close();
+  });
+});
+
+describe("backup before a migration", () => {
+  const OLD_VERSION = SCHEMA_VERSION - 1;
+
+  /** A database one version behind with a workspace named `committed`; the caller closes it. */
+  function createOldDatabase(): Database {
+    const old = new Database(path, { create: true, strict: true });
+    initializeSchema(old, 0, MIGRATIONS.slice(0, -1));
+    old.run("INSERT INTO workspaces (name) VALUES ('committed')");
+    return old;
+  }
+
+  /** The schema version, schema, and workspace names of the database at `file`, read without migrating it. */
+  function contents(file: string): unknown {
+    const db = new Database(file);
+    try {
+      return {
+        version: pragma(db, "user_version"),
+        schema: db.query("SELECT type, name, sql FROM sqlite_master ORDER BY type, name").all(),
+        workspaces: db.query("SELECT name FROM workspaces ORDER BY id").values().flat(),
+      };
+    } finally {
+      db.close();
+    }
+  }
+
+  test("an older database is saved at its old version, with what only its write-ahead log holds", () => {
+    const old = createOldDatabase();
+    old.run("PRAGMA journal_mode = WAL");
+    old.run("PRAGMA wal_autocheckpoint = 0");
+    old.run("INSERT INTO workspaces (name) VALUES ('in the log')");
+    expect(statSync(`${path}-wal`).size).toBeGreaterThan(0);
+    const before = contents(path);
+    expect(before).toMatchObject({ version: OLD_VERSION, workspaces: ["committed", "in the log"] });
+
+    const writer = openWriter(path);
+    expect(schemaVersion(writer)).toBe(SCHEMA_VERSION);
+    writer.close();
+    old.close();
+
+    const [saved, ...others] = listBackups(join(dir, "backups"));
+    expect(others).toEqual([]);
+    expect(saved).toMatchObject({ kind: "preMigration", schemaVersion: OLD_VERSION });
+    expect(readdirSync(join(dir, "backups"))).toHaveLength(1);
+
+    // Restored by hand, as docs/troubleshooting.md describes, it is the old state again.
+    for (const suffix of ["", "-wal", "-shm"]) rmSync(path + suffix, { force: true });
+    copyFileSync(saved!.path, path);
+    expect(contents(path)).toEqual(before);
+    openWriter(path).close();
+    expect(contents(path)).toMatchObject({ version: SCHEMA_VERSION, workspaces: ["committed", "in the log"] });
+    expect(contents(saved!.path)).toEqual(before);
+  });
+
+  test("a database is left unchanged when its backup directory cannot be written", () => {
+    createOldDatabase().close();
+    const before = contents(path);
+    const blocked = join(dir, "blocked");
+    writeFileSync(blocked, "a file where the directory should be");
+
+    expect(() => openWriter(path, blocked)).toThrow(
+      `before migrating it from schema version ${OLD_VERSION} to ${SCHEMA_VERSION}`,
+    );
+    expect(() => openWriter(path, blocked)).toThrow(`Make ${blocked} a directory the toodo-server user can write`);
+    expect(contents(path)).toEqual(before);
+
+    rmSync(blocked);
+    openWriter(path, blocked).close();
+    expect(listBackups(blocked)).toHaveLength(1);
+  });
+
+  test("a database too damaged to copy is left unchanged and leaves no backup file", () => {
+    createOldDatabase().close();
+    const bytes = readFileSync(path);
+    bytes.fill(0x5a, 4096, 3 * 4096);
+    writeFileSync(path, bytes);
+
+    expect(() => openWriter(path)).toThrow("the database was not changed");
+    expect(readFileSync(path).equals(bytes)).toBe(true);
+    expect(readdirSync(join(dir, "backups"))).toEqual([]);
+  });
+
+  test("a new database, a current one, and the copy a restore stages are not saved", () => {
+    createNewDatabase(path);
+    openWriter(path).close();
+    openWriter(path).close();
+    expect(existsSync(join(dir, "backups"))).toBe(false);
+
+    rmSync(path);
+    createOldDatabase().close();
+    stageBackup(path);
+    expect(existsSync(join(dir, "backups"))).toBe(false);
   });
 });
