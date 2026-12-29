@@ -22,6 +22,12 @@ test("the blocking question dialog is read with its header, question and options
   expect(screenQuestion(DIALOG)).toEqual({ header: "Deploy", question: "QA442 which target should I deploy to?", options: ["staging", "production"], pending: 1, ownAnswer: true });
 });
 
+test("a dialog on a terminal too narrow for its key hints is the same question", () => {
+  const wrapped = DIALOG.replace(/  c comment\s+esc cancel/, "\n c comment\n esc cancel");
+  expect(wrapped).not.toBe(DIALOG);
+  expect(screenQuestion(wrapped)).toEqual(screenQuestion(DIALOG));
+});
+
 test("the async question widget is read with its option chips and pending count", () => {
   expect(screenQuestion(WIDGET)).toEqual({ header: "Region", question: "QA442B which region?", options: ["seoul", "tokyo"], pending: 2, ownAnswer: true, widget: true });
 });
