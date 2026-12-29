@@ -10,7 +10,7 @@ import {
 import type { Ran, RunOptions } from "../src/run.ts";
 import {
   CONVERSATION_MAX_BYTES, OMO_READ_FALLBACK_TIMEOUT_MS, OMO_READ_MAX_BYTES, OMO_READ_TIMEOUT_MS, type OmoItem, omoThreadRead, readSessionTail, sanitizeConversation,
-  sessionWindow,
+  SESSION_TAIL_MAX_BYTES, sessionWindow,
 } from "../src/runner/omo-read.ts";
 import { isLaneLaunchPrompt, laneLaunchPrompt } from "../src/runner/lane-launch.ts";
 import { MAX_FRAME_BYTES } from "../src/runner/protocol.ts";
@@ -292,7 +292,7 @@ test("terminal messages give the CLI's roles and error block ids without running
   expect(omo.calls).toEqual([]);
 });
 
-test("terminal reads count UTF-8 bytes within the newest window and always keep its last message", async () => {
+test("terminal reads answer the newest messages, whatever they carry besides what an entry shows", async () => {
   const omo = fakeOmo();
   const read = (messages: unknown[]) => omoThreadRead(omo.run, {
     session: SESSION, cwd: "/repo", messages: async () => messages,
@@ -300,22 +300,18 @@ test("terminal reads count UTF-8 bytes within the newest window and always keep 
   const many = Array.from({ length: LANE_CONVERSATION_MAX_ENTRIES + 1 }, (_, i) => ({ role: "user", content: `m${i}` }));
   const window = await read(many);
   expect(said(window)).toEqual(many.slice(1).map((m) => `user:${m.content}`));
-  expect(window.more).toBe(false);
-  const last = { role: "assistant", content: "newest" };
-  const first = { role: "user", content: "first", metadata: "é" };
-  const padding = "a".repeat(OMO_READ_MAX_BYTES - Buffer.byteLength(JSON.stringify(first) + JSON.stringify(last)));
-  expect(said(await read([{ ...first, metadata: padding + "é" }, last]))).toEqual(["user:first", "assistant:newest"]);
-  const cut = await read([{ ...first, metadata: padding + "éa" }, last]);
-  expect(said(cut)).toEqual(["assistant:newest"]);
-  expect(cut.more).toBe(true);
-  const oversized = await read([{ ...last, metadata: "a".repeat(OMO_READ_MAX_BYTES) }]);
-  expect(said(oversized)).toEqual(["assistant:newest"]);
-  expect(oversized.more).toBe(false);
+  expect(window.more).toBe(true);
+  const heavy = await read([
+    { role: "user", content: "first", metadata: "a".repeat(OMO_READ_MAX_BYTES) },
+    { role: "assistant", content: "newest", metadata: "a".repeat(OMO_READ_MAX_BYTES) },
+  ]);
+  expect(said(heavy)).toEqual(["user:first", "assistant:newest"]);
+  expect(heavy.more).toBe(false);
   expect(await read([])).toEqual({ entries: [], more: false, state: null });
   expect(omo.calls).toEqual([]);
 });
 
-test("terminal reads leave image data out of the budget, so screenshot results do not shrink the window", async () => {
+test("screenshot results do not shrink a terminal read's window", async () => {
   const image = { type: "image", data: "A".repeat(600_000), mimeType: "image/png" };
   const messages: unknown[] = [{ role: "user", content: "brief" }];
   for (let i = 1; i <= 4; i++) {
@@ -362,14 +358,13 @@ test("delivered messages are put back as user entries at their place in the wind
     delivery("From unclassified / toodo\nfirst"), bookkeeping, delivery("no header"), delivery(), fileLine(a3),
     delivery("From unclassified / toodo\nafter the read"),
   );
-  // The file grew past the read: the window ends at the tool result, and is extended back to the file's first message,
-  // so the delivery after it is put back too.
+  // The file grew past the read, and gives the window.
   const read = await readWith([a1, a2, done], transcript);
   expect(said(read)).toEqual([
     "user:brief", "user:older than the window", "assistant:one", "user:hello\nthere", "assistant:two", "tool:bash",
-    "user:first", "user:no header",
+    "user:first", "user:no header", "assistant:three", "user:after the read",
   ]);
-  // A delivery keeps its id in an overlapping window, and one after the window's last item is kept.
+  // A delivery keeps its id in a later read.
   const later = await readWith([a2, done, a3], transcript);
   expect(said(later)).toEqual([
     "user:brief", "user:older than the window", "assistant:one", "user:hello\nthere", "assistant:two", "tool:bash",
@@ -461,7 +456,7 @@ test("a message queued behind a running tool shows at once, and keeps its id onc
   expect(sessionWindow(whole(file(...ended)), { cwd: "/repo" }).entries).toEqual(after.entries);
 });
 
-test("a live read's window, with system items and tool calls lacking the file's runtimeItemKey, is placed too", async () => {
+test("a live read with system items and tool calls lacking the file's runtimeItemKey is answered from the file too", async () => {
   const system = { role: "system", content: JSON.stringify([text(SECRET_SYSTEM)]) };
   const [brief, a1, done, a2] = [user("brief"), assistant(text("one"), call("bash")), tool("ok"), assistant(text("two"))];
   // The file's tool call blocks carry a runtimeItemKey that the live read leaves out.
@@ -475,11 +470,13 @@ test("a live read's window, with system items and tool calls lacking the file's 
     delivery("From unclassified / toodo\nhello"), inFile(a2), delivery("From unclassified / toodo\nafter the read"),
   );
   const read = await readWith([system, brief, a1, system, done, a2], transcript);
-  expect(said(read)).toEqual(["user:brief", "assistant:one", "tool:bash", "user:hello", "assistant:two", "user:after the read"]);
+  expect(said(read)).toEqual([
+    "user:older than the window", "user:brief", "assistant:one", "tool:bash", "user:hello", "assistant:two", "user:after the read",
+  ]);
   expect(JSON.stringify(read)).not.toContain(SECRET_SYSTEM);
 });
 
-test("a live read placed in the file gives every entry, thinking and tool ones included, the id a read of the file does", async () => {
+test("a live read of a session with a file gives every entry, thinking and tool ones included, the id a read of the file does", async () => {
   const timed = { ...thinking("plan"), startedAt: 1_000, endedAt: 1_500 };
   const [brief, a1, done, a2] = [user("brief"), assistant(timed, text("one"), call("bash")), tool("ok"), assistant(text("two"))];
   // The file's tool call block carries a runtimeItemKey that the live read leaves out.
@@ -522,21 +519,19 @@ test("entries carry the time the file recorded their message only when asked, a 
   const plain = await readWith([brief, a1, done, a2], transcript);
   expect(JSON.stringify(plain)).not.toContain('"at"');
   expect(plain).toEqual({ ...timed, entries: timed.entries.map(({ at: _at, ...entry }) => entry) });
-  // A window the file cannot place, or no file at all, has no times.
-  const elsewhere = file(stamped(fileLine(assistant(text("other"))), "2026-12-18T01:00:00.000Z"));
-  for (const unplaced of [elsewhere, undefined]) {
-    expect(JSON.stringify(await readWith([brief, a1, done, a2], unplaced, true))).not.toContain('"at"');
-  }
+  // Without the file there are no times.
+  expect(JSON.stringify(await readWith([brief, a1, done, a2], undefined, true))).not.toContain('"at"');
 });
 
-test("a window the file cannot place, a missing or unreadable file, or an empty window is answered as it is", async () => {
+test("a live window is answered as it is while its file is missing, unreadable or gives no entry, else the file's is", async () => {
   const items = [user("brief"), assistant(text("one"))];
   const plain = said(sanitizeConversation(items, false, "idle"));
-  const shifted = file(fileLine(user("brief")), delivery("From a / b\nlost"), fileLine(assistant(text("other"))));
-  for (const transcript of [shifted, undefined, new Error("EACCES"), "", "not json\n"]) {
+  for (const transcript of [undefined, new Error("EACCES"), "", "not json\n"]) {
     expect(said(await readWith(items, transcript))).toEqual(plain);
   }
-  expect((await readWith([], file(delivery("From a / b\nalone")))).entries).toEqual([]);
+  const other = file(fileLine(user("brief")), delivery("From a / b\nlost"), fileLine(assistant(text("other"))));
+  expect(said(await readWith(items, other))).toEqual(["user:brief", "user:lost", "assistant:other"]);
+  expect((await readWith([], file(delivery("From a / b\nalone"))))).toMatchObject({ entries: [{ text: "alone" }], more: false });
 });
 
 test("a session file's tail is read by the session id in its directory, and a missing one reads as undefined", async () => {
@@ -727,6 +722,59 @@ test("a live window whose newest tool result alone fills the read budget is answ
   }
 });
 
+test("a working lane's answer says more exist only with an offset to page back from, however much of it no entry shows", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "omo-read-"));
+  try {
+    const path = join(dir, `2026-12-18T00-07-50-438Z_${SESSION}.jsonl`);
+    // omo counts its own notes, each result's details and its text past the cut against its budget; no entry shows any.
+    const messages: { role: string; content: unknown; details?: unknown }[] = [
+      { role: "custom", content: "n".repeat(40_000) },
+      { role: "user", content: laneLaunchPrompt("ulw", "/tmp/briefs/lane-a.md", "lane-a") },
+    ];
+    const lines = [JSON.stringify({ type: "custom_message", customType: "note", content: messages[0]!.content }), fileLine(user(messages[1]!.content as string))];
+    const shown: string[] = [];
+    const grow = (message: { role: string; content: unknown; details?: unknown }) => {
+      messages.push(message);
+      lines.push(JSON.stringify({ type: "message", message }));
+    };
+    let paged = 0;
+    for (let i = 0; i < 120; i++) {
+      grow({ role: "assistant", content: [text(`step ${i}`), call("bash", `c${i}`)] });
+      grow({ role: "toolResult", content: [text("o".repeat(60_000))], details: { full: "o".repeat(20_000) } });
+      shown.push(`assistant:step ${i}`, "tool:bash");
+      if (i % 10 !== 9 && i > 20) continue;
+      await writeFile(path, file(...lines));
+      // omo's own window: the newest messages within its budget.
+      let start = messages.length;
+      for (let bytes = 0; start > 0; start--) {
+        bytes += Buffer.byteLength(JSON.stringify(messages[start - 1]));
+        if (bytes > OMO_READ_MAX_BYTES) break;
+      }
+      const items = messages.slice(start).map(({ role, content }) => ({
+        role: role === "toolResult" ? "tool" : role === "custom" ? "system" : role, content: JSON.stringify(content),
+      }));
+      for (const viaTerminal of [true, false]) {
+        const window = await omoThreadRead(fakeOmo(ok(items, { truncated: start > 0 })).run, {
+          session: SESSION, cwd: "/repo", older: true, transcript: () => readSessionTail(dir, SESSION),
+          ...(viaTerminal ? { messages: async () => messages } : {}),
+        });
+        expect(window.more).toBe(window.older !== undefined);
+        expect(said(window)).toEqual(shown.slice(-window.entries.length));
+        expect(window.entries.length).toBeGreaterThanOrEqual(Math.min(shown.length, LANE_CONVERSATION_MAX_ENTRIES - 1));
+        expect(Buffer.byteLength(JSON.stringify(window))).toBeLessThan(MAX_FRAME_BYTES);
+        if (window.more) paged += 1;
+      }
+    }
+    expect(paged).toBeGreaterThan(0);
+    const last = await omoThreadRead(fakeOmo().run, {
+      session: SESSION, cwd: "/repo", older: true, messages: async () => messages, transcript: () => readSessionTail(dir, SESSION),
+    });
+    expect(said({ entries: await pagedBack(dir, last), more: false, state: null })).toEqual(shown);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test("a session file whose newest line is longer than the tail read pages before that line back to the start", async () => {
   const dir = await mkdtemp(join(tmpdir(), "omo-read-"));
   try {
@@ -735,7 +783,7 @@ test("a session file whose newest line is longer than the tail read pages before
       fileLine(assistant(text("reading"), call("read"))),
     ];
     const start = lines.reduce((sum, line) => sum + Buffer.byteLength(line) + 1, 0);
-    const huge = fileLine(tool("x".repeat(9 * 1_048_576)));
+    const huge = fileLine(tool("x".repeat(SESSION_TAIL_MAX_BYTES)));
     await writeFile(join(dir, `2026-12-18T00-07-50-438Z_${SESSION}.jsonl`), file(...lines, huge));
 
     const tail = await readSessionTail(dir, SESSION);
@@ -822,18 +870,18 @@ test("a page never starts between parallel calls' results when a message was del
   }
 });
 
-test("an omo window placed in the session file says where its oldest message starts, only when asked and older ones exist", async () => {
+test("an omo read of a session with a file says where its oldest message starts, only when asked and older ones exist", async () => {
   const items = [user("brief"), assistant(text("on it"))];
   const older = fileLine(user("earlier"));
   const placed = file(older, delivery("From a / b\nfirst"), fileLine(items[0]!), fileLine(items[1]!));
   const at = (transcript: string, asked: boolean) => omoThreadRead(fakeOmo(ok(items)).run, {
     session: SESSION, cwd: "/repo", transcript: async () => whole(transcript), ...(asked ? { older: true } : {}),
   });
-  // The window is extended back to the file's start, so nothing older is left.
+  // The window starts at the file's start, so nothing older is left.
   expect(said(await at(placed, true))).toEqual(["user:earlier", "user:first", "user:brief", "assistant:on it"]);
   expect(await at(placed, true)).not.toHaveProperty("older");
   expect((await at(placed, true)).more).toBe(false);
-  // A file too long for the extended window: omo called its window whole, but the file holds older entries, so the
+  // A file too long for one window: omo called its window whole, but the file holds older entries, so the
   // window says there are more and where its oldest kept message starts.
   const earlier = Array.from({ length: LANE_CONVERSATION_MAX_ENTRIES + 50 }, (_, i) => fileLine(user(`m${i}`)));
   const long = [...earlier, delivery("From a / b\nfirst"), fileLine(items[0]!), fileLine(items[1]!)];
@@ -850,7 +898,7 @@ test("an omo window placed in the session file says where its oldest message sta
   expect(await at(file(older, fileLine(user("other"))), true)).not.toHaveProperty("older");
 });
 
-test("an omo window whose newest message is not in the session file yet is answered from the file when older is asked", async () => {
+test("an omo window whose newest message is not in the session file yet is answered from the file", async () => {
   const brief = user("brief");
   const reply = assistant(text("on it"));
   const unwritten = assistant(text("still writing"));
@@ -872,9 +920,9 @@ test("an omo window whose newest message is not in the session file yet is answe
   expect(said(paged).slice(-3)).toEqual(["user:m" + (LANE_CONVERSATION_MAX_ENTRIES + 1), "user:brief", "assistant:on it"]);
   expect(said(paged)).not.toContain("assistant:still writing");
   expect(paged).toEqual({ ...sessionWindow(whole(transcript), { cwd: "/repo", older: true }), state: "running" });
-  // Without older asked the live window is answered as it is.
+  // Without older asked the file's window says only that there are more.
   const live3 = await read(false);
-  expect(said(live3)).toEqual(["user:brief", "assistant:on it", "assistant:still writing"]);
+  expect(live3.entries).toEqual(paged.entries);
   expect(live3).not.toHaveProperty("older");
   expect(live3.state).toBe("running");
   expect(live3.more).toBe(true);
