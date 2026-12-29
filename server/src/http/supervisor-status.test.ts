@@ -189,6 +189,8 @@ describe("supervisor status", () => {
     expect((await pushed([archived({ closedAt: undefined })])).status).toBe(400);
     expect((await pushed([archived({ closedAt: "5" })])).status).toBe(400);
     expect((await pushed([archived({ closedAt: 9e15 })])).status).toBe(400);
+    expect((await pushed([archived({ recordedTasks: [21, 22] })])).status).toBe(200);
+    expect((await pushed([archived({ recordedTasks: ["21"] })])).status).toBe(400);
     expect((await pushed("none")).status).toBe(400);
   });
 

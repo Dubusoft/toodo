@@ -280,6 +280,8 @@ export const app: Partial<Messages["app"]> = {
     needsAnswer: "답변 필요",
     blocked: "막힘",
     noReport: "아직 보고 없음",
+    moreRecorded: (count) => `외 ${count}개`,
+    alsoRecorded: "함께 기록된 태스크",
     finishedLine: { closed: "결과 보고 없이 닫혔습니다.", "verified-done": "완료로 확인되었습니다." },
     answerLine: "답변을 기다리고 있습니다.",
     emptyTitle: "지금 작업 중인 에이전트가 없습니다.",

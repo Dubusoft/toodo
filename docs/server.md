@@ -1291,6 +1291,8 @@ Settings > Account & devices shows them under GitHub, with the button that insta
   when it is not a snapshot or `413` above 2 MB. Lane screens and the quota are read only
   while a panel is open. The supervisor pushes every 30 seconds (10 while a panel is open), and on its next pass, within
   5 seconds, once a runner joins or leaves or the set of lanes waiting on a terminal prompt changes.
+  A closed lane the owner opened carries the tasks its work was recorded on (`recordedTasks`): the app names the lane by
+  the first and opens the others from its screen, while its `task` stays empty, so the lane never moves those tasks.
   Even with `?watch=0`, `asking` follows the runner's last observation unless a successful screen read supersedes it.
   A machine removed through `POST /api/machines` leaves the kept snapshot
   and every stream at once. A screen from a runner at protocol 12 or later also carries `styled`, the same

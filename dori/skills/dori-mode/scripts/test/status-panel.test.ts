@@ -235,6 +235,19 @@ test("a lane's omo session is sent on its row, open or closed, and left out when
   expect(snapshot.recentClosed?.[0]?.omoSession).toBe("session-5");
 });
 
+test("a closed lane is sent with the tasks its work was recorded on, each once in order, and never as a lane of a task", async () => {
+  const closedAt = new Date(AT - 600_000).toISOString();
+  const closed = (key: string) => ({ key, ageMin: 80, machine: "local", workspace: 1, closedAt });
+  const recorded: Record<string, readonly number[]> = { "ws-1-a": [22, 21, 22], "ws-1-b": [] };
+  const snapshot = await collectPanel(deps({
+    status: async () => ({ ...status, recentClosed: [closed("ws-1-a"), closed("ws-1-b"), closed("ws-1-c")] }),
+    recordedTasks: (key) => recorded[key],
+  }), false);
+  expect(snapshot.recentClosed?.map((lane) => [lane.key, lane.task, lane.recordedTasks])).toEqual([
+    ["ws-1-a", null, [22, 21]], ["ws-1-b", null, undefined], ["ws-1-c", null, undefined],
+  ]);
+});
+
 test("only a lane the owner took over is sent with takeover", async () => {
   const snapshot = await collectPanel(deps({
     status: async () => ({ ...status, lanes: [{ ...status.lanes[0]!, takeover: true as const }, status.lanes[1]!] }),

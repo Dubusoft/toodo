@@ -75,6 +75,8 @@ export type StatusPanelDeps = {
    * seen the tool call, and its report becomes the form only a few seconds later.
    */
   readonly formQuestions?: () => readonly string[];
+  /** The tasks closed lane `key` was recorded on (session-record-store.ts), read for each lane of `recentClosed`. */
+  readonly recordedTasks?: (key: string) => readonly number[] | undefined;
   /** Live activity also wakes quiet navigation streams, which do not count as panel watchers. */
   readonly activities?: () => Promise<ReadonlyMap<string, NonNullable<SupervisorLane["activity"]>>>;
   readonly fetch?: ToodoFetch;
@@ -260,14 +262,16 @@ export const collectPanel = async (
       ...(deps.dag ? { dag } : {}),
     };
   }));
-  // A closed lane carries no screen, dag, or words of its own: its public report and the time it closed.
+  // A closed lane carries no screen, dag, or words of its own: its public report, the time it closed, and its record.
   const recentClosed = status.recentClosed?.flatMap((lane): SupervisorClosedLane[] => {
     const closedAt = Date.parse(lane.closedAt);
     if (Number.isNaN(closedAt)) return [];
+    const recorded = [...new Set(deps.recordedTasks?.(lane.key))];
     return [{
       key: lane.key, status: "closed", task: lane.task ?? null, machine: lane.machine ?? "local", model: lane.model ?? null,
       ageMin: lane.ageMin, closedAt, progress: null, ...publicReport(lane, deps.language?.()), screen: null,
       ...(lane.workspace !== undefined ? { workspace: lane.workspace } : {}),
+      ...(recorded.length > 0 ? { recordedTasks: recorded } : {}),
       ...(lane.omoSession ? { omoSession: lane.omoSession } : {}),
     }];
   });
