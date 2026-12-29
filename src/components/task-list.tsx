@@ -1,5 +1,6 @@
 import { fill, useMessages } from "@/lib/i18n";
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { reachability, subscribeReachability } from "@/web/connection";
 import { replaceEqualDeep } from "@tanstack/react-query";
 import { Bot, Check, ChevronDown, CircleCheck, Search, SlidersHorizontal, Trash2, X } from "lucide-react";
 import { Badge } from "@astryxdesign/core/Badge";
@@ -199,6 +200,12 @@ export function TaskList({
   // older than the loaded pages; the filter below still decides which of them the views show. Until the server answers
   // for a new text, an empty result says the search goes on rather than that nothing matches.
   const search = useTaskSearch(taskFilter.query);
+  const connection = useSyncExternalStore(subscribeReachability, reachability);
+  // During debounce and while placeholder data stands, the IDs still belong to the previous query.
+  const serverHits =
+    connection === "reachable" && search.isSuccess && !search.searching && !search.isPlaceholderData && !search.isPaused
+      ? new Set(search.data)
+      : undefined;
   const allTasks = useTasks([shownTask?.id, detailId, taskNumber(taskFilter.query), ...(search.data ?? [])]);
   // A list narrowed to finished statuses alone shows the latest completions first, so it loads every task completed
   // lately, also those older than the loaded pages. A workspace only has the list.
@@ -287,7 +294,7 @@ export function TaskList({
       task !== numbered &&
       (!narrowable || filter === null || task.workspaceId === filter) &&
       !(hidesFinished && finished(task)) &&
-      matchesFilter(task, activeFilter, context.byId),
+      matchesFilter(task, activeFilter, context.byId, serverHits),
   );
   const detailsOpen = detailId !== null && context.byId.has(detailId);
   // From `lg` up an open details sheet narrows the view beside it, so the filters fold there too:
@@ -331,7 +338,7 @@ export function TaskList({
       return;
     }
     const now: ShownFilters = { workspace: timelineWorkspace, filter: taskFilter, finished: showFinished };
-    const nextFilter = matchesFilter(shownTaskData, activeFilter, context.byId) ? taskFilter : emptyTaskFilter;
+    const nextFilter = matchesFilter(shownTaskData, activeFilter, context.byId, serverHits) ? taskFilter : emptyTaskFilter;
     const next: ShownFilters = {
       workspace: timelineWorkspace === shownTaskData.workspaceId ? timelineWorkspace : null,
       filter: nextFilter,

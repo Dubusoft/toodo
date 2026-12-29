@@ -18,12 +18,14 @@ test("Search ranks title matches first and filters by workspace, status, and lim
   expect(search(storage, "deploy")).toEqual([titled.id, described.id]);
   expect(search(storage, "DEPLOY server")).toEqual([titled.id, described.id]);
   expect(search(storage, "deploy nothing")).toEqual([titled.id, unrelated.id, described.id]);
-  expect(search(storage, "deploy nothing zzz")).toEqual([]);
+  expect(search(storage, "deploy nothing zzz")).toEqual([titled.id, unrelated.id, described.id]);
   expect(search(storage, "   ")).toEqual([]);
   storage.setTaskStatus(described.id, "in_progress");
   expect(search(storage, "deploy", { workspace: other.id })).toEqual([described.id]);
   expect(search(storage, "deploy", { status: "planned" })).toEqual([titled.id]);
   expect(search(storage, "deploy", { limit: 1 })).toEqual([titled.id]);
+  expect(search(storage, "deploy nothing zzz", { workspace: other.id, limit: 1 })).toEqual([described.id]);
+  expect(search(storage, "deploy nothing zzz", { status: "in_progress", limit: 1 })).toEqual([described.id]);
 });
 
 test("Search matches words shorter than three characters with LIKE", () => {
@@ -61,16 +63,60 @@ test("Korean short words rank title matches first, and contiguous trigrams match
   expect(search(storage, `${feature}\u00e9`)).toEqual([described.id]);
 });
 
-test("Search falls back to tasks containing at least half of the words, most words first", () => {
+test("Partial matches score even below half the query, with more weight for rare words and titles", () => {
   const storage = memoryStorage();
   const ws = workspace(storage);
   const three = storage.createTask(newTask(ws, "alpha bravo charlie"));
   const titleTwo = storage.createTask(newTask(ws, "alpha bravo"));
   const bodyTwo = storage.createTask(newTask(ws, "Other", { description: "bravo charlie" }));
-  storage.createTask(newTask(ws, "alpha"));
-  expect(search(storage, "alpha bravo charlie delta")).toEqual([three.id, titleTwo.id, bodyTwo.id]);
+  const one = storage.createTask(newTask(ws, "alpha"));
+  const ranked = [three.id, titleTwo.id, bodyTwo.id, one.id];
+  expect(search(storage, "alpha bravo charlie delta")).toEqual(ranked);
   expect(search(storage, "alpha bravo charlie delta", { limit: 2 })).toEqual([three.id, titleTwo.id]);
-  expect(search(storage, "alpha bravo charlie delta echo")).toEqual([three.id]);
+  expect(search(storage, "alpha bravo charlie delta echo")).toEqual(ranked);
+  const rare = storage.createTask(newTask(ws, "delta"));
+  storage.createTask(newTask(ws, "alpha"));
+  expect(search(storage, "alpha delta", { limit: 1 })).toEqual([rare.id]);
+});
+
+test("A particle match follows the original even when the stem is in the title", () => {
+  const storage = memoryStorage();
+  const ws = workspace(storage);
+  const word = "\uac80\uc0c9";
+  const original = `${word}\uc744`;
+  const exact = storage.createTask(newTask(ws, "Documentation", { description: original }));
+  const bare = storage.createTask(newTask(ws, word));
+  expect(search(storage, `“${original}?”`)).toEqual([exact.id, bare.id]);
+  expect(search(storage, `${original} missing`)).toEqual([exact.id, bare.id]);
+  expect(search(storage, `${word}\uc5d0\uc11c`)).toEqual([bare.id, exact.id]);
+  expect(search(storage, "\uac80\uc744")).toEqual([]);
+  storage.updateTask({ ...bare, title: `${word} documentation` });
+  expect(search(storage, `${original} documentation missing`)).toEqual([exact.id, bare.id]);
+});
+
+test("Sentence punctuation leaves filenames, lane keys and PR URLs intact", () => {
+  const storage = memoryStorage();
+  const ws = workspace(storage);
+  const target = storage.createTask(newTask(ws, "Fix index.ts"));
+  storage.setTaskRefs(target.id, ["lane:ap-12", "pr:https://example.org/repo/pull/12"]);
+  storage.createTask(newTask(ws, "index.js lane:ap-13 pr:https://example.org/repo/pull/13"));
+  for (const query of ["index.ts.", "lane:ap-12,", "pr:https://example.org/repo/pull/12?"]) {
+    expect(search(storage, query)).toEqual([target.id]);
+  }
+});
+
+test("Compound words can find separated parts only when the intact search misses", () => {
+  const storage = memoryStorage();
+  const ws = workspace(storage);
+  const first = "\uc11c\ubc84";
+  const second = "\ubc30\ud3ec";
+  const separate = storage.createTask(newTask(ws, `${first} ${second} build cache`));
+  expect(search(storage, `${first}${second}`)).toEqual([separate.id]);
+  expect(search(storage, `${first}\ub4e4\uc774`)).toEqual([separate.id]);
+  expect(search(storage, "buildCache")).toEqual([separate.id]);
+  const intact = storage.createTask(newTask(ws, `${first}${second} buildCache`));
+  expect(search(storage, `${first}${second}`)).toEqual([intact.id]);
+  expect(search(storage, "buildCache")).toEqual([intact.id]);
 });
 
 test("Full matches come before partial ones, and a single word has no partial matches", () => {
@@ -92,12 +138,13 @@ test("Short words only rank by how many of them the title contains", () => {
   expect(search(storage, "\uac80\uc0c9 \uae30\ub2a5")).toEqual([both.id, newer.id]);
 });
 
-test("Search takes operators, quotes, and wildcards literally", () => {
+test("Search strips surrounding punctuation without interpreting operators or wildcards", () => {
   const storage = memoryStorage();
   const ws = workspace(storage);
   const quoted = storage.createTask(newTask(ws, 'Parse "quoted" (NOT* ready)'));
   const plain = storage.createTask(newTask(ws, "Ready to go"));
-  for (const query of ['"quoted"', "(NOT*", "ready)", '"quoted" NOT*', "NOT", '"', "*"]) {
+  expect(search(storage, "ready)")).toEqual([plain.id, quoted.id]);
+  for (const query of ['"quoted"', "(NOT*", '"quoted" NOT*', "NOT", '"', "*"]) {
     expect(search(storage, query)).toEqual([quoted.id]);
   }
   for (const query of ["AND", "OR", "NEAR(a b)", "title:ready", "^re"]) {

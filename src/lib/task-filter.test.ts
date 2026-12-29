@@ -31,6 +31,17 @@ function task(overrides: Partial<Task> = {}): Task {
 const noTasks = new Map<number, Task>();
 
 describe("matchesFilter", () => {
+  it("trusts server hits only for text, while checking local tasks and all other filters", () => {
+    const hit = task();
+    const hits = new Set([hit.id]);
+    const filter = { ...emptyTaskFilter, query: "storage timeline" };
+    expect(matchesFilter(hit, filter, noTasks, hits)).toBe(true);
+    expect(matchesFilter(task({ id: 2 }), filter, noTasks, hits)).toBe(false);
+    expect(matchesFilter(hit, { ...filter, statuses: ["done"] }, noTasks, hits)).toBe(false);
+    expect(matchesFilter(hit, { ...filter, type: "fix" }, noTasks, hits)).toBe(false);
+    expect(matchesFilter(hit, { ...filter, autopilot: true }, noTasks, hits)).toBe(false);
+  });
+
   it("finds every word of the query in the title or description, ignoring case", () => {
     const storage = task({ title: "Add SQLite storage", description: "Use rusqlite with migrations" });
     expect(matchesFilter(storage, { ...emptyTaskFilter, query: "sqlite" }, noTasks)).toBe(true);

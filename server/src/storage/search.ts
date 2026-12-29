@@ -48,12 +48,48 @@ function countContained(column: string, words: readonly string[]): string {
   return words.map(() => `(${column} LIKE ? ESCAPE '\\')`).join(" + ");
 }
 
-/**
- * Finds tasks containing every word, best match first. When fewer than `limit` do and the
- * query has several words, tasks containing at least half of them follow, most words first.
- */
+// Strip sentence boundaries, not punctuation inside refs, paths or URLs. A symbol alone is searchable.
+function unpunctuate(word: string): string {
+  return word.replace(/^[([`"'“‘「『【]+|[.,!?;:)\]`"'”’」』】。！？、]+$/gu, "") || word;
+}
+
+// Korean particles and common plural, modifier and verb endings, longest first.
+const suffixes = [
+  "\uc5d0\uc11c\ub294", "\uc5d0\uc11c\ub3c4", "\uc73c\ub85c\ub294", "\uc73c\ub85c\ub3c4", "\uc5d0\uac8c\uc11c",
+  "\ud558\ub294\uc9c0", "\ud558\ub3c4\ub85d", "\ud558\ub294\ub370", "\ub410\ub294\uc9c0",
+  "\uae4c\uc9c0", "\ubd80\ud130", "\uc5d0\uc11c", "\uc5d0\uac8c", "\uc73c\ub85c", "\ubcf4\ub2e4",
+  "\ucc98\ub7fc", "\ud558\uace0", "\uc774\ub791", "\uc778\ub370", "\ud558\uba74",
+  "\ud558\ub294", "\ud558\uae30", "\ud558\ub358", "\ud588\ub358", "\ud588\ub2e4", "\ud558\ub2e4",
+  "\ub4e4\uc774", "\ub4e4\uc744", "\ub4e4\uc740", "\ub418\ub294", "\ud558\uac8c", "\ud588\ub098",
+  "\ud574\uc11c", "\ud588\uc744", "\ud560\uc9c0", "\uc778\uac00",
+  ..."\uc740\ub294\uc774\uac00\uc744\ub97c\uc5d0\ub3c4\uc640\uacfc\uc758\ub85c\ub9cc\ub791\ud615\ud55c\ub41c",
+];
+
+function stem(word: string): string {
+  const suffix = suffixes.find((ending) => word.endsWith(ending));
+  if (!suffix) return word;
+  const bare = word.slice(0, -suffix.length);
+  return charCount(bare) >= 2 ? bare : word;
+}
+
+// Only after a miss, try the edges of unspaced Korean compounds or the parts of compound names.
+// Never split a ref, file path or URL, or expand a long word into an unbounded number of LIKE scans.
+function compoundParts(word: string): string[] {
+  if (/^[\uac00-\ud7a3]{3,}$/u.test(word)) return [word.slice(0, 2), word.slice(-2)];
+  if (!/^[\p{L}\d_-]+$/u.test(word)) return [];
+  const parts = word.split(/[-_]+|(?<=[a-z])(?=[A-Z])/u);
+  return parts.length > 1 ? parts.filter((part) => charCount(part) >= TRIGRAM) : [];
+}
+
+// English function words can be rare in a multilingual corpus. Keep them, but downweight them
+// in partial matches so a question's phrasing does not outweigh its subject.
+const functionWords = new Set(
+  "a an the did does do it what how when was were who why are is after from to for in and of or about on at with as we can there though even".split(" "),
+);
+
+/** Keep the full-match order, then fill remaining places by inverse document frequency and title hits. */
 export function searchTasks(storage: Storage, search: TaskSearch): TaskId[] {
-  const words = [...new Set(splitWhitespace(search.query))];
+  const words = [...new Set(splitWhitespace(search.query).map(unpunctuate))];
   const indexed = words.filter((word) => charCount(word) >= TRIGRAM);
   const short = words.filter((word) => charCount(word) < TRIGRAM);
   if (words.length === 0) return [];
@@ -88,29 +124,65 @@ export function searchTasks(storage: Storage, search: TaskSearch): TaskId[] {
     SELECT t.id FROM task_search JOIN tasks t ON t.id = task_search.rowid
     WHERE ${conditions.join(" AND ")} ORDER BY ${order} LIMIT ?
   `).all(...parameters).map(({ id }) => taskId(id));
-  if (full.length >= search.limit || words.length < 2) return full;
+  if (full.length >= search.limit) return full;
+  const ranked = (candidates: string[]) =>
+    partialMatches(storage, candidates, filters, filterParameters, full, search.limit - full.length);
+  const partial = words.length === 1 && stem(words[0]!) === words[0] ? [] : ranked(words);
+  if (full.length || partial.length) return [...full, ...partial];
+  const parts = [...new Set(words.flatMap(compoundParts))];
+  return parts.length ? ranked(parts) : [];
+}
 
-  const contained = words.map((word) => charCount(word) >= TRIGRAM
-    ? "(t.id IN (SELECT rowid FROM task_search WHERE task_search MATCH ?))"
-    : `(${SEARCHED_TEXT} LIKE ? ESCAPE '\\')`).join(" + ");
-  const partial = storage.db.query<{ readonly id: number }, (number | string)[]>(`
-    WITH scored AS MATERIALIZED (
-      SELECT t.id, ${contained} AS contained,
-        ${countContained("task_search.title", words)} AS in_title
-      FROM task_search JOIN tasks t ON t.id = task_search.rowid
-      WHERE ${[...filters, "t.id NOT IN (SELECT value FROM json_each(?))"].join(" AND ")}
+// One posting per (word, task), even when both forms match. Separate MATCH and LIKE so
+// that SQLite can drive long words from the trigram index.
+function partialMatches(
+  storage: Storage,
+  candidates: string[],
+  filters: string[],
+  filterParameters: (number | string)[],
+  full: TaskId[],
+  limit: number,
+): TaskId[] {
+  const terms = candidates.map((word) => {
+    const bare = stem(word);
+    return {
+      phrase: charCount(bare) >= TRIGRAM ? ftsString(bare) : null,
+      pattern: likePattern(bare),
+      original: bare === word ? null : likePattern(word),
+      weight: functionWords.has(word.toLowerCase()) ? 0.05 : 1,
+    };
+  });
+  const postings = (condition: string) => `
+    SELECT term, task_search.rowid AS id, weight, task_search.title LIKE pattern ESCAPE '\\' AS in_title,
+      (CASE WHEN original IS NULL OR ${SEARCHED_TEXT} LIKE original ESCAPE '\\' THEN 1 ELSE 0.5 END) AS boost
+    FROM terms CROSS JOIN task_search WHERE ${condition}`;
+  // Reward multiple subject words together in a title. A single title hit (1.8) still cannot
+  // outweigh the original form in the body when only the stem (0.5) appears in the title.
+  return storage.db.query<{ readonly id: number }, (number | string)[]>(`
+    WITH terms AS MATERIALIZED (
+      SELECT key AS term, value ->> 'phrase' AS phrase, value ->> 'pattern' AS pattern,
+        value ->> 'original' AS original, value ->> 'weight' AS weight
+      FROM json_each(?)
+    ), hits AS (
+      ${postings("phrase IS NOT NULL AND task_search MATCH phrase")}
+      UNION ALL
+      ${postings(`phrase IS NULL AND ${SEARCHED_TEXT} LIKE pattern ESCAPE '\\'`)}
+    ), scored AS (
+      SELECT id, in_title AND weight = 1 AND boost = 1 AS subject_in_title,
+        weight * boost * (CASE WHEN in_title THEN 1.8 ELSE 1 END) AS relevance,
+        ln(1.0 + (SELECT count(*) FROM tasks) / (1.0 + count(*) OVER (PARTITION BY term))) AS idf
+      FROM hits
     )
-    SELECT id FROM scored WHERE contained >= ?
-    ORDER BY contained DESC, in_title DESC, id DESC LIMIT ?
+    SELECT t.id FROM scored JOIN tasks t ON t.id = scored.id
+    WHERE ${filters.join(" AND ")} AND t.id NOT IN (SELECT value FROM json_each(?))
+    GROUP BY t.id
+    ORDER BY sum(relevance * idf * idf) * (1 + 0.2 * max(0, sum(subject_in_title) - 1)) DESC, t.id DESC LIMIT ?
   `).all(
-    ...words.map((word) => (charCount(word) >= TRIGRAM ? ftsString(word) : likePattern(word))),
-    ...words.map(likePattern),
+    JSON.stringify(terms),
     ...filterParameters,
     JSON.stringify(full),
-    Math.ceil(words.length / 2),
-    search.limit - full.length,
+    limit,
   ).map(({ id }) => taskId(id));
-  return [...full, ...partial];
 }
 
 function requireTask(db: Database, id: TaskId): void {

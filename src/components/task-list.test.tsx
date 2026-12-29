@@ -6,6 +6,7 @@ import { beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import { TaskList, type ShownTask, type TaskDraft } from "@/components/task-list";
 import { commands, type Task, type TaskId, type TaskListFilter, type Workspace } from "@/lib/bindings";
 import { apiRequest } from "@/web/session";
+import * as connection from "@/web/connection";
 import { useDoriConnected } from "@/components/dori-config-panel";
 import { queryKeys } from "@/lib/queries";
 
@@ -624,6 +625,44 @@ describe("TaskList of a workspace", () => {
     expect(
       screen.getByRole("list", { name: "Task list" }).parentElement!.querySelector(":scope > div > span[role=status]"),
     ).toBeNull();
+  });
+
+  it("uses local text matches offline even with cached server hits", async () => {
+    const state = vi.spyOn(connection, "reachability").mockReturnValue("unreachable");
+    onTestFinished(() => state.mockRestore());
+    const client = renderTasks(app, [task(1, app, "Local text"), task(2, app, "Partial")]);
+    client.setQueryData([...queryKeys.tasks, "search", "local"], [2]);
+    const search = await screen.findByRole("searchbox", { name: "Search tasks" });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    onTestFinished(() => void vi.useRealTimers());
+    fireEvent.change(search, { target: { value: "local" } });
+    act(() => void vi.advanceTimersByTime(250));
+    expect(screen.getByRole("button", { name: "Local text" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Partial" })).toBeNull();
+  });
+
+  it("shows a hit without the query's particle only after the server answers for that text", async () => {
+    const word = "\uac80\uc0c9";
+    const query = `${word}\uc744`;
+    renderTasks(app, [task(1, app, word), task(2, app, query)]);
+    mocked.searchTasks.mockResolvedValueOnce(ok([1, 2])).mockImplementation(() => new Promise(() => {}));
+    const search = await screen.findByRole("searchbox", { name: "Search tasks" });
+    const result = () => screen.queryByRole("button", { name: word });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    onTestFinished(() => void vi.useRealTimers());
+    fireEvent.change(search, { target: { value: query } });
+    expect(result()).toBeNull();
+    expect(screen.getByRole("button", { name: query })).toBeInTheDocument();
+    act(() => void vi.advanceTimersByTime(250));
+    vi.useRealTimers();
+    expect(mocked.searchTasks).toHaveBeenCalledWith(query, null);
+    expect(await screen.findByRole("button", { name: word })).toBeInTheDocument();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    fireEvent.change(search, { target: { value: "other" } });
+    expect(result()).toBeNull();
+    act(() => void vi.advanceTimersByTime(250));
+    expect(mocked.searchTasks).toHaveBeenCalledWith("other", null);
+    expect(result()).toBeNull();
   });
 
   it("asks the server's search once the text rests and shows an older task it finds beyond the loaded pages", async () => {
