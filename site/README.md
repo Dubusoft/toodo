@@ -44,29 +44,24 @@ migrations, and set the Worker secrets. For all deployment and abuse-response st
 
 toodo.dev receives the webhooks of a public GitHub App and queues them for the account's server, which
 pulls them (`GET /api/v1/github/events`, see [Remote access service](../docs/remote-access-service.md)).
-The App only delivers these webhooks to a current server: Dori reads and writes GitHub with the `gh`
-and git sign-ins of the owner's machines. Servers not yet updated still ask toodo.dev for short-lived
-installation tokens (`POST /api/v1/github/installation-token`), each for one repository and one fixed
-permission profile. Only summaries are stored (event, action, repository name, PR or issue number, SHA, branch, state, and
-sender login, never titles, bodies, comments, or commit messages), and rows expire after 3 days. The
-operator sets it up once:
+The App only delivers these webhooks: Dori reads and writes GitHub with the `gh` and git sign-ins of the
+owner's machines, and toodo.dev gives no server a GitHub token. Only summaries are stored (event, action,
+repository name, PR or issue number, SHA, branch, state, and sender login, never titles, bodies, comments,
+or commit messages), and rows expire after 3 days. The operator sets it up once:
 
 1. Register a public GitHub App with Webhook URL `https://toodo.dev/api/v1/github/webhook`, Callback URL
    `https://toodo.dev/api/v1/github/setup`, and "Request user authorization (OAuth) during installation"
-   on. Give it these repository permissions, and subscribe it to `pull_request`, `pull_request_review`,
-   `pull_request_review_comment`, `issue_comment`, `check_run`, `check_suite`, `status`, `workflow_run`,
-   and `issues`. Webhooks need only read access; the write permissions serve the tokens of servers not
-   yet updated:
-   - Metadata: read, which every installation token carries.
-   - Pull requests: write, for tokens that open and merge a lane's pull request; also read its state and reviews.
-   - Contents: write, for tokens that merge a pull request or push a lane's branch over HTTPS.
-   - Issues: write, for tokens that comment on and close the issue a merged task is bound to.
-   - Checks: read, Commit statuses: read, and Actions: read, to follow a pull request's CI.
+   on. Give it these repository permissions, all read-only, and subscribe it to the events each one is for:
 
-   An installation token never carries all of them: toodo.dev mints each token for one repository with
-   only the permissions of its purpose (`observe`, `pr-create`, `merge`, `issue-close`, or `push`), and
-   checks that GitHub granted no more. Owners who installed the App before it asked for write access
-   approve the new permissions on GitHub; until then a token that needs them fails with `permissions`.
+   | Permission | Webhook events |
+   | --- | --- |
+   | Pull requests: read | `pull_request`, `pull_request_review`, `pull_request_review_comment` |
+   | Issues: read | `issues`, `issue_comment` |
+   | Checks: read | `check_run`, `check_suite` |
+   | Commit statuses: read | `status` |
+   | Actions: read | `workflow_run` |
+   | Metadata: read | none; the account page lists the repositories an installation reaches with it |
+
    The Worker does not subscribe to `push`; pushes to a pull request's base branch are picked up by the
    Dori supervisor's full sync at start and when the host's event queue comes back after a gap (there is
    no periodic reconciliation poll).
