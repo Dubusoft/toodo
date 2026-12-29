@@ -1,7 +1,9 @@
 import { expect, test } from "bun:test";
+import { parseNewCriterion } from "../domain/criteria.ts";
 import { taskId } from "../domain/model.ts";
 import { expectFailure, memoryStorage, newTask, workspace } from "./storage-fixtures.ts";
-import type { TaskSearch } from "./search.ts";
+import { SEARCH_FIELDS } from "./search.ts";
+import type { SearchField, TaskSearch } from "./search.ts";
 import type { Storage } from "./storage.ts";
 
 function search(storage: Storage, query: string, filters: Partial<TaskSearch> = {}) {
@@ -219,6 +221,92 @@ test("Search strips surrounding punctuation without interpreting operators or wi
     expect(search(storage, query)).toEqual([]);
   }
   expect(search(storage, "ready").sort((a, b) => a - b)).toEqual([quoted.id, plain.id]);
+});
+
+test("A search can be limited to fields, for short words too", () => {
+  const storage = memoryStorage();
+  const ws = workspace(storage);
+  const words = {
+    title: "\uac00\ub098", conclusion: "\ub2e4\ub77c", decisions: "\ub9c8\ubc14", description: "\uc0ac\uc544",
+    criteria: "\uc790\ucc28", notes: "\uce74\ud0c0", refs: "\ud30c\ud558", documents: "\uac70\ub108",
+  };
+  // Each field holds a word of its own and one of two characters at the very end.
+  const own = (field: SearchField) => `${field}word ${words[field]}`;
+  const { id } = storage.createTask(newTask(ws, own("title"), { description: own("description") }));
+  storage.createTask(newTask(ws, "Other"));
+  storage.addTaskNote(id, "progress", own("notes"));
+  storage.writeTaskNote(id, { kind: "decision", body: own("decisions"), author: "agent", decidedBy: "agent" });
+  storage.setTaskRefs(id, [own("refs")]);
+  storage.setCriteria(id, [{ id: null, criterion: parseNewCriterion(own("criteria"), "manual", null) }]);
+  storage.putDocument(id, { name: "report", source: "", body: own("documents") });
+  storage.concludeTask(id, own("conclusion"), null);
+  for (const field of SEARCH_FIELDS) {
+    const others = SEARCH_FIELDS.filter((other) => other !== field);
+    for (const query of [words[field], `${field}word`, own(field), `${words[field]} missing`]) {
+      expect(search(storage, query)).toEqual([id]);
+      expect(search(storage, query, { fields: [field] })).toEqual([id]);
+      expect(search(storage, query, { fields: others })).toEqual([]);
+    }
+  }
+  expect(search(storage, "titleword documentsword", { fields: ["title", "documents"] })).toEqual([id]);
+});
+
+test("Only decisions in force are in decisions; closed ones and the server's own are in notes", () => {
+  const storage = memoryStorage();
+  const { id } = storage.createTask(newTask(workspace(storage), "Palette"));
+  const decide = (body: string, supersedes: number | null = null) =>
+    storage.writeTaskNote(id, { kind: "decision", body, author: "agent", decidedBy: "agent", supersedes }).note;
+  const found = (query: string) =>
+    (["decisions", "notes"] as const).filter((field) => search(storage, query, { fields: [field] }).length > 0);
+  const first = decide("Use blue");
+  expect(found("blue")).toEqual(["decisions"]);
+  const second = decide("Use green", first.id);
+  expect([found("blue"), found("green")]).toEqual([["notes"], ["decisions"]]);
+  storage.closeTaskNote(id, second.id, "Low contrast");
+  expect(found("green")).toEqual(["notes"]);
+  storage.addTaskNote(id, "decision", "Criterion changed");
+  expect(found("criterion")).toEqual(["notes"]);
+});
+
+test("A word in the title, conclusion, or decisions counts for more than in the notes", () => {
+  const storage = memoryStorage();
+  const ws = workspace(storage);
+  const add = (title: string) => storage.createTask(newTask(ws, title)).id;
+  const [title, conclusion, decision, note] = [add("alpha"), add("One"), add("Two"), add("Three")];
+  storage.addTaskNote(note, "progress", "alpha");
+  storage.writeTaskNote(decision, { kind: "decision", body: "alpha", author: "agent", decidedBy: "agent" });
+  storage.concludeTask(conclusion, "alpha", null);
+  for (const query of ["alpha", "alpha missing"]) {
+    const ids = search(storage, query);
+    expect(ids[0]).toBe(title);
+    expect(ids[3]).toBe(note);
+  }
+});
+
+test("Words close together come before the same words scattered over a text", () => {
+  const storage = memoryStorage();
+  const ws = workspace(storage);
+  const filler = "x ".repeat(100);
+  const add = (title: string, description: string) => storage.createTask(newTask(ws, title, { description })).id;
+  const near = add("One", `alpha bravo ${filler}`);
+  const titled = add("Other bravo", `${filler} alpha`);
+  const scattered = add("Two", `alpha ${filler} bravo`);
+  // Without closeness, the newer of two equal tasks comes first; a title is close to every text of its task.
+  expect(search(storage, "alpha bravo missing")).toEqual([titled, near, scattered]);
+  const [report] = storage.putDocument(add("Three", ""), { name: "report", source: "", body: `${filler} alpha bravo` });
+  const [spread] = storage.putDocument(add("Four", ""), { name: "report", source: "", body: `alpha ${filler} bravo` });
+  expect(search(storage, "alpha bravo missing", { fields: ["documents"] })).toEqual([report.taskId, spread.taskId]);
+});
+
+test("With other words, a Korean word also matches by its first two syllables, after its longer forms", () => {
+  const storage = memoryStorage();
+  const ws = workspace(storage);
+  // "disappearing" finds "disappeared" by the root the two share.
+  const root = "\uc0ac\ub77c";
+  const start = storage.createTask(newTask(ws, "Other", { description: `${root}\uc84c\ub2e4` }));
+  const whole = storage.createTask(newTask(ws, "Other", { description: `${root}\uc9c0\ub294` }));
+  expect(search(storage, `${root}\uc9c0\ub294 missing`)).toEqual([whole.id, start.id]);
+  expect(search(storage, `${root}\uc9c0\ub294`)).toEqual([whole.id]);
 });
 
 test("The search index follows edits, notes, refs, and deletes", () => {

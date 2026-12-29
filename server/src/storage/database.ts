@@ -540,6 +540,75 @@ export const MIGRATIONS: readonly string[] = [
     AND NOT EXISTS (SELECT 1 FROM task_dependencies d JOIN tasks p ON p.id = d.depends_on_id
       JOIN workspaces w ON w.id = p.workspace_id WHERE d.task_id = b.task_id AND p.status <> 'done'
         AND p.archived_at IS NULL AND w.archived_at IS NULL);`,
+  // 93: search keeps a task's conclusion, decisions in force, and criteria in columns of their own, so each can be
+  // searched alone. A withdrawn or replaced decision and the server's own notes are with the other notes. The index holds
+  // the trigrams of a text, so a word of one or two characters is found by the trigrams that start with it, which the
+  // vocabulary tables list. The two line breaks after each text give such a word at its end a trigram too.
+  `DROP TRIGGER task_search_task_inserted;
+  DROP TRIGGER task_search_task_updated;
+  DROP TRIGGER task_search_task_deleted;
+  DROP TRIGGER task_search_note_inserted;
+  DROP TRIGGER task_search_note_deleted;
+  DROP TRIGGER task_search_ref_inserted;
+  DROP TRIGGER task_search_ref_updated;
+  DROP TRIGGER task_search_ref_deleted;
+  DROP VIEW task_search_source;
+  DROP TABLE task_search;
+  CREATE VIRTUAL TABLE task_search USING fts5 (
+    title, conclusion, decisions, description, criteria, notes, refs, tokenize = 'trigram'
+  );
+  CREATE VIRTUAL TABLE task_search_vocabulary USING fts5vocab (task_search, row);
+  CREATE VIEW task_search_source (id, title, conclusion, decisions, description, criteria, notes, refs) AS
+    SELECT t.id, t.title || char(10, 10), coalesce(t.completion_note, '') || char(10, 10),
+      coalesce((SELECT group_concat(n.body, char(10)) FROM task_notes n WHERE n.task_id = t.id
+        AND n.kind = 'decision' AND n.closed_at IS NULL AND n.author IS NOT 'toodo'), '') || char(10, 10),
+      t.description || char(10, 10),
+      coalesce((SELECT group_concat(c.text || coalesce(char(10) || c.evidence, ''), char(10))
+        FROM task_criteria c WHERE c.task_id = t.id), '') || char(10, 10),
+      coalesce((SELECT group_concat(n.body, char(10)) FROM task_notes n WHERE n.task_id = t.id
+        AND NOT (n.kind = 'decision' AND n.closed_at IS NULL AND n.author IS NOT 'toodo')), '') || char(10, 10),
+      coalesce((SELECT group_concat(r.ref, ' ') FROM
+        (SELECT ref FROM task_refs WHERE task_id = t.id ORDER BY position) r), '') || char(10, 10)
+    FROM tasks t;
+  CREATE TRIGGER task_search_task_deleted AFTER DELETE ON tasks BEGIN
+    DELETE FROM task_search WHERE rowid = OLD.id;
+  END;
+  ${([
+    ["task_inserted", "INSERT ON tasks", "NEW.id"],
+    ["task_updated", "UPDATE OF title, description, completion_note ON tasks", "NEW.id"],
+    ["note_inserted", "INSERT ON task_notes", "NEW.task_id"],
+    ["note_updated", "UPDATE OF body, kind, closed_at, author ON task_notes", "NEW.task_id"],
+    ["note_deleted", "DELETE ON task_notes", "OLD.task_id"],
+    ["criterion_inserted", "INSERT ON task_criteria", "NEW.task_id"],
+    ["criterion_updated", "UPDATE OF text, evidence ON task_criteria", "NEW.task_id"],
+    ["criterion_deleted", "DELETE ON task_criteria", "OLD.task_id"],
+    ["ref_inserted", "INSERT ON task_refs", "NEW.task_id"],
+    ["ref_updated", "UPDATE ON task_refs", "OLD.task_id, NEW.task_id"],
+    ["ref_deleted", "DELETE ON task_refs", "OLD.task_id"],
+  ] as const).map(([name, event, tasks]) => `CREATE TRIGGER task_search_${name} AFTER ${event} BEGIN
+    DELETE FROM task_search WHERE rowid IN (${tasks});
+    INSERT INTO task_search (rowid, title, conclusion, decisions, description, criteria, notes, refs)
+      SELECT * FROM task_search_source WHERE id IN (${tasks});
+  END;`).join("\n  ")}
+  INSERT INTO task_search (rowid, title, conclusion, decisions, description, criteria, notes, refs)
+    SELECT * FROM task_search_source;
+
+  DROP TRIGGER task_document_search_inserted;
+  DROP TRIGGER task_document_search_updated;
+  DROP TABLE task_document_search;
+  CREATE VIRTUAL TABLE task_document_search USING fts5 (name, body, tokenize = 'trigram');
+  CREATE VIRTUAL TABLE task_document_search_vocabulary USING fts5vocab (task_document_search, row);
+  CREATE TRIGGER task_document_search_inserted AFTER INSERT ON task_documents BEGIN
+    INSERT INTO task_document_search (rowid, name, body)
+      VALUES (NEW.id, NEW.name || char(10, 10), NEW.body || char(10, 10));
+  END;
+  CREATE TRIGGER task_document_search_updated AFTER UPDATE OF name, body ON task_documents BEGIN
+    DELETE FROM task_document_search WHERE rowid = OLD.id;
+    INSERT INTO task_document_search (rowid, name, body)
+      VALUES (NEW.id, NEW.name || char(10, 10), NEW.body || char(10, 10));
+  END;
+  INSERT INTO task_document_search (rowid, name, body)
+    SELECT id, name || char(10, 10), body || char(10, 10) FROM task_documents;`,
 ];
 
 /** The schema version this server reads and writes. */

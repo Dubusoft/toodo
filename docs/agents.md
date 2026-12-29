@@ -37,10 +37,13 @@ that every fragment appears in both texts and that no placeholder is left.
 1. Find earlier work before you plan: `search_tasks` with two or three distinctive
    words, in the language the tasks are written in. It returns 10 matches unless you pass
    `limit`. Each shows its `lane:` and `pr:` refs and an `excerpt` of its conclusion (or of
-   the text that matched), without the title repeated. When a document has words that the
-   task's own text lacks, `document` shows the passage with its `id` for
-   `get_task_document`. Call `get_task_context` on the ones that matter to read what was
-   concluded and decided, and `get_task` when you need a task's whole history and refs.
+   the text that matched), without the title repeated. `match` shows where the other words
+   are (`from`: a decision, a note, the description, a criterion). When a document has words
+   that the task's own text lacks, `document` shows the passage with its `id` for
+   `get_task_document`. To find only what was concluded or decided, pass
+   `"fields": ["conclusion", "decisions"]`; for reports, `["documents"]`. Call
+   `get_task_context` on the ones that matter to read what was concluded and decided, and
+   `get_task` when you need a task's whole history and refs.
 
    ```json
    { "query": "push notifications" }

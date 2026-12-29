@@ -135,7 +135,7 @@ test("A task found by its documents is one hit that names the document with the 
   const both = put(storage, task, { name: "both", body: "The Cache evicts by latency" });
   const named = put(storage, task, { name: "latency", body: "Numbers" });
   expect(search(storage, "cache latency")).toEqual([
-    { task: task.id, document: { id: both.id, words: ["cache", "latency"] } },
+    { task: task.id, words: [], document: { id: both.id, words: ["cache", "latency"] } },
   ]);
   // The newest among equals.
   expect(found(storage, "latency latency zzz")).toEqual([named.id]);

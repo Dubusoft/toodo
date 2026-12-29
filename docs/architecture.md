@@ -535,24 +535,35 @@ An agent can write a short summary of a period with the MCP tool `save_review_su
   - `delete_task`, `delete_done_tasks`, `reopen_task`, and `archive_workspace` change
     nothing unless called with `confirm: true`; without it the reply says what the change would do.
   - `search_tasks` finds tasks of all workspaces (or one, or one status) by words in their
-    title, description, completion note, notes, refs, and documents. Tasks whose own text has
-    every word come first. When fewer than the limit do, tasks with some of the words follow,
-    counting those of their documents: first the tasks with most of the words in their own text
-    or all of them together with their documents, then by score, where rarer words and words in
-    the title count more and words that only a document has count half. Results come best match
-    first with their `depends_on`, `dependents`, and `related` IDs. A task number alone (`431`
-    or `#431`) puts that task first. Each result has an `excerpt` of up to 200 characters
-    (`tools/excerpt.ts`): the start of its completion note, else the part of a note or the
-    description that matches, else the start of its newest note or description. When a document has words of the query that the task's own text
-    lacks, `document` gives its `id`, `name`, and the matching passage as `text`; otherwise
-    it is null. The reply, `{ "tasks", "omitted" }`, is at most 20,000 characters;
-    `omitted` lists the IDs of the tasks that did not fit. `get_task` returns
+    title, conclusion (completion note), decisions, description, criteria with their evidence,
+    notes, refs, and documents, or only in the `fields` named. `decisions` are those in force;
+    withdrawn and replaced ones and the server's own notes are in `notes`. Tasks with every word
+    in their own text besides the criteria come first. When fewer than the limit do, tasks with
+    some of the words follow: first those with most of the words in that text or all of them
+    together with their criteria and documents, then by score. Rarer words count more, words in
+    the title most, those in the conclusion and the decisions more than in the notes, those that
+    only a document has half, and those only in the criteria least. A Korean word also matches
+    without its ending and, next to other words, by its first two syllables unless it is common,
+    both for less than the word as written. The best 50 of these tasks are ranked again: words
+    within 100 characters of each other, or in the title, raise a score up to twofold. Results come best match first with their `depends_on`, `dependents`, and
+    `related` IDs. A task number alone (`431` or `#431`) puts that task first.
+  - Each result has an `excerpt` of up to 200 characters (`tools/excerpt.ts`): the start of its
+    completion note, else the part of a note or the description that matches, else the start of
+    its newest note or description. `match` is the passage, up to 120 characters, that has words
+    the title and the excerpt do not show, with `from` naming its text; the best results get
+    theirs first, and those that would take the reply past 6,000 characters get null, unless the
+    search names `fields`. When a document has words of the query that the task's own text lacks,
+    `document` gives its `id`, `name`, and the matching passage as `text`; otherwise it is null.
+    The reply, `{ "tasks", "omitted" }`, is at most 20,000 characters; `omitted` lists the IDs of
+    the tasks that did not fit. `get_task` returns
     one task with its whole history and its linked tasks, and `get_task_context`
     (`server/src/commands/task-context.ts`) what still holds of it within a length the caller
     sets. Search runs on `task_search`,
     an FTS5 table with the trigram tokenizer, ranked by bm25 with the title weighted
-    highest, and on `task_document_search`, the same for the documents;
-    words shorter than three characters are matched with `LIKE`.
+    highest, and on `task_document_search`, the same for the documents. A word shorter than
+    three characters is looked up as the trigrams that start with it, which the `_vocabulary`
+    tables of both list; the indexed texts end with two line breaks so that a word at their end
+    has such a trigram.
   - Tool failures come back as tool errors with the error's kind, code, and message as
     structured content `{ "error": { "kind", "code", "message" } }`; unknown arguments
     are rejected, naming the ones the tool accepts.

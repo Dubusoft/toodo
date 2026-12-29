@@ -2543,7 +2543,7 @@
   },
   {
     "name": "search_tasks",
-    "description": "Search tasks of all workspaces (or one) by words in their title, description, notes, completion note, branch, refs, pull request, and documents, best match first. Tasks whose own text has every word come first; when fewer than the limit do, tasks with some of the words in their text and documents together follow, those with most of the words, rarer words, and words in the title first, and words only in a document count less. Words match as substrings in any language and are literal, not operators. A task number alone (431 or #431) returns that task first, in any workspace. Search in the language the tasks are written in: words of another language do not find them. Use it before planning or create_task to find earlier tasks on the same subject. Replies {\"tasks\": [...], \"omitted\": [...]}. Each task lists its dependsOn, dependents, and related task IDs, its lane: and pr: refs (get_task has all its refs), and has excerpt, up to 200 characters of its text, without the title repeated at its start: with from completionNote, the start of its conclusion; for a task without one, the part of a note (from decision, progress, or blocker) or of the description that matches the query, or the start of its newest note or description when only its title or refs match. When a document has words of the query that the task's own text lacks, document gives its id, its name, and text, the passage with those words (get_task_document reads it whole by that id); otherwise it is null. An excerpt only tells whether a task matters: call get_task on those that do, to read the whole conclusion and the decision notes, before you rely on what was decided. The reply is at most 20,000 characters; omitted lists the IDs of the found tasks that did not fit, to read with get_task or to find with a narrower query.",
+    "description": "Search tasks of all workspaces (or one) by words in their title, conclusion (completion note), decisions, description, criteria, notes, refs, and documents, or only in the fields you name, best match first. Tasks whose own text, besides criteria, has every word come first; when fewer than the limit do, tasks with some of the words in their text and documents together follow, those with most of the words, rarer words, words in the title, and words close together first; words only in a document or in the criteria count less. A Korean word also matches without its ending and, next to other words, by its first two syllables. Words match as substrings in any language and are literal, not operators. A task number alone (431 or #431) returns that task first, in any workspace. Search in the language the tasks are written in: words of another language do not find them. Use it before planning or create_task to find earlier tasks on the same subject. Replies {\"tasks\": [...], \"omitted\": [...]}. Each task lists its dependsOn, dependents, and related task IDs, its lane: and pr: refs (get_task has all its refs), and has excerpt, up to 200 characters of its text, without the title repeated at its start: with from completionNote, the start of its conclusion; for a task without one, the part of a note (from decision, progress, or blocker) or of the description that matches the query, or the start of its newest note or description when only its title or refs match. match is the passage of the task's own text that has the words its title and excerpt do not show, with from naming it: decision (one in force, or a closed one when it is found in the notes), progress, blocker, description, criterion, or completionNote; it is null when they show every word its text has, or when the reply has no room for it: without fields, the best tasks get theirs first while the reply stays under 6,000 characters. When a document has words of the query that the task's own text lacks, document gives its id, its name, and text, the passage with those words (get_task_document reads it whole by that id); otherwise it is null. An excerpt only tells whether a task matters: call get_task on those that do, to read the whole conclusion and the decision notes, before you rely on what was decided. The reply is at most 20,000 characters; omitted lists the IDs of the found tasks that did not fit, to read with get_task or to find with a narrower query.",
     "inputSchema": {
       "$defs": {
         "TaskStatus": {
@@ -2559,6 +2559,27 @@
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
       "properties": {
+        "fields": {
+          "description": "Only these fields, e.g. [\"conclusion\", \"decisions\"] for what was decided or\n[\"documents\"] for reports; every field when omitted. decisions are those in force;\nwithdrawn and replaced ones and the server's own notes are in notes.",
+          "items": {
+            "enum": [
+              "title",
+              "conclusion",
+              "decisions",
+              "description",
+              "criteria",
+              "notes",
+              "refs",
+              "documents"
+            ],
+            "type": "string"
+          },
+          "minItems": 1,
+          "type": [
+            "array",
+            "null"
+          ]
+        },
         "limit": {
           "description": "At most this many results, best match first: 10 when omitted, at most 100; 0\nreturns none. A higher limit does not lengthen the reply past its 20,000 characters.",
           "format": "uint32",
@@ -2569,7 +2590,7 @@
           ]
         },
         "query": {
-          "description": "Words to look for in any language, e.g. `deploy server`; short words such as\ntwo-character Korean ones work too. Tasks containing every word in\ntheir title, description, notes, completion note, branch, refs, or pull request come first;\nwhen fewer than the limit do, tasks containing some of the words follow, those with\nrarer words and words in the title first. Words match as case-insensitive substrings and are taken\nliterally, not as operators. Use a few\ndistinctive words and search again with others to widen the search. A task number\nalone, e.g. `431` or `#431`, also finds that task first, in any workspace.",
+          "description": "Words to look for in any language, e.g. `deploy server`; short words such as\ntwo-character Korean ones work too. Tasks containing every word in\ntheir own text (the searched fields besides criteria and documents) come first;\nwhen fewer than the limit do, tasks containing some of the words follow, those with\nrarer words and words in the title first. Words match as case-insensitive substrings and are taken\nliterally, not as operators. Use a few\ndistinctive words and search again with others to widen the search. A task number\nalone, e.g. `431` or `#431`, also finds that task first, in any workspace.",
           "type": "string"
         },
         "status": {

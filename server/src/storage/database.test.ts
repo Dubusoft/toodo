@@ -475,11 +475,12 @@ describe("schema creation and migrations", () => {
       expect(db.query("SELECT rowid FROM chat_search WHERE chat_search MATCH 'Fresh'").all()).toEqual([{ rowid: 9 }]);
 
       // The search index keeps every task, without pull request titles, and follows changes.
-      expect(db.query("SELECT rowid, title, pull_request FROM task_search ORDER BY rowid").all()).toEqual([
-        { rowid: 1, title: "Merged work", pull_request: "" },
-        { rowid: 2, title: "Reopened work", pull_request: "" },
-        { rowid: 3, title: "Cancelled work", pull_request: "" },
+      expect(db.query("SELECT rowid, trim(title, char(10)) AS title, trim(refs, char(10)) AS refs FROM task_search ORDER BY rowid").all()).toEqual([
+        { rowid: 1, title: "Merged work", refs: "" },
+        { rowid: 2, title: "Reopened work", refs: "" },
+        { rowid: 3, title: "Cancelled work", refs: "" },
       ]);
+      expect(db.query("SELECT rowid FROM task_search WHERE task_search MATCH 'Historical'").all()).toEqual([]);
       db.run("UPDATE tasks SET title = 'Renamed work' WHERE id = 2");
       expect(db.query("SELECT rowid FROM task_search WHERE task_search MATCH 'Renamed'").all()).toEqual([{ rowid: 2 }]);
       expect(integrityCheck(db)).toEqual(["ok"]);
@@ -514,10 +515,10 @@ describe("schema creation and migrations", () => {
         .toEqual([{ task_id: 1 }, { task_id: 3 }]);
 
       // The search index reads the refs from the new rows and follows their changes.
-      expect(db.query("SELECT rowid, branch FROM task_search ORDER BY rowid").all()).toEqual([
-        { rowid: 1, branch: "lane:login pr:https://example.com/pull/7 branch:login lane:login" },
-        { rowid: 2, branch: "" },
-        { rowid: 3, branch: "pr:https://example.com/pull/7" },
+      expect(db.query("SELECT rowid, trim(refs, char(10)) AS refs FROM task_search ORDER BY rowid").all()).toEqual([
+        { rowid: 1, refs: "lane:login pr:https://example.com/pull/7 branch:login lane:login" },
+        { rowid: 2, refs: "" },
+        { rowid: 3, refs: "pr:https://example.com/pull/7" },
       ]);
       db.run("INSERT INTO task_refs (task_id, position, ref) VALUES (2, 0, 'lane:signup')");
       expect(db.query("SELECT rowid FROM task_search WHERE task_search MATCH 'signup'").all()).toEqual([{ rowid: 2 }]);
@@ -525,7 +526,7 @@ describe("schema creation and migrations", () => {
       expect(db.query("SELECT rowid FROM task_search WHERE task_search MATCH 'signup'").all()).toEqual([]);
       expect(db.query("SELECT rowid FROM task_search WHERE task_search MATCH 'register'").all()).toEqual([{ rowid: 2 }]);
       db.run("DELETE FROM task_refs WHERE task_id = 1");
-      expect(db.query("SELECT branch FROM task_search WHERE rowid = 1").get()).toEqual({ branch: "" });
+      expect(db.query("SELECT trim(refs, char(10)) AS refs FROM task_search WHERE rowid = 1").get()).toEqual({ refs: "" });
       db.run("UPDATE tasks SET title = 'Sign in' WHERE id = 1");
       expect(db.query("SELECT rowid FROM task_search WHERE task_search MATCH 'sign'").all()).toEqual([{ rowid: 1 }]);
       db.run("DELETE FROM tasks WHERE id = 3");
@@ -740,6 +741,49 @@ describe("schema creation and migrations", () => {
         VALUES (4, 'report', 'Again', 5, 5)`)).toThrow("UNIQUE constraint failed");
       db.run("DELETE FROM tasks WHERE id = 4");
       expect(matches("task_document_search", "expired")).toEqual([]);
+      expect(integrityCheck(db)).toEqual(["ok"]);
+    } finally {
+      db.close();
+    }
+  });
+
+  test.each([90, 91, 92])("version 93 splits what a version %i database searches into fields", (version) => {
+    const old = new Database(path, { create: true, strict: true });
+    initializeSchema(old, 0, MIGRATIONS.slice(0, version - BASELINE_SCHEMA_VERSION));
+    expect(schemaVersion(old)).toBe(version);
+    old.run(`INSERT INTO workspaces (id, name) VALUES (1, 'toodo');
+      INSERT INTO tasks (id, workspace_id, type, title, description, status, resolution, completion_note)
+        VALUES (4, 1, 'feat', 'Cache reads', 'Pages load slowly', 'done', 'completed', 'Reads are fast');
+      INSERT INTO task_notes (id, task_id, kind, body, at) VALUES (1, 4, 'decision', 'Use Redis', 1), (2, 4, 'progress', 'Measured', 2);
+      INSERT INTO task_criteria (task_id, position, text, kind) VALUES (4, 0, 'Hit rate above half', 'manual');
+      INSERT INTO task_refs (task_id, position, ref) VALUES (4, 0, 'lane:cache'), (4, 1, 'pr:7')`);
+    old.close();
+
+    const db = openWriter(path);
+    try {
+      expect(schemaVersion(db)).toBe(SCHEMA_VERSION);
+      const names = ["title", "conclusion", "decisions", "description", "criteria", "notes", "refs"];
+      // Every text ends with two line breaks, so that a short word at its end has a trigram.
+      const fields = () => db.query(`SELECT rowid AS id, ${names.map((name) =>
+        `substr(${name}, 1, length(${name}) - 2) AS ${name}`)} FROM task_search`).all();
+      const migrated = {
+        id: 4, title: "Cache reads", conclusion: "Reads are fast", decisions: "Use Redis", description: "Pages load slowly",
+        criteria: "Hit rate above half", notes: "Measured", refs: "lane:cache pr:7",
+      };
+      expect(fields()).toEqual([migrated]);
+      expect(db.query("SELECT term FROM task_search_vocabulary WHERE term >= 'st' AND term < 'su'").values()).toEqual([["st\n"]]);
+      // A withdrawn decision and the server's own go to the notes, and a checked criterion brings its evidence.
+      db.run("UPDATE task_notes SET closed_at = 3 WHERE id = 1");
+      db.run("INSERT INTO task_notes (task_id, kind, body, at, author) VALUES (4, 'decision', 'Criterion changed', 3, 'toodo')");
+      db.run("UPDATE task_criteria SET evidence = 'Load test'");
+      expect(fields()).toEqual([{
+        ...migrated, decisions: "", notes: "Use Redis\nMeasured\nCriterion changed", criteria: "Hit rate above half\nLoad test",
+      }]);
+      db.run("DELETE FROM task_criteria");
+      db.run("DELETE FROM task_refs");
+      expect(fields()).toMatchObject([{ criteria: "", refs: "" }]);
+      db.run("DELETE FROM tasks WHERE id = 4");
+      expect(fields()).toEqual([]);
       expect(integrityCheck(db)).toEqual(["ok"]);
     } finally {
       db.close();

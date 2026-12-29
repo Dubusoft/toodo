@@ -2,6 +2,7 @@
 // their JSON schemas are those of `tools.json`.
 
 import type * as B from "../../../../src/lib/api.ts";
+import { SEARCH_FIELDS } from "../../storage/search.ts";
 import {
   aliased,
   bool,
@@ -273,6 +274,7 @@ export const completeTask = struct("CompleteTask", {
 
 export const searchTasks = struct("SearchTasks", {
   query: required(string),
+  fields: optional(vec(variants(...SEARCH_FIELDS))),
   workspace_id: optional(i64),
   status: optional(taskStatus),
   limit: optional(u32),
