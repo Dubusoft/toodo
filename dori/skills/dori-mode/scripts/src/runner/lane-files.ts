@@ -106,9 +106,10 @@ export const prepareInput = (runnerDir: string, key: string, brief: string, file
 /**
  * Adds a lead's tree to a running lane's input directory under the next free `a<NNNN>` group and returns that group's
  * path. The directory is written in place, never replaced: a Linux lane sandbox binds it by inode at start, so a renamed
- * replacement would stay invisible to the lane. The combined input keeps the launch caps.
+ * replacement would stay invisible to the lane. The combined input keeps the launch caps, except for the files its
+ * owner attaches over the lane's life (`owner`), where each tree keeps them alone.
  */
-export const addInput = (runnerDir: string, key: string, tree: LaneFileTree): string => {
+export const addInput = (runnerDir: string, key: string, tree: LaneFileTree, owner = false): string => {
   validateFileKey(key);
   validateLaneTree(key, tree, false, true);
   const paths = laneFilePaths(runnerDir, key);
@@ -126,7 +127,7 @@ export const addInput = (runnerDir: string, key: string, tree: LaneFileTree): st
       if (s.isDirectory() && !s.isSymbolicLink()) { directories++; count(path); } else { files++; total += s.size; }
     }
   };
-  count(paths.input);
+  if (!owner) count(paths.input);
   limit(key, "files", files + tree.files.length);
   limit(key, "directories", directories + tree.directories.length + 1);
   totalSize(key, tree.files.reduce((n, f) => n + f.bytes, total), false);

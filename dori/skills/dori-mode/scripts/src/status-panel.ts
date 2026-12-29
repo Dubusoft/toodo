@@ -249,6 +249,7 @@ export const collectPanel = async (
       // A repo guessed from a worktree directory is no owner/name, so it makes no link.
       ...(lane.repo?.includes("/") && lane.pr !== undefined ? { prUrl: `https://github.com/${lane.repo}/pull/${lane.pr}` } : {}),
       ...(lane.webManual ? { webManual: true as const } : {}),
+      ...(lane.workspace !== undefined ? { workspace: lane.workspace } : {}),
       ...(lane.takeover ? { takeover: true as const } : {}),
       ...(lane.omoSession ? { omoSession: lane.omoSession } : {}),
       screen,
@@ -266,6 +267,7 @@ export const collectPanel = async (
     return [{
       key: lane.key, status: "closed", task: lane.task ?? null, machine: lane.machine ?? "local", model: lane.model ?? null,
       ageMin: lane.ageMin, closedAt, progress: null, ...publicReport(lane, deps.language?.()), screen: null,
+      ...(lane.workspace !== undefined ? { workspace: lane.workspace } : {}),
       ...(lane.omoSession ? { omoSession: lane.omoSession } : {}),
     }];
   });

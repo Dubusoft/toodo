@@ -3,7 +3,7 @@ import type { FlowDeps } from "./done-flow.ts";
 import { type LaneAnswerInput, LaneOpsError } from "./lane-ops.ts";
 import { errText } from "./line-text.ts";
 import { withdrawForOwner } from "./owner-withdrawal.ts";
-import type { Lane } from "./registry.ts";
+import { type Lane, takesOwnerInput } from "./registry.ts";
 
 /*
  * `dori lane answer <key> (--option N | --text TEXT) [--question KEY]`: the lead's answer to the question or approval
@@ -46,7 +46,8 @@ export const answerLane = async (
   }
   let result;
   try {
-    result = await deps.ops.answer(lane, text === undefined ? answer : { ...(answer.question !== undefined ? { question: answer.question } : {}), text });
+    const owner = from === "owner" && takesOwnerInput(lane) ? { owner: true as const } : {};
+    result = await deps.ops.answer(lane, text === undefined ? { ...answer, ...owner } : { ...(answer.question !== undefined ? { question: answer.question } : {}), text, ...owner });
   } catch (e) {
     if (e instanceof LaneOpsError && e.code === "RUNNER_OUTDATED") return refused("unsupported", `the lane's runner cannot answer prompts (${e.detail}); update it, or answer in its pane`);
     return { ok: false, line: `LANE_ANSWER_FAILED ${lane.key}: ${errText(e)}; read the pane` };

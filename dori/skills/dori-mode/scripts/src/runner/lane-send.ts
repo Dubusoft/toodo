@@ -53,6 +53,8 @@ export type LaneSendContext = LaneQuestionContext & {
 export type LaneSendOptions = {
   readonly mode?: "verified" | "guarded"; readonly refuseWhileAsking?: boolean; readonly messageId?: string;
   readonly answer?: LaneQuestionAnswer;
+  /** The owner wrote the text in the lane's conversation: a web-manual lane takes it. */
+  readonly owner?: true;
 };
 
 export function requiresRpc(deps: Pick<RunnerLanesDeps, "policy" | "sendRpc">, record: LaneRecord): boolean {
@@ -92,7 +94,7 @@ export async function sendRpc(ctx: LaneSendContext, record: LaneRecord, text: st
 /** The body of `RunnerLanes.send` (its doc comment says how a message is delivered). */
 export async function send(ctx: LaneSendContext, key: string, text: string, verify: boolean, opts: LaneSendOptions): Promise<Effect<"lane.send">> {
   const record = ctx.record(key);
-  if (record.webManual) return { detail: "refused web-manual", result: { delivery: "failed", refusal: webManualRefusal(key, "typing") } };
+  if (record.webManual && !opts.owner) return { detail: "refused web-manual", result: { delivery: "failed", refusal: webManualRefusal(key, "typing") } };
   const asking = (): Effect<"lane.send"> => ({
     detail: "refused asking", result: { delivery: "failed", refusal: `RUNNER_LANE_ASKING ${key} shows a question prompt; not typed` },
   });
@@ -227,12 +229,12 @@ async function answerOnScreen(ctx: LaneSendContext, record: LaneRecord, reply: L
 
 /** The body of `RunnerLanes.answer` (its doc comment says how a prompt is answered). */
 export async function answer(
-  ctx: LaneSendContext, key: string, body: { readonly question?: string; readonly option?: number; readonly text?: string },
+  ctx: LaneSendContext, key: string, body: { readonly question?: string; readonly option?: number; readonly text?: string; readonly owner?: true },
 ): Promise<Effect<"lane.answer">> {
   const record = ctx.record(key);
   const refuse = (outcome: "stale" | "invalid" | "failed", detail: string): Effect<"lane.answer"> =>
     ({ detail: `answer ${outcome}: ${detail}`, result: { outcome, detail } });
-  if (record.webManual) return refuse("invalid", webManualRefusal(key, "answering"));
+  if (record.webManual && !body.owner) return refuse("invalid", webManualRefusal(key, "answering"));
   if ((body.option === undefined) === (body.text === undefined)) return refuse("invalid", "give exactly one of an option and a text");
   // A text is typed into the prompt's one-line field, where a line break would submit it early.
   const text = body.text?.replace(/\s+/g, " ").trim();

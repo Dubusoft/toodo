@@ -24,7 +24,7 @@ import { afterDelivery, claimHold, ownerTextSubject } from "./owner-withdrawal.t
 import { agentRefusal } from "./pane-state.ts";
 import type { Pane } from "./panes.ts";
 import { mergePausedText, readMergePause } from "./merge-pause.ts";
-import { claimVersion, LANE_KEY, type Lane, statusOf } from "./registry.ts";
+import { claimVersion, LANE_KEY, type Lane, statusOf, takesOwnerInput } from "./registry.ts";
 import { type ReviewGate, reviewEnabledFor } from "./review-gate.ts";
 import { canLaunch } from "./routing.ts";
 import { postSandboxNotice, postSkippedNotices } from "./sandbox-notice.ts";
@@ -288,9 +288,11 @@ const attemptDelivery = async (
     const current = messages.get(message.id) ?? message;
     return current.state !== "queued" ? current : updateLaneMessage(messages, current, { state: "superseded", blocked: noQuestion }, now);
   }
-  // A web-manual lane is human-driven: no queued message (steering, notice, CI or rebase) is ever typed into it. A lane
-  // its owner took over keeps its messages queued, and the first pass after the release delivers them.
-  const refusal = lane.webManual ? "web-manual lane, driven by its owner"
+  // A web-manual lane is human-driven: no queued message (steering, notice, CI or rebase) is ever typed into it, only
+  // what its owner wrote in its conversation, when it takes that. A lane its owner took over keeps its messages queued,
+  // and the first pass after the release delivers them.
+  const owner = takesOwnerInput(lane) && message.subject === ownerTextSubject(message.id);
+  const refusal = lane.webManual && !owner ? "web-manual lane, driven by its owner"
     : lane.ownerTakeover ? OWNER_TAKEOVER_REFUSAL
     : message.whileWorking ? steeringRefusal(lane) : paneRefusal(lane, await panesOf(lane));
   if (refusal) return refusal === message.blocked ? message : updateLaneMessage(messages, message, { blocked: refusal }, now);
@@ -314,6 +316,7 @@ const attemptDelivery = async (
       onFailed: (detail) => { refused = detail; },
       onPending: () => { pending = true; },
       onAnsweredOnScreen: () => { answeredOnScreen = true; },
+      ...(owner ? { owner: true } : {}),
       // A late answer queued to wait behind another prompt carries one only once the lane asked its question again.
       ...(message.refuseWhileAsking && !answer ? { refuseWhileAsking: true } : {}), ...(answer ? { answer } : {}),
     });

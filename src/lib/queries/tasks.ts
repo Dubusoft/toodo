@@ -21,12 +21,10 @@ import {
   type Timestamp,
   type WorkspaceId,
 } from "@/lib/bindings";
-import { LocalizedError } from "@/lib/error-messages";
-import { randomId } from "@/lib/random-id";
-import { ApiFailure } from "@/web/session";
 import { startManualLane } from "@/web/lane-terminal";
 import { unwrap } from "./command";
 import { queryKeys } from "./keys";
+import { startLane } from "./lanes";
 import { invalidateTasks, useArchiveMutation } from "./archive";
 
 /** How many finished tasks a page of the task list loads, newest first. */
@@ -212,13 +210,6 @@ export function useTaskSearch(query: string) {
   return { ...search, searching: trimmed !== "" && (searched !== trimmed || (search.isFetching && !search.isFetched)) };
 }
 
-/**
- * The request id of each web Start the server has not answered yet, by task: a retry after a lost answer, or after an
- * answer that the lane could not be confirmed, repeats it, so the server answers with the lane that try opened instead
- * of opening another.
- */
-const unansweredStarts = new Map<TaskId, string>();
-
 /** The mutation key of task `id`'s Starts (`useStartTask`), which its details read (`TaskWithLane`). */
 export const startTaskKey = (id: TaskId) => ["startTask", id] as const;
 
@@ -244,23 +235,11 @@ export function useStartTask(id: TaskId) {
     mutationKey: startTaskKey(id),
     mutationFn: async ({ resumeInPlace }: TaskStartVariables): Promise<TaskStart> => {
       if (resumeInPlace) return { task: await unwrap(commands.startTask(id, null, null)), laneKey: null };
-      const requestId = unansweredStarts.get(id) ?? randomId();
-      unansweredStarts.set(id, requestId);
-      const reply = await startManualLane(id, requestId).catch((error: unknown) => {
-        // Only a request that got no answer at all (a network error) may have opened a lane.
-        if (!(error instanceof TypeError)) {
-          unansweredStarts.delete(id);
-          if (error instanceof ApiFailure && error.code === "no-supervisor") return null;
-          throw error;
-        }
-        throw new LocalizedError((m) => m.app.connection.disconnected);
+      const reply = await startLane(`task:${id}`, (requestId) => startManualLane(id, requestId), {
+        held: (m, detail) => m.tasks.startHeld(detail),
+        unconfirmed: (m, detail) => m.tasks.startUnconfirmed(detail),
       });
       if (reply === null) return { task: await unwrap(commands.startTask(id, null, null)), laneKey: null };
-      if (reply.outcome === "unconfirmed") {
-        throw new LocalizedError((m) => m.tasks.startUnconfirmed(reply.detail));
-      }
-      unansweredStarts.delete(id);
-      if (reply.outcome === "held") throw new LocalizedError((m) => m.tasks.startHeld(reply.detail));
       return { task: reply.task, laneKey: reply.laneKey };
     },
     onSuccess: () => invalidateTasks(queryClient),

@@ -50,6 +50,11 @@ const factLines = (lane: Lane, laneRules: readonly string[], repoFacts: readonly
 /** What stands in for the goal, `Done =` and claim rules on a lane its owner started from the web app (`Lane.webManual`). */
 const WEB_MANUAL_DONE = "- Done: the owner drives this lane from the web terminal and completes its Toodo task; there is no `Done =` signal and nothing to claim.";
 
+/** The same for a web-manual lane its owner opened in a workspace without a task (`Lane.workspace`). */
+const WORKSPACE_DONE = "- Done: the owner drives this lane from its conversation and its web terminal, and ends it. It has no Toodo task, no `Done =` signal and nothing to claim, and no lead follows it: answer the owner in the conversation instead of sending reports.";
+
+const webManualDone = (lane: Lane): string => lane.workspace === undefined ? WEB_MANUAL_DONE : WORKSPACE_DONE;
+
 /** What a `merged` signal asks of the claim. */
 const MERGED_NOTE = "A `merged` signal is the supervisor's to make live: claim done once the PR is pushed and open, without waiting for its CI. Push nothing after the claim, or claim again if you must.";
 
@@ -78,7 +83,7 @@ const claimRules = (lane: Lane): string[] => [
 
 export const footerDoneRules = (lane: Lane, ownerLanguage?: string, laneRules: readonly string[] = [], repoFacts: readonly RepoFacts[] = []): string => [
   ...FILE_RULES,
-  ...(lane.webManual ? [WEB_MANUAL_DONE] : claimRules(lane)),
+  ...(lane.webManual ? [webManualDone(lane)] : claimRules(lane)),
   REPO_TEXT_RULE,
   INPUT_TEXT_RULE,
   TASK_NAME_RULE,
@@ -170,7 +175,7 @@ const conversationFooter = (lane: Lane, ownerLanguage: string | undefined, laneR
     ...(lane.machine ? [`- Runs on machine ${lane.machine} under its runner.`] : []),
     `- Report with: ${cli} report ${lane.key} <milestone|progress|request|blocked> --text "<what, with links>" (never type into a pane). Answer an owner message assigned to you only with: ${cli} report ${lane.key} reply --to <id> --token <token> --text "<answer>"; hand it over with: ${cli} report ${lane.key} blocked --to <id> --token <token> --text "<why>".`,
     ...(lane.webManual ? [] : [`- When done: ${cli} report ${lane.key} done --text "<one line>" --evidence "<PR link and head SHA, closed issue, version>".`]),
-    ...(lane.webManual ? [WEB_MANUAL_DONE] : claimNotes(lane)),
+    ...(lane.webManual ? [webManualDone(lane)] : claimNotes(lane)),
     ...(languageInstruction(ownerLanguage) ? [`- ${languageInstruction(ownerLanguage)}`] : []),
     ...laneRules.map((rule) => `- ${rule}`),
     ...factLines(lane, laneRules, repoFacts),

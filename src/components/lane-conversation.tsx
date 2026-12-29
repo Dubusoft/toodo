@@ -602,9 +602,13 @@ function RequestAnswer({ request, place }: { request: string; place: ChatPlace }
  * card (`RequestAnswer`). A task number in a card's text opens that task (`ShowTask`), as in the chat. What it shows,
  * with the offset of the entries before it, is kept in the query client, so that it survives leaving the tab: a read
  * the runner held may have answered a newer window with no such offset, which alone would not tell it.
+ * A lane the owner opened in a workspace without a task (`direct`) works only while its session is known to, as it
+ * rests between their messages, and has no composer once it closed, since no lane continues it.
  */
-export function LaneConversation(props: { laneKey: string; thread?: ChatThread } & (OpenLane | { closed: true })) {
-  const { laneKey, thread } = props;
+export function LaneConversation(
+  props: { laneKey: string; thread?: ChatThread } & (OpenLane | { closed: true; direct?: boolean }),
+) {
+  const { laneKey, thread, direct = false } = props;
   // The open lane whose conversation this is, with what its composer takes; `null` for a closed lane's.
   const lane = props.closed === true ? null : props;
   const closed = lane === null;
@@ -778,7 +782,7 @@ export function LaneConversation(props: { laneKey: string; thread?: ChatThread }
   }
   // The session works as the runner last read it, or, when the runner did not say, as the lane does; a closed lane's
   // works no more, whatever omo last recorded of it.
-  const works = !closed && (latest === null || latest.state === null ? working : latest.state === "running");
+  const works = !closed && (latest === null || latest.state === null ? working && !direct : latest.state === "running");
   // The newest message of the agent's own: its text, or the thinking that starts one. A user's message is none: a
   // working lane receives it while its call runs, and its agent reads it only once the call ends.
   const lastAgentMessage = entries.reduce(
@@ -812,7 +816,7 @@ export function LaneConversation(props: { laneKey: string; thread?: ChatThread }
           : t.failed(refusal.error);
   // What a conversation with nothing in it says: a closed lane's gets no more; an open lane's says what the lane does,
   // as far as its status is known.
-  const empty = closed ? t.emptyClosed : opening ? t.emptyOpening : working ? t.emptyWorking : t.empty;
+  const empty = closed ? t.emptyClosed : direct ? t.emptyDirect : opening ? t.emptyOpening : working ? t.emptyWorking : t.empty;
 
   // Only the full thread marks reports read and suppresses notifications for them. The place stays the same while the
   // thread does, which the cards' memo compares.
@@ -1179,7 +1183,7 @@ export function LaneConversation(props: { laneKey: string; thread?: ChatThread }
       )}
       {lane !== null ? (
         <Composer laneKey={laneKey} lane={lane} refusedAsking={refusedAsking} onSend={send} />
-      ) : (
+      ) : direct ? null : (
         <Composer
           laneKey={laneKey}
           lane={{

@@ -18,7 +18,7 @@ import {
   LANE_CONVERSATION_LIVE_THOUGHT_FEATURE, LANE_CONVERSATION_THINKING_TEXT_FEATURE, LANE_CONVERSATION_OLDER_FEATURE,
   LANE_TOOL_OUTPUT_FEATURE, LANE_CONVERSATION_FORK_FEATURE,
   LANE_ACTIVITY_FEATURE, LANE_DIR_FEATURE, LANE_PROMPT_ANSWER_FEATURE, LANE_QUESTION_RESPONSE_FEATURE,
-  LANE_KEEP_OUTPUT_FEATURE, LANE_QUESTION_DISMISS_FEATURE, LANE_SESSION_FORK_FEATURE, MAX_FRAME_BYTES, ProtocolError, supervisorCommand, supervisorControl,
+  LANE_KEEP_OUTPUT_FEATURE, LANE_OWNER_INPUT_FEATURE, LANE_QUESTION_DISMISS_FEATURE, LANE_SESSION_FORK_FEATURE, MAX_FRAME_BYTES, ProtocolError, supervisorCommand, supervisorControl,
   type AnyRunnerEvent, type AnySupervisorCommand, type ClosedLaneBody, type CommandResults, type Frame, type FrameHead, type InventoryLane, type JsonValue, type LaneStatus,
   type QueryBodies, type QueryType, type RejectCode, type RunnerControl, type RunnerEventBodies, type SupervisorCommandBodies,
   type SupervisorCommandType, type SupervisorControlBodies,
@@ -249,6 +249,8 @@ export type RunnerAccept = (() => void) & {
   laneSessionForkSupported(label: string): boolean;
   /** Whether this connection's `lane.close` takes `keepOutput`. */
   laneKeepOutputSupported(label: string): boolean;
+  /** Whether this connection's `lane.send` and `lane.answer` take `owner`. */
+  laneOwnerInputSupported(label: string): boolean;
 };
 
 type Connection = {
@@ -545,6 +547,7 @@ export const acceptRunners = (hub: RunnerHub, listeners: Listener | readonly Lis
     laneDirSupported: (name: string): boolean => announced(name, LANE_DIR_FEATURE),
     laneSessionForkSupported: (name: string): boolean => announced(name, LANE_SESSION_FORK_FEATURE),
     laneKeepOutputSupported: (name: string): boolean => announced(name, LANE_KEEP_OUTPUT_FEATURE),
+    laneOwnerInputSupported: (name: string): boolean => announced(name, LANE_OWNER_INPUT_FEATURE),
     command<T extends SupervisorCommandType>(name: string, type: T, body: SupervisorCommandBodies[T]): number | undefined {
       if (type === "lane.start" || type === "lane.recover") {
         checkFileCapability(name, type);

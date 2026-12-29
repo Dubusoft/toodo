@@ -767,7 +767,7 @@ export class RunnerLanes {
     const record = this.record(body.key);
     if (!record.fileRun) throw new LaneFileError("LANE_ATTACH_UNMANAGED", body.key, "this lane was not started with lane files (adopted or started by an older dori); relaunch it from the lead to attach files");
     checkLaneFilesBody(body.key, body);
-    const dir = addInput(this.deps.runnerDir, body.key, body.tree);
+    const dir = addInput(this.deps.runnerDir, body.key, body.tree, body.owner);
     return { detail: `attached files=${body.tree.files.length} dir=${dir}`, result: { dir } };
   }
 
@@ -900,11 +900,11 @@ export class RunnerLanes {
   /**
    * `lane.answer`: answers the prompt the lane's screen shows now with the prompt's keys (ask-user.ts `answerSteps`).
    * omo offers no structured answer for these prompts, so the runner reads the screen again first and presses nothing
-   * unless a prompt shows and, when `question` names one, it is that prompt. A web-manual lane is its owner's to answer
-   * at the terminal. Once the prompt is gone the lane forgets it (`lastAsk`), so `send` takes text again and the
+   * unless a prompt shows and, when `question` names one, it is that prompt. A web-manual lane takes only its owner's
+   * answer (`owner`). Once the prompt is gone the lane forgets it (`lastAsk`), so `send` takes text again and the
    * lane's next prompt (a batch's next question) is published again.
    */
-  async answer(key: string, body: { readonly question?: string; readonly option?: number; readonly text?: string }): Promise<Effect<"lane.answer">> {
+  async answer(key: string, body: { readonly question?: string; readonly option?: number; readonly text?: string; readonly owner?: true }): Promise<Effect<"lane.answer">> {
     return answer(this.ctx, key, body);
   }
 

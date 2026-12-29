@@ -21,7 +21,7 @@ const setup = (over: {
   toolProgress?: boolean; entryTime?: boolean; thinkingTime?: boolean; sessionStatus?: boolean; liveThought?: boolean;
   thinkingText?: boolean; older?: boolean; toolOutput?: boolean; promptAnswer?: boolean; questionResponse?: boolean;
   questionDismiss?: boolean;
-  keepOutput?: boolean;
+  keepOutput?: boolean; ownerInput?: boolean;
 } = {}) => {
   const sent: { label: string; type: string; body: Record<string, unknown> }[] = [];
   const controls: { label: string; type: string; body: Record<string, unknown> }[] = [];
@@ -50,6 +50,7 @@ const setup = (over: {
       laneQuestionResponseSupported: () => over.questionResponse ?? false,
       laneQuestionDismissSupported: () => over.questionDismiss ?? false,
       laneKeepOutputSupported: () => over.keepOutput ?? false,
+      laneOwnerInputSupported: () => over.ownerInput ?? false,
     },
     proto: () => "proto" in over ? over.proto : MIN_PROTO,
     now: () => 1000,
@@ -365,6 +366,17 @@ test("a lane.close's keepOutput reaches only a runner that announced lane-keep-o
   const current = setup({ keepOutput: true });
   void current.calls.call("box", "lane.close", close);
   expect(current.sent.map((c) => c.body.keepOutput)).toEqual([true]);
+});
+
+test("the owner's input reaches only a runner that announced lane-owner-input-v1, and is refused, never sent unmarked, to any other", async () => {
+  const send = { key: "a", text: "hello", verify: true, owner: true };
+  const old = setup();
+  await expect(old.calls.call("box", "lane.send", send)).rejects.toMatchObject({ code: "RUNNER_UNAVAILABLE", why: "outdated" });
+  await expect(old.calls.call("box", "lane.attach", { key: "a", tree: { directories: [], files: [] }, owner: true })).rejects.toMatchObject({ why: "outdated" });
+  expect(old.sent).toEqual([]);
+  const current = setup({ ownerInput: true });
+  void current.calls.call("box", "lane.send", send);
+  expect(current.sent.map((c) => c.body.owner)).toEqual([true]);
 });
 
 test("a lane.send's answer reaches only a runner that announced lane-question-response-v1; any other gets the text alone", async () => {

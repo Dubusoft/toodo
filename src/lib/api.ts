@@ -996,10 +996,28 @@ export type ManualLaneStartRequest = {
 };
 
 /**
- *  Why `POST /api/tasks/:id/manual-start` can open no lane at all, though nothing failed: the
- *  JSON body of a `503` when the server runs no Dori supervisor (`no-supervisor`). The task
- *  stays as it was; the web app then starts the task without a lane (status only). Any other
- *  refusal carries no such code.
+ *  The answer to `POST /api/workspaces/:id/lanes`, whose body is a `ManualLaneStartRequest`: the
+ *  same outcomes for a lane the owner works in without a task, which leaves no task behind.
+ */
+export type WorkspaceLaneStartReply =
+	| { outcome: "started", laneKey: string }
+	| Exclude<ManualLaneStartReply, { outcome: "started" }>;
+
+/**
+ *  The JSON body of the `502` of `POST /api/workspaces/:id/lanes` when the lane did not start:
+ *  the new worktree could not be made, or its dependencies not be installed, as `code` says when
+ *  it was one of these. No agent runs then, in no other folder either.
+ */
+export type WorkspaceLaneFailure = {
+	code?: "worktree-failed" | "install-failed",
+	message: string,
+};
+
+/**
+ *  Why `POST /api/tasks/:id/manual-start` and `POST /api/workspaces/:id/lanes` can open no lane
+ *  at all, though nothing failed: the JSON body of a `503` when the server runs no Dori
+ *  supervisor (`no-supervisor`). A task stays as it was; the web app then starts it without a
+ *  lane (status only). Any other refusal carries no such code.
  */
 export type ManualLaneStartNoLane = {
 	code: "no-supervisor",
@@ -1645,21 +1663,22 @@ export const LANE_TERMINAL_TICKET_HEADER = "x-toodo-terminal-ticket";
 // them to its Worker, host/src/protocol.ts). They never reach the web app.
 
 /**
- * Open a manual lane for planned task `task` (no goal, its agent waiting idle), preflighted by the core; or find the
- * one an earlier attempt with the same `requestId` opened.
+ * Open a manual lane (no goal, its agent waiting idle) for planned task `task`, preflighted by the core, or for the
+ * owner to work in workspace `workspace` without a task; or find the one an earlier attempt with the same `requestId`
+ * opened.
  */
-export type ManualLaneStage = { task: TaskId, requestId: string };
+export type ManualLaneStage = { requestId: string } & ({ task: TaskId } | { workspace: WorkspaceId });
 
 /**
- * `staged`: lane `laneKey` runs idle and is not linked to the task yet, so the core commits the task next; `held`: no
+ * `staged`: lane `laneKey` runs idle, and is not linked to its task yet, which the core commits next; `held`: no
  * runner has room (nothing queued); `unconfirmed`: the launch or its cleanup could not be confirmed; `failed`: nothing
- * runs. `detail` names no secret.
+ * runs, `cause` saying which part of its folder's preparation failed, when one did. `detail` names no secret.
  */
 export type ManualLaneStageReply =
 	| { outcome: "staged", laneKey: string }
 	| { outcome: "held", detail: string }
 	| { outcome: "unconfirmed", laneKey: string, detail: string }
-	| { outcome: "failed", detail: string };
+	| { outcome: "failed", detail: string, cause?: "worktree" | "install" };
 
 /** Close the lane a `ManualLaneStage` with `requestId` staged, after the core lost the task to another start. */
 export type ManualLaneDiscard = { laneKey: string, requestId: string };

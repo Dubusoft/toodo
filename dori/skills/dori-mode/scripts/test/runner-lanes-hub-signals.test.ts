@@ -462,6 +462,13 @@ test("the owning runner's omo session is stored on its open lane, and nothing fo
   expect((await closed.read())?.omoSession).toBeUndefined();
 });
 
+test("a question of a lane its owner works in without a task shows it asking and is never the lead's", async () => {
+  const t = await setup({ webManual: true, workspace: 3 });
+  await acceptLaneEvent(t.hub, "worker-a", t.event("lane.asking", { key: "lane-a", text: "Pick a region", tracked: true }));
+  expect((await t.read())?.asking).toBe(true);
+  expect(t.emitted).toEqual([]);
+});
+
 test("P2: the owner's lane.asking raises urgent LANE_ASKING, as a local lane's question does", async () => {
   const t = await setup();
   await acceptLaneEvent(t.hub, "worker-a", t.event("lane.asking", { key: "lane-a", text: "Proceed with\nthe migration? [y/n]" }));

@@ -115,6 +115,8 @@ export type StatusLane = {
   readonly publicStatus?: Lane["publicStatus"];
   /** The owner started the lane from the web app (Lane.webManual); absent on every other lane. */
   readonly webManual?: true;
+  /** The Toodo workspace the owner works in without a task (Lane.workspace); absent on every other lane. */
+  readonly workspace?: number;
   /** The owner took the lane over in its web terminal (Lane.ownerTakeover): no automatic input reaches it. Absent otherwise. */
   readonly takeover?: true;
   /** The omo session id the lane's runner saw its agent run (Lane.omoSession); absent until the runner reported one. */
@@ -432,6 +434,7 @@ export const collectStatus = async (d: StatusDeps): Promise<Status> => {
     ...(reports.has(l.key) ? { report: reports.get(l.key) } : {}),
     ...(l.publicStatus ? { publicStatus: l.publicStatus } : {}),
     ...(l.webManual ? { webManual: true as const } : {}),
+    ...(l.workspace !== undefined ? { workspace: l.workspace } : {}),
     ...(l.ownerTakeover ? { takeover: true as const } : {}),
     ...(l.asking ? { asking: true as const } : {}),
     ...(l.omoSession ? { omoSession: l.omoSession } : {}),

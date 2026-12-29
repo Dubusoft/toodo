@@ -33,8 +33,12 @@ const BELOW_MAX = 10;
 
 const OPTION = /^\s*(?:→\s*)?(?:\[[ x✓✔]\]\s*)?\d+\.\s+(.+?)\s*$/;
 const OWN_ANSWER = /^\s*(?:→\s*)?Type your own answer/;
-/** The blocking dialog's key-hint line, its last line ("↑↓ move  1-9 select ... esc cancel"). */
+/**
+ * The blocking dialog's key hints, its last lines ("↑↓ move  1-9 select ... esc cancel"): one line, or up to
+ * DIALOG_HINT_LINES on a terminal too narrow for it, as a phone's.
+ */
 const DIALOG_HINT = /\b1-9 select\b.*\besc cancel\b/;
+const DIALOG_HINT_LINES = 4;
 const DIALOG_HEAD = /^\s*Ask user\b/;
 /**
  * The collapsed widget an async question (waitForAnswer false) leaves above the editor. It starts at column 0, where the
@@ -78,7 +82,7 @@ const ownAnswerFrom = (lines: readonly string[], from: number, to: number): bool
 
 /** The blocking question dialog (waitForAnswer true): "Ask user", a tab row "→ <header>  ...  Submit", the question, its options. */
 const dialog = (lines: readonly string[]): ScreenQuestion | null => {
-  const hint = lines.findLastIndex((l) => DIALOG_HINT.test(l));
+  const hint = lines.findLastIndex((l, i) => l.includes("1-9 select") && DIALOG_HINT.test(lines.slice(i, i + DIALOG_HINT_LINES).join(" ")));
   if (hint < 0 || nonEmptyAfter(lines, hint) > BELOW_MAX) return null;
   const head = lines.slice(0, hint).findLastIndex((l) => DIALOG_HEAD.test(l));
   if (head < 0) return null;

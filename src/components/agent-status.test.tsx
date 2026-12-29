@@ -107,8 +107,8 @@ function show(
 
 /** The list column: the page's heading and what is listed under it, apart from the lane shown beside it. */
 function listColumn(): HTMLElement {
-  // Found while a phone hides it behind the lane, too.
-  return screen.getByRole("heading", { hidden: true, level: 2, name: "Agents" }).parentElement!;
+  // Found while a phone hides it behind the lane, too. The heading shares its row with Open lane.
+  return screen.getByRole("heading", { hidden: true, level: 2, name: "Agents" }).parentElement!.parentElement!;
 }
 
 /** The card button of lane `key` in the list. */
@@ -407,6 +407,49 @@ describe("AgentStatus", () => {
     expect(screen.getByRole("region", { name: "Agents" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Live screens" })).toBeNull();
     expect(handlers.onSelectTask).not.toHaveBeenCalled();
+  });
+});
+
+describe("AgentStatus: a lane opened in a workspace without a task", () => {
+  const direct = lane("ws-1-0123456789", { webManual: true, workspace: 1 });
+
+  beforeEach(() => {
+    vi.mocked(useTasks).mockReturnValue({ data: [] } as unknown as ReturnType<typeof useTasks>);
+    vi.mocked(useWorkspaces).mockReturnValue({ data: [toodo] } as ReturnType<typeof useWorkspaces>);
+    vi.mocked(useDoriConnected).mockReturnValue(true);
+  });
+  afterEach(() => settleLaneScreenRequest(direct.key));
+
+  it("is named by its workspace, in the list and on its screen, where files can be attached and nothing says it works", () => {
+    const { unmount } = show({ snapshot: snapshot([direct]) });
+    const card = cardOf(direct.key);
+    expect(card).toHaveTextContent(en.app.openLane.lane);
+    expect(card).toHaveTextContent("toodo");
+    expect(card).toHaveTextContent(en.app.openLane.quiet);
+    unmount();
+    show({ snapshot: snapshot([direct]) }, [], direct.key);
+    expect(screen.getByRole("heading", { level: 3 })).toHaveTextContent(`${en.app.openLane.lane} · toodo`);
+    expect(screen.getByRole("button", { name: en.details.lane.conversation.attach })).toBeInTheDocument();
+    expect(screen.queryByText(en.details.lane.conversation.emptyWorking)).toBeNull();
+  });
+
+  it("shows its conversation to type in at once, and keeps what was typed once the status lists it", () => {
+    showLaneScreen({ laneKey: direct.key, task: null, start: true, workspace: 1 });
+    const { showLane } = show({ snapshot: snapshot([]) }, [], direct.key);
+    const input = screen.getByRole("combobox", { name: en.details.lane.conversation.message(direct.key) });
+    expect(input).toHaveFocus();
+    input.textContent = "Fix the header";
+    fireEvent.input(input);
+    vi.mocked(useSupervisorStatus).mockReturnValue({ snapshot: snapshot([direct]), error: null });
+    showLane(direct.key);
+    expect(screen.getByRole("button", { name: "End lane" })).toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: en.details.lane.conversation.message(direct.key) })).toHaveTextContent("Fix the header");
+  });
+
+  it("has no composer once it closed, as no lane continues it", () => {
+    show({ snapshot: snapshot([], [archived(direct.key, 2000, { workspace: 1 })]) }, [], direct.key);
+    expect(screen.getByText(en.details.lane.closedDirectNote)).toBeInTheDocument();
+    expect(document.querySelector("[contenteditable]")).toBeNull();
   });
 });
 

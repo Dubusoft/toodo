@@ -160,7 +160,10 @@ export const resolveSession = async (pane: string, cwd: string, table: readonly 
   const windows = deps.platform === "win32";
   const agentCmd = windows ? WIN32_AGENT : AGENT;
   const shellPid = info?.shell_pid ?? 0;
-  const agent = shellPid ? descendants(table, shellPid).find((p) => agentCmd.test(p.cmd) && !/\bmcp\b/.test(p.cmd)) : undefined;
+  // A web-manual lane's shell replaced itself with the agent (runner/lanes.ts buildLaunchCommand), so the pane's own
+  // process comes first, unless it is a shell whose command line only names one.
+  const own = shellPid ? table.filter((p) => p.pid === shellPid && !/^\S*?(?:^|\/|-)(?:ba|z|da|fi)?sh(?:\s|$)/.test(p.cmd)) : [];
+  const agent = shellPid ? [...own, ...descendants(table, shellPid)].find((p) => agentCmd.test(p.cmd) && !/\bmcp\b/.test(p.cmd)) : undefined;
   if (!agent) return { id: "", via: "none" };
   const argv = agent.cmd.split(/\s+/);
   const flagDir = sessionDirFlag(argv);

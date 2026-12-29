@@ -216,6 +216,9 @@ test("added files land in place under the next free group and keep the combined 
   const many: LaneFileTree = { directories: [], files: Array.from({ length: FILE_LIMITS.files - 1 }, (_, i) => file(`f${String(i).padStart(3, "0")}`)) };
   expect(() => addInput(t.dir, "lane-a", many)).toThrow("LANE_FILES_LIMIT lane-a: files is 65, above 64");
   expect(readdirSync(t.input).sort()).toEqual(["a0001", "a0002"]);
+  // The owner's files keep the caps per command, so a long lane never runs out of room for them.
+  expect(addInput(t.dir, "lane-a", many, true)).toBe(join(t.input, "a0003"));
+  expect(addInput(t.dir, "lane-a", many, true)).toBe(join(t.input, "a0004"));
   rmSync(t.input, { recursive: true });
   expect(() => addInput(t.dir, "lane-a", tree)).toThrow("LANE_ATTACH_NO_INPUT");
 });

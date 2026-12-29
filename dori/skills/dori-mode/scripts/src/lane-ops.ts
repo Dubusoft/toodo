@@ -41,6 +41,11 @@ export type SendOptions = {
    */
   readonly answer?: DecisionQuestionAnswer;
   /**
+   * The owner's own words to a lane that takes no other input (registry.ts takesOwnerInput); a runner without
+   * LANE_OWNER_INPUT_FEATURE is not sent them.
+   */
+  readonly owner?: true;
+  /**
    * Called when the verified result says the runner keyed the owner's choice into the lane's on-screen question
    * (`answeredOnScreen`): the lane's question tool already returned that answer and the text was not delivered, so the
    * caller may treat the answer as confirmed by the lane. The send still returns "delivered".
@@ -231,7 +236,7 @@ export type LaneOps = {
   /** Never throws (logged). */
   readonly notify: (lane: LaneRef, notice: LaneNotice) => Promise<void>;
   /** Adds `tree` to the running lane's briefs/<key>.files (proto 7); throws like `start`. */
-  readonly attach: (lane: LaneRef, tree: LaneFileTree) => Promise<CommandResults["lane.attach"]>;
+  readonly attach: (lane: LaneRef, tree: LaneFileTree, opts?: { readonly owner?: true }) => Promise<CommandResults["lane.attach"]>;
   readonly kill: (machine: string | undefined, keys: readonly string[]) => Promise<KilledProc[]>;
   readonly observe: (lane: LaneRef) => Promise<LaneStatus>;
   /** An idle lane's last stopped turn as its runner recorded it (`lane.observe`); undefined when it has none to give. */
@@ -247,8 +252,11 @@ export type LaneOps = {
   readonly sessionForkSupported: (machine?: string) => Promise<boolean>;
 };
 
-/** What `LaneOps.answer` sends: the prompt's key (optional) and exactly one of an option and a text. */
-export type LaneAnswerInput = { readonly question?: string } & ({ readonly option: number } | { readonly text: string });
+/**
+ * What `LaneOps.answer` sends: the prompt's key (optional) and exactly one of an option and a text; `owner` as for
+ * `send`.
+ */
+export type LaneAnswerInput = { readonly question?: string; readonly owner?: true } & ({ readonly option: number } | { readonly text: string });
 
 /** The runner profiles `lane.start` names (the runner holds the argv): `sandboxed` wraps `default` in the lane sandbox. */
 const AGENT_PROFILE = "default";
@@ -651,6 +659,7 @@ export const laneOps = (call: RunnerCall, deps: { readonly now: () => number; re
           key: lane.key, text, verify: opts.inputCheck ?? true,
           ...(opts.mode ? { mode: opts.mode } : {}),
           ...(opts.refuseWhileAsking !== undefined ? { refuseWhileAsking: opts.refuseWhileAsking } : {}),
+          ...(opts.owner ? { owner: true } : {}),
           ...(opts.answer ? {
             answer: {
               questions: [...opts.answer.questions],
@@ -686,7 +695,7 @@ export const laneOps = (call: RunnerCall, deps: { readonly now: () => number; re
       }
       return effect(label, "lane.answer", {
         key: lane.key, ...(answer.question !== undefined ? { question: answer.question } : {}),
-        ...("option" in answer ? { option: answer.option } : { text: answer.text }),
+        ...("option" in answer ? { option: answer.option } : { text: answer.text }), ...(answer.owner ? { owner: true } : {}),
       });
     },
     pause: (lane, step) => effect(runnerOf(lane), "lane.pause", { key: lane.key, ...(step ? { step } : {}) }),
@@ -741,7 +750,7 @@ export const laneOps = (call: RunnerCall, deps: { readonly now: () => number; re
         log(`LANE_NOTIFY_FAILED ${lane.key} runner=${label} ${toOpsError(e, label).message}`);
       }
     },
-    attach: (lane, tree) => effect(runnerOf(lane), "lane.attach", { key: lane.key, tree }),
+    attach: (lane, tree, opts = {}) => effect(runnerOf(lane), "lane.attach", { key: lane.key, tree, ...(opts.owner ? { owner: true } : {}) }),
     kill: async (machine, keys) => [...(await effect(machineRunner(machine), "guard.kill", { keys: [...keys] })).killed],
     observe: async (lane) => (await effect(runnerOf(lane), "lane.observe", { key: lane.key })).status,
     turn: async (lane) => (await effect(runnerOf(lane), "lane.observe", { key: lane.key })).turn,

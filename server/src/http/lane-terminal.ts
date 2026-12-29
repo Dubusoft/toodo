@@ -47,7 +47,7 @@ import {
   type ManualLaneStageReply,
 } from "../../../src/lib/api.ts";
 import type {
-  LaneAnswerReply, LaneAnswerRequest, LaneConversationReply, LaneConversationRequest, LaneDirReply, LaneDirRequest,
+  LaneAnswerReply, LaneAnswerRequest, LaneConversationReply, LaneConversationRequest, LaneDirReply, LaneDirRequest, LaneFileReply, LaneFileRequest,
   LaneSendReply, LaneSendRequest, LaneToolOutputReply, LaneToolOutputRequest,
 } from "../../../src/lib/lane-conversation.ts";
 import { isExpiredAt } from "../domain/device.ts";
@@ -72,6 +72,8 @@ export type LaneBridge = {
   readonly toolOutput: (request: LaneToolOutputRequest) => Promise<LaneToolOutputReply>;
   /** One folder of an open lane's working folder, read on its runner (`lane-conversation.ts`). */
   readonly dir: (request: LaneDirRequest) => Promise<LaneDirReply>;
+  /** Puts a file of the owner's on the machine of an open lane without a task (`lane-conversation.ts`). */
+  readonly file: (request: LaneFileRequest) => Promise<LaneFileReply>;
   /** Sends the owner's text to an open lane, as `dori lane send` does (`lane-conversation.ts`). */
   readonly send: (request: LaneSendRequest) => Promise<LaneSendReply>;
   /** Answers an open lane's on-screen prompt with the owner's option or text (`lane-conversation.ts`). */

@@ -37,13 +37,20 @@ class FakeLanes {
   };
   terminalReply: (request: LaneTerminalRequest) => LaneTerminalReply = (request) => (request.op === "check" ? { ok: true, gen: 3 } : { ok: true });
   readonly staged: number[] = [];
+  /** The workspaces a lane without a task was asked for in. */
+  readonly opened: number[] = [];
+  openReply: (workspace: number) => ManualLaneStageReply = (workspace) => ({ outcome: "staged", laneKey: `ws-${workspace}-0123456789` });
   readonly discarded: string[] = [];
   readonly terminal: LaneTerminalRequest[] = [];
   readonly #listeners = new Set<(output: LaneTerminalOutput) => void>();
   readonly #ended = new Set<(ended: LaneEnded, cause: LaneEndCause) => void>();
 
   readonly bridge: LaneBridge = {
-    stage: (request) => {
+    stage: async (request) => {
+      if ("workspace" in request) {
+        this.opened.push(request.workspace);
+        return this.openReply(request.workspace);
+      }
       this.staged.push(request.task);
       return this.stageReply(request.task, request.requestId);
     },
@@ -63,6 +70,7 @@ class FakeLanes {
     conversation: async () => ({ ok: false, code: "unsupported", error: "the lane's runner cannot read conversations" }),
     toolOutput: async () => ({ ok: false, code: "unavailable", error: "the terminal tests read no tool output" }),
     dir: async () => ({ ok: false, code: "unavailable", error: "the terminal tests read no folder" }),
+    file: async () => ({ ok: false, code: "unavailable", error: "the terminal tests attach no file" }),
     send: async () => ({ ok: false, code: "unavailable", error: "the terminal tests send no message" }),
     answer: async () => ({ ok: false, code: "unavailable", error: "the terminal tests answer no prompt" }),
     onOutput: (listener) => {
@@ -303,6 +311,48 @@ describe("manual start", () => {
     lanes.discardReply = { outcome: "unconfirmed", detail: "the runner did not answer" };
     const reply = await server.fetch(`/api/tasks/${second}/manual-start`, { body: { requestId: REQUEST } });
     expect(await reply.json()).toEqual({ outcome: "unconfirmed", laneKey: manualLaneKey(second, REQUEST), detail: "the runner did not answer" });
+  });
+});
+
+describe("a lane without a task", () => {
+  const workspace = async (server: TestServer): Promise<number> =>
+    ((await server.send("POST", "/api/rpc/create_workspace", WEB, { workspace: { name: "notes", description: null, repository: null, machine: null } })).body as { id: number }).id;
+
+  test("opens in a workspace, takes a writer with no task linked, and leaves no task behind", async () => {
+    const lanes = new FakeLanes(), server = await start(lanes.bridge);
+    const id = await workspace(server.base), key = `ws-${id}-0123456789`;
+    const response = await server.fetch(`/api/workspaces/${id}/lanes`, { body: { requestId: REQUEST } });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ outcome: "started", laneKey: key });
+    expect([lanes.opened, lanes.staged]).toEqual([[id], []]);
+    const writer = await attach(server, key);
+    // A change of any task checks the open writers again (`LaneRoutes`).
+    await plannedTask(server.base);
+    lanes.emit({ type: "data", lease: writer.id, offset: 0, bytes: new Uint8Array([65]) });
+    expect(await writer.next()).toEqual({ type: "data", offset: 0, bytesB64: "QQ==" });
+    expect((await server.base.send("POST", "/api/rpc/list_tasks", WEB, { filter: { workspaceId: id } })).body).toEqual([]);
+  });
+
+  test("says why it did not open, and opens for its owner alone in a workspace that is there", async () => {
+    const lanes = new FakeLanes(), server = await start(lanes.bridge);
+    const id = await workspace(server.base);
+    const open = (body: unknown = { requestId: REQUEST }, at = id, remote = false) => server.fetch(`/api/workspaces/${at}/lanes`, { body, remote });
+    lanes.openReply = () => ({ outcome: "failed", cause: "install", detail: "npm ci failed" });
+    const failed = await open();
+    expect([failed.status, await failed.json()]).toEqual([502, { code: "install-failed", message: "Toodo API: npm ci failed" }]);
+    lanes.openReply = () => ({ outcome: "failed", detail: "no sandbox" });
+    expect(await (await open()).json()).toEqual({ message: "Toodo API: no sandbox" });
+    lanes.openReply = () => ({ outcome: "held", detail: "no runner has room" });
+    expect(await (await open()).json()).toEqual({ outcome: "held", detail: "no runner has room" });
+    const asked = lanes.opened.length;
+    expect((await open({ requestId: "short" })).status).toBe(400);
+    expect((await open(undefined, 999)).status).toBe(404);
+    expect((await open(undefined, id, true)).status).toBe(403);
+    await server.base.send("POST", "/api/rpc/delete_workspace", WEB, { id });
+    expect((await open()).status).toBeGreaterThanOrEqual(404);
+    expect(lanes.opened).toHaveLength(asked);
+    const alone = await (await start(null)).fetch(`/api/workspaces/${id}/lanes`, { body: { requestId: REQUEST } });
+    expect([alone.status, await alone.json()]).toEqual([503, expect.objectContaining({ code: "no-supervisor" })]);
   });
 });
 

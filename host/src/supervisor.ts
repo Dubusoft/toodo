@@ -3,7 +3,7 @@ import type {
   ServerUpdateStatus,
 } from "../../src/lib/api.ts";
 import {
-  LANE_CONVERSATION_WAIT_MS, type LaneAnswerReply, type LaneAnswerRequest, type LaneConversationReply, type LaneConversationRequest, type LaneDirReply, type LaneDirRequest, type LaneSendReply, type LaneSendRequest,
+  LANE_CONVERSATION_WAIT_MS, type LaneAnswerReply, type LaneAnswerRequest, type LaneConversationReply, type LaneConversationRequest, type LaneDirReply, type LaneDirRequest, type LaneFileReply, type LaneFileRequest, type LaneSendReply, type LaneSendRequest,
   type LaneToolOutputReply, type LaneToolOutputRequest,
 } from "../../src/lib/lane-conversation.ts";
 import type { MachineJob, MachineReply, MachineRequest } from "../../src/lib/machines.ts";
@@ -239,6 +239,11 @@ export class SupervisorHost {
     return this.#request<LaneDirReply>((id) => ({ type: "lane-dir", id, request }), this.#tune.terminalTimeoutMs);
   }
 
+  /** Has the running Worker put the owner's file on the machine of the lane it was attached to. */
+  file(request: LaneFileRequest): Promise<LaneFileReply> {
+    return this.#request<LaneFileReply>((id) => ({ type: "lane-file", id, request }), this.#tune.manualDiscardTimeoutMs);
+  }
+
   /**
    * Hands the owner's message to a lane to the running Worker, which delivers it through the lane's runner; same
    * deadline as the terminal.
@@ -357,7 +362,7 @@ export class SupervisorHost {
       this.#stopping.finish(false);
     } else if (message.type === "schedules" || message.type === "review-summary" || message.type === "machines" || message.type === "manual-start"
       || message.type === "manual-discard" || message.type === "lane-end" || message.type === "lane-terminal" || message.type === "lane-conversation"
-      || message.type === "lane-tool-output" || message.type === "lane-dir" || message.type === "lane-send" || message.type === "lane-answer" || message.type === "server-update") {
+      || message.type === "lane-tool-output" || message.type === "lane-dir" || message.type === "lane-file" || message.type === "lane-send" || message.type === "lane-answer" || message.type === "server-update") {
       const request = this.#requests.get(message.id);
       if (request === undefined) return;
       this.#requests.delete(message.id);

@@ -21,6 +21,7 @@ import { isLaneDirPath, type LaneLinks } from "../../../../../src/lib/lane-conve
 import { errText } from "./line-text.ts";
 import { endLane } from "./lane-end.ts";
 import { discardManualLane, startManualLane } from "./manual-start.ts";
+import { attachOwnerFile } from "./owner-file.ts";
 import { Registry } from "./registry.ts";
 import { handleScheduleRequest } from "./schedule-admin.ts";
 import { realClock, run, setDefaultRunTimeout } from "./run.ts";
@@ -125,6 +126,10 @@ const handleLaneRequest = async (message: LaneHostToWorker): Promise<void> => {
       }
       return;
     }
+    case "lane-file":
+      try { post({ type, id, reply: await attachOwnerFile(deps, message.request) }); }
+      catch (e) { post({ type, id, reply: { ok: false, code: "unavailable", error: errText(e) } }); }
+      return;
     case "lane-send": {
       // The owner's message from the lane panel, delivered as `dori lane send` delivers the lead's, but typed as the
       // owner wrote it, with no marker and no ack line. A closed lane's starts the one lane that continues it, or goes
@@ -179,7 +184,7 @@ self.addEventListener("message", (event: MessageEvent<HostToWorker | LaneHostToW
   // The Toodo web app's scheduled-jobs panel, relayed by the host: applied to sources.json, which the next pass reads.
   else if (message.type === "schedules") void configured.then((config) => { post({ type: "schedules", id: message.id, reply: handleScheduleRequest(config.stateDir, config.displayTimeZone, message.request, Date.now()) }); });
   else if (message.type === "manual-start" || message.type === "manual-discard" || message.type === "lane-end" || message.type === "lane-terminal" || message.type === "lane-conversation"
-    || message.type === "lane-tool-output" || message.type === "lane-dir" || message.type === "lane-send" || message.type === "lane-answer") {
+    || message.type === "lane-tool-output" || message.type === "lane-dir" || message.type === "lane-file" || message.type === "lane-send" || message.type === "lane-answer") {
     void handleLaneRequest(message);
   }
   // The web app's order for a period's summary: spooled, so the next pass wakes the lead with it.

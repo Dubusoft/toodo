@@ -140,6 +140,33 @@ export const app = {
     /** The phone header's button that opens what waits on an answer: decisions and requests. */
     needsAnswerButton: (count: number) => `Needs answer: ${count}`,
   },
+  /** Opening a lane to work in a workspace without a task, from the workspace or the Agents page. */
+  openLane: {
+    action: "Open lane",
+    /** What names a lane opened so, which has no task to name it. */
+    lane: "Lane you opened",
+    /** What its card says while its agent does nothing: it sends no reports. */
+    quiet: "Tell it what to do in its conversation.",
+    hint: "Work with an agent here directly, without a task",
+    preparing: "Preparing the work folder and starting the agent. This can take a minute or two.",
+    failed: (reason: string) => `The lane did not open: ${reason}`,
+    next: "No agent was started. Fix the cause above, then choose Open lane again.",
+    /** Which part of preparing the lane's folder failed, and what to do about it; the tool's own output is under it. */
+    preparation: {
+      "worktree-failed": {
+        why: "the new work folder could not be made.",
+        next: "No agent was started. Check that the work machine has a checkout of this repository and can reach it, then choose Open lane again.",
+      },
+      "install-failed": {
+        why: "the dependencies could not be installed in the new work folder.",
+        next: "No agent was started. Fix the error below in the repository, such as a lock file that does not match package.json, push it to the base branch, then choose Open lane again.",
+      },
+    },
+    details: "Error details",
+    held: (detail: string) => `no machine is free right now (${detail}). End a lane you no longer need, or try again later.`,
+    unconfirmed: (detail: string) => `its start could not be confirmed (${detail}). Choose Open lane again to check it.`,
+    noDori: "Dori does not run on this server, so no agent can start.",
+  },
   attention: {
     title: "Needs attention",
     waiting: "Waiting on your decision",

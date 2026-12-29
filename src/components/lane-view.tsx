@@ -557,7 +557,8 @@ function LaneWorkflow({ dag, fill = false }: { dag: SupervisorLaneDag; fill?: bo
  * conversation shows, the terminal stays mounted, hidden, so that its watch and any control of it go on; the
  * conversation is mounted only while it shows here, so it is read just while someone looks at it, and what was typed
  * in its composer and not sent, and the texts sent from it that the lane's copy has not replaced yet (`useLaneSends`),
- * are kept here, so that they outlive a look at the terminal. While a narrow window's view
+ * are kept here, so that they outlive a look at the terminal; `initialDraft` is what was typed before the status listed
+ * the lane. `direct` and `focusComposer` go to the conversation as they are. While a narrow window's view
  * shows the workflow, this panel stays mounted, hidden, the conversation with it. Callers key it by lane.
  */
 function TerminalOrConversation({
@@ -568,6 +569,9 @@ function TerminalOrConversation({
   questionInForm,
   takeover,
   thread,
+  direct,
+  focusComposer,
+  initialDraft,
   terminal,
   onTerminalChange,
   children,
@@ -579,11 +583,14 @@ function TerminalOrConversation({
   questionInForm: boolean;
   takeover: boolean;
   thread: ChatThread | undefined;
+  direct: boolean;
+  focusComposer: boolean;
+  initialDraft: string;
   terminal: boolean;
   onTerminalChange: (terminal: boolean) => void;
   children: ReactNode;
 }) {
-  const [draft, setDraft] = useState("");
+  const [draft, setDraft] = useState(initialDraft);
   const sends = useLaneSends(laneKey);
   return (
     <>
@@ -602,6 +609,8 @@ function TerminalOrConversation({
           draft={draft}
           onDraftChange={setDraft}
           sends={sends}
+          direct={direct}
+          focusComposer={focusComposer}
           onShowTerminal={() => onTerminalChange(true)}
         />
       )}
@@ -627,7 +636,8 @@ function TerminalOrConversation({
  * Until the first snapshot comes (`snapshot` is `null`), the view shows the lane's conversation alone, as an open
  * lane's whose status is not known yet (`LaneConversation`'s `opening`), with the error, if any, under it: none of the
  * lane's facts, no terminal, and no switch to it. What was typed in its composer and not sent is kept here, for the
- * lane it was typed for.
+ * lane it was typed for, and stays in the composer once the snapshot shows the lane. A lane the owner just opened to
+ * work in without a task (`justOpened`) shows so until the status lists it, its composer focused and taking files.
  * The terminal's status line says how old the snapshot is: of the screen it read when that is what shows, of the
  * status otherwise; a stale snapshot or an error shows in its place, and beside the Live badge too, which states
  * no age.
@@ -652,12 +662,14 @@ export function LaneView({
   snapshot,
   error,
   takeControl = false,
+  justOpened = false,
   thread,
 }: {
   laneKey: string;
   snapshot: SupervisorStatusSnapshot | null;
   error: string | null;
   takeControl?: boolean;
+  justOpened?: boolean;
   thread?: ChatThread;
 }) {
   const m = useMessages();
@@ -691,6 +703,8 @@ export function LaneView({
           takeover={false}
           draft={awaitedDraft.laneKey === laneKey ? awaitedDraft.text : ""}
           onDraftChange={(text) => setAwaitedDraft({ laneKey, text })}
+          direct={justOpened}
+          focusComposer={justOpened}
           onShowTerminal={() => setTerminalChoice({ laneKey, terminal: true })}
         />
         {error !== null && (
@@ -837,6 +851,9 @@ export function LaneView({
             questionInForm={lane.questionInForm === true}
             takeover={lane.takeover === true}
             thread={thread}
+            direct={lane.workspace !== undefined}
+            focusComposer={justOpened}
+            initialDraft={awaitedDraft.laneKey === lane.key ? awaitedDraft.text : ""}
             terminal={terminal}
             onTerminalChange={chooseTerminal}
           >
@@ -969,12 +986,15 @@ export function LoneLane({
   laneKey,
   dag = null,
   thread,
+  direct = false,
 }: {
   laneKey: string;
   dag?: SupervisorLaneDag | null;
   thread?: ChatThread;
+  /** The owner opened it in a workspace without a task: no lane continues it, so it has no composer. */
+  direct?: boolean;
 }) {
-  return <ClosedLane laneKey={laneKey} dag={dag} thread={thread} />;
+  return <ClosedLane laneKey={laneKey} dag={dag} thread={thread} direct={direct} />;
 }
 
 /**
@@ -993,10 +1013,12 @@ function ClosedLane({
   laneKey,
   dag,
   thread,
+  direct,
 }: {
   laneKey: string;
   dag: SupervisorLaneDag | null;
   thread?: ChatThread;
+  direct: boolean;
 }) {
   const t = useMessages().details.lane;
   const narrow = useNarrow();
@@ -1016,7 +1038,7 @@ function ClosedLane({
     >
       <div className={cn("flex shrink-0 flex-col gap-2", split && "col-span-2")}>
         <h4 className="font-medium wrap-anywhere">{laneKey}</h4>
-        <p className="break-words-keep text-muted-foreground">{dag === null ? t.closedConversationNote : t.closedNote}</p>
+        <p className="break-words-keep text-muted-foreground">{direct ? t.closedDirectNote : dag === null ? t.closedConversationNote : t.closedNote}</p>
       </div>
       {dag !== null && narrow && (
         <PanelSwitch
@@ -1032,7 +1054,7 @@ function ClosedLane({
       {/* On the left half when the view splits, and hidden rather than unmounted while a narrow window's workflow
           shows, so that the conversation does not load again. */}
       <div hidden={shown === "workflow"} className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <LaneConversation laneKey={laneKey} closed thread={thread} />
+        <LaneConversation laneKey={laneKey} closed thread={thread} direct={direct} />
       </div>
       {/* The workflow: on the right half when the view splits, else drawn only while the switch shows it. */}
       {dag !== null && (split || shown === "workflow") && (

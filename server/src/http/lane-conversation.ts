@@ -22,13 +22,16 @@
 // read-only device is refused. Nothing here logs the text. `clientId`, the app's id of the text, becomes part of the
 // lane message's id, so its length and characters are checked here; an older app sends none.
 //
+// `POST /api/supervisor/lanes/<key>/files?name=<file name>` puts a file the owner attached on the lane's machine
+// (`LaneBridge.file`) and answers its path there. The same caller rule applies, and nothing here logs the file or name.
+//
 // `POST /api/supervisor/lanes/<key>/answer` answers the prompt a lane shows on screen with one of its options or with
 // the owner's own text (`LaneBridge.answer`): the body names the question it answers, so the runner refuses a prompt
 // that has changed meanwhile (409). The same caller rule as the message route applies, and nothing here logs the text.
 
 import {
   type LaneAnswerReply, type LaneAnswerRequest, isLaneDirPath, isLaneEntryId, LANE_SEND_TEXT_MAX, type LaneConversationReply,
-  type LaneDirReply, type LaneSendReply, type LaneSendRequest, type LaneToolOutputReply,
+  LANE_FILE_MAX_BYTES, type LaneDirReply, type LaneFileReply, type LaneSendReply, type LaneSendRequest, type LaneToolOutputReply,
 } from "../../../src/lib/lane-conversation.ts";
 import { json } from "../surface/auth.ts";
 import type { LaneBridge } from "./lane-terminal.ts";
@@ -176,6 +179,31 @@ export async function send(bridge: LaneBridge | null, key: string, body: string 
     return sendFailure("unavailable", error instanceof Error ? error.message : String(error));
   }
   return reply.ok ? json(200, reply, NO_STORE) : json(SEND_STATUS[reply.code], reply, NO_STORE);
+}
+
+const FILE_STATUS = { "not-found": 404, unsupported: 503, unavailable: 503, invalid: 400 } as const;
+
+const fileFailure = (code: Extract<LaneFileReply, { ok: false }>["code"], error: string, status: number = FILE_STATUS[code]): Response =>
+  json(status, { ok: false, code, error } satisfies LaneFileReply, NO_STORE);
+
+/**
+ * `POST /api/supervisor/lanes/<key>/files`, for a caller already admitted as a lane's controller. `data` is `null` once
+ * it ran past `LANE_FILE_MAX_BYTES`, which is refused with 413.
+ */
+export async function file(bridge: LaneBridge | null, key: string, request: Request, data: Buffer | null): Promise<Response> {
+  if (!LANE_KEY.test(key)) return fileFailure("not-found", "the lane key is not a lane key", 400);
+  if (data === null) return fileFailure("invalid", `a file is at most ${LANE_FILE_MAX_BYTES} bytes`, 413);
+  const name = new URL(request.url).searchParams.get("name")?.trim() ?? "";
+  if (name === "") return fileFailure("invalid", "the file has no name");
+  if (data.length === 0) return fileFailure("invalid", "the file is empty");
+  if (bridge === null) return fileFailure("unavailable", "the Dori supervisor does not run in this server");
+  let reply: LaneFileReply;
+  try {
+    reply = await bridge.file({ laneKey: key, name, base64: data.toString("base64") });
+  } catch (error) {
+    return fileFailure("unavailable", error instanceof Error ? error.message : String(error));
+  }
+  return reply.ok ? json(200, reply, NO_STORE) : json(FILE_STATUS[reply.code], reply, NO_STORE);
 }
 
 const ANSWER_STATUS = { stale: 409, takeover: 409, "not-found": 404, unsupported: 503, unavailable: 503, invalid: 400 } as const;

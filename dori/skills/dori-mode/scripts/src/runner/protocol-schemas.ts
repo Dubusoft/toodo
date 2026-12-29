@@ -184,8 +184,11 @@ export const COMMAND_SCHEMAS = {
     /** As for `lane.start`, with `briefText` only. */
     conversation: opt({ enum: ["c"] }),
   }),
-  /** Since proto 7: add `tree` to the running lane's input directory, in place, under a fresh `a<NNNN>` group. */
-  "lane.attach": cmd({ key: req("string"), tree: req({ object: LANE_FILE_TREE }) }),
+  /**
+   * Since proto 7: add `tree` to the running lane's input directory, in place, under a fresh `a<NNNN>` group. `owner`
+   * only to a runner that announced LANE_OWNER_INPUT_FEATURE: the owner attached it in the lane's conversation.
+   */
+  "lane.attach": cmd({ key: req("string"), tree: req({ object: LANE_FILE_TREE }), owner: opt("bool") }),
   /**
    * `mode` and `refuseWhileAsking` since proto 3. The runner keys its `omo thread send` by `cmdId` less a trailing
    * `:<attempt>` (runner/omo-send.ts `sendMessageId`), so every attempt of one lane message reaches the omo session once.
@@ -199,10 +202,12 @@ export const COMMAND_SCHEMAS = {
    * (`answeredOnScreen` in the result, `text` not sent), and else sends `text` as without `answer`. `cancelled` only
    * to a runner that announced LANE_QUESTION_DISMISS_FEATURE: the owner closed the question unanswered, so the runner
    * dismisses the call, then sends `text` as without `answer`.
+   * `owner` only to a runner that announced LANE_OWNER_INPUT_FEATURE: the owner wrote `text` in the lane's
+   * conversation, so a web-manual lane takes it.
    */
   "lane.send": cmd({
     key: req("string"), text: req("string"), verify: req("bool"), mode: opt({ enum: ["verified", "guarded"] }), refuseWhileAsking: opt("bool"),
-    rpcOnly: opt("bool"),
+    rpcOnly: opt("bool"), owner: opt("bool"),
     answer: opt({ object: {
       questions: req("string[]"), answers: req({ list: { id: req("string"), selected: req("string[]") } }), cancelled: opt("bool"),
     } }),
@@ -211,9 +216,9 @@ export const COMMAND_SCHEMAS = {
    * Only to a runner whose live hello announced LANE_PROMPT_ANSWER_FEATURE: answer the prompt lane `key`'s screen shows
    * with exactly one of `option` (0-based) or `text` (its own answer). `question` is the prompt's key (ask-user.ts
    * `questionKey`); the runner reads the screen again and presses nothing unless the prompt there has that key. Absent
-   * (the lead's `dori lane answer` without `--question`): whatever prompt shows now.
+   * (the lead's `dori lane answer` without `--question`): whatever prompt shows now. `owner` as for `lane.send`.
    */
-  "lane.answer": cmd({ key: req("string"), question: opt("string"), option: opt("int"), text: opt("string") }),
+  "lane.answer": cmd({ key: req("string"), question: opt("string"), option: opt("int"), text: opt("string"), owner: opt("bool") }),
   /** Since proto 3: the lane's status as the supervisor holds it, answered to the lane's `dori lane status`. */
   "lane.notify": cmd({
     key: req("string"), status: req("string"),

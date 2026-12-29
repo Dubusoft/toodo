@@ -2,9 +2,11 @@
 // and starts the task in it (a planned task, never started or paused, unless an autopilot lane's ref is on it). The
 // supervisor stages the lane first, then the core links the task to it in one transaction after one more check of the
 // task and its workspace, discarding the lane when that check is lost, so a task is never left started without a lane
-// nor a lane left open without a task. The lane's key is derived from the task and the request id, so a retried start
-// finds its lane again. Only the owner starts a lane: the caller rule of `LaneRoutes.refuseControl` applies, and
-// nothing here logs a body; an audit line holds the caller, task, lane, time and decision.
+// nor a lane left open without a task. `POST /api/workspaces/:id/lanes` opens a lane the owner works in without a task:
+// it is started once staged, as nothing links to it. A lane's key is derived from its task or workspace and the request
+// id, so a retried start finds its lane again. Only the owner starts a lane: the caller rule of
+// `LaneRoutes.refuseControl` applies, and nothing here logs a body; an audit line holds the caller, task or workspace,
+// lane, time and decision.
 
 import { createHash } from "node:crypto";
 import {
@@ -13,10 +15,12 @@ import {
   type ManualLaneStageReply,
   type ManualLaneStartNoLane,
   type ManualLaneStartReply,
+  type WorkspaceLaneFailure,
+  type WorkspaceLaneStartReply,
 } from "../../../src/lib/api.ts";
 import { commandError } from "../commands/errors.ts";
 import { mergeRefs, task as taskView } from "../commands/types.ts";
-import { type Task, taskId, type WorkspaceId } from "../domain/model.ts";
+import { type Task, taskId, type WorkspaceId, workspaceId } from "../domain/model.ts";
 import { requireTask } from "../storage/task-query.ts";
 import { json, text } from "../surface/auth.ts";
 import type { Caller } from "./auth.ts";
@@ -59,18 +63,9 @@ export class ManualLaneRoutes {
 
   /** `POST /api/tasks/:id/manual-start`, from the app `client` (its `CLIENT_HEADER`). */
   async start(caller: Caller, reach: Reach, id: number, body: string | null, client: string | null): Promise<Response> {
-    const refusal = this.#lanes.refuseControl(caller, reach);
-    if (refusal !== null) return refusal;
-    if (body === null) return text(413, `Toodo API: a manual start is at most ${LANE_OPEN_BODY_LIMIT} bytes.\n`, NO_STORE);
-    const parsed = parseJson(body);
-    const requestId = isObject(parsed) ? parsed.requestId : undefined;
-    if (typeof requestId !== "string" || !MANUAL_START_REQUEST_ID.test(requestId)) {
-      return text(400, "Toodo API: the body is not a manual start: send { \"requestId\": <8 to 64 of A-Z a-z 0-9 _ -> }.\n", NO_STORE);
-    }
-    const bridge = this.#bridge;
-    if (bridge === null) {
-      return noLane(503, "no-supervisor", "Toodo API: this server runs no Dori supervisor, so no lane can open; run Dori on this server, then start the task again.");
-    }
+    const ready = this.#ready(caller, reach, body, "start the task again");
+    if (ready instanceof Response) return ready;
+    const { bridge, requestId } = ready;
     const { storage } = this.#services;
     const current = storage.getTask(taskId(id));
     if (current === null) return text(404, `Toodo API: there is no task ${id}.\n`, NO_STORE);
@@ -105,6 +100,52 @@ export class ManualLaneRoutes {
     } finally {
       this.#starting.delete(id);
     }
+  }
+
+  /**
+   * `POST /api/workspaces/:id/lanes`: opens a lane in workspace `id` for the owner to work in without a task. Several
+   * may be open at once; a retry of the same request answers with the lane it opened.
+   */
+  async open(caller: Caller, reach: Reach, id: number, body: string | null): Promise<Response> {
+    const ready = this.#ready(caller, reach, body, "open the lane again");
+    if (ready instanceof Response) return ready;
+    const { bridge, requestId } = ready;
+    const workspace = this.#services.storage.getWorkspace(workspaceId(id));
+    if (workspace === null) return text(404, `Toodo API: there is no workspace ${id}.\n`, NO_STORE);
+    if (workspace.archivedAt !== null) return text(409, `Toodo API: workspace ${id} is archived.\n`, NO_STORE);
+    let staged: ManualLaneStageReply;
+    try {
+      staged = await bridge.stage({ workspace: id, requestId });
+    } catch {
+      audit("open unavailable", { caller: callerName(caller), workspace: id });
+      return UNAVAILABLE();
+    }
+    audit(`open ${staged.outcome}`, { caller: callerName(caller), workspace: id, ...("laneKey" in staged ? { lane: staged.laneKey } : {}) });
+    if (staged.outcome === "failed") {
+      const code = staged.cause === undefined ? {} : { code: `${staged.cause}-failed` as const };
+      return json(502, { ...code, message: `Toodo API: ${staged.detail}` } satisfies WorkspaceLaneFailure, NO_STORE);
+    }
+    const reply: WorkspaceLaneStartReply = staged.outcome === "staged" ? { outcome: "started", laneKey: staged.laneKey } : staged;
+    return json(200, reply, NO_STORE);
+  }
+
+  /**
+   * The supervisor and the request id of a manual start `caller` may make, or its refusal; `again` is what to do once
+   * Dori runs.
+   */
+  #ready(caller: Caller, reach: Reach, body: string | null, again: string): { bridge: LaneBridge; requestId: string } | Response {
+    const refusal = this.#lanes.refuseControl(caller, reach);
+    if (refusal !== null) return refusal;
+    if (body === null) return text(413, `Toodo API: a manual start is at most ${LANE_OPEN_BODY_LIMIT} bytes.\n`, NO_STORE);
+    const parsed = parseJson(body);
+    const requestId = isObject(parsed) ? parsed.requestId : undefined;
+    if (typeof requestId !== "string" || !MANUAL_START_REQUEST_ID.test(requestId)) {
+      return text(400, "Toodo API: the body is not a manual start: send { \"requestId\": <8 to 64 of A-Z a-z 0-9 _ -> }.\n", NO_STORE);
+    }
+    if (this.#bridge === null) {
+      return noLane(503, "no-supervisor", `Toodo API: this server runs no Dori supervisor, so no lane can open; run Dori on this server, then ${again}.`);
+    }
+    return { bridge: this.#bridge, requestId };
   }
 
   /** Why `found` cannot be started by a manual start now, or `null` when it can. */

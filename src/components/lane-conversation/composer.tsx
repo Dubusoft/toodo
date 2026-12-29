@@ -1,17 +1,21 @@
-import { useMemo, useRef, useSyncExternalStore } from "react";
-import { SendHorizontal, SquareTerminal } from "lucide-react";
-import { ChatComposerInput } from "@astryxdesign/core/Chat";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { Plus, SendHorizontal, SquareTerminal } from "lucide-react";
+import { ChatComposerInput, type ChatComposerInputHandle } from "@astryxdesign/core/Chat";
 import { Button, IconButton } from "@/components/button";
-import { hasTouchKeyboard, useTriggerMenuAboveComposer } from "@/components/chat/composer";
+import { hasTouchKeyboard, namedPaste, useTriggerMenuAboveComposer } from "@/components/chat/composer";
 import { laneDirTrigger } from "@/components/lane-conversation/mention";
 import { QuestionCard } from "@/components/lane-conversation/question-card";
 import { type LaneSends } from "@/components/lane-conversation/sends";
+import { Progress } from "@/components/progress";
+import { errorMessage, LocalizedError } from "@/lib/error-messages";
 import { useMessages } from "@/lib/i18n";
-import { LANE_SEND_TEXT_MAX } from "@/lib/lane-conversation";
+import { LANE_FILE_MAX_BYTES, LANE_SEND_TEXT_MAX } from "@/lib/lane-conversation";
+import { shrinkImage } from "@/lib/shrink-image";
 import { toneText } from "@/lib/status-styles";
 import type { SupervisorLaneQuestion } from "@/lib/supervisor-status";
 import { cn } from "@/lib/utils";
 import { reachability, subscribeReachability } from "@/web/connection";
+import { sendLaneFile } from "@/web/lane-conversation";
 
 /**
  * The composer under lane `laneKey`'s conversation sends to the open lane, or, under a closed lane's (`closed`), to the
@@ -31,6 +35,9 @@ import { reachability, subscribeReachability } from "@/web/connection";
  * own question tool waits on an answer its form card in the conversation takes (`questionInForm`), a line pointing at
  * that form takes the place, so the question has one answer path. While the owner holds the lane's terminal
  * (`takeover`), a note says the lane takes no messages.
+ * A lane without a task takes files (`direct`), picked with a button or pasted or dropped on the input: each goes to
+ * the lane's machine at once, an image made small enough first, and its path there goes into the text, where the owner
+ * says what to do with it. One that did not go says why under the input.
  */
 export function Composer({
   laneKey,
@@ -56,11 +63,43 @@ export function Composer({
   const text = draft.trim();
   const tooLong = text.length > LANE_SEND_TEXT_MAX;
   const ready = text !== "" && !tooLong && reach !== "unreachable" && reach !== "retrying";
+  const [refused, setRefused] = useState<{ name: string; error: Error } | null>(null);
   const send = () => {
     if (!ready) return;
     onSend(text);
     onDraftChange("");
+    setRefused(null);
   };
+  const input = useRef<ChatComposerInputHandle>(null);
+  const focuses = lane.focusComposer === true;
+  useEffect(() => {
+    if (focuses) input.current?.focus();
+  }, [focuses]);
+  const picker = useRef<HTMLInputElement>(null);
+  const [adding, setAdding] = useState(0);
+  // Files are added while the owner types on, so a path joins the text as it is by then.
+  const latest = useRef({ draft, onDraftChange });
+  latest.current = { draft, onDraftChange };
+  const attach = async (files: readonly File[]) => {
+    setRefused(null);
+    setAdding((count) => count + files.length);
+    for (const file of files) {
+      try {
+        const small = await shrinkImage(file, LANE_FILE_MAX_BYTES);
+        if (small === null) throw new LocalizedError((c) => c.details.lane.conversation.attachTooLarge(LANE_FILE_MAX_BYTES / 1024));
+        const path = await sendLaneFile(laneKey, small);
+        const written = latest.current.draft.trimEnd();
+        const next = `${written}${written === "" ? "" : "\n"}${path}\n`;
+        latest.current.draft = next;
+        latest.current.onDraftChange(next);
+      } catch (error) {
+        setRefused({ name: file.name, error: error instanceof Error ? error : new Error(String(error)) });
+      } finally {
+        setAdding((count) => count - 1);
+      }
+    }
+  };
+  const takesFiles = lane.direct === true;
 
   if (question !== undefined) {
     // Keyed by the prompt, so that what became of an answer to one prompt says nothing of the next.
@@ -101,7 +140,40 @@ export function Composer({
         ref={box}
         className="relative flex items-end gap-1 rounded-2xl border border-input bg-background p-1 focus-within:border-ring"
       >
+        {takesFiles && (
+          <>
+            <input
+              ref={picker}
+              type="file"
+              multiple
+              hidden
+              aria-label={t.attach}
+              onChange={(event) => {
+                void attach([...(event.currentTarget.files ?? [])]);
+                event.currentTarget.value = "";
+              }}
+            />
+            <IconButton
+              variant="ghost"
+              size="sm"
+              className="shrink-0 pointer-coarse:min-h-11 pointer-coarse:min-w-11"
+              label={t.attach}
+              icon={<Plus />}
+              changesData
+              onClick={() => picker.current?.click()}
+            />
+          </>
+        )}
         <ChatComposerInput
+          handleRef={input}
+          onFiles={
+            takesFiles
+              ? (files) => {
+                  const at = new Date();
+                  void attach(files.map((file) => namedPaste(file, at)));
+                }
+              : undefined
+          }
           label={t.message(laneKey)}
           placeholder={closed ? t.continuePlaceholder : t.placeholder}
           triggers={triggers}
@@ -140,6 +212,16 @@ export function Composer({
           onClick={send}
         />
       </div>
+      {adding > 0 && (
+        <div className="px-1 pt-1">
+          <Progress>{t.attaching}</Progress>
+        </div>
+      )}
+      {refused !== null && (
+        <p role="alert" className="px-1 pt-1 text-xs break-words-keep wrap-anywhere text-destructive">
+          {t.attachFailed(refused.name, errorMessage(refused.error, m))}
+        </p>
+      )}
       {tooLong ? (
         <p role="status" className="px-1 pt-1 text-xs break-words-keep text-destructive">
           {t.tooLong(text.length, LANE_SEND_TEXT_MAX)}
@@ -175,4 +257,11 @@ export type OpenLane = {
   /** The texts sent from the composer, kept with `draft` (`useLaneSends`); the conversation keeps its own without. */
   sends?: LaneSends;
   onShowTerminal: () => void;
+  /**
+   * Whether the owner opened the lane in a workspace to work without a task (`SupervisorLane.workspace`): it takes
+   * files here, and rests until its owner writes.
+   */
+  direct?: boolean;
+  /** Whether the composer takes the focus as it first shows, as for a lane the owner just opened. */
+  focusComposer?: boolean;
 };

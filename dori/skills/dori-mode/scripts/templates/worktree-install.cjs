@@ -35,7 +35,9 @@ function setup() {
     // Keep the reason, not pages of progress that would fill job.run's bounded reply.
     const result = spawnSync(argv[0], argv.slice(1), { cwd, encoding: "utf8", maxBuffer: 16 * 1024 * 1024 });
     if (result.status !== 0) {
-      const why = result.error?.message || (result.stderr || result.stdout || "").trim().slice(-2400);
+      // npm says why first and closes with its usage text; bun says why last.
+      const output = (result.stderr || result.stdout || "").trim();
+      const why = result.error?.message || (output.length > 2400 ? `${output.slice(0, 1200)}\n...\n${output.slice(-1200)}` : output);
       throw new Error(`${dir}: ${command} (${result.signal || `exit ${result.status}`}): ${why || "no output"}`);
     }
   }

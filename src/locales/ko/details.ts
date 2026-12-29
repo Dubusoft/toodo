@@ -192,6 +192,8 @@ export const details: Partial<Messages["details"]> = {
       "이 레인은 닫혔습니다. 레인의 대화와 마지막으로 보고한 워크플로는 계속 볼 수 있습니다. 여기에 메시지를 보내면 새 레인이 이어서 일합니다.",
     closedConversationNote:
       "이 레인은 닫혔습니다. 레인의 대화는 계속 볼 수 있습니다. 여기에 메시지를 보내면 새 레인이 이어서 일합니다.",
+    closedDirectNote:
+      "이 레인은 닫혔습니다. 대화는 계속 볼 수 있고 작업 폴더도 남아 있습니다. 더 일하려면 워크스페이스에서 새 레인을 여세요.",
     preparing: "이 태스크의 레인을 시작하는 중...",
     preparingHint: "레인이 작업을 시작하면 여기서 터미널이 열립니다.",
     preparingMoveHint: "레인이 시작되면 Agents에서 레인 화면과 터미널이 열립니다.",
@@ -240,6 +242,7 @@ export const details: Partial<Messages["details"]> = {
       emptyOpening: "레인을 여는 중이에요...",
       emptyWorking: "레인이 작업 중이에요. 메시지가 오면 여기에 보여요.",
       emptyClosed: "메시지가 없습니다.",
+      emptyDirect: "에이전트가 준비됐습니다. 할 일을 적어 보내세요.",
       unsupported: "이 레인의 러너는 아직 대화를 보여 줄 수 없습니다.",
       failed: (reason) => `대화를 읽지 못했습니다: ${reason}`,
       slow: "대화를 읽는 데 시간이 너무 오래 걸렸습니다. 잠시 후 다시 시도해 주세요.",
@@ -263,6 +266,10 @@ export const details: Partial<Messages["details"]> = {
       thinking: (duration) => `생각 중… ${duration}`,
       message: (key) => `${key}에 보낼 메시지`,
       placeholder: "레인에 메시지 보내기",
+      attach: "파일 첨부",
+      attaching: "파일을 추가하는 중...",
+      attachFailed: (name, reason) => `${name} 파일을 추가하지 못했습니다: ${reason}`,
+      attachTooLarge: (kb) => `파일은 ${kb}KB까지 보낼 수 있습니다. 이미지는 자동으로 줄여 보내며, 다른 파일은 나누거나 줄여 주세요.`,
       continuePlaceholder: "새 레인에서 이어서 일하기",
       startingNewLane: "새 레인을 시작하는 중...",
       sentToNewLane: "보낸 레인:",
@@ -271,7 +278,7 @@ export const details: Partial<Messages["details"]> = {
       continuedIn: "이어서 일하는 레인:",
       notContinued: {
         "no-session": () => "보내지 못했습니다: 이 레인에는 이어받을 대화가 남아 있지 않습니다. 채팅에서 Dori에게 새 작업을 맡겨 주세요.",
-        manual: () => "보내지 못했습니다: 직접 연 레인은 이어받을 수 없습니다. 태스크를 다시 시작하거나 채팅에서 Dori에게 맡겨 주세요.",
+        manual: () => "보내지 못했습니다: 직접 연 레인은 이어받을 수 없습니다. 새 레인을 열거나 태스크를 다시 시작하거나 채팅에서 Dori에게 맡겨 주세요.",
         "runner-away": () => "보내지 못했습니다: 이 레인이 실행된 머신이 연결되어 있지 않습니다. 그 머신의 Dori 러너를 다시 켠 뒤 다시 시도하세요.",
         "runner-outdated": () => "보내지 못했습니다: 이 레인이 실행된 머신의 Dori가 오래된 버전입니다. 업데이트한 뒤 다시 시도하세요.",
         "no-slot": () => "보내지 못했습니다: 이 레인이 실행된 머신에 새 레인을 띄울 자리가 없습니다. 그 머신의 레인이 끝난 뒤 다시 시도하세요.",

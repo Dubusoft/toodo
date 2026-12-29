@@ -176,6 +176,10 @@ or resumes the task. When the lead objects that the lane isn't done, or the owne
 the lane after its done claim, Dori returns the task to `in_progress` with `pause_task`
 then `resume_task`, because `in_review` can't go straight back to `in_progress`.
 
+The owner can also work with an agent without a task: Open lane, in a workspace or on the Agents page, opens a Dori lane
+there with its folder prepared. The owner writes to it in its conversation and ends it with End lane; no task is created
+or changed.
+
 ### 6. Complete
 
 Once the work shipped and its criteria hold, the executor checks the `manual` criteria
