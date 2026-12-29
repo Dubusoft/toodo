@@ -198,12 +198,13 @@ test("a tool entry carries a one-line title from its call's descriptive argument
     titled("edit", { file_path: "/elsewhere/b.ts", summary: "  " }),
     titled("bash", { command: "x".repeat(LANE_CONVERSATION_TITLE_MAX + 10) }),
     titled("ask", { questions: [SECRET_ARGUMENT] }),
+    titled("ask_user_question", { questions: [{ question: "A or B?", options: [{ label: SECRET_ARGUMENT }] }, { question: "When?" }] }),
     { type: "toolCall", id: "bare", name: "bare" },
   ), tool("files")];
   const result = sanitizeConversation(items, false, null, new Set(), { cwd: "/repo" });
   expect(result.entries.map((e) => e.kind === "tool" ? e.title : e.kind)).toEqual([
     "Reading the files", "done Ship it", "view", "src/a.ts", "/elsewhere/b.ts", "x".repeat(LANE_CONVERSATION_TITLE_MAX),
-    undefined, undefined,
+    undefined, "A or B? / When?", undefined,
   ]);
   expect(result.entries[0]).toMatchObject({ title: "Reading the files", output: "files" });
   expect(JSON.stringify(result)).not.toContain(SECRET_ARGUMENT);
@@ -260,6 +261,12 @@ test("the lane's launch prompt gives no entry, whatever omo expanded around it, 
   expect(result.entries.map((e) => e.kind === "user" ? e.text : e.kind)).toEqual(["assistant", "tool", "[LEAD] check the tests", "please hurry"]);
   expect(isLaneLaunchPrompt(expanded)).toBe(true);
   expect(isLaneLaunchPrompt("Read and execute the lane brief at x")).toBe(false);
+});
+
+test("a message that calls a skill gives what the user wrote, not the skill's text before it", () => {
+  const called = `The user explicitly invoked the "review" skill. Follow the instructions.\n\n<skill-instruction name="review">\n${"step ".repeat(2_000)}\n</skill-instruction>\n\n<user-request>\nCheck the login form\n</user-request>`;
+  expect(called.length).toBeGreaterThan(LANE_CONVERSATION_TEXT_MAX);
+  expect(sanitizeConversation([user(called)], false, null).entries).toMatchObject([{ kind: "user", text: "Check the login form" }]);
 });
 
 test("an item keeps its id in two overlapping windows, and identical items in one window get distinct ids", () => {
