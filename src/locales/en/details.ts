@@ -186,8 +186,10 @@ export const details = {
     statusAge: (age: string) => `Status as of ${age} ago`,
     gone: "This lane is no longer open.",
     // Above a closed lane's view: one with the workflow it saved as it closed, and one with its conversation alone.
-    closedNote: "This lane is closed. You can still see the workflow it last reported and read its conversation.",
-    closedConversationNote: "This lane is closed. You can still read its conversation.",
+    closedNote:
+      "This lane is closed. You can still see the workflow it last reported and read its conversation. A message here starts a new lane that continues its work.",
+    closedConversationNote:
+      "This lane is closed. You can still read its conversation. A message here starts a new lane that continues its work.",
     preparing: "Starting a lane for this task...",
     preparingHint: "Its terminal opens here once the lane is working.",
     /** The hint in a task's details, which move to the lane's screen. */
@@ -258,6 +260,25 @@ export const details = {
       thinking: (duration: string) => `Thinking… ${duration}`,
       message: (key: string) => `Message to ${key}`,
       placeholder: "Message the lane",
+      // A closed lane's composer, whose message starts the lane that continues it.
+      continuePlaceholder: "Continue this work in a new lane",
+      // Under a text sent from a closed lane: while the new lane starts, and before a button that opens it.
+      startingNewLane: "Starting a new lane...",
+      sentToNewLane: "Sent to",
+      openLane: (key: string) => `Open ${key}`,
+      // Over the conversation, each before a button that opens the lane: the one this lane continues, and the one that
+      // continues it.
+      continues: "Continues",
+      continuedIn: "Continued in",
+      // Why a closed lane was not continued, and what to do next.
+      notContinued: {
+        "no-session": () => "Not sent: this lane left no conversation to continue. Ask Dori in the chat to start new work.",
+        manual: () => "Not sent: you opened this lane yourself, so it cannot be continued. Start its task again, or ask Dori in the chat.",
+        "runner-away": () => "Not sent: the machine this lane ran on is not connected. Bring its Dori runner back, then retry.",
+        "runner-outdated": () => "Not sent: Dori on the machine this lane ran on is too old. Update it, then retry.",
+        "no-slot": () => "Not sent: the machine this lane ran on has no room for another lane now. Retry once a lane there finishes.",
+        "start-failed": (reason: string) => `The new lane did not start. Your message is kept: retry to start it again. (${reason})`,
+      },
       send: "Send",
       systemMessage: "System message",
       sending: "Sending",

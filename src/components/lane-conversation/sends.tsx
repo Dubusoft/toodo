@@ -1,5 +1,6 @@
 import { useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
+import { ArrowRight } from "lucide-react";
 import { ChatMessage, ChatMessageBubble, ChatMessageMetadata } from "@astryxdesign/core/Chat";
 import { breakAtHyphens } from "@/components/break-at-hyphens";
 import { Button } from "@/components/button";
@@ -10,9 +11,16 @@ import {
   type SentText,
   type SentTextsChange,
 } from "@/components/lane-conversation/outbox";
+import { type TaskId } from "@/lib/bindings";
 import { errorMessage } from "@/lib/error-messages";
 import { useMessages } from "@/lib/i18n";
-import { type LaneConversationEntry } from "@/lib/lane-conversation";
+import {
+  type LaneContinuation,
+  type LaneContinueRefusal,
+  type LaneConversationEntry,
+  type LaneConversationReply,
+} from "@/lib/lane-conversation";
+import { showLaneScreen } from "@/lib/lane-screen";
 import { randomId } from "@/lib/random-id";
 import { sendLaneMessage } from "@/web/lane-conversation";
 
@@ -44,7 +52,14 @@ export type LaneSends = {
   readonly see: (ids: readonly string[]) => void;
   /** Drops the sent texts the lane's copies replaced, each key with its copy's id, counting the copies as seen. */
   readonly replace: (copies: ReadonlyMap<number, string>) => void;
+  /** Settles the texts that wait for the lane that continues this closed one as that lane started or did not. */
+  readonly continued: (lane: LaneContinuation) => void;
 };
+
+const CONTINUE_REFUSALS: ReadonlySet<string> = new Set<LaneContinueRefusal>([
+  "no-session", "manual", "runner-away", "runner-outdated", "no-slot", "start-failed",
+]);
+const isContinueRefusal = (code: string): code is LaneContinueRefusal => CONTINUE_REFUSALS.has(code);
 
 /**
  * The texts the owner sent lane `laneKey` from its conversation whose copy has not replaced them yet, kept by whoever
@@ -72,24 +87,44 @@ export function useLaneSends(laneKey: string): LaneSends {
     changeKeptTexts(laneKey, change);
     show(change);
   };
-  const settle = (clientId: string, delivery: Sent["delivery"]) =>
-    update((current) => current.map((message) => (message.clientId === clientId ? { ...message, delivery } : message)));
+  const settle = (clientId: string, delivery: Sent["delivery"], to?: string) =>
+    update((current) =>
+      current.map((message) =>
+        message.clientId === clientId ? { ...message, delivery, ...(to === undefined ? {} : { laneKey: to }) } : message,
+      ),
+    );
+  // The closed lane's read says from now on that the new lane starts, so that a failure it read of an earlier start is
+  // not taken for this one's; its reads then follow the start (`LaneConversation`).
+  const startsIn = async (to: string) => {
+    const queryKey = ["lane-conversation", laneKey, "closed"];
+    await queryClient.cancelQueries({ queryKey, exact: true });
+    queryClient.setQueryData<LaneConversationReply>(
+      queryKey,
+      (reply) => reply && { ...reply, links: { ...reply.links, continuedIn: { laneKey: to, state: "starting" } } },
+    );
+    void queryClient.refetchQueries({ queryKey, exact: true, type: "active" });
+  };
   const deliveries = useRef<Promise<void>>(Promise.resolve());
   const deliver = (clientId: string, text: string) => {
     deliveries.current = deliveries.current.then(async () => {
       let delivery: Sent["delivery"];
+      let to: string | undefined;
       try {
         const reply = await sendLaneMessage(laneKey, text, clientId);
         delivery = reply.ok
           ? reply.delivery
           : reply.code === "asking" || reply.code === "takeover"
             ? { code: reply.code }
-            : { code: "failed", reason: reply.error };
+            : isContinueRefusal(reply.code)
+              ? { code: "not-continued", why: reply.code, reason: reply.error }
+              : { code: "failed", reason: reply.error };
+        if (reply.ok) to = reply.laneKey;
+        if (reply.ok && reply.delivery === "starting" && to !== undefined) await startsIn(to);
       } catch (error) {
         delivery = { code: "failed", reason: errorMessage(error instanceof Error ? error : new Error(String(error)), m) };
       }
-      settle(clientId, delivery);
-      if (typeof delivery !== "object") {
+      settle(clientId, delivery, to);
+      if (typeof delivery !== "object" && to === undefined) {
         void queryClient.refetchQueries({ queryKey: ["lane-conversation", laneKey], exact: true, type: "active" });
       }
     });
@@ -118,6 +153,11 @@ export function useLaneSends(laneKey: string): LaneSends {
           .map((message) => ({ ...message, seen: new Set([...message.seen, ...copies.values()]) })),
       );
     },
+    continued: ({ state, code = "start-failed", error = "" }) => {
+      if (state === "starting" || !texts.some((message) => message.delivery === "starting")) return;
+      const delivery: Sent["delivery"] = state === "started" ? "delivered" : { code: "not-continued", why: code, reason: error };
+      update((current) => current.map((message) => (message.delivery === "starting" ? { ...message, delivery } : message)));
+    },
   };
 }
 
@@ -125,9 +165,20 @@ export function useLaneSends(laneKey: string): LaneSends {
  * A text the owner sent, in the same muted bubble as the lane's copy of it that replaces it, so that it does not change
  * colour then. It shows as soon as it is sent and says it is sending until the copy comes, and that it is not confirmed
  * when it is not known whether the lane took it. One the lane refused or that did not reach it says why. Both offer a
- * retry that sends it again (`onRetry`), which types nothing twice.
+ * retry that sends it again (`onRetry`), which types nothing twice. A text sent from a closed lane says that a new lane
+ * starts for it, then which lane took it (`laneKey`), with a button that opens that lane.
  */
-export function SentMessage({ text, delivery, onRetry }: { text: string; delivery: Sent["delivery"]; onRetry: () => void }) {
+export function SentMessage({
+  text,
+  delivery,
+  laneKey,
+  onRetry,
+}: {
+  text: string;
+  delivery: Sent["delivery"];
+  laneKey?: string;
+  onRetry: () => void;
+}) {
   const m = useMessages();
   const t = m.details.lane.conversation;
   const refusal = typeof delivery === "object" ? delivery : null;
@@ -147,13 +198,19 @@ export function SentMessage({ text, delivery, onRetry }: { text: string; deliver
         className="bg-muted"
         metadata={
           <ChatMessageMetadata
-            status={refusal === null ? undefined : "error"}
             footer={
               refusal === null ? (
                 delivery === "unconfirmed" ? (
                   <span className="flex flex-wrap items-center gap-1">
                     {t.notConfirmed}
                     {retry}
+                  </span>
+                ) : delivery === "starting" ? (
+                  t.startingNewLane
+                ) : delivery === "delivered" && laneKey !== undefined ? (
+                  <span className="flex flex-wrap items-center gap-1">
+                    {t.sentToNewLane}
+                    <OpenLaneButton laneKey={laneKey} />
                   </span>
                 ) : (
                   t.sending
@@ -164,6 +221,8 @@ export function SentMessage({ text, delivery, onRetry }: { text: string; deliver
                     {breakAtHyphens(
                       refusal.code === "failed"
                         ? t.sendFailed(refusal.reason)
+                        : refusal.code === "not-continued"
+                          ? t.notContinued[refusal.why](refusal.reason)
                         : refusal.code === "takeover"
                           ? t.sendTakeover
                           : t.sendAsking,
@@ -179,5 +238,22 @@ export function SentMessage({ text, delivery, onRetry }: { text: string; deliver
         <span className="whitespace-pre-wrap break-words-keep">{breakAtHyphens(text)}</span>
       </ChatMessageBubble>
     </ChatMessage>
+  );
+}
+
+/** A button that opens lane `laneKey`'s screen, which `task` heads until the Dori status lists the lane. */
+export function OpenLaneButton({ laneKey, task = null }: { laneKey: string; task?: TaskId | null }) {
+  const t = useMessages().details.lane.conversation;
+  return (
+    <Button
+      variant="ghost"
+      size="sm"
+      className="max-md:min-h-11"
+      label={t.openLane(laneKey)}
+      icon={<ArrowRight />}
+      onClick={() => showLaneScreen({ laneKey, task, start: false })}
+    >
+      {breakAtHyphens(laneKey)}
+    </Button>
   );
 }

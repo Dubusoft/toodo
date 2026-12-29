@@ -300,7 +300,8 @@ type NoPrClose = Pick<CloseOptions, "notAdopted" | "reported">;
  * attempt and every Done signal that does not hold is a `pr` signal with no PR from its branch (a lane that opened a PR
  * settles on that PR): with the `not-adopted.md` its claim installed, it investigated and adopted no change, so it closes
  * not adopted; else with its installed `report.md`, it finished work whose deliverable is no PR, so it closes on that
- * report and its task is completed. Undefined with neither file.
+ * report and its task is completed. A lane that continues a closed one closes the same way, with no task of its own to
+ * finish. Undefined with neither file.
  */
 export const noPrClose = async (deps: FlowDeps, lane: Lane, checks: readonly Check[]): Promise<NoPrClose | undefined> => {
   const failing = checks.filter((c) => !c.ok);
@@ -309,7 +310,7 @@ export const noPrClose = async (deps: FlowDeps, lane: Lane, checks: readonly Che
   const report = laneReportFile(deps.config.stateDir, lane.key);
   const close: NoPrClose | undefined = existsSync(conclusion) ? { notAdopted: { conclusion } } : existsSync(report) ? { reported: { report } } : undefined;
   if (!close) return undefined;
-  return taskLane(lane) || (await withOperations(deps, async (store) => laneAttempt(store, lane.key) !== undefined)) ? close : undefined;
+  return taskLane(lane) || lane.continues !== undefined || (await withOperations(deps, async (store) => laneAttempt(store, lane.key) !== undefined)) ? close : undefined;
 };
 
 /** The path a closed lane's receipt records under `field.key` (`notAdopted.conclusion`, `reported.report`), else undefined. */

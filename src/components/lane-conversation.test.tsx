@@ -7,10 +7,12 @@ import { DECISION_TEXT_MAX } from "@/components/chat/decision-panel";
 import { LaneConversation, suggestedEntries, thinkingDuration } from "@/components/lane-conversation";
 import type { ChatFormAnswer, ChatMessage, ChatThread, ChatView, TaskId } from "@/lib/bindings";
 import {
+  LANE_CONTINUE_POLL_MS,
   LANE_CONVERSATION_IDLE_POLL_MS,
   LANE_CONVERSATION_WORKING_POLL_MS,
   LANE_SEND_TEXT_MAX,
   type LaneAnswerReply,
+  type LaneContinuation,
   type LaneConversationEntry,
   type LaneConversationReply,
   type LaneDirEntry,
@@ -18,6 +20,7 @@ import {
   type LaneSendReply,
   type LaneSessionStatus,
 } from "@/lib/lane-conversation";
+import { listenForLaneScreen, settleLaneScreenRequest } from "@/lib/lane-screen";
 import type { SupervisorLaneQuestion } from "@/lib/supervisor-status";
 import { en } from "@/locales/en";
 
@@ -198,7 +201,10 @@ function watchIntersections(): { see: () => void } {
 function answerSends(...replies: (LaneSendReply | Promise<LaneSendReply>)[]): { text: string; clientId: string }[] {
   const sends: { text: string; clientId: string }[] = [];
   const other = globalThis.fetch;
-  const refused = { asking: 409, takeover: 409, "not-found": 404, unavailable: 503, invalid: 400 } as const;
+  const refused = {
+    asking: 409, takeover: 409, "not-found": 404, unavailable: 503, invalid: 400,
+    "no-session": 409, manual: 409, "no-slot": 409, "runner-away": 503, "runner-outdated": 503, "start-failed": 503,
+  } as const;
   vi.stubGlobal(
     "fetch",
     vi.fn(async (path: string, init?: RequestInit) => {
@@ -314,7 +320,7 @@ function renderConversation({
   return { queryClient, unmount: rendered.unmount, relist: (status: Listed) => rendered.rerender(tab(status)) };
 }
 
-/** Shows lane ap-7-1's conversation as a closed lane's view does, read only, with the task's `thread`, if any. */
+/** Shows lane ap-7-1's conversation as a closed lane's view does, with the task's `thread`, if any. */
 function renderClosedConversation(
   thread?: ChatThread,
   queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } }),
@@ -325,6 +331,23 @@ function renderClosedConversation(
     </QueryClientProvider>,
   );
 }
+
+/** The composer's input under the closed lane's conversation, which has no `@` menu. */
+const closedInput = () => screen.getByRole("textbox", { name: t.message("ap-7-1") });
+
+/** Types `text` into the closed lane's composer and sends it. */
+function sendFromClosed(text: string) {
+  const input = closedInput();
+  input.textContent = text;
+  fireEvent.input(input);
+  fireEvent.click(screen.getByRole("button", { name: t.send }));
+}
+
+/** `reply` with the lane that continues the lane it read. */
+const continuedBy = (reply: LaneConversationReply, continuedIn: LaneContinuation): LaneConversationReply => ({
+  ...reply,
+  links: { continuedIn },
+});
 
 /** The composer's input under lane ap-7-1's conversation, a combobox for its `@` menu. */
 const composerInput = () => screen.getByRole("combobox", { name: t.message("ap-7-1") });
@@ -2126,7 +2149,7 @@ describe("LaneConversation", () => {
     expect(reads).toEqual([`${PATH}?after=0&outputs=ask`]);
   });
 
-  it("reads a closed lane's conversation once, with no version to follow, showing nothing in it working and no composer", async () => {
+  it("reads a closed lane's conversation once, with no version to follow, showing nothing in it working", async () => {
     // Only the poll's interval is fake, so that a poll would read the conversation again.
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
     // omo last recorded the session running: the lane closed while its bash call ran.
@@ -2136,12 +2159,86 @@ describe("LaneConversation", () => {
     expect(await within(conversation).findByText(brief.text)).toBeVisible();
     expect(within(conversation).getByText("bash").closest("p")).toHaveTextContent(`${t.tool} bash ${t.toolNoResult}`);
     expect(within(conversation).queryByText(t.working)).toBeNull();
-    expect(screen.queryByRole("combobox")).toBeNull();
-    expect(screen.queryByRole("button", { name: t.send })).toBeNull();
     expect(reads).toEqual([ALL]);
 
     await act(() => vi.advanceTimersByTimeAsync(LANE_CONVERSATION_IDLE_POLL_MS));
     expect(reads).toEqual([ALL]);
+  });
+
+  it("says that a new lane starts for a text to a closed lane, then opens the lane that took it", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const starting = continuedBy(windowOf(brief), { laneKey: "ap-7-1-c1", state: "starting" });
+    // Each send reads the conversation again, then the poll does.
+    const reads = serve(windowOf(brief), starting, starting, continuedBy(windowOf(brief), { laneKey: "ap-7-1-c1", state: "started" }));
+    const sends = answerSends({ ok: true, delivery: "starting", laneKey: "ap-7-1-c1" }, { ok: true, delivery: "starting", laneKey: "ap-7-1-c1" });
+    renderClosedConversation();
+    expect(await screen.findByText(brief.text)).toBeVisible();
+    sendFromClosed("Why did it fail?");
+    sendFromClosed("And fix it.");
+    expect(closedInput()).toHaveTextContent("");
+    await waitFor(() => expect(sends).toEqual([sentAs("Why did it fail?"), sentAs("And fix it.")]));
+    await waitFor(() => expect(screen.getAllByText(t.startingNewLane)).toHaveLength(3));
+
+    await act(() => vi.advanceTimersByTimeAsync(LANE_CONTINUE_POLL_MS));
+    await waitFor(() => expect(screen.getAllByText(t.sentToNewLane)).toHaveLength(2));
+    expect(screen.queryByText(t.startingNewLane)).toBeNull();
+    expect(localStorage.getItem("toodo-lane-outbox:ap-7-1")).toBeNull();
+    const settled = reads.length;
+    await act(() => vi.advanceTimersByTimeAsync(LANE_CONTINUE_POLL_MS * 3));
+    expect(reads).toHaveLength(settled);
+
+    const opened: string[] = [];
+    const stop = listenForLaneScreen((request) => opened.push(request.laneKey));
+    for (const button of screen.getAllByRole("button", { name: t.openLane("ap-7-1-c1") })) fireEvent.click(button);
+    stop();
+    settleLaneScreenRequest("ap-7-1-c1");
+    expect(opened).toEqual(["ap-7-1-c1", "ap-7-1-c1", "ap-7-1-c1"]);
+  });
+
+  it("keeps a text a closed lane cannot take, with why and what to do, and sends the same one on Retry", async () => {
+    serve(windowOf(brief));
+    const sends = answerSends(
+      { ok: false, code: "no-slot", error: "HOLD panes 20/20" },
+      { ok: true, delivery: "delivered", laneKey: "ap-7-1-c1" },
+    );
+    const { unmount } = renderClosedConversation();
+    expect(await screen.findByText(brief.text)).toBeVisible();
+    sendFromClosed("Go on");
+    expect(await screen.findByRole("alert")).toHaveTextContent(t.notContinued["no-slot"]());
+    unmount();
+
+    renderClosedConversation();
+    expect(await screen.findByText("Go on")).toBeVisible();
+    expect(screen.getByRole("alert")).toHaveTextContent(t.notContinued["no-slot"]());
+    fireEvent.click(screen.getByRole("button", { name: en.common.retry }));
+    expect(await screen.findByText(t.sentToNewLane)).toBeVisible();
+    expect(sends[1]).toEqual(sends[0]);
+  });
+
+  it("says why the new lane did not start, and that a retry of the text starts it again", async () => {
+    const failed: LaneContinuation = { laneKey: "ap-7-1-c1", state: "failed", code: "start-failed", error: "no checkout" };
+    serve(windowOf(brief), continuedBy(windowOf(brief), failed), continuedBy(windowOf(brief), { laneKey: "ap-7-1-c1", state: "starting" }));
+    const sends = answerSends({ ok: true, delivery: "starting", laneKey: "ap-7-1-c1" }, { ok: true, delivery: "starting", laneKey: "ap-7-1-c1" });
+    renderClosedConversation();
+    expect(await screen.findByText(brief.text)).toBeVisible();
+    sendFromClosed("Go on");
+    expect(await screen.findByRole("alert")).toHaveTextContent(t.notContinued["start-failed"]("no checkout"));
+    fireEvent.click(screen.getByRole("button", { name: en.common.retry }));
+    await waitFor(() => expect(screen.getAllByText(t.startingNewLane)).toHaveLength(2));
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(sends[1]).toEqual(sends[0]);
+  });
+
+  it("opens the closed lane an open one continues", async () => {
+    serve({ ...windowOf(brief), links: { continues: "ap-6-9" } });
+    renderConversation();
+    const opened: string[] = [];
+    const stop = listenForLaneScreen((request) => opened.push(request.laneKey));
+    fireEvent.click(await screen.findByRole("button", { name: t.openLane("ap-6-9") }));
+    stop();
+    settleLaneScreenRequest("ap-6-9");
+    expect(screen.getByText(t.continues)).toBeVisible();
+    expect(opened).toEqual(["ap-6-9"]);
   });
 
   it("says muted why a closed lane's conversation could not be read, and reads it again only on Retry", async () => {
@@ -2311,18 +2408,15 @@ describe("LaneConversation with the task's thread", () => {
     expect(composerInput()).toBeVisible();
   });
 
-  it("never offers a composer on a closed lane, even when its thread takes messages", async () => {
+  it("sends a closed lane's text to the lane that continues it, never to its thread", async () => {
     serve(windowOf(brief));
     const sent = serveThread([report(1, "Lane ap-7-1 started.", 20), decision]);
-    const { unmount } = renderClosedConversation(taskThread());
+    const sends = answerSends({ ok: true, delivery: "starting", laneKey: "ap-7-1-c1" });
+    renderClosedConversation(taskThread());
     expect(await screen.findByText(decision.body)).toBeVisible();
-    expect(screen.queryByRole("combobox")).toBeNull();
+    sendFromClosed("Go on");
+    await waitFor(() => expect(sends).toEqual([sentAs("Go on")]));
     expect(sent.map((call) => call.name)).not.toContain("send_chat_message");
-    unmount();
-
-    renderClosedConversation(taskThread({ status: "closed" }));
-    expect(await screen.findByText(decision.body)).toBeVisible();
-    expect(screen.queryByRole("combobox")).toBeNull();
   });
 
   it("offers Retry under a thread's card when a closed lane's read was refused", async () => {
@@ -2587,7 +2681,7 @@ describe("LaneConversation with the task's thread", () => {
     expect(await screen.findByText(decisionCard.body)).toBeVisible();
     expect(screen.getByRole("radio", { name: /^2\. Redis$/ })).toBeChecked();
     for (const radio of screen.getAllByRole("radio")) expect(radio).toBeDisabled();
-    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(screen.getAllByRole("textbox")).toEqual([closedInput()]);
     expect(screen.queryByRole("button", { name: t.answer })).toBeNull();
   });
 

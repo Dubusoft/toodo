@@ -41,6 +41,8 @@ export const LANE_CONVERSATION_WAIT_MS = 20_000;
 export const LANE_CONVERSATION_WORKING_POLL_MS = 1_000;
 /** How often the app reads it while the tab shows a lane that does not work. */
 export const LANE_CONVERSATION_IDLE_POLL_MS = 7_000;
+/** How often the app reads a closed lane's conversation while the lane that continues it starts. */
+export const LANE_CONTINUE_POLL_MS = 2_000;
 
 /** The longest text one entry carries, in characters; a longer one is cut and marked `truncated`. */
 export const LANE_CONVERSATION_TEXT_MAX = 8_000;
@@ -148,6 +150,12 @@ export type LaneConversation = {
    * outputs on demand: the list stands in an output, which the entries then leave out. Absent when they show none.
    */
   readonly todos?: readonly LaneTodoPhase[];
+  /**
+   * The closed session a new lane can fork on the runner's machine, and the `tokens` of context it ended with, where
+   * its file says so. Only the supervisor asks for it, before it continues a closed lane; absent when omo cannot fork
+   * it, and never in an answer to the app.
+   */
+  readonly fork?: { readonly session: string; readonly tokens?: number };
   /** The omo session's state when it was read (`running`, `idle`, ...); `null` when omo did not say. */
   readonly state: string | null;
 };
@@ -227,17 +235,41 @@ export const LANE_CONVERSATION_FAILED_CALLS_MAX = 500;
  * The Worker's answer. `not-found`: no open lane has the key. `unsupported`: the lane's runner is not connected or
  * cannot read conversations (an older runner). `slow`: the lane's runner could not read the session in time (a read
  * that timed out); trying again may succeed. `unavailable`: the read failed (no omo session in the lane's pane, an
- * omo error); `error` says why.
+ * omo error); `error` says why. `links` names the lanes this one continues and is continued by, when there are any;
+ * absent from an older supervisor.
  */
 export type LaneConversationReply =
-  | { readonly ok: true; readonly conversation: LaneConversation }
-  | { readonly ok: false; readonly code: "not-found" | "unsupported" | "slow" | "unavailable"; readonly error: string };
+  | { readonly ok: true; readonly conversation: LaneConversation; readonly links?: LaneLinks }
+  | {
+      readonly ok: false; readonly code: "not-found" | "unsupported" | "slow" | "unavailable"; readonly error: string;
+      readonly links?: LaneLinks;
+    };
+
+/**
+ * Why a closed lane could not be continued. `no-session`: it left no session or conversation to go on from. `manual`:
+ * the owner opened it by hand. `runner-away`: its machine's runner is not connected. `runner-outdated`: that runner is
+ * too old. `no-slot`: that machine has no room for another lane now. `start-failed`: the new lane did not start.
+ */
+export type LaneContinueRefusal = "no-session" | "manual" | "runner-away" | "runner-outdated" | "no-slot" | "start-failed";
+
+/** The lane that continues a closed one, from when it starts; `failed` with why when it did not start. */
+export type LaneContinuation = {
+  readonly laneKey: string;
+  readonly state: "starting" | "started" | "failed";
+  readonly code?: LaneContinueRefusal;
+  readonly error?: string;
+};
+
+/** The closed lane a lane continues (`continues`), and the newest of the lanes that continue it (`continuedIn`). */
+export type LaneLinks = { readonly continues?: string; readonly continuedIn?: LaneContinuation };
 
 // The owner's message to a lane: `POST /api/supervisor/lanes/<key>/messages` with the JSON body `{ text, clientId }`.
 // The core hands it to the host, the host to the supervisor Worker, which delivers it as `dori lane send` does
 // (`sendToLane`): typed once through the lane's runner, marked as the owner's, refused while the owner
 // holds the lane's web terminal or the lane shows a question prompt. A text the lane refuses is dropped, never typed
 // later unless it is sent again.
+// A text to a closed lane starts one new lane that continues it with the text as its first instruction (`starting`),
+// and texts sent meanwhile join it; once it is open they go to it. The answers name that lane (`laneKey`).
 // `clientId` names the text: sent again under it, after a lost answer or a restart, the text is never typed twice.
 
 /** The route of the owner's messages to lane `key`. */
@@ -254,11 +286,17 @@ export type LaneSendRequest = { readonly laneKey: string; readonly text: string;
  * or an attempt that a restart interrupted has no result yet and is finished by the supervisor.
  * `asking`: the lane shows a question or approval prompt, so nothing was typed. `takeover`: the owner holds the lane's
  * web terminal. `not-found`: no open lane has the key. `unavailable`: the delivery failed (the runner is away, the pane did
- * not take the text) or the supervisor cannot answer. `invalid`: the request was not a text to send.
+ * not take the text) or the supervisor cannot answer. `invalid`: the request was not a text to send. For a closed lane,
+ * `starting`: the text is kept and the lane that continues it starts; or why it cannot be continued
+ * (`LaneContinueRefusal`), with nothing kept.
  */
 export type LaneSendReply =
-  | { readonly ok: true; readonly delivery: "delivered" | "unconfirmed" }
-  | { readonly ok: false; readonly code: "asking" | "takeover" | "not-found" | "unavailable" | "invalid"; readonly error: string };
+  | { readonly ok: true; readonly delivery: "delivered" | "unconfirmed" | "starting"; readonly laneKey?: string }
+  | {
+      readonly ok: false;
+      readonly code: "asking" | "takeover" | "not-found" | "unavailable" | "invalid" | LaneContinueRefusal;
+      readonly error: string;
+    };
 
 // One folder of a lane's working folder (its worktree), for the composer's `@` mention of a file or folder:
 // `GET /api/supervisor/lanes/<key>/dir?path=<path>`. The core hands it to the host, the host to the supervisor Worker,

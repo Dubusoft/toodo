@@ -80,14 +80,17 @@ export type TaskLaunch = LaunchCommon & {
 };
 
 /**
- * A lane dori starts for its own work: a review lane (the review profile, an ordinary slot) or a CI merge lane. Its brief
- * is the file its generator wrote; it records the task it serves as `parentTask` and never starts or completes a task.
+ * A lane dori starts for its own work: a review lane (the review profile, an ordinary slot), a CI merge lane, or a lane
+ * that continues closed lane `continues` for the owner (lane-continue.ts). Its brief is the file its generator wrote;
+ * it records the task it serves as `parentTask` and never starts or completes a task.
  */
 export type InternalLaunch = LaunchCommon & {
   readonly kind: "internal";
-  readonly internal: "review" | "merge";
+  readonly internal: "review" | "merge" | "continue";
   readonly brief: string;
   readonly parentTask?: number;
+  /** The closed lane a `continue` lane goes on from, recorded as `continues`. */
+  readonly continues?: string;
 };
 
 /**
@@ -574,9 +577,9 @@ export const launchLane = async (deps: FlowDeps, input: LaunchInput, existing?: 
   const webManual = launchWebManual(input);
   if (webManual && !sandbox) throw new LaunchError(`LAUNCH_MANUAL_UNSANDBOXED ${input.key}: a web-manual lane runs only sandboxed (${choice.skipped ?? "no sandbox"})`);
   if (webManual && input.session !== undefined) throw new LaunchError(`LAUNCH_MANUAL_SESSION ${input.key}: a web-manual lane never resumes a saved session`);
-  // Checked again before the reservation: a task lane's session is a closed lane's (continuedSession), and a runner
+  // Checked again before the reservation: a new lane's session is a closed lane's (continuedSession), and a runner
   // that lost lane-session-fork-v1 since would put it on omo's confirm prompt in the new lane's directory.
-  if (input.kind === "task" && input.session !== undefined && !(await deps.ops.sessionForkSupported(input.machine))) {
+  if (input.kind !== "relaunch" && input.session !== undefined && !(await deps.ops.sessionForkSupported(input.machine))) {
     throw new LaunchError(`LAUNCH_CONTINUE_RUNNER_OUTDATED ${input.key}: runner ${machineRunner(input.machine)} is not connected or does not announce lane-session-fork-v1; launch without --continue-from`);
   }
   if (input.grants?.length && !sandbox) throw new LaunchError(`LAUNCH_GRANT_REFUSED ${input.key}: --grant needs a sandboxed lane (${choice.skipped ?? "no sandbox"})`);
@@ -601,6 +604,7 @@ export const launchLane = async (deps: FlowDeps, input: LaunchInput, existing?: 
     ...baseDraft(deps, input, dir, existing), autoClose: prepared.autoClose, ghIssue: prepared.ghIssue,
     ...(task !== undefined ? { task } : {}), ...(parentTask !== undefined ? { parentTask } : {}),
     ...(launchReview(input) ? { review: true as const } : {}),
+    ...(input.kind === "internal" && input.continues !== undefined ? { continues: input.continues } : {}),
     ...(input.kind === "manual" ? { webManual: true as const, manualRequest: input.manualRequest } : {}),
     ...(!existing ? { fileRun: prepared.files.run } : {}),
     reportVia: "cli" as const, // every lane reports through its runner; an old-footer lane moves onto dori report when recovery relaunches it

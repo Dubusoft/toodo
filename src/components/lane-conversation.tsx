@@ -36,7 +36,7 @@ import {
 } from "@/components/chat/decision-panel";
 import { ConversationMessage } from "@/components/chat/messages";
 import { Composer, type OpenLane } from "@/components/lane-conversation/composer";
-import { isCopyOf, type Sent, SentMessage, useLaneSends } from "@/components/lane-conversation/sends";
+import { isCopyOf, OpenLaneButton, type Sent, SentMessage, useLaneSends } from "@/components/lane-conversation/sends";
 import { LaneTodos } from "@/components/lane-conversation/todos";
 import { NEAR_END_PX, ToolCall, toolHeader, toolStatus } from "@/components/lane-conversation/tool-call";
 import { LaneSessionStatusLine } from "@/components/lane-session-status";
@@ -45,15 +45,18 @@ import {
   type ChatMessage as ThreadMessage,
   type ChatPlace,
   type ChatThread,
+  type TaskId,
 } from "@/lib/bindings";
 import { errorMessage } from "@/lib/error-messages";
 import { AstryxI18n, useI18n, useMessages } from "@/lib/i18n";
 import {
   LANE_CONVERSATION_IDLE_POLL_MS,
   LANE_CONVERSATION_WORKING_POLL_MS,
+  LANE_CONTINUE_POLL_MS,
   type LaneConversation as ConversationWindow,
   type LaneConversationEntry,
   type LaneConversationReply,
+  type LaneLinks,
 } from "@/lib/lane-conversation";
 import { laneTodos, type LaneTodoPhase } from "@/lib/lane-todos";
 import { chatMessages, useChat } from "@/lib/queries";
@@ -580,22 +583,25 @@ function RequestAnswer({ request, place }: { request: string; place: ChatPlace }
  * not shown as it was sent, wherever they sit (`isCopyOf`), and sending one reads the conversation again at once. The
  * composer's text, `draft`, is kept by the caller (`onDraftChange`), so that it outlives the tab; `asking`, `question`,
  * `takeover`, and `onShowTerminal` are the composer's (`Composer`).
- * A closed lane's conversation (`closed`) is read only, as the lane left it: it is read with no version to follow, and
- * once a read gave the conversation it is not read again. A refused or failed read is said muted rather than as an
- * alert, with Retry beside it, under a thread's cards too, and it is read again when the conversation shows again.
- * Nothing in it works any more (a call without a result got none, and no line says that the session works or its agent
- * thinks), and it has no composer. From the task's thread it shows only decisions, requests and their answers in time
- * order (`interleave`), in the lane's tone rather than the chat's (`inLane`): a card's text runs across the column as
- * its agent's does, under a line that names it a decision or a request, with its choices quiet until one is chosen; a
- * form shows its content inline, and Dori's decision card the decision dialog's question (`DecisionPanel`); a choice
- * shows as one muted line, as a tool call does, and another answer in the muted bubble of the owner's messages.
- * Cards take answers in place, a decision one in the owner's own words too while it takes answers: while the lane is
- * open or, in a closed lane, while its task's thread is still open (a follow-up card Dori opens after the done claim
- * waits there for the owner). A closed lane's decisions otherwise show their options read only. While the lane is
- * open, a request the thread waits on takes the owner's words under its card (`RequestAnswer`). A task number in a
- * card's text opens that task (`ShowTask`), as in the chat.
- * What it shows, with the offset of the entries before it, is kept in the query client, so that it survives leaving the
- * tab: a read the runner held may have answered a newer window with no such offset, which alone would not tell it.
+ * Over the entries, buttons open the lane this one continues and the lane that continues it (`LaneLinksLine`).
+ * A closed lane's conversation (`closed`) shows as the lane left it: it is read with no version to follow, and once a
+ * read gave the conversation it is not read again, except every `LANE_CONTINUE_POLL_MS` while a new lane starts for it.
+ * A refused or failed read is said muted rather than as an alert, with Retry beside it, under a thread's cards too, and
+ * it is read again when the conversation shows again. Nothing in it works any more (a call without a result got none,
+ * and no line says that the session works or its agent thinks). A text sent from its composer goes to the one new lane
+ * that continues it, never to the lane itself: it says here that this lane starts, then which lane took it, or why the
+ * lane cannot be continued and what to do next (`SentMessage`), and stays here to be sent again. From the task's thread
+ * it shows only decisions, requests and their answers in time order (`interleave`), in the lane's tone rather than the
+ * chat's (`inLane`): a card's text runs across the column as its agent's does, under a line that names it a decision or
+ * a request, with its choices quiet until one is chosen; a form shows its content inline, and Dori's decision card the
+ * decision dialog's question (`DecisionPanel`); a choice shows as one muted line, as a tool call does, and another
+ * answer in the muted bubble of the owner's messages. Cards take answers in place, a decision one in the owner's own
+ * words too while it takes answers: while the lane is open or, in a closed lane, while its task's thread is still open
+ * (a follow-up card Dori opens after the done claim waits there for the owner). A closed lane's decisions otherwise
+ * show their options read only. While the lane is open, a request the thread waits on takes the owner's words under its
+ * card (`RequestAnswer`). A task number in a card's text opens that task (`ShowTask`), as in the chat. What it shows,
+ * with the offset of the entries before it, is kept in the query client, so that it survives leaving the tab: a read
+ * the runner held may have answered a newer window with no such offset, which alone would not tell it.
  */
 export function LaneConversation(props: { laneKey: string; thread?: ChatThread } & (OpenLane | { closed: true })) {
   const { laneKey, thread } = props;
@@ -623,10 +629,14 @@ export function LaneConversation(props: { laneKey: string; thread?: ChatThread }
     },
     enabled: visible,
     // A closed lane's no longer changes: once a read gave it, it stays fresh. A refusal is no conversation.
-    staleTime: (query) => (closed && query.state.data?.ok === true ? Infinity : 0),
+    // While the lane that continues it starts, its reads follow that start (`links`).
+    staleTime: (query) =>
+      closed && query.state.data?.ok === true && !continuing(query.state.data) ? Infinity : 0,
     // A streaming read is asked again as soon as it answers (below); a failed one waits like a poll.
     refetchInterval: (query) =>
-      closed || streamVersion(query.state) !== undefined
+      closed
+        ? continuing(query.state.data) && LANE_CONTINUE_POLL_MS
+        : streamVersion(query.state) !== undefined
         ? false
         : working
           ? LANE_CONVERSATION_WORKING_POLL_MS
@@ -636,6 +646,8 @@ export function LaneConversation(props: { laneKey: string; thread?: ChatThread }
     retry: false,
   });
   const latest = read.data?.ok === true ? read.data.conversation : null;
+  // The lanes this one continues and is continued by, which a refused read gives too.
+  const links = read.data?.links;
   const streaming = !closed && visible && !read.isError && latest?.version !== undefined;
   const { refetch, dataUpdatedAt } = read;
   useEffect(() => {
@@ -730,6 +742,13 @@ export function LaneConversation(props: { laneKey: string; thread?: ChatThread }
   // The texts sent from here: kept by whoever keeps the draft, or here when no one does.
   const ownSends = useLaneSends(laneKey);
   const sends = lane?.sends ?? ownSends;
+  // The texts sent from a closed lane wait for the lane that continues it, until a read says that it started or not.
+  const { continued } = sends;
+  const next = closed ? links?.continuedIn : undefined;
+  useEffect(() => {
+    if (next !== undefined) continued(next);
+  });
+  const [closedDraft, setClosedDraft] = useState("");
   // Each copy the lane shows replaces one sent text, the earliest it can be a copy of, so that two sends of the same
   // text wait for a copy each. A text replaced no longer shows, and leaves the texts sent once this has rendered.
   const copies = new Map<number, string>();
@@ -1020,6 +1039,7 @@ export function LaneConversation(props: { laneKey: string; thread?: ChatThread }
   return (
     <div className="flex min-h-40 min-w-0 flex-1 basis-0 flex-col overflow-hidden rounded-md border">
       {status !== undefined && <LaneSessionStatusLine status={status} />}
+      {links !== undefined && <LaneLinksLine links={links} task={thread?.taskId ?? null} />}
       <div
         ref={scroller}
         role="region"
@@ -1037,7 +1057,7 @@ export function LaneConversation(props: { laneKey: string; thread?: ChatThread }
           atEnd.current = element.scrollHeight - element.scrollTop - element.clientHeight < NEAR_END_PX;
         }}
       >
-        {listed ? (
+        {listed || sent.length > 0 ? (
           // The entries start at the bottom, as in a chat, until they fill the view.
           <div ref={content} className="mt-auto">
             {hasEarlier && (
@@ -1094,6 +1114,7 @@ export function LaneConversation(props: { laneKey: string; thread?: ChatThread }
                     key={message.key}
                     text={message.text}
                     delivery={message.delivery}
+                    laneKey={message.laneKey}
                     onRetry={() => sends.retry(message.key)}
                   />
                 ))}
@@ -1156,7 +1177,52 @@ export function LaneConversation(props: { laneKey: string; thread?: ChatThread }
           onRetry={() => void (chat.isFetchNextPageError ? loadEarlier() : chat.refetch())}
         />
       )}
-      {lane !== null && <Composer laneKey={laneKey} lane={lane} refusedAsking={refusedAsking} onSend={send} />}
+      {lane !== null ? (
+        <Composer laneKey={laneKey} lane={lane} refusedAsking={refusedAsking} onSend={send} />
+      ) : (
+        <Composer
+          laneKey={laneKey}
+          lane={{
+            asking: false,
+            takeover: false,
+            draft: closedDraft,
+            onDraftChange: setClosedDraft,
+            onShowTerminal: () => {},
+          }}
+          closed
+          refusedAsking={false}
+          onSend={send}
+        />
+      )}
+    </div>
+  );
+}
+
+/** Whether `reply` says that the lane which continues the closed one it read starts now. */
+const continuing = (reply: LaneConversationReply | undefined): boolean => reply?.links?.continuedIn?.state === "starting";
+
+/** Over a conversation: the lane this one continues and the lane that continues it, each a button that opens it. */
+function LaneLinksLine({ links, task }: { links: LaneLinks; task: TaskId | null }) {
+  const t = useMessages().details.lane.conversation;
+  const { continues, continuedIn } = links;
+  const started = continuedIn?.state === "started" ? continuedIn.laneKey : undefined;
+  if (continues === undefined && started === undefined && continuedIn?.state !== "starting") return null;
+  const lanes = [
+    { label: t.continues, key: continues },
+    { label: t.continuedIn, key: started },
+  ];
+  return (
+    <div className="flex shrink-0 flex-wrap items-center gap-x-4 border-b px-3 py-1 text-xs text-muted-foreground">
+      {lanes.map(
+        ({ label, key }) =>
+          key !== undefined && (
+            <span key={label} className="flex min-w-0 flex-wrap items-center gap-1">
+              {label}
+              <OpenLaneButton laneKey={key} task={task} />
+            </span>
+          ),
+      )}
+      {continuedIn?.state === "starting" && <span role="status">{t.startingNewLane}</span>}
     </div>
   );
 }

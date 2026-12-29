@@ -23,7 +23,7 @@ import { checkDone, type SignalIo } from "../signals.ts";
 import { gitTools, toolVersions } from "../tool-versions.ts";
 import { defaultRunnerDir, RUNNER_PATHS } from "./fs-safety.ts";
 import { gitFacts } from "./lane-git.ts";
-import { type LiveMessages, omoThreadRead, readSessionTail, SessionFiles, sessionItems, sessionWindow } from "./omo-read.ts";
+import { contextTokens, type LiveMessages, omoThreadRead, readSessionTail, SessionFiles, sessionItems, sessionWindow } from "./omo-read.ts";
 import { readToolOutput } from "./omo-tool-output.ts";
 import type { OmoWatch } from "./omo-watch.ts";
 import { checkQuery, type RunnerPolicy } from "./policy.ts";
@@ -229,11 +229,12 @@ export const SESSION_RESOLUTION_TIMEOUT_MS = 5_000;
  * `send`): the agent below the pane's shell, on Windows from Win32_Process, else the session file written since the
  * launch; or a closed lane's (no record, no pane or no omo running in its pane), found by its file (`findSessionFile`),
  * first in the sessions directory, then in the adjacent `sessions-archive` where cleanup moves old sessions. `dir`
- * holds the session's file. A bad key, or a lane without a session, throws an error saying so.
+ * holds the session's file, and `archived` says that it is the archive, where omo finds no session to fork. A bad key,
+ * or a lane without a session, throws an error saying so.
  */
 const laneSession = async (
   deps: Pick<QueryDeps, "run" | "lane" | "sessionsDir" | "os">, key: string,
-): Promise<{ readonly id: string; readonly dir: string; readonly cwd: string; readonly running: boolean }> => {
+): Promise<{ readonly id: string; readonly dir: string; readonly cwd: string; readonly running: boolean; readonly archived?: true }> => {
   if (!LANE_KEY.test(key)) throw new Error(`RUNNER_LANE_KEY_INVALID ${JSON.stringify(key)}`);
   const record = deps.lane(key);
   const cwd = record?.cwd ?? "";
@@ -245,12 +246,13 @@ const laneSession = async (
     : undefined;
   if (hit?.id) return { id: hit.id, dir: sessionDirOf(hit, sessionsDir, cwd), cwd, running: true };
   const lane = { key, ...(cwd ? { cwd } : {}) };
-  const closed = findSessionFile(sessionsDir, lane) ?? findSessionFile(join(dirname(sessionsDir), "sessions-archive"), lane);
+  const live = findSessionFile(sessionsDir, lane);
+  const closed = live ?? findSessionFile(join(dirname(sessionsDir), "sessions-archive"), lane);
   if (!closed) {
     throw new Error(`RUNNER_LANE_CONVERSATION ${key} ${
       !record ? "is not a lane this runner holds" : !record.pane ? "has no pane" : "runs no omo session in its pane"}`);
   }
-  return { id: closed.id, dir: dirname(closed.file), cwd, running: false };
+  return { id: closed.id, dir: dirname(closed.file), cwd, running: false, ...(live ? {} : { archived: true as const }) };
 };
 
 /**
@@ -260,8 +262,9 @@ const laneSession = async (
  * With `olderPages` the window says where its oldest message starts in the session's file (`older`). A `before` read
  * answers at once the page of entries before that byte offset, read from the session's file alone (omo-read.ts
  * `sessionWindow`), with no omo read and no wait. With `outputOnDemand` the entries leave out what finished tool calls
- * put out (`q.lane.tool-output`). A bad key, a `before` with `after` or below 0, a closed lane without a session file,
- * or a failed read throws an error saying so.
+ * put out (`q.lane.tool-output`). With `forkSource` a closed lane's newest window says whether its session can be
+ * forked here and how much context it holds (`fork`). A bad key, a `before` with `after` or below 0, a closed lane
+ * without a session file, or a failed read throws an error saying so.
  */
 export const queryLaneConversation = async (
   deps: Pick<QueryDeps, "run" | "lane" | "sessionsDir" | "os" | "omoWatch" | "exists" | "readSession" | "sessionFiles">,
@@ -270,7 +273,7 @@ export const queryLaneConversation = async (
   if (body.before !== undefined && (body.after !== undefined || body.before < 0)) {
     throw new Error(`RUNNER_LANE_CONVERSATION_INVALID ${body.key} takes a before of at least 0 and no after with it`);
   }
-  const { id, dir, cwd, running } = await laneSession(deps, body.key);
+  const { id, dir, cwd, running, archived } = await laneSession(deps, body.key);
   const titles = body.toolTitle === true ? { titles: true } : {};
   // Entries carry the times their session recorded them only for one that asks (`entryTime`), closed lanes included.
   const times = body.entryTime === true ? { times: true } : {};
@@ -287,7 +290,10 @@ export const queryLaneConversation = async (
       const entries = body.before === undefined ? "entries" : "older entries";
       throw new Error(`RUNNER_LANE_CONVERSATION ${body.key} has no session file to read ${entries} from`);
     }
-    return sessionWindow(sessionItems(slice), { cwd, ...titles, ...times, ...thinking, ...older, ...onDemand });
+    const window = sessionWindow(sessionItems(slice), { cwd, ...titles, ...times, ...thinking, ...older, ...onDemand });
+    if (body.forkSource !== true || body.before !== undefined || running || archived) return window;
+    const tokens = contextTokens(slice);
+    return { ...window, fork: { session: id, ...(tokens === undefined ? {} : { tokens }) } };
   }
   // Only a supervisor that streams sends `after`, and only it accepts `version` and `live` in the answer: an older
   // one refuses keys it does not know. Take the cursor before reading so a change during the read still wakes the

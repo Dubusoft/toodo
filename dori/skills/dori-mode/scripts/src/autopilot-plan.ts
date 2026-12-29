@@ -238,6 +238,12 @@ export const machinePin = (task: ToodoTask): string | undefined => {
   return value !== undefined && value !== "conflict" && LABEL_PATTERN.test(value) ? value : undefined;
 };
 
+/** The task's `base:` ref when it names one valid branch; undefined otherwise. */
+export const basePin = (task: ToodoTask): string | undefined => {
+  const value = single(contractRefs(task), "base");
+  return value !== undefined && value !== "conflict" && validBranch(value) ? value : undefined;
+};
+
 /** The repo a task's lane works in: its workspace's GitHub repository, whatever its `repo:` refs say; undefined for none. */
 export const taskRepo = (workspaceRepository?: string | null): string | undefined => workspaceRepo(workspaceRepository);
 

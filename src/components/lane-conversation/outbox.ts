@@ -1,3 +1,5 @@
+import { type LaneContinueRefusal } from "@/lib/lane-conversation";
+
 /**
  * The texts the owner sent a lane from its conversation that the lane is not known to have taken, kept per lane in
  * localStorage so that a reload loses none, as the chat keeps its messages (`src/lib/chat-outbox.ts`). Each keeps the
@@ -7,10 +9,12 @@
 
 /**
  * Why a sent text did not go: the lane shows a question prompt (`asking`), or showed one before the page was loaded and
- * may show it no more (`asked`), the owner holds its terminal, or what failed.
+ * may show it no more (`asked`), the owner holds its terminal, the closed lane cannot be continued (`why`), or what
+ * failed.
  */
 export type Refusal =
   | { readonly code: "asking" | "asked" | "takeover" }
+  | { readonly code: "not-continued"; readonly why: LaneContinueRefusal; readonly reason: string }
   | { readonly code: "failed"; readonly reason: string };
 
 /** A text the owner sent the lane, under the client id every retry of it repeats. */
@@ -20,10 +24,13 @@ export type SentText = {
   /** The ids of the entries that showed as it was sent: the lane's copy of it is none of them, wherever it shows. */
   readonly seen: ReadonlySet<string>;
   /**
-   * How far it got: on its way to the lane (`sending`), taken by the lane (`delivered`, or `unconfirmed` when it is not
-   * known whether the lane took it), or refused or failed, with why (`Refusal`).
+   * How far it got: on its way to the lane (`sending`), kept for the lane that starts to continue a closed one
+   * (`starting`), taken by the lane (`delivered`, or `unconfirmed` when it is not known whether the lane took it), or
+   * refused or failed, with why (`Refusal`).
    */
-  readonly delivery: "sending" | "delivered" | "unconfirmed" | Refusal;
+  readonly delivery: "sending" | "starting" | "delivered" | "unconfirmed" | Refusal;
+  /** The lane that continues this closed one, which the text went to. */
+  readonly laneKey?: string;
 };
 
 /** A change to a lane's sent texts, made alike to those shown and to those kept. */
@@ -35,9 +42,10 @@ type StoredText = Omit<SentText, "seen"> & { readonly seen: readonly string[] };
 const storageKey = (laneKey: string) => `toodo-lane-outbox:${laneKey}`;
 
 function isDelivery(value: unknown): value is SentText["delivery"] {
-  if (value === "sending" || value === "unconfirmed") return true;
+  if (value === "sending" || value === "starting" || value === "unconfirmed") return true;
   if (typeof value !== "object" || value === null) return false;
-  const { code, reason } = value as Record<string, unknown>;
+  const { code, reason, why } = value as Record<string, unknown>;
+  if (code === "not-continued") return typeof why === "string" && typeof reason === "string";
   return code === "failed" ? typeof reason === "string" : code === "asking" || code === "asked" || code === "takeover";
 }
 
@@ -68,7 +76,9 @@ function read(laneKey: string): readonly SentText[] {
 function save(laneKey: string, texts: readonly SentText[]) {
   const unsent = texts
     .filter((text) => text.delivery !== "delivered")
-    .map(({ clientId, text, seen, delivery }): StoredText => ({ clientId, text, seen: [...seen], delivery }));
+    .map(({ seen, clientId, text, delivery, laneKey }): StoredText => ({
+      clientId, text, seen: [...seen], delivery, ...(laneKey === undefined ? {} : { laneKey }),
+    }));
   try {
     if (unsent.length === 0) localStorage.removeItem(storageKey(laneKey));
     else localStorage.setItem(storageKey(laneKey), JSON.stringify(unsent));

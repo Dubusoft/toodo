@@ -1254,6 +1254,33 @@ test("q.lane.conversation reads a closed lane's session from the archive the cle
   }
 });
 
+test("q.lane.conversation says with forkSource which closed session can be forked and how much context it held", async () => {
+  const agentDir = mkdtempSync(join(tmpdir(), "omo-agent-"));
+  const sessions = join(agentDir, "sessions"), archive = join(agentDir, "sessions-archive");
+  const used = (tokens: number) => JSON.stringify({
+    type: "message", message: { role: "assistant", content: [text("done")], usage: { input: 2, cacheRead: tokens - 12, cacheWrite: 7, output: 3 } },
+  });
+  const write = (root: string, key: string, ...lines: string[]) => {
+    const dir = join(root, `--Users-me-.toodo-worktree-toodo-${key}--`);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, `2027-01-15T08-00-00-000Z_${SESSION}.jsonl`), file(...lines));
+  };
+  write(sessions, "lane-g", used(500), used(900), fileLine(user("thanks")));
+  write(sessions, "lane-h", used(900), JSON.stringify({ type: "compaction", summary: "short" }));
+  write(archive, "lane-i", used(900));
+  try {
+    const deps = { run: fakeOmo().run, lane: () => undefined, sessionsDir: sessions };
+    const fork = async (key: string, body = {}) => (await queryLaneConversation(deps, { key, forkSource: true, ...body })).fork;
+    expect(await fork("lane-g")).toEqual({ session: SESSION, tokens: 900 });
+    expect(await fork("lane-h")).toEqual({ session: SESSION });
+    expect(await fork("lane-i")).toBeUndefined();
+    expect(await fork("lane-g", { before: 400 })).toBeUndefined();
+    expect(await queryLaneConversation(deps, { key: "lane-g" })).not.toHaveProperty("fork");
+  } finally {
+    rmSync(agentDir, { recursive: true, force: true });
+  }
+});
+
 /** A message as omo records it: `at` tells it from the others of the session. */
 const says = (at: number, content: string) => ({ role: "user", timestamp: at, content });
 const answers = (at: number, ...content: object[]) => ({ role: "assistant", timestamp: at, content });

@@ -73,6 +73,11 @@ export type RunnerCall = {
    */
   laneConversationOlderSupported?(label: string): boolean | Promise<boolean>;
   /**
+   * Whether the label's live connection announced LANE_CONVERSATION_FORK_FEATURE now (`q.lane.conversation` carries
+   * `forkSource` only then); absent on a call with no view of live connections, which never asks.
+   */
+  laneConversationForkSupported?(label: string): boolean | Promise<boolean>;
+  /**
    * Whether the label's live connection announced LANE_TOOL_OUTPUT_FEATURE now (`q.lane.tool-output` is sent, and
    * `q.lane.conversation` carries `outputOnDemand`, only then); absent on a call with no view of live connections.
    */
@@ -156,7 +161,7 @@ export type RunnerCallsDeps = {
     | "laneConversationThinkingTimeSupported" | "laneConversationStatusSupported" | "laneConversationLiveThoughtSupported"
     | "laneConversationThinkingTextSupported" | "laneConversationOlderSupported" | "lanePromptAnswerSupported"
     | "laneQuestionResponseSupported" | "laneQuestionDismissSupported" | "laneDirSupported" | "laneToolOutputSupported"
-    | "laneSessionForkSupported">>;
+    | "laneSessionForkSupported" | "laneConversationForkSupported">>;
   readonly attempts?: AttemptLog;
   /** The proto the label said hello with (hub row), undefined when unknown. */
   readonly proto: (label: string) => number | undefined;
@@ -256,6 +261,11 @@ export class RunnerCalls implements RunnerCall {
   /** Whether the label's live connection announced `lane-conversation-older-v1` (`RunnerAccept`'s check). */
   laneConversationOlderSupported(label: string): boolean {
     return this.deps.accept.laneConversationOlderSupported?.(label) ?? false;
+  }
+
+  /** Whether the label's live connection announced `lane-conversation-fork-v1` (`RunnerAccept`'s check). */
+  laneConversationForkSupported(label: string): boolean {
+    return this.deps.accept.laneConversationForkSupported?.(label) ?? false;
   }
 
   /** Whether the label's live connection announced `lane-tool-output-v1` (`RunnerAccept`'s check). */
@@ -364,8 +374,8 @@ export class RunnerCalls implements RunnerCall {
     // A conversation cursor goes only to a connection that announced the stream now, and only then waits for a held
     // answer; an older runner reads at once without it. The asks for tool statuses, titles and progress and for entry
     // and thinking times, for the session's status line, for the time the message being written thought, for what the
-    // assistant thought, for older pages and for outputs on demand go only to a connection that announced them, as an
-    // older runner's schema refuses the fields.
+    // assistant thought, for older pages, for outputs on demand and for whether the session can be forked go only to a
+    // connection that announced them, as an older runner's schema refuses the fields.
     let held = false;
     let sending: object = body;
     if (type === "q.lane.conversation" && "after" in body) {
@@ -414,6 +424,10 @@ export class RunnerCalls implements RunnerCall {
     }
     if (type === "q.lane.conversation" && "outputOnDemand" in sending && !this.laneToolOutputSupported(label)) {
       const { outputOnDemand: _outputOnDemand, ...rest } = sending;
+      sending = rest;
+    }
+    if (type === "q.lane.conversation" && "forkSource" in sending && !this.laneConversationForkSupported(label)) {
+      const { forkSource: _forkSource, ...rest } = sending;
       sending = rest;
     }
     this.n += 1;
