@@ -47,12 +47,18 @@ test("a task of another workspace that is not linked to the lane's task is refus
   expect(await s.read("ap-10-1", { op: "get", id: 99 })).toMatchObject({ ok: false, code: "TOODO_LANE_NOT_FOUND" });
 });
 
-test("search stays in the lane task's workspace", async () => {
+test("search keeps the server's order and drops the other workspaces an older server answers with", async () => {
   const s = setup(async () => 10);
   const found = json(await s.read("ap-10-1", { op: "search", query: "ALPHA" }));
-  expect((found.tasks as { id: number }[]).map((t) => t.id)).toEqual([12, 10]);
+  expect((found.tasks as { id: number }[]).map((t) => t.id)).toEqual([10, 12]);
   expect(found.more).toBe(false);
-  expect((json(await s.read("ap-10-1", { op: "search", query: "#11" })).tasks as { id: number }[]).map((t) => t.id)).toEqual([11]);
+});
+
+test("a number finds that task of the lane's workspace first, with its conclusion, and never another workspace's", async () => {
+  const s = setup(async () => 10);
+  const search = async (query: string) => json(await s.read("ap-10-1", { op: "search", query })).tasks as { id: number; conclusion: string | null }[];
+  expect((await search("#11")).map((t) => [t.id, t.conclusion])).toEqual([[11, "Kept the old format. No migration."], [10, null], [12, null]]);
+  for (const query of ["#20", "30", "#99"]) expect((await search(query)).map((t) => t.id)).toEqual([10, 12]);
 });
 
 test("a lane without a task reads nothing, and only read commands ever reach toodo-server", async () => {
@@ -62,7 +68,7 @@ test("a lane without a task reads nothing, and only read commands ever reach too
   expect(s.toodo.paths).toEqual([]);
   const tasked = setup(async () => 10);
   for (const request of [{ op: "get" }, { op: "get", id: 20 }, { op: "search", query: "x" }] as const) await tasked.read("ap-10-1", request);
-  expect(new Set(tasked.toodo.paths)).toEqual(new Set(["/api/rpc/get_task", "/api/rpc/list_task_relations", "/api/rpc/list_tasks"]));
+  expect(new Set(tasked.toodo.paths)).toEqual(new Set(["/api/rpc/get_task", "/api/rpc/list_task_relations", "/api/rpc/list_tasks", "/api/rpc/search_tasks"]));
 });
 
 test("a lane reads through the task its registry record names, else its parentTask; an ap- key alone names no task", async () => {

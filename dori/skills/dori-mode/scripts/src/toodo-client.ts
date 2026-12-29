@@ -35,7 +35,7 @@ export type ToodoFetch = (url: string, init: RequestInit) => Promise<Response>;
 
 /** The read commands of toodo-server's `/api/rpc` that ToodoClient sends (all in toodo's read-only device scope). */
 export type ToodoReadCommand =
-  | "list_tasks" | "get_task" | "get_workspace" | "list_task_relations" | "get_chat_message" | "list_chat";
+  | "list_tasks" | "search_tasks" | "get_task" | "get_workspace" | "list_task_relations" | "get_chat_message" | "list_chat";
 
 export class ToodoUnreadable extends Error {
   constructor(message: string, readonly status?: number) {

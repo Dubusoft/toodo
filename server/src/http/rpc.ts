@@ -205,7 +205,8 @@ const ENTRIES: readonly Entry[] = [
   def("purgeWorkspace", ["id:int"], (s, id) => workspaces.purgeWorkspace(s.storage, id)),
   def("listArchive", [], (s) => workspaces.listArchive(s.reader)),
   def("listTasks", ["filter:object:TaskListFilter?"], (s, filter) => tasks.listTasks(s.reader, filter)),
-  def("searchTasks", ["query:string", "limit:int?"], (s, query, limit) => tasks.searchTasks(s.reader, query, limit)),
+  def("searchTasks", ["query:string", "limit:int?", "workspaceId:int?"], (s, query, limit, workspace) =>
+    tasks.searchTasks(s.reader, query, limit, workspace)),
   def("listTaskRelations", [], (s) => tasks.listTaskRelations(s.reader)),
   def("addTaskRelation", ["taskId:int", "relatedId:int"], (s, task, related) =>
     tasks.addTaskRelation(s.storage, task, related)),

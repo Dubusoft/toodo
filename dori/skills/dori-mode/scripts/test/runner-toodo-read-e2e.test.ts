@@ -145,7 +145,7 @@ describe("lane Toodo reads end to end", () => {
     const s = local();
     const found = await laneRun(s.lanePath, "ap-10-1", ["search", "alpha"]);
     expect(found.code).toBe(0);
-    expect((JSON.parse(found.out.join("\n")) as { tasks: { id: number }[] }).tasks.map((t) => t.id)).toEqual([12, 10]);
+    expect((JSON.parse(found.out.join("\n")) as { tasks: { id: number }[] }).tasks.map((t) => t.id)).toEqual([10, 12]);
   });
 
   test("a lane cannot write: write and unknown subcommands are usage errors and a raw write request is refused before toodo-server", async () => {

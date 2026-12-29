@@ -44,14 +44,14 @@ function trimmedOrNull(text: string | null): string | null {
 export const listTasks: Command<"listTasks"> = command((storage, filter) =>
   storage.queryTasks(taskQuery(filter)).map(task));
 
-/** IDs of the live tasks the full-text search finds in every workspace, best match first, at most `limit`
- * (the default and the cap of MCP's search_tasks). A blank query finds none. */
-export const searchTasks: Command<"searchTasks"> = command((storage, query, limit) =>
+/** IDs of the live tasks the full-text search finds in every workspace, or only in `workspace`, best match
+ * first, at most `limit` (20 when `null`, never more than 100). A blank query finds none. */
+export const searchTasks: Command<"searchTasks"> = command((storage, query, limit, workspace) =>
   trim(query) === ""
     ? []
     : storage.searchTasks({
       query,
-      workspace: null,
+      workspace: workspace === undefined || workspace === null ? null : workspaceId(workspace),
       status: null,
       limit: Math.min(Math.max(limit ?? DEFAULT_SEARCH_LIMIT, 1), MAX_SEARCH_LIMIT),
     }));

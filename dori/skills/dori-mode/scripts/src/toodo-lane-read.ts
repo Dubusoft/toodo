@@ -1,5 +1,6 @@
 import { redactSecrets } from "./redact.ts";
 import { isRecord } from "./guards.ts";
+import { oneLine } from "./line-text.ts";
 import type { ToodoReadCommand } from "./toodo-client.ts";
 
 /**
@@ -10,10 +11,10 @@ import type { ToodoReadCommand } from "./toodo-client.ts";
  *
  * Scope: a lane reads through its own task, the one its registry record names (`task`, else `parentTask`: an internal
  * lane reads through the task of the lane it works for). It may read that task, the tasks it depends on or is related to
- * (in any workspace) and every task of the same workspace (`get` and `search`). Any other task is
- * TOODO_LANE_OUT_OF_SCOPE, so the other workspaces (personal ones too) stay closed, and a lane without a task is
- * TOODO_LANE_NO_TASK. A linked task outside that scope shows only its id. The answer is JSON text through
- * redactSecrets, cut at LANE_TOODO_OUTPUT_CAP bytes.
+ * (in any workspace) and every task of the same workspace; `search` is toodo-server's search, kept to that workspace.
+ * Any other task is TOODO_LANE_OUT_OF_SCOPE, so the other workspaces (personal ones too) stay closed, and a lane
+ * without a task is TOODO_LANE_NO_TASK. A linked task outside that scope shows only its id. The answer is JSON text
+ * through redactSecrets, cut at LANE_TOODO_OUTPUT_CAP bytes.
  */
 
 export type LaneToodoRequest =
@@ -33,9 +34,9 @@ const LANE_TOODO_QUERY_MAX = 200;
 /** The byte cap on an answer; a sealed answer stays far under the frame limit (MAX_FRAME_BYTES). */
 const LANE_TOODO_OUTPUT_CAP = 256 * 1024;
 const LANE_TOODO_SEARCH_LIMIT = 50;
-/** list_tasks pages (500 tasks each) a search reads of the workspace, newest first. */
-const SEARCH_PAGES = 10;
-const PAGE = 500;
+/** How many hits a search asks for: the most search_tasks answers. */
+const SEARCH_ASK = 100;
+const CONCLUSION_MAX = 200;
 
 const isId = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) >= 0;
 
@@ -86,6 +87,10 @@ const relatedIds = (relations: unknown, id: number): number[] => {
 
 const summary = (t: Task) => ({ id: t.id, workspaceId: t.workspaceId, title: t.title, status: t.status, resolution: t.resolution ?? null, dependsOn: t.dependsOn });
 
+/** The start of the task's completion note on one line, or null; redacted first, as the cut could split a secret. */
+const conclusionOf = (t: Task): string | null =>
+  typeof t.completionNote === "string" ? [...oneLine(redactSecrets(t.completionNote))].slice(0, CONCLUSION_MAX).join("") || null : null;
+
 /** `text` cut to `cap` UTF-8 bytes (never inside a character). */
 const capText = (text: string, cap: number): { text: string; truncated: boolean } => {
   const bytes = Buffer.from(text, "utf8");
@@ -115,25 +120,17 @@ export const laneToodoReader = (deps: {
     const inScope = (t: Task): boolean => t.id === ownId || t.workspaceId === own.workspaceId || ownLinks.has(t.id);
     let value: unknown;
     if (request.op === "search") {
-      const needle = request.query.toLowerCase();
-      const idQuery = /^#?(\d+)$/.exec(request.query)?.[1];
-      const hits: Task[] = [];
-      let before: number | undefined;
-      let more = false;
-      for (let page = 0; page < SEARCH_PAGES && hits.length <= LANE_TOODO_SEARCH_LIMIT; page++) {
-        const tasks = asTasks(await api.raw("list_tasks", { filter: { workspaceId: own.workspaceId, limit: PAGE, ...(before === undefined ? {} : { before }) } }) ?? []);
-        for (const t of tasks) {
-          const text = [t.title, t.description, ...(Array.isArray(t.refs) ? t.refs : [])].filter((s) => typeof s === "string").join("\n").toLowerCase();
-          if ((idQuery !== undefined && t.id === Number(idQuery)) || text.includes(needle)) hits.push(t);
-        }
-        more = tasks.length === PAGE;
-        if (!more) break;
-        before = Math.min(...tasks.map((t) => t.id));
-      }
+      const found = await api.raw("search_tasks", { query: request.query, limit: SEARCH_ASK, workspaceId: own.workspaceId });
+      if (!Array.isArray(found) || !found.every(isId)) throw new Unreadable("toodo-server search_tasks did not answer a list of task ids");
+      const numbered = Number(/^#?(\d+)$/.exec(request.query)?.[1]);
+      const ids = [...new Set(isId(numbered) ? [numbered, ...found] : found)];
+      const tasks = ids.length ? asTasks(await api.raw("list_tasks", { filter: { ids } }) ?? []) : [];
+      // An older server ignores workspaceId and answers for every workspace, and a number may be any task's.
+      const hits = ids.flatMap((id) => tasks.filter((t) => t.id === id && t.workspaceId === own.workspaceId));
       value = {
         workspaceId: own.workspaceId, query: request.query,
-        tasks: hits.slice(0, LANE_TOODO_SEARCH_LIMIT).map(summary),
-        more: hits.length > LANE_TOODO_SEARCH_LIMIT || more,
+        tasks: hits.slice(0, LANE_TOODO_SEARCH_LIMIT).map((t) => ({ ...summary(t), conclusion: conclusionOf(t) })),
+        more: hits.length > LANE_TOODO_SEARCH_LIMIT || found.length === SEARCH_ASK,
       };
     } else {
       const id = request.id ?? ownId;
