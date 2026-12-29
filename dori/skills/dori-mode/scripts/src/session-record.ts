@@ -14,17 +14,18 @@ import { type Lane, statusOf } from "./registry.ts";
 import { parseRecord, RECORD_FILE, topicText } from "./session-record-result.ts";
 import { changeSessionRecord, readSessionRecord, type SessionRecord, sessionRecordKeys } from "./session-record-store.ts";
 import { type TopicWrite, writeTopic } from "./session-record-write.ts";
-import { isIdle, readTranscript, renderTranscript, type Transcript } from "./session-transcript.ts";
+import { isIdle, readTranscript, readVisits, renderTranscript, type Transcript } from "./session-transcript.ts";
 import { tryStateLock } from "./state-lock.ts";
 import { ToodoClient } from "./toodo-client.ts";
 
 /*
  * What an owner did and decided in a web-manual lane, recorded in Toodo once that lane closed. The close asks for the
- * record (session-record-store.ts). The supervisor's sweep then reads the session through the lane's runner, masks its
- * secrets, and starts a recording lane that turns the conversation into `record.json`; the lead never reads any of it.
- * The supervisor checks that file against the conversation (session-record-result.ts), sends it back to the lane when
- * it does not hold, and writes it to Toodo itself (session-record-write.ts). The conversation stays in the session file
- * of the lane's machine: the copy made for the recording lane goes once its result is taken in.
+ * record (session-record-store.ts). The supervisor's sweep then reads every session the lane had open through the
+ * lane's runner (or its newest one, when the lane kept no list of them), masks their secrets, and starts a recording
+ * lane that turns the conversation into `record.json`; the lead never reads any of it. The supervisor checks that file
+ * against the conversation (session-record-result.ts), sends it back to the lane when it does not hold, and writes it to
+ * Toodo itself (session-record-write.ts). The conversation stays in the session files of the lane's machine: the copy
+ * made for the recording lane goes once its result is taken in.
  */
 
 const MINUTE = 60_000;
@@ -128,9 +129,12 @@ const retire = async (deps: FlowDeps, recorder: string, cancelled?: string): Pro
 
 /** Whether another lane's record already covers omo session `session`. */
 const recordedElsewhere = (stateDir: string, key: string, session: string): boolean =>
-  sessionRecordKeys(stateDir).some((other) => other !== key && readSessionRecord(stateDir, other)?.session === session);
+  sessionRecordKeys(stateDir).filter((other) => other !== key).some((other) => {
+    const record = readSessionRecord(stateDir, other);
+    return record?.session === session || record?.visited?.includes(session);
+  });
 
-/** Reads the closed lane's session and starts the lane that records it, unless there is nothing to record. */
+/** Reads the closed lane's sessions and starts the lane that records it, unless there is nothing to record. */
 const startRecorder = async (deps: FlowDeps, lane: Lane, record: SessionRecord): Promise<void> => {
   const { stateDir } = deps.config;
   const launches = record.launches ?? 0;
@@ -153,17 +157,23 @@ const startRecorder = async (deps: FlowDeps, lane: Lane, record: SessionRecord):
     return;
   }
   const read = (before?: number): Promise<LaneConversation> => deps.ops.conversation(lane, undefined, before, false, before === undefined);
+  const visits = await deps.ops.sessions(lane);
   let transcript: Transcript;
-  try { transcript = await readTranscript(await read(), read); } catch (e) {
+  try {
+    transcript = visits.length > 0
+      ? await readVisits(visits, (session, before) => deps.ops.conversation(lane, undefined, before, false, false, session))
+      : await readTranscript(await read(), read);
+  } catch (e) {
     // A lane whose agent never opened a session, such as an abandoned start, has nothing to record.
-    if (lane.omoSession === undefined && /RUNNER_LANE_CONVERSATION \S+ (?:is not a lane|has no|runs no)/.test(errLine(e))) {
+    if (visits.length === 0 && lane.omoSession === undefined && /RUNNER_LANE_CONVERSATION \S+ (?:is not a lane|has no|runs no)/.test(errLine(e))) {
       update(deps, lane.key, { state: "empty" });
       return;
     }
     throw e;
   }
   const session = transcript.session ?? lane.omoSession;
-  if (isIdle(transcript) || (session !== undefined && recordedElsewhere(stateDir, lane.key, session))) {
+  // The newest session of the lane's folder may be another lane's; the visits hold only what is this lane's.
+  if (isIdle(transcript) || (visits.length === 0 && session !== undefined && recordedElsewhere(stateDir, lane.key, session))) {
     update(deps, lane.key, { state: "empty" });
     return;
   }
@@ -185,7 +195,10 @@ const startRecorder = async (deps: FlowDeps, lane: Lane, record: SessionRecord):
     // A start that may have happened keeps its lane, and the lane's own recovery settles it.
     if (!(await deps.registry.read(recorder))) { update(deps, lane.key, { launches: launches + 1 }); throw e; }
   }
-  update(deps, lane.key, { ...running, ...(session === undefined ? {} : { session }) });
+  update(deps, lane.key, {
+    ...running, ...(session === undefined ? {} : { session }),
+    ...(visits.length === 0 ? {} : { visited: [...new Set(visits.flatMap((visit) => visit.session || []))] }),
+  });
 };
 
 /** Takes in what the recording lane claimed: its topics to write, or its claim sent back with what does not hold. */

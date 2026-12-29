@@ -1,4 +1,5 @@
 import type { LaneConversation, LaneConversationEntry } from "../../../../../src/lib/lane-conversation.ts";
+import type { LaneSessionVisit } from "./lane-sessions.ts";
 import { redactSecrets } from "./redact.ts";
 
 /*
@@ -22,7 +23,7 @@ export type TranscriptEntry = { readonly id: string; readonly kind: EntryKind; r
 
 export type Transcript = {
   readonly entries: readonly TranscriptEntry[];
-  /** The session the conversation was read from, when its runner says so. */
+  /** The session the conversation was read from, the lane's first when it had several open; when its runner says so. */
   readonly session?: string;
 };
 
@@ -58,21 +59,56 @@ const entryOf = (entry: LaneConversationEntry): Omit<TranscriptEntry, "id"> | un
   }
 };
 
-/** Reads a whole conversation back page by page (`older`) from its newest window. */
-export const readTranscript = async (
+/** All entries of a conversation, read back page by page (`older`) from its newest window. */
+const readEntries = async (
   newest: LaneConversation, older: (before: number) => Promise<LaneConversation>,
-): Promise<Transcript> => {
+): Promise<LaneConversationEntry[]> => {
   const pages = [newest.entries];
   for (let before = newest.older; before !== undefined;) {
     const page = await older(before);
     pages.unshift(page.entries);
     before = page.older;
   }
-  const entries = pages.flat().flatMap((raw) => {
-    const entry = entryOf(raw);
-    return entry?.text ? [entry] : [];
-  }).map((entry, index) => ({ ...entry, id: `${entry.kind}${index + 1}`, text: redactSecrets(entry.text) }));
-  return { entries, ...(newest.fork ? { session: newest.fork.session } : {}) };
+  return pages.flat();
+};
+
+const numbered = (entries: readonly LaneConversationEntry[]): TranscriptEntry[] => entries.flatMap((raw) => {
+  const entry = entryOf(raw);
+  return entry?.text ? [entry] : [];
+}).map((entry, index) => ({ ...entry, id: `${entry.kind}${index + 1}`, text: redactSecrets(entry.text) }));
+
+/** Reads the whole conversation of one session from its newest window. */
+export const readTranscript = async (
+  newest: LaneConversation, older: (before: number) => Promise<LaneConversation>,
+): Promise<Transcript> => ({
+  entries: numbered(await readEntries(newest, older)), ...(newest.fork ? { session: newest.fork.session } : {}),
+});
+
+/** Tells the reader of a transcript that what follows was said in another session. */
+const SESSION_CHANGE = "[system] The owner went on in another session of this lane.";
+
+/**
+ * Reads what was said in the sessions a lane had open (`visits`), in the order they were open. Of each session only what
+ * it gained while the lane had it open is the lane's: one resumed from elsewhere holds other work before that, and a
+ * fork repeats the messages of the session it came from with their own times.
+ */
+export const readVisits = async (
+  visits: readonly LaneSessionVisit[], read: (session: string, before?: number) => Promise<LaneConversation>,
+): Promise<Transcript> => {
+  const sessions = [...new Set(visits.flatMap(({ session }) => session || []))];
+  const held = new Map<string, readonly LaneConversationEntry[]>();
+  for (const session of sessions) held.set(session, await readEntries(await read(session), (before) => read(session, before)));
+  const entries: LaneConversationEntry[] = [];
+  let last: string | undefined;
+  for (const [index, { session, at }] of visits.entries()) {
+    const end = visits[index + 1]?.at ?? Infinity;
+    const said = (held.get(session) ?? []).filter((entry) => entry.at !== undefined && entry.at >= at && entry.at < end);
+    if (said.length === 0) continue;
+    if (last !== undefined && last !== session) entries.push({ kind: "user", id: "", text: SESSION_CHANGE, at: said[0]!.at! });
+    entries.push(...said);
+    last = session;
+  }
+  return { entries: numbered(entries), ...(sessions[0] === undefined ? {} : { session: sessions[0] }) };
 };
 
 /** Whether nothing happened in the session that a record could hold: no word of the owner's, or only small talk. */

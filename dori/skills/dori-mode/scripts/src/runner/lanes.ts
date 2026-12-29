@@ -9,6 +9,7 @@ import { listPanes, paneAlive, readScreen, type Pane } from "../panes.ts";
 import type { Clock, Runner } from "../run.ts";
 import { agentArgv, argvModel, laneLaunchPrompt, manualAgentArgv, omoBridgeArgv, laneSecretPaths, powershellLaunchLine, quote, removeLegacyLaneMcp, unsandboxedRules } from "./lane-launch.ts";
 import { LANE_DAG_ENV, laneDagFile } from "../lane-dag.ts";
+import { endLaneSessions } from "../lane-sessions.ts";
 import { installOmoDagBridge } from "../omo-dag-bridge.ts";
 import { OMO_LANE_PROFILE } from "./omo-profile.ts";
 import { ensureRunnerSubdir, RUNNER_PATHS, writeRunnerFile } from "./fs-safety.ts";
@@ -832,6 +833,7 @@ export class RunnerLanes {
     // A pane still listed (or a list that cannot be read) may still run the agent: its record and token stay, so it can
     // still report and a later close can reach it.
     if (!gone) return { detail: `close left pane=${record.pane} listed; lane kept`, result: { closed, gone } };
+    endLaneSessions(key, this.deps.clock.now());
     this.forgetLaneFiles(key, record.gen, record.fileRun !== undefined, keepOutput);
     const { [key]: _gone, ...rest } = this.records();
     this.save(rest);

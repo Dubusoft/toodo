@@ -2,11 +2,12 @@ import { expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { appendFile, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 import {
   LANE_CONVERSATION_MAX_ENTRIES, LANE_CONVERSATION_OUTPUT_MAX, LANE_CONVERSATION_TEXT_MAX, LANE_CONVERSATION_TITLE_MAX,
 } from "../../../../../src/lib/lane-conversation.ts";
+import { laneSessionsFile } from "../src/lane-sessions.ts";
 import type { Ran, RunOptions } from "../src/run.ts";
 import {
   CONVERSATION_MAX_BYTES, OMO_READ_FALLBACK_TIMEOUT_MS, OMO_READ_MAX_BYTES, OMO_READ_TIMEOUT_MS, itemOf, type LiveMessages, type OmoItem, omoThreadRead, readSessionTail, sanitizeConversation,
@@ -15,7 +16,7 @@ import {
 import { readToolOutput } from "../src/runner/omo-tool-output.ts";
 import { isLaneLaunchPrompt, laneLaunchPrompt } from "../src/runner/lane-launch.ts";
 import { MAX_FRAME_BYTES } from "../src/runner/protocol.ts";
-import { LANE_CONVERSATION_FIRST_READ_HOLD_MS, queryLaneConversation, SESSION_RESOLUTION_TIMEOUT_MS } from "../src/runner/queries.ts";
+import { LANE_CONVERSATION_FIRST_READ_HOLD_MS, queryLaneConversation, queryLaneSessions, SESSION_RESOLUTION_TIMEOUT_MS } from "../src/runner/queries.ts";
 import { sessionDirFor } from "../src/session-id.ts";
 import { hcAnswer, newHcWorld } from "./runner-hc-world.ts";
 
@@ -1285,6 +1286,32 @@ test("q.lane.conversation says with forkSource which closed session can be forke
     expect(await queryLaneConversation(deps, { key: "lane-g" })).not.toHaveProperty("fork");
   } finally {
     rmSync(agentDir, { recursive: true, force: true });
+  }
+});
+
+test("q.lane.conversation reads each session q.lane.sessions lists, wherever its file lies, and no other", async () => {
+  const home = mkdtempSync(join(tmpdir(), "omo-agent-"));
+  const id = (n: number) => `01a2532f-0000-4000-8000-00000000000${n}`;
+  const write = (root: string, cwd: string, n: number) => {
+    const dir = join(home, root, `--${cwd}--`);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, `2027-01-15T08-00-00-000Z_${id(n)}.jsonl`), file(fileLine(user(`session ${n}`))));
+  };
+  write("sessions", "repo-lane-j", 1);
+  write("sessions-archive", "elsewhere", 2);
+  write("sessions", "repo-lane-j", 4);
+  const list = laneSessionsFile("lane-j", home);
+  mkdirSync(dirname(list), { recursive: true });
+  writeFileSync(list, [1, 2, 3].map((n) => `${JSON.stringify({ session: id(n), at: n })}\n`).join("") + '{"session":"01');
+  try {
+    const deps = { run: fakeOmo().run, lane: () => undefined, sessionsDir: join(home, "sessions"), home };
+    expect(await queryLaneSessions(deps, { key: "lane-k" })).toEqual({ sessions: [] });
+    expect((await queryLaneSessions(deps, { key: "lane-j" })).sessions.map((v) => v.session)).toEqual([id(1), id(2), id(3)]);
+    const read = async (n: number) => said(await queryLaneConversation(deps, { key: "lane-j", session: id(n) }));
+    expect([await read(1), await read(2), await read(3)]).toEqual([["user:session 1"], ["user:session 2"], []]);
+    await expect(read(4)).rejects.toThrow("never had session");
+  } finally {
+    rmSync(home, { recursive: true, force: true });
   }
 });
 

@@ -19,6 +19,7 @@
 
 import type { GuardThresholds } from "../config.ts";
 import type { HostSample } from "../host-guard.ts";
+import type { LaneSessionVisit } from "../lane-sessions.ts";
 import type { OmoConfigView } from "../omo-config.ts";
 import type { Pane } from "../panes.ts";
 import type { ProviderAccount, SignIn } from "../provider-login.ts";
@@ -134,6 +135,12 @@ export const LANE_TOOL_OUTPUT_FEATURE = "lane-tool-output-v1";
  * the field, which an older one refuses.
  */
 export const LANE_CONVERSATION_FORK_FEATURE = "lane-conversation-fork-v1";
+/**
+ * A runner that answers `q.lane.sessions`, which sessions a lane had open and since when (lane-sessions.ts), and that
+ * accepts `session` and then answers a closed lane's conversation from that one of them. A supervisor sends either only
+ * to a connection that announced it, as an older runner refuses both.
+ */
+export const LANE_SESSIONS_FEATURE = "lane-sessions-v1";
 /** The runner clears published questions when the supervisor opts in through `hello.ok`. */
 export const LANE_ASKING_FEATURE = "lane-asking-v1";
 /** Only a supervisor answering with `trackActivity` receives live, unjournaled lane activity. */
@@ -207,7 +214,7 @@ export const RUNNER_FEATURES: readonly string[] = [
   LANE_CONVERSATION_TOOL_TITLE_FEATURE, LANE_CONVERSATION_TOOL_PROGRESS_FEATURE, LANE_CONVERSATION_ENTRY_TIME_FEATURE,
   LANE_CONVERSATION_THINKING_TIME_FEATURE, LANE_CONVERSATION_STATUS_FEATURE, LANE_CONVERSATION_LIVE_THOUGHT_FEATURE,
   LANE_CONVERSATION_THINKING_TEXT_FEATURE, LANE_CONVERSATION_OLDER_FEATURE, LANE_TOOL_OUTPUT_FEATURE,
-  LANE_CONVERSATION_FORK_FEATURE,
+  LANE_CONVERSATION_FORK_FEATURE, LANE_SESSIONS_FEATURE,
   LANE_ASKING_FEATURE,
   LANE_PROMPT_ANSWER_FEATURE, LANE_DIR_FEATURE, LANE_ACTIVITY_FEATURE,
   LANE_QUESTION_RESPONSE_FEATURE, LANE_QUESTION_DISMISS_FEATURE, LANE_QUESTION_CLOSED_FEATURE,
@@ -523,6 +530,8 @@ export type QueryResults = {
   readonly "q.lane.dag": { readonly dag?: SupervisorLaneDag };
   /** With LANE_CONVERSATION_FEATURE only: the newest window of the lane's omo session, sanitized. */
   readonly "q.lane.conversation": LaneConversation;
+  /** With LANE_SESSIONS_FEATURE only: the sessions the lane had open, oldest first; none when its agent kept no list. */
+  readonly "q.lane.sessions": { readonly sessions: readonly LaneSessionVisit[] };
   /** With LANE_TOOL_OUTPUT_FEATURE only: what one tool call of the lane's conversation put out. */
   readonly "q.lane.tool-output": LaneToolOutput;
   /** With LANE_DIR_FEATURE only: one folder of the lane's working folder, without hidden or git-ignored entries. */

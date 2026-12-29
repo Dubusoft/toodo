@@ -264,6 +264,7 @@ export const fakeLaneOps = (w: World): LaneOps => {
     files: async (lane) => { record("files", lane.key, {}); down(runnerOf(lane)); return w.files; },
     worktreeJob: (lane) => async (_argv, opts) => { record("worktreeJob", lane.key, { cwd: opts?.cwd }); down(runnerOf(lane)); return { code: 0, out: "", err: "" }; },
     dag: async (lane) => { record("dag", lane.key, {}); down(runnerOf(lane)); return undefined; },
+    sessions: async () => [],
     conversation: async (lane) => { record("conversation", lane.key, {}); down(runnerOf(lane)); return { entries: [], more: false, state: null }; },
     toolOutput: async (lane, entry, line) => { record("toolOutput", lane.key, { entry, line }); down(runnerOf(lane)); return { output: null }; },
     dir: async (lane, path) => { record("dir", lane.key, { path }); down(runnerOf(lane)); return { entries: [], more: false }; },

@@ -181,7 +181,8 @@ there with its folder prepared. The owner writes to it in its conversation and e
 or changed while it is open.
 
 Once a lane the owner opened ends, by End lane or because its agent exited, Dori records it. A separate lane reads a copy
-of the conversation with its secrets masked and writes down what was done, each decision with its reason and who took it
+of the conversation with its secrets masked, over every session the owner started or resumed in the lane and only for the
+time it was open there, and writes down what was done, each decision with its reason and who took it
 (the owner, the owner on the agent's proposal, or the agent), the pull requests, commits and files, and what is left. Dori
 checks that against the conversation before it writes it to Toodo:
 

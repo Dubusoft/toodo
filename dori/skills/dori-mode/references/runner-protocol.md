@@ -129,6 +129,7 @@ all, and an answer whose connection has closed is dropped: the caller times out 
 | `q.lane.inspect` | `{qid, key, cwd?, git?, roots?, branches?, done?, doneCwd?, session?, sessionsDir?}` | `{status, pane?, process?, cwd, cwdExists, git?, done?, session?}` |
 | `q.machine.observe` | `{qid, tools?}` | `{os, sampledAt, sample, panes, guard?, profiles?}`; with `tools`, also `tools {hc, omo}` (`null`: not installed), and `toolJobs: true`, `windowsToolJobs: true` (it runs them on Windows too; a Windows runner without it refuses them) and `accounts` (the providers omo lists, each `{id, name, authType, configured, source, envName, accounts, needsSignIn, signedIn, canAdd, blocked}`, `signedIn` its accounts `{name, displayName, email, plan, state, environment}`, `canAdd` whether `tool.job` `add` can add another, absent while its accounts are not known; `null` when omo cannot be asked) from a runner that carries out `tool.job` |
 | `q.lane.dag` | `{qid, key}` | `{dag?}`: lane `key`'s workflow runs as its DAG bridge last wrote them (`~/.cache/dori/lane-dag/<key>.json`, `src/lane-dag.ts`), since protocol 14; absent when the lane has no readable file |
+| `q.lane.sessions` | `{qid, key}` | `{sessions}`: the omo sessions lane `key` had open, each `{session, at}`, oldest first (`~/.cache/dori/lane-dag/<key>.json.sessions`, `src/lane-sessions.ts`), from a runner that announces `lane-sessions-v1` |
 | `q.tool.job` | `{qid, job}` | `{state: running\|succeeded\|failed\|cancelled, log, signIn, exitCode, version}` of tool job `job` |
 
 A `q.result` must fit one frame (1 MiB). `ok: false` carries the reason in `detail`.
@@ -1023,7 +1024,12 @@ cut), a closed lane's and an older page's too, or refuses with `RUNNER_LANE_TOOL
 the outputs. A runner announces `lane-conversation-fork-v1` when it accepts `forkSource` and then says of a closed
 lane's newest window which session a new lane can fork there and the tokens of context it ended with (`fork`:
 `session`, `tokens` where its file says), and nothing for a session in `sessions-archive`, where omo finds none. The
-supervisor asks before it continues a closed lane for the owner (`scripts/src/lane-continue.ts`).
+supervisor asks before it continues a closed lane for the owner (`scripts/src/lane-continue.ts`). A runner announces
+`lane-sessions-v1` when it answers `q.lane.sessions {key}` with the omo sessions the lane had open and since when
+(`sessions`: `session`, `at`, oldest first, `session` empty once the lane ended), as the bridge extension in the lane's
+own omo process listed them (`scripts/src/lane-sessions.ts`), and accepts `session` on `q.lane.conversation`, one of
+those, to read its file. The supervisor records a closed lane from them (`scripts/src/session-record.ts`) and sends
+neither to any other connection; such a lane, or one without a list, is recorded from its newest session alone.
 The query `q.lane.dir {key, path}` grows the same way: a runner announces `lane-dir-v1` when it lists folder `path`
 ("" for the folder itself) of lane `key`'s working folder for the web app's `@` mention, without hidden entries and what
 git ignores there, refusing a path that leaves the working folder (`RUNNER_LANE_DIR_NOT_FOUND`, through a link too) or

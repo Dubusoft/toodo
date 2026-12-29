@@ -21,7 +21,7 @@ const setup = (over: {
   toolProgress?: boolean; entryTime?: boolean; thinkingTime?: boolean; sessionStatus?: boolean; liveThought?: boolean;
   thinkingText?: boolean; older?: boolean; toolOutput?: boolean; promptAnswer?: boolean; questionResponse?: boolean;
   questionDismiss?: boolean;
-  keepOutput?: boolean; ownerInput?: boolean;
+  keepOutput?: boolean; ownerInput?: boolean; sessions?: boolean;
 } = {}) => {
   const sent: { label: string; type: string; body: Record<string, unknown> }[] = [];
   const controls: { label: string; type: string; body: Record<string, unknown> }[] = [];
@@ -46,6 +46,7 @@ const setup = (over: {
       laneConversationThinkingTextSupported: () => over.thinkingText ?? false,
       laneConversationOlderSupported: () => over.older ?? false,
       laneToolOutputSupported: () => over.toolOutput ?? false,
+      laneSessionsSupported: () => over.sessions ?? false,
       lanePromptAnswerSupported: () => over.promptAnswer ?? false,
       laneQuestionResponseSupported: () => over.questionResponse ?? false,
       laneQuestionDismissSupported: () => over.questionDismiss ?? false,
@@ -356,6 +357,18 @@ test("outputs on demand are asked, and one output read, only of a connection tha
   expect([...older.controls, ...current.controls].map((c) => c.body)).toEqual([
     { key: "a", qid: "q:1000:1" }, { ...ask, qid: "q:1000:1" }, { ...one, qid: "q:1000:2" },
   ]);
+});
+
+test("a lane's sessions are listed, and one of them read, only over a connection that announced them", async () => {
+  const one = { key: "a", session: "01a2532f-0000-4000-8000-000000000001" };
+  const older = setup({ conversation: true });
+  await expect(older.calls.query("box", "q.lane.sessions", { key: "a" })).rejects.toMatchObject({ why: "outdated" });
+  await expect(older.calls.query("box", "q.lane.conversation", one)).rejects.toMatchObject({ why: "outdated" });
+  expect(older.controls).toEqual([]);
+  const current = setup({ conversation: true, sessions: true });
+  void current.calls.query("box", "q.lane.sessions", { key: "a" }).catch(() => undefined);
+  void current.calls.query("box", "q.lane.conversation", one).catch(() => undefined);
+  expect(current.controls.map((c) => c.body)).toEqual([{ key: "a", qid: "q:1000:1" }, { ...one, qid: "q:1000:2" }]);
 });
 
 test("a lane.close's keepOutput reaches only a runner that announced lane-keep-output-v1; any other still closes the lane", async () => {

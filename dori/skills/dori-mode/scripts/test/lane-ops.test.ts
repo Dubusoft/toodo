@@ -134,6 +134,7 @@ const ALL = {
     "q.lane.files": () => ({}),
     "q.lane.dag": () => ({ dag: DAG }),
     "q.lane.conversation": () => CONVERSATION,
+    "q.lane.sessions": () => ({ sessions: [{ session: "01a2532f", at: 5 }] }),
     "q.lane.tool-output": () => ({ output: "built" }),
     "q.lane.dir": () => DIR,
     "q.tool.job": () => TOOL_JOB,
@@ -172,6 +173,7 @@ describe("laneOps: one runner call per method", () => {
     ["conversation", (o) => o.conversation(remote), { fn: "query", label: "box", type: "q.lane.conversation", body: {
       key: "far", toolTitle: true, entryTime: true, thinkingTime: true, thinkingText: true,
     } }, CONVERSATION],
+    ["sessions", (o) => o.sessions(remote), { fn: "query", label: "box", type: "q.lane.sessions", body: { key: "far" } }, [{ session: "01a2532f", at: 5 }]],
     ["toolOutput", (o) => o.toolOutput(remote, "0123456789abcdef", 7),
       { fn: "query", label: "box", type: "q.lane.tool-output", body: { key: "far", entry: "0123456789abcdef", line: 7 } }, { output: "built" }],
     ["dir", (o) => o.dir(remote, "src"), { fn: "query", label: "box", type: "q.lane.dir", body: { key: "far", path: "src" } }, DIR],
