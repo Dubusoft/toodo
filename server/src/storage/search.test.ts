@@ -17,9 +17,8 @@ test("Search ranks title matches first and filters by workspace, status, and lim
   const unrelated = storage.createTask(newTask(primary, "Unrelated", { description: "Nothing here" }));
   expect(search(storage, "deploy")).toEqual([titled.id, described.id]);
   expect(search(storage, "DEPLOY server")).toEqual([titled.id, described.id]);
-  // The rarer term in a short description beats the more common term even in a title.
-  expect(search(storage, "deploy nothing")).toEqual([unrelated.id, titled.id, described.id]);
-  expect(search(storage, "deploy nothing zzz")).toEqual([unrelated.id, titled.id, described.id]);
+  expect(search(storage, "deploy nothing")).toEqual([titled.id, unrelated.id, described.id]);
+  expect(search(storage, "deploy nothing zzz")).toEqual([titled.id, unrelated.id, described.id]);
   expect(search(storage, "   ")).toEqual([]);
   storage.setTaskStatus(described.id, "in_progress");
   expect(search(storage, "deploy", { workspace: other.id })).toEqual([described.id]);
@@ -80,16 +79,14 @@ test("Partial matches score even below half the query, with more weight for rare
   expect(search(storage, "alpha delta", { limit: 1 })).toEqual([rare.id]);
 });
 
-test("Partial relevance rewards repetition up to two hits per field and discounts long notes", () => {
+test("A task with three quarters of the words comes before one with a single rare word", () => {
   const storage = memoryStorage();
   const ws = workspace(storage);
-  const capped = storage.createTask(newTask(ws, "Plan", { description: "copper copper copper " }));
-  const repeated = storage.createTask(newTask(ws, "Plan", { description: "copper COPPER ...... " }));
-  const once = storage.createTask(newTask(ws, "Plan", { description: "copper ...... ...... " }));
-  const noisy = storage.createTask(newTask(ws, "Plan"));
-  storage.addTaskNote(noisy.id, "progress", "copper ".repeat(500));
-  const title = storage.createTask(newTask(ws, "Copper"));
-  expect(search(storage, "copper missing")).toEqual([title.id, repeated.id, capped.id, once.id, noisy.id]);
+  for (let i = 0; i < 20; i++) storage.createTask(newTask(ws, "Other", { description: "alpha bravo" }));
+  const most = storage.createTask(newTask(ws, "Colors", { description: "alpha bravo charlie" }));
+  for (let i = 0; i < 20; i++) storage.createTask(newTask(ws, "Other", { description: "charlie" }));
+  const rare = storage.createTask(newTask(ws, "Delta"));
+  expect(search(storage, "alpha bravo charlie delta", { limit: 2 })).toEqual([most.id, rare.id]);
 });
 
 test("A particle match follows the original even when the stem is in the title", () => {
@@ -105,8 +102,6 @@ test("A particle match follows the original even when the stem is in the title",
   expect(search(storage, "\uac80\uc744")).toEqual([]);
   storage.updateTask({ ...bare, title: `${word} documentation` });
   expect(search(storage, `${original} documentation missing`)).toEqual([exact.id, bare.id]);
-  storage.addTaskNote(exact.id, "progress", "Details ".repeat(500));
-  expect(search(storage, `${original} missing`)).toEqual([exact.id, bare.id]);
 });
 
 test("Distinct title stems can outweigh scattered forms, but repeated inflections cannot", () => {
@@ -116,29 +111,10 @@ test("Distinct title stems can outweigh scattered forms, but repeated inflection
   const body = storage.createTask(newTask(ws, "Colors", {
     description: "amber\ub97c violet\uc5d0 indigo\ub294 amber\uc740",
   }));
-  expect(search(storage, "amber\ub97c violet\uc5d0 indigo\ub294 missing")).toEqual([title.id, body.id]);
+  expect(search(storage, "amber\ub97c violet\uc5d0 indigo\ub294 missing absent")).toEqual([title.id, body.id]);
+  // Three of four words as written.
+  expect(search(storage, "amber\ub97c violet\uc5d0 indigo\ub294 missing")).toEqual([body.id, title.id]);
   expect(search(storage, "amber\ub97c violet\uc5d0 amber\uc740 missing")).toEqual([body.id, title.id]);
-});
-
-test("A short Korean noun supplies title context but is never searched without its particle", () => {
-  const storage = memoryStorage();
-  const ws = workspace(storage);
-  const word = "\uac80\uc0c9";
-  const noun = "\ucc3d";
-  const adjacent = storage.createTask(newTask(ws, `${word} ${noun}`));
-  const apart = storage.createTask(newTask(ws, `${noun} ${word}`));
-  storage.createTask(newTask(ws, noun));
-  expect(search(storage, `${word} ${noun}\uc744`)).toEqual([adjacent.id, apart.id]);
-});
-
-test("A shared initial syllable does not boost the longer Korean title", () => {
-  const storage = memoryStorage();
-  const ws = workspace(storage);
-  const word = "\ub4f1\ub300";
-  const noun = "\uc0c9\uce60";
-  const adjacent = storage.createTask(newTask(ws, `${word} ${noun}`));
-  const apart = storage.createTask(newTask(ws, `${word} \uc0c9\uc0c1 ${noun}`));
-  expect(search(storage, `${word} ${noun}\ud588\ub098\uc694`)).toEqual([adjacent.id, apart.id]);
 });
 
 test("Korean predicate endings and attached particles retain a searchable root", () => {
@@ -202,8 +178,7 @@ test("Full matches come before partial ones, and a single word has no partial ma
   const partial = storage.createTask(newTask(ws, "alpha bravo"));
   const full = storage.createTask(newTask(ws, "Other", { description: "alpha bravo charlie" }));
   const newerPartial = storage.createTask(newTask(ws, "alpha charlie"));
-  // For the same frequency and rarity the shorter title wins, not the newer task.
-  expect(search(storage, "alpha bravo charlie")).toEqual([full.id, partial.id, newerPartial.id]);
+  expect(search(storage, "alpha bravo charlie")).toEqual([full.id, newerPartial.id, partial.id]);
   expect(search(storage, "bravo").sort((x, y) => x - y)).toEqual([partial.id, full.id]);
   expect(search(storage, "zzz")).toEqual([]);
 });

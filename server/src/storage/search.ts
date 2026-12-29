@@ -15,8 +15,7 @@ export type TaskSearch = {
 };
 
 export const TRIGRAM = 3;
-const fieldWeights = { title: 10, description: 2, notes: 1, branch: 5, pull_request: 5 };
-const BM25_WEIGHTS = Object.values(fieldWeights).join(", ");
+const BM25_WEIGHTS = "10.0, 2.0, 1.0, 5.0, 5.0";
 const SEARCHED_TEXT = `(task_search.title || char(10) || task_search.description
   || char(10) || task_search.notes || char(10) || task_search.branch || char(10)
   || task_search.pull_request)`;
@@ -96,8 +95,7 @@ const functionWords = new Set(
 
 /** Keep the full-match order, then fill remaining places by inverse document frequency and title hits. */
 export function searchTasks(storage: Storage, search: TaskSearch): TaskId[] {
-  const tokens = splitWhitespace(search.query).map(unpunctuate);
-  const words = [...new Set(tokens)];
+  const words = [...new Set(splitWhitespace(search.query).map(unpunctuate))];
   const indexed = words.filter((word) => charCount(word) >= TRIGRAM);
   const short = words.filter((word) => charCount(word) < TRIGRAM);
   if (words.length === 0) return [];
@@ -134,41 +132,24 @@ export function searchTasks(storage: Storage, search: TaskSearch): TaskId[] {
   `).all(...parameters).map(({ id }) => taskId(id));
   if (full.length >= search.limit) return full;
   const ranked = (candidates: string[]) =>
-    partialMatches(storage, searchTerms(candidates, tokens), filters, filterParameters, full, search.limit - full.length);
+    partialMatches(storage, searchTerms(candidates), filters, filterParameters, full, search.limit - full.length);
   const partial = words.length === 1 && stem(words[0]!) === words[0] ? [] : ranked(words);
   if (full.length || partial.length) return [...full, ...partial];
   const parts = [...new Set(words.flatMap(compoundParts))];
   return parts.length ? ranked(parts) : [];
 }
 
-function searchTerms(candidates: string[], tokens: string[]) {
-  // A one-syllable noun before a particle can provide context but cannot be searched on its own.
-  const contexts = new Map<string, string>();
-  for (const [index, word] of tokens.entries()) {
-    const next = tokens[index + 1];
-    if (next?.length === 2 && particle.test(next[1]!) && /^[\uac00-\ud7a3]{2,} [\uac00-\ud7a3]/u.test(`${word} ${next}`)) {
-      contexts.set(word, likePattern(`${word} ${next[0]}`));
-    }
-  }
+function searchTerms(candidates: string[]) {
   return candidates.map((word) => {
     const bare = stem(word);
-    const pattern = likePattern(bare);
     return {
       phrase: charCount(bare) >= TRIGRAM ? ftsString(bare) : null,
-      pattern,
-      repeated: pattern + pattern.slice(1),
+      pattern: likePattern(bare),
       original: bare === word ? null : likePattern(word),
-      context: contexts.get(word),
       weight: functionWords.has(word.toLowerCase()) ? 0.05 : 1,
     };
   });
 }
-
-// Count at most two occurrences per field. A repeated note should not outweigh the subject
-// of the task, and both checks use the same literal, case-insensitive LIKE as short words.
-const weightedFrequency = Object.entries(fieldWeights).map(([column, weight]) => `
-  CASE WHEN task_search.${column} LIKE pattern ESCAPE '\\'
-    THEN ${weight} * (1 + (task_search.${column} LIKE repeated ESCAPE '\\')) ELSE 0 END`).join(" + ");
 
 // One posting per (word, task), even when both forms match. Separate MATCH and LIKE so
 // that SQLite can drive long words from the trigram index.
@@ -182,41 +163,38 @@ function partialMatches(
 ): TaskId[] {
   const postings = (condition: string) => `
     SELECT term, pattern, task_search.rowid AS id, weight, task_search.title LIKE pattern ESCAPE '\\' AS in_title,
-      ${weightedFrequency} AS frequency, length(${SEARCHED_TEXT}) AS size,
-      (CASE WHEN task_search.title LIKE context ESCAPE '\\' THEN 2.5 ELSE 1 END) AS proximity,
-      CASE WHEN original IS NOT NULL THEN ${SEARCHED_TEXT} LIKE original ESCAPE '\\' END AS original_hit
+      (CASE WHEN original IS NULL OR ${SEARCHED_TEXT} LIKE original ESCAPE '\\' THEN 1 ELSE 0.5 END) AS boost
     FROM terms CROSS JOIN task_search WHERE ${condition}`;
-  // BM25-style saturation with k=2, b=0.6 and a 1,000-character reference length. FTS5 can fold
-  // non-ASCII case that LIKE cannot, so an indexed posting always counts at least once.
-  // Separate original and stem-only scores at 0.7, then reward distinct subject words in the title.
+  // Rarity alone would put one rare word ahead of nearly the whole query, so tasks with most of its words as
+  // written come first. Two words as written, or three distinct stems, in the title raise the score; inflections of one
+  // stem count once.
+  const most = terms.length > 2 ? Math.ceil(terms.length * 0.75) : terms.length;
   return storage.db.query<{ readonly id: number }, (number | string)[]>(`
     WITH terms AS MATERIALIZED (
-      SELECT key AS term, value ->> 'phrase' AS phrase, value ->> 'pattern' AS pattern, value ->> 'repeated' AS repeated,
-        value ->> 'original' AS original, value ->> 'weight' AS weight, value ->> 'context' AS context
+      SELECT key AS term, value ->> 'phrase' AS phrase, value ->> 'pattern' AS pattern,
+        value ->> 'original' AS original, value ->> 'weight' AS weight
       FROM json_each(?)
     ), hits AS (
       ${postings("phrase IS NOT NULL AND task_search MATCH phrase")}
       UNION ALL
       ${postings(`phrase IS NULL AND ${SEARCHED_TEXT} LIKE pattern ESCAPE '\\'`)}
     ), scored AS (
-      SELECT id, CASE WHEN in_title AND weight = 1 THEN pattern END AS subject, original_hit,
-        weight * proximity AS relevance,
-        max(1, frequency) / (max(1, frequency) + 0.8 + 0.0012 * size) AS saturation,
+      SELECT id, CASE WHEN in_title AND weight = 1 THEN pattern END AS subject, boost,
+        weight * boost * (CASE WHEN in_title THEN 1.8 ELSE 1 END) AS relevance,
         ln(1.0 + (SELECT count(*) FROM tasks) / (1.0 + count(*) OVER (PARTITION BY term))) AS idf
       FROM hits
     )
     SELECT t.id FROM scored JOIN tasks t ON t.id = scored.id
     WHERE ${filters.join(" AND ")} AND t.id NOT IN (SELECT value FROM json_each(?))
     GROUP BY t.id
-    ORDER BY sum(relevance * idf * idf * CASE original_hit
-      WHEN 1 THEN max(0.7, saturation) WHEN 0 THEN 0.7 * saturation ELSE saturation END) * (
-      1 + 0.2 * max(0, count(DISTINCT subject) FILTER (WHERE original_hit IS NOT 0) - 1)
-        + 0.2 * max(0, count(DISTINCT subject) - 2)
-    ) DESC, t.id DESC LIMIT ?
+    ORDER BY sum(boost = 1) >= ? DESC,
+      sum(relevance * idf * idf) * (1 + 0.2 * max(0, count(DISTINCT subject) FILTER (WHERE boost = 1) - 1)
+        + 0.2 * max(0, count(DISTINCT subject) - 2)) DESC, t.id DESC LIMIT ?
   `).all(
     JSON.stringify(terms),
     ...filterParameters,
     JSON.stringify(full),
+    most,
     limit,
   ).map(({ id }) => taskId(id));
 }
