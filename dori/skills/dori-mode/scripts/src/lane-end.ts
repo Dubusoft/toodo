@@ -94,7 +94,7 @@ const manualTerminalGone = async (deps: Pick<FlowDeps, "ops">, lane: Lane): Prom
 /** Reconcile exited agents even when no browser had the terminal open. */
 export const sweepManualLanes = async (deps: FlowDeps): Promise<string[]> => {
   await Promise.all((await deps.registry.open()).map(async (lane) => {
-    if (lane.webManual && lane.task !== undefined && deps.ops.connected(lane.machine) && await manualTerminalGone(deps, lane)) {
+    if (lane.webManual && lane.task !== undefined && await deps.ops.connected(lane.machine) && await manualTerminalGone(deps, lane)) {
       await endLane(deps, lane.key, "exited");
     }
   }));

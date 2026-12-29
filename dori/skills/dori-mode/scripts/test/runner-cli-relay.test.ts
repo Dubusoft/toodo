@@ -69,7 +69,7 @@ describe("CLI relay over an in-memory listener/connector", () => {
     stop();
   });
 
-  test("RunnerUnavailable and QueryFailed cross the relay with their kind; connected is relayed", async () => {
+  test("RunnerUnavailable and QueryFailed cross the relay with their kind", async () => {
     const net = autoNetwork();
     const logs: string[] = [];
     const stop = serveCliRelay(net.listener, fakeCalls(), (l) => logs.push(l));
@@ -83,11 +83,19 @@ describe("CLI relay over an in-memory listener/connector", () => {
     const c = await client.query("local", "q.stat", { paths: ["/x"] }).catch((e) => e);
     expect(c).toBeInstanceOf(QueryFailed);
     expect(c.message).toBe("stat failed");
-    expect(client.connected("local")).toBe(false);
-    expect(await client.refresh("local")).toBe(true);
-    expect(client.connected("local")).toBe(true);
-    expect(await client.refresh("gone")).toBe(false);
     expect(logs.length).toBe(3);
+    stop();
+  });
+
+  test("connected asks the supervisor's live view each time, before any other request too", async () => {
+    const net = autoNetwork();
+    let live = true;
+    const stop = serveCliRelay(net.listener, { ...fakeCalls(), connected: (label) => live && label === "local" }, () => {});
+    const client = cliRunnerCall("unused", { connect: net.connect });
+    expect([await client.connected("local"), await client.connected("gone")]).toEqual([true, false]);
+    await client.query("local", "q.panes", {});
+    live = false;
+    expect(await client.connected("local")).toBe(false);
     stop();
   });
 
@@ -99,8 +107,6 @@ describe("CLI relay over an in-memory listener/connector", () => {
     expect([await client.laneAnswerSupported!("local"), await client.laneAnswerSupported!("m1")]).toEqual([true, false]);
     live = false;
     expect(await client.laneAnswerSupported!("local")).toBe(false);
-    // Asking does not count as hearing from the runner.
-    expect(client.connected("local")).toBe(false);
     stop();
     const bare = autoNetwork();
     const stopBare = serveCliRelay(bare.listener, fakeCalls(), () => {});
@@ -122,8 +128,6 @@ describe("CLI relay over an in-memory listener/connector", () => {
     live = false;
     expect(await client.laneConversationSupported!("local")).toBe(false);
     expect(await client.laneConversationStreamSupported!("local")).toBe(false);
-    // Asking does not count as hearing from the runner.
-    expect(client.connected("local")).toBe(false);
     stop();
     const bare = autoNetwork();
     const stopBare = serveCliRelay(bare.listener, fakeCalls(), () => {});

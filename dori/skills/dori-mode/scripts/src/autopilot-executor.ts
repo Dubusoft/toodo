@@ -123,7 +123,7 @@ export type ExecutorDeps = Omit<AutopilotDeps, "toodo"> & {
   readonly makeWorktree: (input: LaunchInput, placed: PlacedLaunch, repo: string, base: string) => Promise<string>;
   readonly notify: (id: string, line: string) => void;
   /** Whether runner `runner` (a label such as `local`) has an admitted connection now. */
-  readonly connected: (runner: string) => boolean;
+  readonly connected: (runner: string) => Promise<boolean>;
   /** The repo's real base branch and CI (readRepoFacts); absent or undefined keeps the configured merge base. */
   readonly repoFacts?: (repo: string) => Promise<RepoFacts | undefined>;
 };
@@ -323,7 +323,7 @@ const resume = async (deps: ExecutorDeps, row: Operation, prepared = false): Pro
   if (data.outcome) return finish(deps, row);
   if (data.sandboxRetryAt !== undefined && deps.now() < data.sandboxRetryAt) return resultOf(data, "held");
   if (data.runnerWait !== undefined) {
-    if (!deps.connected(data.runnerWait)) return { ...resultOf(data, "held"), reasons: [`runner ${data.runnerWait} is not connected`] };
+    if (!(await deps.connected(data.runnerWait))) return { ...resultOf(data, "held"), reasons: [`runner ${data.runnerWait} is not connected`] };
     data = save(deps, row, { runnerWait: undefined });
   }
   // Read back an attempted launch before pause or scope checks: its effect may already exist.

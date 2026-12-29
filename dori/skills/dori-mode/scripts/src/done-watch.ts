@@ -449,7 +449,7 @@ const windowStart = async (deps: FlowDeps, lane: Lane, claim: NonNullable<Lane["
  * lane whose runner dropped its connection during the pass: the supervisor's RUNNER_UNAVAILABLE line reports that outage.
  */
 export const watchTick = async (
-  deps: FlowDeps, emit?: Emit, archived = true, admitted: (machine?: string) => boolean = () => true, pending?: PendingCleanup,
+  deps: FlowDeps, emit?: Emit, archived = true, admitted: (machine?: string) => Promise<boolean> = async () => true, pending?: PendingCleanup,
 ): Promise<string[]> => {
   const out: string[] = [];
   const push: Emit = async (line, id, meta) => {
@@ -476,7 +476,7 @@ export const watchTick = async (
   for (const listed of lanes) {
     const queued = pending !== undefined && cleanupPending(deps, listed);
     if (queued) pending.keys.add(listed.key);
-    if (!admitted(listed.machine)) continue;
+    if (!(await admitted(listed.machine))) continue;
     let authVersion: string | undefined;
     try {
       if (statusOf(listed) === "done-claimed" && listed.claim?.pulls?.length && deps.claimChecks && deps.claimRevision) {
@@ -490,7 +490,7 @@ export const watchTick = async (
         if (!after || !cleanupPending(deps, after)) pending.keys.delete(listed.key);
       }
     } catch (e) {
-      if ((e as { code?: unknown } | null)?.code === "RUNNER_UNAVAILABLE" && !admitted(listed.machine)) continue;
+      if ((e as { code?: unknown } | null)?.code === "RUNNER_UNAVAILABLE" && !(await admitted(listed.machine))) continue;
       if (e instanceof GitHubAuthError) {
         await push(`LANE_WATCH_WARN ${listed.key} ${e.message}`,
           `watch-github:${listed.key}:${claimVersion(listed.claim)}`, laneMeta(listed));

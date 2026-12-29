@@ -429,7 +429,7 @@ export class Scheduler {
       if (slot === undefined) { this.host.update(spec.name, { waiting: "heavy slot" }); return; }
     }
     // A job on an offline machine stays as it is until its runner is back; a read-back that asks no runner needs none.
-    if (command && spec.machine && (row.state === "planned" || asksRunner) && !this.host.remote?.connected(spec.machine)) {
+    if (command && spec.machine && (row.state === "planned" || asksRunner) && !(await this.host.remote?.connected(spec.machine))) {
       this.host.update(spec.name, { waiting: `runner ${spec.machine} offline` });
       return;
     }

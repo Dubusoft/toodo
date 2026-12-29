@@ -74,7 +74,7 @@ const upgradeRunnersNow = async (cfg: Awaited<ReturnType<typeof loadConfig>>): P
   // Right after the supervisor restart a worker is still reconnecting to the new hub.
   const linked = async (label: string): Promise<boolean> => {
     for (const until = realClock.now() + 120_000; ; await realClock.sleep(2_000)) {
-      if (await relay.refresh(label).catch(() => false)) return true;
+      if (await relay.connected(label).catch(() => false)) return true;
       if (realClock.now() >= until) return false;
     }
   };

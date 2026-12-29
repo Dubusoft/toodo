@@ -9,10 +9,12 @@ import { noPrClose } from "../src/done-close.ts";
 import {
   CONTINUE_FORK_MAX_TOKENS, CONTINUE_RUNNER_WAIT_MS, conversationDigest, laneLinks, runContinuation, sendToClosedLane, sweepContinuations, withOwnerTexts,
 } from "../src/lane-continue.ts";
-import { LaneOpsError, type LaneOps, type StartInput } from "../src/lane-ops.ts";
+import { laneOps, LaneOpsError, type LaneOps, type StartInput } from "../src/lane-ops.ts";
 import { launchQueue } from "../src/routing.ts";
 import type { Lane } from "../src/registry.ts";
+import { cliRunnerCall, serveCliRelay } from "../src/runner/cli-relay.ts";
 import { HUB_FILE } from "../src/runner/hub.ts";
+import { listenUnix } from "../src/runner/unix-transport.ts";
 import { depsFor, fakeClock, fakePull, newWorld, storePath, withState } from "./fakes.ts";
 import { enrollRunners } from "./runner-guard-world.ts";
 
@@ -45,7 +47,7 @@ const setup = async (closed: Partial<Lane> = {}, conversation: () => LaneConvers
   world.sessionFork = true;
   const base = depsFor(world, clock, state.dir, { placement: { defaultMachine: "local", fallback: [], maxLanes: { local: 20 } } });
   const ops: LaneOps = {
-    ...base.ops, exists: async (_machine, paths) => paths.map(() => false), connected: () => true, conversation: async () => conversation(),
+    ...base.ops, exists: async (_machine, paths) => paths.map(() => false), connected: async () => true, conversation: async () => conversation(),
   };
   const deps: FlowDeps = { ...base, ops };
   const lane: Lane = {
@@ -179,8 +181,28 @@ test("a lane that cannot be continued is refused with why, and nothing is record
   expect(await refused({}, fail("LANE_OP_FAILED", "RUNNER_LANE_CONVERSATION ap-7-1 is not a lane this runner holds"))).toBe("no-session");
   expect(await refused({}, () => ({ entries: [], more: false, state: null }))).toBe("no-session");
   expect(await refused({}, fail("RUNNER_CONVERSATION_UNSUPPORTED", "the runner does not announce lane-conversation-v1"))).toBe("runner-outdated");
-  expect(await refused({}, undefined, (h) => { (h.deps.ops as { connected: () => boolean }).connected = () => false; })).toBe("runner-away");
+  expect(await refused({}, undefined, (h) => { (h.deps.ops as { connected: LaneOps["connected"] }).connected = async () => false; })).toBe("runner-away");
   expect(await refused({}, undefined, (h) => { h.world.runnerDown = true; })).toBe("no-slot");
+});
+
+test("the first text after a supervisor restart is taken while the runner is connected, and refused while it is not", async () => {
+  const h = await setup();
+  const unused = async (): Promise<never> => { throw new Error("unused"); };
+  const path = join(h.state.dir, "cli");
+  const listener = listenUnix(path);
+  let live = false;
+  cleanups.push(serveCliRelay(listener, { call: unused, query: unused, connected: () => live }, () => {}), () => { listener.close(); });
+  /** Sends as the restarted supervisor does: its relay client has not asked for anything yet. */
+  const send = () => {
+    const { connected } = laneOps(cliRunnerCall(path), { now: h.clock.now });
+    return sendToClosedLane({ ...h.deps, ops: { ...h.deps.ops, connected } }, h.lane, "Go on", "t1", () => {});
+  };
+  expect(await send()).toMatchObject({ ok: false, code: "runner-away" });
+  expect(laneLinks(h.state.dir, h.lane)).toBeUndefined();
+  live = true;
+  expect(await send()).toEqual({ ok: true, delivery: "starting", laneKey: "ap-7-1-c1" });
+  await runContinuation(h.deps, "ap-7-1");
+  expect(h.starts().map((s) => s.key)).toEqual(["ap-7-1-c1"]);
 });
 
 test("a start that failed keeps the texts with its reason, and the next text starts the lane with all of them", async () => {
@@ -209,7 +231,7 @@ test("the sweep starts a recorded lane that a restart left unstarted", async () 
 test("a recorded start waits for a runner that is away after a restart, then says that it is", async () => {
   const h = await setup();
   await h.record("first", "t1");
-  const away = { ...h.deps, ops: { ...h.deps.ops, connected: () => false } };
+  const away = { ...h.deps, ops: { ...h.deps.ops, connected: async () => false } };
   h.clock.at = T0 + CONTINUE_RUNNER_WAIT_MS - 1;
   await runContinuation(away, "ap-7-1");
   expect(laneLinks(h.state.dir, h.lane)?.continuedIn?.state).toBe("starting");

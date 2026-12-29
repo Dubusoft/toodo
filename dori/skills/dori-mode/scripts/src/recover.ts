@@ -411,7 +411,7 @@ export const recoverLanes = async (deps: FlowDeps, key?: string, enqueue?: Recov
   const events: string[] = [];
   for (const lane of lanes) {
     const runner = lane.runner ?? machineRunner(lane.machine);
-    if (!deps.ops.connected(lane.machine)) {
+    if (!(await deps.ops.connected(lane.machine))) {
       if (key && statusOf(lane) === "working") events.push(runnerHeld(lane, runner));
       continue;
     }

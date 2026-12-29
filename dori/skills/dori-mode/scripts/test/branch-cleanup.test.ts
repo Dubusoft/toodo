@@ -178,7 +178,7 @@ test("a queued worktree that is dirty or holds a commit no remote has stays, and
 });
 
 /** One watcher pass that skips the archive (the supervisor's passes between two archive walks). */
-const quickPass = (pending: ReturnType<typeof newPendingCleanup>) => watchTick(deps(), undefined, false, () => true, pending);
+const quickPass = (pending: ReturnType<typeof newPendingCleanup>) => watchTick(deps(), undefined, false, async () => true, pending);
 
 test("a lane closed between passes has its queued worktree and branch cleaned by the next pass that skips the archive", async () => {
   const pending = newPendingCleanup();
@@ -204,7 +204,7 @@ test("queued cleanup still to do survives a supervisor restart: its first archiv
   // Restart: the watcher's memory is gone; the queue in the receipt is not.
   const after = newPendingCleanup();
   expect(await quickPass(after)).toEqual([]);
-  expect(await watchTick(deps(), undefined, true, () => true, after)).toEqual([]);
+  expect(await watchTick(deps(), undefined, true, async () => true, after)).toEqual([]);
   expect([...after.keys]).toEqual(["demo-lane"]);
   expect(existsSync(wt)).toBe(true);
   rmSync(join(wt, "scratch"));

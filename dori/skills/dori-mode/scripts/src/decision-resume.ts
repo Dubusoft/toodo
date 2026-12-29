@@ -47,10 +47,10 @@ const laneSends = (deps: FlowDeps, lanes: readonly Lane[]): Send[] => {
   finally { store.close(); }
 };
 
-export const resumeAnsweredGoals = async (deps: FlowDeps, view?: SweepView, admitted: (machine?: string) => boolean = () => true): Promise<string[]> => {
+export const resumeAnsweredGoals = async (deps: FlowDeps, view?: SweepView, admitted: (machine?: string) => Promise<boolean> = async () => true): Promise<string[]> => {
   // A web-manual lane runs no goal to resume: its owner drives it. One the owner took over keeps its answered asks
   // pending (goalResume unset), so the first tick after the release resumes its goal.
-  const lanes = (await deps.registry.open()).filter((l) => statusOf(l) === "working" && l.pane && !l.recoveryPending && !ownerDriven(l) && admitted(l.machine));
+  const lanes = (await deps.registry.open()).filter((l) => statusOf(l) === "working" && l.pane && !l.recoveryPending && !ownerDriven(l));
   const decisions = readDecisions(deps.config.stateDir).decisions;
   const asksOf = (lane: Lane) => decisions.filter((d) => d.source === "lane" && d.blocking && d.lane === lane.key && d.goalResume === undefined && askedThisSession(d, lane));
   const asking = lanes.filter((l) => asksOf(l).length);
@@ -59,6 +59,7 @@ export const resumeAnsweredGoals = async (deps: FlowDeps, view?: SweepView, admi
   const reads: LaneReads = view ?? deps.ops;
   const out: string[] = [];
   for (const lane of asking) {
+    if (!(await admitted(lane.machine))) continue;
     const asks = asksOf(lane).map((d) => ({ d, at: reachedAt(d, sends) }));
     const due = asks.filter((a) => a.at !== undefined).map((a) => a.d);
     if (!due.length || asks.some((a) => a.at === undefined && inFlight(a.d))) continue;

@@ -334,7 +334,7 @@ test("before its runner's hello a lane is held without an error or a spent attem
   const { deps, world, lane } = await fixture();
   // Right after a supervisor restart: the local runner has not said hello yet (the sweep's pane view may still answer).
   let hello = false;
-  const restarted = { ...deps, ops: { ...deps.ops, connected: () => hello } };
+  const restarted = { ...deps, ops: { ...deps.ops, connected: async () => hello } };
   for (let round = 0; round < RECOVERY_LIMIT + 1; round++) expect(await recoverLanes(restarted)).toEqual([]);
   expect(opsOf(world, "recover", "start")).toEqual([]);
   expect((await deps.registry.read(lane.key))?.recoveryAttempts).toBeUndefined();
@@ -357,7 +357,7 @@ test("a held lane resumes its own session once its runner says hello", async () 
   const { deps, world, lane } = await fixture();
   await deps.registry.write({ ...lane, pane: undefined, tab: undefined, machine: "worker-a", runner: "worker-a", cwd: undefined, remoteCwd: "/w/app", session: "ses_1" });
   let hello = false;
-  const restarted = { ...deps, ops: { ...deps.ops, connected: () => hello } };
+  const restarted = { ...deps, ops: { ...deps.ops, connected: async () => hello } };
   expect(await recoverLanes(restarted)).toEqual([]);
   hello = true;
   expect(await recoverLanes(restarted)).toEqual(["LANE_RECOVERED recover-lane new:p1 missing-pane session-resumed", "STARTUP_OK recover-lane new:p1"]);

@@ -370,7 +370,7 @@ export const fakeLaneOps = (w: World): LaneOps => {
     kill: async (machine, keys) => { record("kill", undefined, { machine, keys }); down(machineRunner(machine)); return []; },
     observe: async (lane) => { record("observe", lane.key, {}); down(runnerOf(lane)); return statusOf(lane); },
     turn: async (lane) => { record("turn", lane.key, {}); down(runnerOf(lane)); return w.turn; },
-    connected: () => !w.runnerDown,
+    connected: async () => !w.runnerDown,
     laneAnswerSupported: async () => !w.runnerDown && w.laneAnswer === true,
     sessionForkSupported: async () => !w.runnerDown && w.sessionFork === true,
   };
