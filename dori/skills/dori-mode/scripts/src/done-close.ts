@@ -5,7 +5,8 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 
-import { claimVersion, type Lane, statusOf, withStatus } from "./registry.ts";
+import type { LaneEndCause } from "../../../../../src/lib/api.ts";
+import { claimVersion, type Lane, shownTask, statusOf, withStatus } from "./registry.ts";
 import { iso, type Ran } from "./run.ts";
 import { OPEN_STATES, type Operation, operationId, type OperationStore, plan, type ReadBack, settleOperation } from "./operations.ts";
 import { acquireStateLock, StateLockError, tryStateLock } from "./state-lock.ts";
@@ -54,15 +55,19 @@ export const closedEvent = (key: string, note: string, lines: readonly string[])
   return `LANE_CLOSED ${key} closed${pr ? ` ${pr}` : ""}`;
 };
 
+type Cancellation = { readonly reason: string; readonly by?: LaneEndCause };
+
 export type CloseOptions = {
   /** A forced cancellation may leave unpushed work. The sweep keeps worktrees until clean and pushed. */
   readonly force?: boolean;
   /**
    * `dori close --cancelled --reason`: the owner cancelled the work or its Done can never hold. The Done signals are not
    * checked; the worktree checks and cleanup run as usual, and the close is recorded with the reason as cancelled.
+   * `by` is set when the lane was ended rather than cancelled by the lead (lane-end.ts): nothing about it is for the lead,
+   * so its launch attempt settles without a line or a reminder, and the core hears of the end (FlowDeps.laneEnded).
    */
-  readonly cancelled?: { readonly reason: string };
-  /** Ending a web-manual lane preserves work, including during later archive sweeps. */
+  readonly cancelled?: Cancellation;
+  /** Ending a lane (lane-end.ts) preserves its work, including its output directory and during later archive sweeps. */
   readonly preserveWork?: boolean;
   /**
    * An autopilot lane that found nothing to change (notAdoptedConclusion): its `pr` Done signals with no PR from their
@@ -112,9 +117,9 @@ const paneGone = (deps: FlowDeps, lane: Lane, match: (pane: { readonly pane_id: 
 const STILL_LISTED = "still listed after closing";
 
 /** The lane's runner closes its tab (else its pane), `lane.close`; a refusal or an ambiguous answer is data for the read-back. */
-const closeEffect = (deps: FlowDeps, lane: Lane) => async (cmdId: string): Promise<Ran> => {
+const closeEffect = (deps: FlowDeps, lane: Lane, keepOutput = false) => async (cmdId: string): Promise<Ran> => {
   try {
-    const r = await deps.ops.close(lane, { cmdId });
+    const r = await deps.ops.close(lane, { cmdId, ...(keepOutput ? { keepOutput } : {}) });
     return r.gone ? { code: 0, out: `closed ${r.closed}`, err: "" } : { code: 1, out: "", err: `${STILL_LISTED} ${r.closed}` };
   } catch (e) {
     if (e instanceof LaneOpsError) return { code: 1, out: "", err: e.message };
@@ -223,8 +228,9 @@ export const closeLane = async (deps: FlowDeps, lane: Lane, note: string, opts: 
       }
       const now = deps.clock.now();
       if (result.closed) {
+        const outcomes = autopilotOutcome(deps, store, lane, cancelled ?? null);
+        if (cancelled?.by) await announceEnd(deps, lane, cancelled.by);
         if (!finishTask) settleOperation(store, now, id, "verified", "lane recorded closed");
-        const outcomes = autopilotOutcome(deps, store, lane, cancelled?.reason ?? null);
         // A pending finish emits the settled outcome only after its task follow-up rewrites it.
         return { closed: true, lines: [...result.lines, ...(finishTask ? [] : outcomes)] };
       }
@@ -237,16 +243,40 @@ export const closeLane = async (deps: FlowDeps, lane: Lane, note: string, opts: 
   } finally { release(); }
 };
 
+/** The Toodo task that ends with `lane`: none while another open lane works on it. */
+const endedTask = async (deps: FlowDeps, lane: Lane): Promise<number | null> => {
+  if (lane.task === undefined) return null;
+  const others = (await deps.registry.open()).filter((l) => l.key !== lane.key && statusOf(l) !== "closed");
+  return others.some((l) => shownTask(l) === lane.task) ? null : lane.task;
+};
+
+/** Tells the core that a lane ended, so it pauses the lane's task. */
+const announceEnd = async (deps: FlowDeps, lane: Lane, by: LaneEndCause): Promise<void> => {
+  deps.laneEnded?.({ laneKey: lane.key, task: await endedTask(deps, lane) }, by);
+};
+
+/**
+ * Whether the runner's failed close still leaves no agent behind: its machine answers and no longer lists the lane's pane,
+ * e.g. a lane whose runner lost its record. A pane the runner saw outlive the close is still running.
+ */
+const agentGone = async (deps: FlowDeps, lane: Lane, err: string): Promise<boolean> => {
+  if (err.startsWith(STILL_LISTED)) return false;
+  try { return await paneGone(deps, lane, (p) => p.pane_id === lane.pane)() === "done"; } catch (e) {
+    if (e instanceof LaneOpsError) return false;
+    throw e;
+  }
+};
+
 /** Even a vanished pane needs a runner close to retire its files, token and runner record. */
 const closePreservingWork = async (
   deps: FlowDeps, lane: Lane, note: string, cancelled: CloseOptions["cancelled"], attempt: number,
 ): Promise<{ readonly closed: boolean; readonly lines: string[] }> => {
   // The lane's last workflow graph goes to its task before the runner close retires the DAG file (never fails the close).
   await attachLaneDag(deps, lane);
-  const result = await closeEffect(deps, lane)(`manual-end:${lane.key}:${attempt}`);
-  if (result.code !== 0) return { closed: false, lines: [`REFUSED ${lane.key}: ${result.err}; the lane is left open`] };
+  const result = await closeEffect(deps, lane, true)(`lane-end:${lane.key}:${attempt}`);
+  if (result.code !== 0 && !await agentGone(deps, lane, result.err)) return { closed: false, lines: [`REFUSED ${lane.key}: ${result.err}; the lane is left open`] };
   const at = iso(deps.clock);
-  const receipt = { note, cancelled, preserveWork: true, checks: [], cleanup: [result.out] };
+  const receipt = { note, cancelled, preserveWork: true, checks: [], cleanup: [result.code === 0 ? result.out : `agent already gone: ${result.err}`] };
   await deps.registry.update(lane.key, (current) => withStatus(current ?? lane, "closed", note, at, { closedAt: at, receipt }));
   return { closed: true, lines: [`CLOSED ${lane.key} cancelled`] };
 };
@@ -329,22 +359,27 @@ const closeNote = (lane: Lane): string | undefined => {
   return typeof receipt === "object" && receipt !== null && "note" in receipt && typeof receipt.note === "string" ? receipt.note : undefined;
 };
 
-/** The cancel reason a closed lane's receipt records (`dori close --cancelled`), else undefined. */
-export const cancelledReason = (lane: Lane): string | undefined => {
+/** How a closed lane's receipt says it was cancelled (`dori close --cancelled`) or ended (lane-end.ts), else undefined. */
+const cancellationOf = (lane: Lane): Cancellation | undefined => {
   const receipt = lane.receipt;
   if (typeof receipt !== "object" || receipt === null || !("cancelled" in receipt)) return undefined;
   const cancelled = receipt.cancelled;
-  return typeof cancelled === "object" && cancelled !== null && "reason" in cancelled && typeof cancelled.reason === "string" ? cancelled.reason : undefined;
+  if (typeof cancelled !== "object" || cancelled === null || !("reason" in cancelled) || typeof cancelled.reason !== "string") return undefined;
+  const by = "by" in cancelled && (cancelled.by === "owner" || cancelled.by === "exited") ? cancelled.by : undefined;
+  return { reason: cancelled.reason, ...(by ? { by } : {}) };
 };
+
+/** The cancel reason a closed lane's receipt records, else undefined. */
+export const cancelledReason = (lane: Lane): string | undefined => cancellationOf(lane)?.reason;
 
 /**
  * Settles the autopilot launch attempt of a lane that is now closed (autopilot.ts settleLaneOutcome): a cancelled close
- * failed, any other done. `cancelled` is the close's own reason, null for a close that was not cancelled; undefined reads
- * it from the closed lane's receipt (a close finished earlier). Returns the line for the lead, if any.
+ * failed, any other done. `cancelled` is the close's own cancellation, null for a close that was not cancelled; undefined
+ * reads it from the closed lane's receipt (a close finished earlier). Returns the line for the lead, if any.
  */
-export const autopilotOutcome = (deps: FlowDeps, store: OperationStore, lane: Lane, cancelled?: string | null): string[] => {
-  const reason = cancelled === undefined ? cancelledReason(lane) : cancelled ?? undefined;
-  const line = settleLaneOutcome(store, deps.clock.now(), lane.key, reason === undefined ? undefined : `cancelled: ${reason}`);
+export const autopilotOutcome = (deps: FlowDeps, store: OperationStore, lane: Lane, cancelled?: Cancellation | null): string[] => {
+  const how = cancelled === undefined ? cancellationOf(lane) : cancelled ?? undefined;
+  const line = settleLaneOutcome(store, deps.clock.now(), lane.key, how && (how.by ? how.reason : `cancelled: ${how.reason}`), how?.by !== undefined);
   return line ? [line] : [];
 };
 
@@ -510,6 +545,8 @@ export const resumeOperations = async (deps: FlowDeps, push: Emit): Promise<void
       continue;
     }
     if (!lane || statusOf(lane) === "closed") {
+      const by = lane && cancellationOf(lane)?.by;
+      if (by) await announceEnd(deps, lane, by);
       const outcome = await withOperations(deps, async (store) => {
         settleOperation(store, deps.clock.now(), op.id, lane ? "verified" : "failed", lane ? "lane recorded closed" : "lane not registered");
         return lane ? autopilotOutcome(deps, store, lane) : [];
@@ -520,6 +557,7 @@ export const resumeOperations = async (deps: FlowDeps, push: Emit): Promise<void
     const result = await closeLane(deps, lane, note ?? "closed after an interrupted close", opts);
     const last = result.lines.at(-1) ?? "";
     if (result.closed) {
+      if (opts.cancelled?.by) continue;
       const line = closedEvent(lane.key, note ?? "", result.lines);
       if (opts.finishTask) {
         await finishSupervisorClose(deps, lane, result.lines, (closed, finish, outcomes) =>

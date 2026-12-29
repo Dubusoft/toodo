@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
-import { ChevronDown, Keyboard, Power, RefreshCw, SquareTerminal } from "lucide-react";
+import { ChevronDown, Keyboard, RefreshCw, SquareTerminal } from "lucide-react";
 import { AlertDialog } from "@astryxdesign/core/AlertDialog";
 import { Badge } from "@astryxdesign/core/Badge";
 import { Popover } from "@astryxdesign/core/Popover";
@@ -7,13 +7,14 @@ import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/Segme
 import { breakAtHyphens } from "@/components/break-at-hyphens";
 import { Button } from "@/components/button";
 import { LaneConversation, useLaneSends } from "@/components/lane-conversation";
+import { EndLaneButton, type LaneEnding } from "@/components/lane-end";
 import { laneStatus, LaneStatusBadge } from "@/components/lane-status";
 import type { TerminalEnding } from "@/components/lane-xterm";
 import { age, STALE_AFTER_MS, useNow } from "@/components/supervisor-status-panel";
 import { MachineStateIcon, useMachineName } from "@/components/machine-state";
 import { toneBadges } from "@/components/task-common";
 import { TerminalScreen } from "@/components/terminal-screen";
-import type { LaneTerminalCloseReason, ManualLaneEndReply } from "@/lib/api";
+import type { LaneTerminalCloseReason } from "@/lib/api";
 import type { ChatThread } from "@/lib/bindings";
 import { errorMessage } from "@/lib/error-messages";
 import { useMessages } from "@/lib/i18n";
@@ -24,7 +25,6 @@ import type {
 import { TERMINAL_BACKGROUND } from "@/lib/terminal-screen";
 import { cn } from "@/lib/utils";
 import type { Messages } from "@/locales/en";
-import { endManualLane } from "@/web/lane-terminal";
 import { openUrl } from "@/web/opener";
 import { SessionClosed } from "@/lib/relay/session";
 import { ApiFailure } from "@/web/session";
@@ -78,13 +78,26 @@ function controlEndedText(ending: TerminalEnding, m: Messages): string {
   return ending.kind === "refused" ? t.controlRefused(reason) : t.controlBroken(reason);
 }
 
-/** Why End lane left a lane open, or could not tell: the server's reply, or the error its request ran into. */
-type EndFailure = Exclude<ManualLaneEndReply, { outcome: "ended" }> | Error;
-
-function endFailedText(failure: EndFailure, m: Messages): string {
+/** Says that End lane ended the lane, or why it left the lane open or could not tell. */
+function EndingNote({ ending }: { ending: LaneEnding }) {
+  const m = useMessages();
   const t = m.details.lane;
-  if (failure instanceof Error) return t.endFailed(failureReason(failure, m));
-  return failure.outcome === "unconfirmed" ? t.endUnconfirmed(failure.detail) : t.endFailed(failure.detail);
+  if (!(ending instanceof Error) && ending.outcome === "ended") {
+    return (
+      <p role="status" className="text-xs break-words-keep text-muted-foreground">
+        {t.laneEnded}
+      </p>
+    );
+  }
+  const text =
+    ending instanceof Error
+      ? t.endFailed(failureReason(ending, m))
+      : (ending.outcome === "unconfirmed" ? t.endUnconfirmed : t.endFailed)(ending.detail);
+  return (
+    <p role="alert" className="text-xs break-words-keep text-destructive">
+      {breakAtHyphens(text)}
+    </p>
+  );
 }
 
 /**
@@ -98,21 +111,19 @@ function endFailedText(failure: EndFailure, m: Messages): string {
  * Release, closing the lane's view, or the server ending control brings the screen back, watching anew, and says why
  * control ended. While the status lists the lane taken over (`takenOver`) and this view neither holds it nor held it
  * since the status last listed it free, another browser does: Owner in control shows in Take over's place.
- * End lane, beside a web-manual lane's buttons, ends the lane of task `task` once the owner confirms it: its agent
- * stops, the task pauses, and the lane's worktree and branch stay. An end the server refused or could not confirm says
- * why, and may be tried again. Once the lane ended, by End lane or as the server ended control saying its agent exited
- * (`ended`), the screen says so and offers neither control nor End lane again.
+ * Once the lane ended, by its view's End lane (`laneEnded`), which says so itself, or as the server ended control saying
+ * its agent exited, which the screen says, the screen offers no control again.
  */
 function ManualLaneScreen({
   laneKey,
-  task,
+  laneEnded,
   takeover,
   takenOver,
   takeControl,
   children,
 }: {
   laneKey: string;
-  task: number | null;
+  laneEnded: boolean;
   takeover: boolean;
   takenOver: boolean;
   takeControl: boolean;
@@ -131,45 +142,7 @@ function ManualLaneScreen({
     setEnding(null);
     setControl("connecting");
   };
-  const [confirmingEnd, setConfirmingEnd] = useState(false);
-  const [endPending, setEndPending] = useState(false);
-  const [endFailure, setEndFailure] = useState<EndFailure | null>(null);
-  const ended = ending?.kind === "closed" && ending.reason === "ended";
-  const endLane = async (task: number) => {
-    setEndFailure(null);
-    setEndPending(true);
-    try {
-      const reply = await endManualLane(laneKey, task);
-      if (reply.outcome === "ended") {
-        setEnding({ kind: "closed", reason: "ended" });
-        setControl(null);
-      } else {
-        setEndFailure(reply);
-      }
-    } catch (error) {
-      setEndFailure(error instanceof Error ? error : new Error(String(error)));
-    } finally {
-      setEndPending(false);
-      setConfirmingEnd(false);
-    }
-  };
-  const endButton = !takeover && task !== null && !ended && (
-    <Button
-      size="sm"
-      variant="destructive"
-      className="max-md:min-h-11"
-      label={t.endLane}
-      icon={<Power />}
-      changesData
-      isDisabled={endPending}
-      onClick={() => setConfirmingEnd(true)}
-    />
-  );
-  const endFailed = endFailure !== null && !ended && (
-    <p role="alert" className="text-xs break-words-keep text-destructive">
-      {breakAtHyphens(endFailedText(endFailure, m))}
-    </p>
-  );
+  const ended = laneEnded || (ending?.kind === "closed" && ending.reason === "ended");
   const live = control === "live";
   return (
     <>
@@ -194,10 +167,9 @@ function ManualLaneScreen({
               <p className="min-w-0 flex-1 basis-48 text-xs break-words-keep text-muted-foreground">
                 {elsewhere ? t.ownerInControlHint : takeover ? t.takeOverHint : t.takeControlHint}
               </p>
-              {endButton}
             </div>
           )}
-          {ending !== null && (
+          {ending !== null && !laneEnded && (
             <p
               role={ending.kind === "closed" ? "status" : "alert"}
               className={cn("text-xs break-words-keep", ending.kind === "closed" ? "text-muted-foreground" : "text-destructive")}
@@ -205,7 +177,6 @@ function ManualLaneScreen({
               {breakAtHyphens(controlEndedText(ending, m))}
             </p>
           )}
-          {endFailed}
         </div>
       ) : (
         <div className="flex min-w-0 flex-1 flex-col gap-2">
@@ -239,24 +210,8 @@ function ManualLaneScreen({
               onClick={() => setControl(null)}
             />
             {takeover && <p className="min-w-0 flex-1 basis-48 text-xs break-words-keep text-muted-foreground">{t.takenOverNote}</p>}
-            {endButton}
           </div>
-          {endFailed}
         </div>
-      )}
-      {/* Mounted only while shown, and beside both screens so that control ending keeps it open: a closed dialog stays
-          in the page as a modal, which pauses the single-key shortcuts. */}
-      {confirmingEnd && task !== null && !ended && (
-        <AlertDialog
-          isOpen
-          onOpenChange={(isOpen) => !isOpen && !endPending && setConfirmingEnd(false)}
-          title={t.endLaneTitle}
-          description={t.endLaneQuestion}
-          actionLabel={endPending ? t.endingLane : t.endLane}
-          cancelLabel={m.common.cancel}
-          isActionLoading={endPending}
-          onAction={() => void endLane(task)}
-        />
       )}
       {confirmingTakeover && (
         <AlertDialog
@@ -680,6 +635,8 @@ function TerminalOrConversation({
  * this view follows it so (see `useSupervisorStatus`). A working lane's terminal can be typed into (`ManualLaneScreen`):
  * a web-manual lane's, or an autopilot lane's once the owner takes it over. `takeControl` takes control of a web-manual
  * lane's terminal as the view first shows it.
+ * End lane, at the end of the row of the lane's facts, ends the lane until it is closed, whatever its status, once the
+ * owner confirms it (`EndLaneButton`); how that went shows under the row, and one that did not end may be tried again.
  * The view fills its container's height and does not scroll: the lane's facts and the switch keep their height, and
  * each panel shown takes the room under them, in its own half when the view splits; the terminal's window takes what
  * its controls leave, and the workflow fills its own (`LaneDag`'s `fill`). On a wide window the switch starts the
@@ -708,6 +665,8 @@ export function LaneView({
   const now = useNow();
   const narrow = useNarrow();
   const [workflowShown, setWorkflowShown] = useState(storedWorkflowShown);
+  // How End lane went, and the lane it was asked for.
+  const [laneEnding, setLaneEnding] = useState<{ laneKey: string; ending: LaneEnding } | null>(null);
   // Whether the terminal's panel shows the terminal rather than the conversation, and the lane that was chosen for.
   const [terminalChoice, setTerminalChoice] = useState<{ laneKey: string; terminal: boolean } | null>(null);
   // What was typed in the conversation's composer and not sent while the first snapshot is awaited, and the lane it was
@@ -766,6 +725,17 @@ export function LaneView({
   }
   const terminal = terminalChoice?.laneKey === lane.key ? terminalChoice.terminal : startOnTerminal;
   const chooseTerminal = (shown: boolean) => setTerminalChoice({ laneKey: lane.key, terminal: shown });
+  const ending = laneEnding?.laneKey === lane.key ? laneEnding.ending : null;
+  const ended = ending !== null && !(ending instanceof Error) && ending.outcome === "ended";
+  const endButton = status !== "closed" && !ended && (
+    <EndLaneButton
+      key={lane.key}
+      lane={lane}
+      lanes={snapshot.lanes}
+      onEnding={(next) => setLaneEnding(next === null ? null : { laneKey: lane.key, ending: next })}
+    />
+  );
+  const endingNote = ending !== null && <EndingNote ending={ending} />;
   const snapshotAge = age(now - snapshot.at, panel);
   const statusLine = (label: string | null) => (
     <p role="status" className={cn("text-xs", stale ? "text-destructive" : "text-muted-foreground")}>
@@ -834,13 +804,21 @@ export function LaneView({
           that each panel's box begins at the top of the room it leaves. */}
       {narrow ? (
         <>
-          <LaneFacts lane={lane} machine={machine} machineCount={snapshot.machines?.length ?? 0} className="min-w-0 shrink-0" />
+          <div className="flex min-w-0 shrink-0 items-center gap-2">
+            <LaneFacts lane={lane} machine={machine} machineCount={snapshot.machines?.length ?? 0} className="flex-1" />
+            {endButton}
+          </div>
+          {endingNote}
           {panelSwitch}
         </>
       ) : (
-        <div className={cn("flex min-w-0 shrink-0 items-center gap-2", split && "col-span-2")}>
-          {panelSwitch}
-          <LaneFacts lane={lane} machine={machine} machineCount={snapshot.machines?.length ?? 0} className="ml-auto" />
+        <div className={cn("flex min-w-0 shrink-0 flex-col gap-2", split && "col-span-2")}>
+          <div className="flex min-w-0 items-center gap-2">
+            {panelSwitch}
+            <LaneFacts lane={lane} machine={machine} machineCount={snapshot.machines?.length ?? 0} className="ml-auto" />
+            {endButton}
+          </div>
+          {endingNote}
         </div>
       )}
       {/* The conversation and the terminal, on the left half when the view splits, hidden rather than unmounted while
@@ -866,7 +844,7 @@ export function LaneView({
               <ManualLaneScreen
                 key={lane.key}
                 laneKey={lane.key}
-                task={lane.task}
+                laneEnded={ended}
                 takeover={lane.webManual !== true}
                 takenOver={lane.takeover === true}
                 takeControl={lane.webManual === true && takeControl}

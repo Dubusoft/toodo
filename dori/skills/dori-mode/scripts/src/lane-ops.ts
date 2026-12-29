@@ -221,8 +221,11 @@ export type LaneOps = {
   readonly start: (input: StartInput) => Promise<CommandResults["lane.start"]>;
   readonly adopt: (input: AdoptInput) => Promise<CommandResults["lane.adopt"]>;
   readonly recover: (lane: LaneRef, opts?: { readonly session?: string; readonly briefText?: string; readonly files?: LaneBriefFiles; readonly cmdId?: string; readonly conversation?: "c" }) => Promise<CommandResults["lane.recover"]>;
-  /** An ambiguous close throws LANE_OP_AMBIGUOUS (closeSequence maps it to its ambiguous step). */
-  readonly close: (lane: LaneRef, opts?: { readonly cmdId?: string }) => Promise<CommandResults["lane.close"]>;
+  /**
+   * An ambiguous close throws LANE_OP_AMBIGUOUS (closeSequence maps it to its ambiguous step). `keepOutput` leaves the
+   * lane's DORI_LANE_OUT directory on its runner; a runner older than the option deletes it as every close does.
+   */
+  readonly close: (lane: LaneRef, opts?: { readonly cmdId?: string; readonly keepOutput?: true }) => Promise<CommandResults["lane.close"]>;
   /** failed → {code: 1, err: detail}; ambiguous → {code: 2, err: "ambiguous: ..."} (the operation's read-back decides). */
   readonly git: (lane: LaneRef, op: GitOp, opts?: { readonly cmdId?: string }) => Promise<Ran>;
   /** Never throws (logged). */
@@ -704,7 +707,7 @@ export const laneOps = (call: RunnerCall, deps: { readonly now: () => number; re
       ...(opts.conversation ? { conversation: opts.conversation } : {}),
     }, opts.cmdId),
     // Worktree checks are the supervisor's (q.lane.inspect before the close, D10), never the runner's.
-    close: (lane, opts = {}) => effect(runnerOf(lane), "lane.close", { key: lane.key, worktreeChecks: false }, opts.cmdId),
+    close: (lane, opts = {}) => effect(runnerOf(lane), "lane.close", { key: lane.key, worktreeChecks: false, ...(opts.keepOutput ? { keepOutput: true } : {}) }, opts.cmdId),
     worktreeJob: (lane) => remoteRunner(call, runnerOf(lane), { opKey: `worktree-install:${lane.key}`, name: "worktree-install" }),
     git: async (lane, op, opts = {}) => {
       const label = runnerOf(lane);

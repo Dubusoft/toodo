@@ -122,7 +122,7 @@ export const runnerEffects = (deps: {
   "lane.start": async (command) => deps.lanes.start(command.body),
   "lane.adopt": async (command) => deps.lanes.adopt(command.body),
   "lane.stop": async (command) => deps.lanes.close(command.body.key),
-  "lane.close": async (command) => deps.lanes.close(command.body.key),
+  "lane.close": async (command) => deps.lanes.close(command.body.key, command.body.keepOutput),
   "lane.send": async (command) => deps.lanes.send(command.body.key, command.body.text, command.body.verify, {
     ...(command.body.mode ? { mode: command.body.mode } : {}), ...(command.body.refuseWhileAsking !== undefined ? { refuseWhileAsking: command.body.refuseWhileAsking } : {}),
     ...(command.body.answer ? {

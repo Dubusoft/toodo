@@ -10,7 +10,7 @@ import { resumeAnsweredGoals } from "./decision-resume.ts";
 import { freshnessTick, sweepActLine } from "./freshness.ts";
 import { recoverLanes, type RecoveryEnqueue } from "./recover.ts";
 import { sweepContinuations } from "./lane-continue.ts";
-import { sweepManualLanes } from "./manual-start.ts";
+import { sweepManualLanes } from "./lane-end.ts";
 import { memorySizeTrigger, memorySweep } from "./memory-check.ts";
 import { receiptSweep } from "./memory-receipts.ts";
 import { alertReasons, type GuardState, guardTick, type HostSample, memIsLow } from "./host-guard.ts";

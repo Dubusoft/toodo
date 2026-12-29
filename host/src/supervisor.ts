@@ -1,5 +1,5 @@
 import type {
-  LaneTerminalOutput, LaneTerminalReply, LaneTerminalRequest, ManualLaneDiscard, ManualLaneDiscardReply, ManualLaneEnd, ManualLaneEndReply, ManualLaneStage, ManualLaneStageReply,
+  LaneTerminalOutput, LaneTerminalReply, LaneTerminalRequest, LaneEnd, LaneEndReply, ManualLaneDiscard, ManualLaneDiscardReply, ManualLaneStage, ManualLaneStageReply,
   ServerUpdateStatus,
 } from "../../src/lib/api.ts";
 import {
@@ -10,7 +10,7 @@ import type { MachineJob, MachineReply, MachineRequest } from "../../src/lib/mac
 import type { ReviewSummaryOrder, ReviewSummaryOrderReply } from "../../src/lib/review-summary-request.ts";
 import type { ScheduleReply, ScheduleRequest } from "../../src/lib/supervisor-schedules.ts";
 import {
-  type GitHubSignal, HEARTBEAT_INTERVAL_MS, type HostToWorker, type ManualLaneEnded, type ServerUpdateReply, type ServerUpdateRequest, type WorkerToHost,
+  type GitHubSignal, HEARTBEAT_INTERVAL_MS, type HostToWorker, type LaneEndedMessage, type ServerUpdateReply, type ServerUpdateRequest, type WorkerToHost,
 } from "./protocol.ts";
 
 type WorkerHandle = {
@@ -117,7 +117,7 @@ export class SupervisorHost {
   readonly #listeners = new Set<(event: SupervisorEvent) => void>();
   readonly #jobListeners = new Set<(job: MachineJob) => void>();
   readonly #outputListeners = new Set<(output: LaneTerminalOutput) => void>();
-  readonly #laneEndListeners = new Set<(event: ManualLaneEnded) => void>();
+  readonly #laneEndListeners = new Set<(event: LaneEndedMessage) => void>();
   /** Leases whose `attach` or `watch` the Worker accepted and whose `end` it has not sent: the ones a Worker loss must end. */
   readonly #leases = new Set<string>();
 
@@ -196,11 +196,11 @@ export class SupervisorHost {
     return this.#request<ManualLaneDiscardReply>((id) => ({ type: "manual-discard", id, request }), this.#tune.manualDiscardTimeoutMs);
   }
 
-  manualEnd(request: ManualLaneEnd): Promise<ManualLaneEndReply> {
-    return this.#request<ManualLaneEndReply>((id) => ({ type: "manual-end", id, request }), this.#tune.manualDiscardTimeoutMs);
+  endLane(request: LaneEnd): Promise<LaneEndReply> {
+    return this.#request<LaneEndReply>((id) => ({ type: "lane-end", id, request }), this.#tune.manualDiscardTimeoutMs);
   }
 
-  onManualLaneEnded(listener: (event: ManualLaneEnded) => void): () => void {
+  onLaneEnded(listener: (event: LaneEndedMessage) => void): () => void {
     this.#laneEndListeners.add(listener);
     return () => { this.#laneEndListeners.delete(listener); };
   }
@@ -356,7 +356,7 @@ export class SupervisorHost {
     } else if (message.type === "stopped" && this.#stopping) {
       this.#stopping.finish(false);
     } else if (message.type === "schedules" || message.type === "review-summary" || message.type === "machines" || message.type === "manual-start"
-      || message.type === "manual-discard" || message.type === "manual-end" || message.type === "lane-terminal" || message.type === "lane-conversation"
+      || message.type === "manual-discard" || message.type === "lane-end" || message.type === "lane-terminal" || message.type === "lane-conversation"
       || message.type === "lane-tool-output" || message.type === "lane-dir" || message.type === "lane-send" || message.type === "lane-answer" || message.type === "server-update") {
       const request = this.#requests.get(message.id);
       if (request === undefined) return;
@@ -366,7 +366,7 @@ export class SupervisorHost {
       request.resolve(message.reply as never);
     } else if (message.type === "machine-job") {
       for (const listener of this.#jobListeners) listener(message.job);
-    } else if (message.type === "manual-lane-ended") {
+    } else if (message.type === "lane-ended") {
       for (const listener of this.#laneEndListeners) listener(message);
     } else if (message.type === "lane-terminal-output") {
       if (message.output.type === "end") this.#leases.delete(message.output.lease);

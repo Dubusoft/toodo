@@ -1300,7 +1300,14 @@ Settings > Account & devices shows them under GitHub, with the button that insta
 - `POST /api/tasks/{id}/manual-start`, `POST /api/lanes/{key}/end`, and `/api/lanes/{key}/terminal`
   (`server/src/http/lane-terminal.ts`): lanes' web terminals. Start in the web app opens a lane whose agent waits for
   the owner (web-manual, `wm-<task>-<hex10>`), in its own worktree of the workspace's repository when the workspace
-  names one (the start fails when the placed machine has no checkout of it), and End lane closes it. `POST .../terminal` reserves a lane's one
+  names one (the start fails when the placed machine has no checkout of it). End lane in a lane's view ends any open
+  lane with one confirmation, whatever opened it and whether or not its agent still runs, and without Dori's lead: the
+  supervisor closes it (`dori/skills/dori-mode/scripts/src/lane-end.ts`), keeping its worktree, branch, and output
+  directory, and leaves its open pull requests open and unmerged. The task linked to it, unless it is done or another
+  open lane works on it, is paused and taken off autopilot, so no executor starts it again by itself. A lane that
+  claimed done and whose pull requests are merged already has its task finished as usual instead. The confirmation says
+  which of these applies. `{ "outcome": "ended" }` answers a closed lane, `unconfirmed` or `failed` with a `detail` one
+  that is still open. `POST .../terminal` reserves a lane's one
   writer, whose single-use ticket opens the terminal's output as server-sent events (`GET .../terminal` with the
   ticket in `x-toodo-terminal-ticket`), and `POST .../terminal/{lease}/actions` takes its input, resizes, credit, and
   close; `POST .../terminal/watch` reserves a watch-only viewer of any open lane instead, for any signed-in device,

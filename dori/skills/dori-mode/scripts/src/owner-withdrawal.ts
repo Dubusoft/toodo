@@ -89,6 +89,18 @@ export const watchOwnerWithdrawal = async (
   return { line, id: `claim-withdrawn:${lane.key}:${claimVersion(lane.claim)}`, heard };
 };
 
+const ending = new WeakMap<FlowDeps["registry"], Set<string>>();
+
+/**
+ * Holds every merge and close on lane `key`'s claim while its owner ends the lane (lane-end.ts), until the returned
+ * function runs. Kept in memory: a supervisor that stops ends nothing any more.
+ */
+export const holdClaim = (registry: FlowDeps["registry"], key: string): (() => void) => {
+  const keys = ending.get(registry) ?? new Set<string>();
+  ending.set(registry, keys.add(key));
+  return () => { keys.delete(key); };
+};
+
 /** Whether the lane's agent is in a turn. A pane list its runner cannot give says nothing: it holds nothing back. */
 const agentWorking = async (deps: Pick<FlowDeps, "ops">, lane: Lane): Promise<boolean> => {
   try {
@@ -102,13 +114,15 @@ const agentWorking = async (deps: Pick<FlowDeps, "ops">, lane: Lane): Promise<bo
 /**
  * Why the supervisor must not merge or close on `lane`'s claim at this moment, else undefined. `moved`: the claim no
  * longer stands (the owner replied, which withdraws it here, or it was withdrawn, objected to or replaced). Otherwise
- * the claim stands but waits: an owner message is still on its way to the lane, or its agent is in a turn. The registry
+ * the claim stands but waits: its owner is ending the lane, an owner message is still on its way to it, or its agent is
+ * in a turn. The registry
  * and the messages are read last, with nothing awaited after them, so the caller acts on the newest state.
  */
-export const claimHold = async (deps: FlowDeps, lane: Lane): Promise<"moved" | "owner message waiting" | "lane working" | undefined> => {
+export const claimHold = async (deps: FlowDeps, lane: Lane): Promise<"moved" | "owner ending the lane" | "owner message waiting" | "lane working" | undefined> => {
   const working = await agentWorking(deps, lane);
   const fresh = await deps.registry.read(lane.key);
   if (!standsClaimed(fresh) || claimVersion(fresh.claim) !== claimVersion(lane.claim)) return "moved";
+  if (ending.get(deps.registry)?.has(lane.key)) return "owner ending the lane";
   switch (ownerWord(deps, fresh)) {
     case "replied":
       await withdraw(deps, lane.key, REPLIED);

@@ -3,7 +3,7 @@
  * settles claims (done-watch.ts), and the follow-up after a close (done-finish.ts). This module holds the types they
  * share.
  */
-import type { ManualLaneEnd } from "../../../../../src/lib/api.ts";
+import type { LaneEndCause, LaneEnded } from "../../../../../src/lib/api.ts";
 import type { GitHubApi } from "./github-types.ts";
 import type { DoriConfig } from "./config.ts";
 import type { Lane, Registry } from "./registry.ts";
@@ -27,7 +27,8 @@ export type { ClaimedPullRead } from "./done-watch.ts";
 export { finishSupervisorClose, laneMerges, closedLaneRead, finishClosedTask, mergeConfirmed, finishedReason } from "./done-finish.ts";
 
 export type FlowDeps = {
-  readonly manualLaneEnded?: (end: ManualLaneEnd, cause: "owner" | "exited") => void;
+  /** Hears of each lane that ended (lane-end.ts); the supervisor worker tells the core, which pauses the lane's task. */
+  readonly laneEnded?: (ended: LaneEnded, cause: LaneEndCause) => void;
   readonly newFileRunId?: () => string;
   readonly fileNote?: (id: string, line: string) => void;
   readonly run: Runner;

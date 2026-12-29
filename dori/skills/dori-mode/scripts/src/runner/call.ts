@@ -2,7 +2,7 @@ import type {
   AnyRunnerEvent, CommandResults, CommandStatusState, DurableCommandType, QueryBodies, QueryResults, QueryType, RunnerControl, SupervisorCommandBodies,
 } from "./protocol.ts";
 import {
-  LANE_DAG_PROTO, LANE_QUESTION_DISMISS_FEATURE, LANE_QUESTION_RESPONSE_FEATURE,
+  LANE_DAG_PROTO, LANE_KEEP_OUTPUT_FEATURE, LANE_QUESTION_DISMISS_FEATURE, LANE_QUESTION_RESPONSE_FEATURE,
   STYLED_SCREEN_PROTO, WEB_MANUAL_PROTO,
 } from "./protocol.ts";
 import { LANE_CONVERSATION_WAIT_MS } from "../../../../../../src/lib/lane-conversation.ts";
@@ -161,7 +161,7 @@ export type RunnerCallsDeps = {
     | "laneConversationThinkingTimeSupported" | "laneConversationStatusSupported" | "laneConversationLiveThoughtSupported"
     | "laneConversationThinkingTextSupported" | "laneConversationOlderSupported" | "lanePromptAnswerSupported"
     | "laneQuestionResponseSupported" | "laneQuestionDismissSupported" | "laneDirSupported" | "laneToolOutputSupported"
-    | "laneSessionForkSupported" | "laneConversationForkSupported">>;
+    | "laneSessionForkSupported" | "laneConversationForkSupported" | "laneKeepOutputSupported">>;
   readonly attempts?: AttemptLog;
   /** The proto the label said hello with (hub row), undefined when unknown. */
   readonly proto: (label: string) => number | undefined;
@@ -318,6 +318,13 @@ export class RunnerCalls implements RunnerCall {
       const feature = send.answer.cancelled === true ? LANE_QUESTION_DISMISS_FEATURE : LANE_QUESTION_RESPONSE_FEATURE;
       this.deps.log(`RUNNER_ANSWER_DROPPED runner=${label} lane=${send.key ?? "-"} feature=${feature}: the runner did not announce it; the text is steered instead`);
       const { answer: _dropped, ...rest } = send;
+      body = rest as unknown as typeof body;
+    }
+    const close = body as Omit<SupervisorCommandBodies["lane.close"], "cmdId">;
+    // Closing matters more than the output directory, which an older runner deletes at every close.
+    if (type === "lane.close" && close.keepOutput && !(this.deps.accept.laneKeepOutputSupported?.(label) ?? false)) {
+      this.deps.log(`RUNNER_KEEP_OUTPUT_DROPPED runner=${label} lane=${close.key} feature=${LANE_KEEP_OUTPUT_FEATURE}: the runner did not announce it, so it deletes the lane's output directory`);
+      const { keepOutput: _dropped, ...rest } = close;
       body = rest as unknown as typeof body;
     }
     if (type === "lane.answer" && !this.lanePromptAnswerSupported(label)) {

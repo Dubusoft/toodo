@@ -18,7 +18,7 @@ import { paneRow } from "./panes.ts";
 import { HC_CORE_UNIT } from "./runtime/hc.ts";
 import { hostServices, supervisorUnit } from "./host-runtimes.ts";
 import type { RecoveryLane } from "./recover.ts";
-import { type Lane, type LaneStatus, type Registry, statusOf } from "./registry.ts";
+import { type Lane, type LaneStatus, type Registry, shownTask, statusOf } from "./registry.ts";
 import { Repos } from "./repos.ts";
 import type { Clock, Runner } from "./run.ts";
 import { procTable, resolvePaneSession, sessionDirOf } from "./session-id.ts";
@@ -424,8 +424,6 @@ export const collectStatus = async (d: StatusDeps): Promise<Status> => {
   try { repos = new Repos(d.config.stateDir).list(); } catch { /* unreadable list: show none */ }
   const reports = latestLaneReports(d.config);
   const decisions = openOwnerDecisions(d.config.stateDir);
-  // A lane that continues a closed one for the owner shows under the task that lane worked on.
-  const shownTask = (l: Lane): number | undefined => l.task ?? (l.continues === undefined ? undefined : l.parentTask);
   const statusLane = (l: Lane): StatusLane => ({
     key: l.key, ...(l.model ? { model: l.model } : {}), ...laneRepoPr(l), ...(shownTask(l) !== undefined ? { task: shownTask(l) } : {}),
     ageMin: Math.max(0, Math.floor((now - Date.parse(l.openedAt)) / 60_000)),

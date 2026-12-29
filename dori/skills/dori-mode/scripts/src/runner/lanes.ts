@@ -358,13 +358,13 @@ export class RunnerLanes {
   }
 
   /** Deletes the lane's brief and both token files (generation `gen` and the stable adopted one), and its file trees when `trees`. */
-  private forgetLaneFiles(key: string, gen: number | undefined, trees: boolean): void {
+  private forgetLaneFiles(key: string, gen: number | undefined, trees: boolean, keepOutput = false): void {
     rmSync(this.briefPath(key), { force: true });
     rmSync(this.tokenFileOf(key, gen), { force: true });
     rmSync(this.tokenFileOf(key, undefined), { force: true });
     if (!trees) return;
     const paths = laneFilePaths(this.deps.runnerDir, key);
-    for (const path of [paths.input, paths.output, paths.stage]) removeLaneTree(this.deps.runnerDir, path);
+    for (const path of [paths.input, ...(keepOutput ? [] : [paths.output]), paths.stage]) removeLaneTree(this.deps.runnerDir, path);
   }
 
   /** Throws `RUNNER_CMD_REJECTED <rule>` when a pane directory found on this host is not under the policy's allowedRoots. */
@@ -820,9 +820,10 @@ export class RunnerLanes {
 
   /**
    * Closes the lane's terminal and reads the pane list back (`gone`); only once the pane is gone are its brief and token
-   * file deleted and its token forgotten. A pane still listed keeps the lane's record.
+   * file deleted and its token forgotten. A pane still listed keeps the lane's record. `keepOutput` leaves the lane's
+   * output directory in place.
    */
-  async close(key: string): Promise<Effect<"lane.close">> {
+  async close(key: string, keepOutput = false): Promise<Effect<"lane.close">> {
     const record = this.record(key);
     const current = await this.currentPane(record);
     const closed: "pane" | "none" = current ? "pane" : "none";
@@ -831,7 +832,7 @@ export class RunnerLanes {
     // A pane still listed (or a list that cannot be read) may still run the agent: its record and token stay, so it can
     // still report and a later close can reach it.
     if (!gone) return { detail: `close left pane=${record.pane} listed; lane kept`, result: { closed, gone } };
-    this.forgetLaneFiles(key, record.gen, record.fileRun !== undefined);
+    this.forgetLaneFiles(key, record.gen, record.fileRun !== undefined, keepOutput);
     const { [key]: _gone, ...rest } = this.records();
     this.save(rest);
     const sandbox = await this.removeSandbox(key);

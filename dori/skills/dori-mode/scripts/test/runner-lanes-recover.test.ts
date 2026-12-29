@@ -130,6 +130,15 @@ test("input and output are installed before pane run; fresh dead recovery replac
   expect([paths.input, paths.output, paths.stage, t.lanes.briefPath("lane-a")].map(existsSync)).toEqual([false, false, false, false]);
 });
 
+test("a close that keeps the output leaves what the lane wrote and removes its inputs", async () => {
+  const t = setup(), paths = laneFilePaths(t.runnerDir, "lane-a");
+  await t.lanes.start({ ...START, files: FILES });
+  writeFileSync(join(paths.output, "report.md"), "half done");
+  await t.lanes.close("lane-a", true);
+  expect(readFileSync(join(paths.output, "report.md"), "utf8")).toBe("half done");
+  expect([paths.input, t.lanes.briefPath("lane-a")].map(existsSync)).toEqual([false, false]);
+});
+
 test("missing input, recover half-pairs and stale dead recovery refuse before writes or pane closure", async () => {
   const t = setup();
   await expect(t.lanes.start({ ...START, files: undefined })).rejects.toThrow("LANE_FILES_INPUT_REQUIRED");

@@ -20,7 +20,7 @@ type WebTerminalDeps = {
   readonly hcMachine: (runner: string) => string | undefined;
   readonly connect: (machine: string | undefined) => Promise<HcTerminalConnection>;
   readonly post: (output: LaneTerminalOutput) => void;
-  readonly laneEnded: (laneKey: string, task: number) => Promise<boolean>;
+  readonly laneEnded: (laneKey: string) => Promise<boolean>;
   readonly now: () => number;
   // Where the takeover start and release lines go (the supervisor log by default).
   readonly log?: (line: string) => void;
@@ -590,7 +590,7 @@ export class WebTerminals {
         const lane = await this.current(lease.route);
         if (!lane) return false;
         try { await this.deps.ops.webTerminal(lane, pane); }
-        catch (e) { if (webTerminalGone(e, key)) return this.deps.laneEnded(key, task); }
+        catch (e) { if (webTerminalGone(e, key)) return this.deps.laneEnded(key); }
         return false;
       })().catch(() => false).finally(() => this.checkingLanes.delete(key));
       this.checkingLanes.set(key, checking);
