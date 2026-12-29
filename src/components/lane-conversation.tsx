@@ -19,6 +19,7 @@ import {
   ChatMessageBubble,
   ChatMessageList,
   ChatMessageMetadata,
+  ChatSystemMessage,
 } from "@astryxdesign/core/Chat";
 import { Spinner } from "@astryxdesign/core/Spinner";
 import { TextArea } from "@astryxdesign/core/TextArea";
@@ -78,6 +79,12 @@ const pageVisible = () => document.visibilityState === "visible";
  */
 const windowTodos = (window: ConversationWindow) => window.todos ?? laneTodos(window.entries);
 
+/**
+ * An entry as the conversation shows it: `session` names the omo session of one the lane said in a stretch before the
+ * one its newest window is of (`LaneConversation` `visit`), and is absent on every entry of that window's stretch.
+ */
+type ShownEntry = LaneConversationEntry & { readonly session?: string };
+
 /** The version the runner gave the last window read, while that read succeeded: the reads stream from it. */
 function streamVersion(state: QueryState<LaneConversationReply, Error>): number | undefined {
   return state.status === "success" && state.data?.ok === true ? state.data.conversation.version : undefined;
@@ -91,16 +98,13 @@ function streamVersion(state: QueryState<LaneConversationReply, Error>): number 
  * before it, goes before the first shown entry of `next`. When `next` shares no entry with `shown`, they are appended.
  * A page of the entries before those shown takes them the same way, as its `next`, so that they follow it.
  */
-function mergeEntries(
-  shown: readonly LaneConversationEntry[],
-  next: readonly LaneConversationEntry[],
-): readonly LaneConversationEntry[] {
+function mergeEntries(shown: readonly ShownEntry[], next: readonly ShownEntry[]): readonly ShownEntry[] {
   const known = new Set(shown.map((entry) => entry.id));
   const newer = new Map(next.map((entry) => [entry.id, entry]));
-  const before = new Map<string, LaneConversationEntry[]>();
-  const after = new Map<string, LaneConversationEntry[]>();
+  const before = new Map<string, ShownEntry[]>();
+  const after = new Map<string, ShownEntry[]>();
   let anchor: string | undefined;
-  let leading: LaneConversationEntry[] = [];
+  let leading: ShownEntry[] = [];
   for (const entry of next) {
     if (known.has(entry.id)) {
       if (anchor === undefined && leading.length > 0) {
@@ -166,7 +170,7 @@ function interactions(messages: readonly ThreadMessage[]): Interaction[] {
  * together right under the card whenever they came, so that a question and its answer read as a pair.
  */
 type Item =
-  | { readonly kind: "entry"; readonly entry: LaneConversationEntry; readonly index: number }
+  | { readonly kind: "entry"; readonly entry: ShownEntry; readonly index: number }
   | { readonly kind: "message"; readonly interaction: Interaction };
 
 /**
@@ -176,7 +180,7 @@ type Item =
  * before an entry are the ones not listed yet that are older than it. A card no entry's time is later than comes
  * after the entries, as every card does while no entry has a time, from a runner that sends none.
  */
-function interleave(entries: readonly LaneConversationEntry[], interactions: readonly Interaction[]): Item[] {
+function interleave(entries: readonly ShownEntry[], interactions: readonly Interaction[]): Item[] {
   const items: Item[] = [];
   let next = 0;
   let time: number | undefined;
@@ -602,6 +606,8 @@ function RequestAnswer({ request, place }: { request: string; place: ChatPlace }
  * card (`RequestAnswer`). A task number in a card's text opens that task (`ShowTask`), as in the chat. What it shows,
  * with the offset of the entries before it, is kept in the query client, so that it survives leaving the tab: a read
  * the runner held may have answered a newer window with no such offset, which alone would not tell it.
+ * The entries before those of the lane's session are the ones of the session it had open before, and so on: a line says
+ * where another session starts (`otherSession`), also at the end while the newest one has no entry yet.
  * A lane the owner opened in a workspace without a task (`direct`) works only while its session is known to, as it
  * rests between their messages, and has no composer once it closed, since no lane continues it.
  */
@@ -679,12 +685,15 @@ export function LaneConversation(
     from: ConversationWindow | null;
     /** The session the entries are of, as the newest read that named one said. */
     session?: string;
-    entries: readonly LaneConversationEntry[];
+    /** The stretch of the lane's session list the newest window is of (`LaneConversation` `visit`). */
+    visit?: number;
+    entries: readonly ShownEntry[];
     // The to-do list the newest read that showed one gave, `null` while none did; left out of a `Shown` the query
     // client kept before it was, where the list is read from `entries`.
     todos?: readonly LaneTodoPhase[] | null;
     more: boolean;
     older: number | undefined;
+    olderVisit?: number;
     pages: number;
   };
   const [shown, setShown] = useState<Shown>(
@@ -717,10 +726,15 @@ export function LaneConversation(
   if (latest !== null && latest !== shown.from) {
     const overlaps = latest.entries.some((entry) => shown.entries.some((kept) => kept.id === entry.id));
     // A window that shares no entry with those shown, and gives an offset, may lie past entries never shown: it
-    // restarts them, and paging from its offset reads what lies between.
-    const lost = shown.entries.length > 0 && !overlaps && latest.older !== undefined;
-    // The lane's terminal switched to another session: nothing read of the one before holds for it.
-    const switched = latest.session !== undefined && shown.session !== undefined && latest.session !== shown.session;
+    // restarts them, and paging from its offset reads what lies between. The first entries of a session, when only
+    // those of the ones before it show, lie right after them.
+    const first = latest.olderVisit !== latest.visit && shown.entries.every((entry) => entry.session !== undefined);
+    const lost = shown.entries.length > 0 && !overlaps && latest.older !== undefined && !first;
+    // The lane's terminal switched to another session: the entries start over with it, and its pages lead back to those
+    // of the one before, up to the last thing said there.
+    const switched =
+      (latest.session !== undefined && shown.session !== undefined && latest.session !== shown.session) ||
+      (latest.visit !== undefined && shown.visit !== undefined && latest.visit !== shown.visit);
     const restart = switched || lost;
     // A newer window with no offset never erases a known one, and an offset that ended paging after pages were read
     // stays ended.
@@ -732,11 +746,12 @@ export function LaneConversation(
       ...shown,
       from: latest,
       ...(latest.session === undefined ? {} : { session: latest.session }),
+      ...(latest.visit === undefined ? {} : { visit: latest.visit }),
       entries: restart ? latest.entries : mergeEntries(shown.entries, latest.entries),
       // The merged entries can hold an older list after a newer one (`LaneTodos`), so the list is the window's own.
       todos: windowTodos(latest) ?? (switched ? null : shown.todos),
       // A newer window holds entries after those shown, never before them, unless it restarts them.
-      ...(takesOffset ? { more: latest.more, older: latest.older } : {}),
+      ...(takesOffset ? { more: latest.more, older: latest.older, olderVisit: latest.olderVisit } : {}),
       ...(switched ? { pages: 0 } : {}),
     });
     // The live thought's entry takes it over: the first thinking entry of the window that was not shown before. A page
@@ -796,8 +811,9 @@ export function LaneConversation(
     (last, entry, index) => (entry.kind === "tool" || entry.kind === "user" ? last : index),
     -1,
   );
-  // Whether the session still works on the call at `index`, should it have no result (`toolStatus`).
-  const awaited = (index: number) => works && index > lastAgentMessage;
+  // Whether the session still works on the call at `index`, should it have no result (`toolStatus`): one of an earlier
+  // session ended with it.
+  const awaited = (index: number) => works && index > lastAgentMessage && entries[index].session === undefined;
   // The session works and nothing on screen says so, as while its agent thinks between calls and the runner does not
   // say so (`thinking`): no call runs, no message is being written, the agent is not said to think, and no prompt
   // waits on the owner. A line after the entries says so then, as the terminal does.
@@ -893,12 +909,12 @@ export function LaneConversation(
   // back as far from the end, as for the thread's earlier messages (`useLoadEarlier`), so that what showed stays put.
   const earlierFromEnd = useRef<number | null>(null);
   const readEarlier = async () => {
-    const before = shown.older;
+    const { older: before, olderVisit: visit } = shown;
     if (before === undefined || readingEarlier.current) return;
     readingEarlier.current = true;
     setEarlier({ error: null });
     try {
-      const reply = await readLaneConversation(laneKey, { before });
+      const reply = await readLaneConversation(laneKey, { before, visit });
       if (!reply.ok) {
         setEarlier({ error: new Error(reply.error) });
         return;
@@ -908,18 +924,27 @@ export function LaneConversation(
       if (element !== null) earlierFromEnd.current = element.scrollHeight - element.scrollTop;
       setShown((current) => {
         // A window restarted the entries while the page was read: it no longer adjoins what shows.
-        if (current.older !== before) return current;
+        if (current.older !== before || current.olderVisit !== visit) return current;
+        const earlierVisit = page.visit !== undefined && page.visit !== current.visit;
         // The lane's terminal switched sessions meanwhile: the page is of a session the next window shows.
-        if (page.session !== undefined && current.session !== undefined && page.session !== current.session) return current;
-        const entries = mergeEntries(page.entries, current.entries);
+        const switched = page.session !== undefined && current.session !== undefined && page.session !== current.session;
+        if (switched && !earlierVisit) return current;
+        const pageEntries = earlierVisit ? page.entries.map((entry) => ({ ...entry, session: page.session })) : page.entries;
+        const entries = mergeEntries(pageEntries, current.entries);
+        const further =
+          page.older !== undefined &&
+          (page.olderVisit === undefined || visit === undefined || page.olderVisit === visit
+            ? page.older < before
+            : page.olderVisit < visit);
         return {
           ...current,
           entries,
-          // A page can hold the first list the lane showed, when no window did.
-          todos: current.todos ?? page.todos ?? laneTodos(entries),
+          // A page can hold the first list the lane showed, when no window did. One of an earlier session is over.
+          todos: current.todos ?? (earlierVisit ? null : page.todos ?? laneTodos(entries)),
           more: page.more,
           // An offset that leads no further back ends the paging, so that no page is read over and over.
-          older: page.older !== undefined && page.older < before ? page.older : undefined,
+          older: further ? page.older : undefined,
+          olderVisit: further ? page.olderVisit : undefined,
           pages: current.pages + 1,
         };
       });
@@ -991,6 +1016,7 @@ export function LaneConversation(
   );
   // One row of the list: a thread's card with the owner's answers to it, drawn in the lane's tone (`inLane`), an entry
   // of the lane's session.
+  const sessionOf = (entry: ShownEntry) => entry.session ?? shown.session;
   const renderRow = (row: Item) => {
     if (row.kind === "message") {
       const { card, answers } = row.interaction;
@@ -1018,10 +1044,19 @@ export function LaneConversation(
       );
     }
     const { entry, index } = row;
+    return (
+      <Fragment key={entry.id}>
+        {index > 0 && sessionOf(entry) !== sessionOf(entries[index - 1]) && (
+          <ChatSystemMessage variant="divider">{t.otherSession}</ChatSystemMessage>
+        )}
+        {renderEntry(entry, index)}
+      </Fragment>
+    );
+  };
+  const renderEntry = (entry: ShownEntry, index: number) => {
     if (entry.kind === "thinking") {
       return (
         <Thought
-          key={entry.id}
           id={entry.id}
           ms={entry.ms}
           text={entry.text}
@@ -1033,9 +1068,9 @@ export function LaneConversation(
     }
     return entry.kind === "tool" ? (
       <ToolCall
-        key={entry.id}
         laneKey={laneKey}
         id={entry.id}
+        session={entry.session}
         line={entry.line}
         result={entry.result}
         name={entry.name}
@@ -1046,7 +1081,7 @@ export function LaneConversation(
         status={toolStatus(entry, awaited(index))}
       />
     ) : (
-      <Entry key={entry.id} entry={entry} />
+      <Entry entry={entry} />
     );
   };
   return (
@@ -1122,6 +1157,9 @@ export function LaneConversation(
             <AstryxI18n overrides={m.chat.astryx}>
               <ChatMessageList density="compact">
                 {items.map(renderRow)}
+                {entries.length > 0 && sessionOf(entries[entries.length - 1]) !== shown.session && (
+                  <ChatSystemMessage variant="divider">{t.otherSession}</ChatSystemMessage>
+                )}
                 {sent.map((message) => (
                   <SentMessage
                     key={message.key}

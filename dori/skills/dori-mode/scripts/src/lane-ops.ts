@@ -166,9 +166,14 @@ export type LaneOps = {
    * a connection that announced LANE_TOOL_OUTPUT_FEATURE, leaves what finished tool calls put out out of the entries.
    * `forkSource`, kept only for a connection that announced LANE_CONVERSATION_FORK_FEATURE, asks whether a closed
    * lane's session can be forked on that machine (`fork`). `session` reads that one of a closed lane's `sessions`.
+   * `all`, kept only for a connection that announced LANE_CONVERSATION_ALL_SESSIONS_FEATURE, asks for the conversation
+   * of every session the lane had open, so the answer may carry `visit` and `olderVisit`; its `visit` goes with
+   * `before`, as the answer that gave both said, and any other connection throws RUNNER_CONVERSATION_UNSUPPORTED for
+   * it.
    */
   readonly conversation: (
     lane: LaneRef, after?: number, before?: number, outputOnDemand?: boolean, forkSource?: boolean, session?: string,
+    all?: { readonly visit?: number },
   ) => Promise<LaneConversation>;
   /**
    * The omo sessions the lane had open, oldest first (`q.lane.sessions`); none when its agent kept no list, or its
@@ -178,9 +183,10 @@ export type LaneOps = {
   /**
    * What the tool call of conversation entry `entry` put out, its message starting at `line` of the session's file
    * (`q.lane.tool-output`); throws RUNNER_TOOL_OUTPUT_UNSUPPORTED when the runner is not connected or its connection
-   * did not announce LANE_TOOL_OUTPUT_FEATURE, and LANE_OP_FAILED with the runner's detail when it could not answer.
+   * did not announce LANE_TOOL_OUTPUT_FEATURE (or, with `session`, the one of the lane's sessions the entry is of,
+   * LANE_CONVERSATION_ALL_SESSIONS_FEATURE), and LANE_OP_FAILED with the runner's detail when it could not answer.
    */
-  readonly toolOutput: (lane: LaneRef, entry: string, line?: number) => Promise<LaneToolOutput>;
+  readonly toolOutput: (lane: LaneRef, entry: string, line?: number, session?: string) => Promise<LaneToolOutput>;
   /**
    * Folder `path` ("" for the folder itself) of the lane's working folder as its runner lists it (`q.lane.dir`); throws
    * RUNNER_DIR_UNSUPPORTED when the runner is not connected or its connection did not announce LANE_DIR_FEATURE, and
@@ -385,8 +391,9 @@ const QUERY_GUARDS: { readonly [T in QueryType]: (v: unknown) => boolean } = {
   "q.lane.conversation": (v) => isObj(v)
     && onlyKeys(v, [
       "version", "live", "thinking", "liveThought", "thinkingText", "status", "entries", "more", "older", "todos", "state",
-      "fork", "session",
+      "fork", "session", "visit", "olderVisit",
     ])
+    && (v.visit === undefined || isCount(v.visit)) && (v.olderVisit === undefined || isCount(v.olderVisit))
     && optStr(v.session)
     && (v.fork === undefined || (isObj(v.fork) && onlyKeys(v.fork, ["session", "tokens"]) && isStr(v.fork.session)
       && (v.fork.tokens === undefined || isCount(v.fork.tokens))))
@@ -552,7 +559,7 @@ export const laneOps = (call: RunnerCall, deps: { readonly now: () => number; re
         throw e;
       }
     },
-    conversation: async (lane, after, before, outputOnDemand, forkSource, session) => {
+    conversation: async (lane, after, before, outputOnDemand, forkSource, session, all) => {
       const label = runnerOf(lane);
       let supported: boolean;
       try { supported = (await call.laneConversationSupported?.(label)) ?? false; } catch { supported = false; }
@@ -571,6 +578,7 @@ export const laneOps = (call: RunnerCall, deps: { readonly now: () => number; re
       }
       const pages = {
         sessionId: true, ...(older ? { olderPages: true } : {}), ...(outputOnDemand ? { outputOnDemand: true } : {}), ...(session === undefined ? {} : { session }),
+        ...(all === undefined ? {} : { allSessions: true, ...(all.visit === undefined ? {} : { visit: all.visit }) }),
       };
       try {
         return await query(label, "q.lane.conversation", before !== undefined
@@ -593,7 +601,7 @@ export const laneOps = (call: RunnerCall, deps: { readonly now: () => number; re
         throw e;
       }
     },
-    toolOutput: async (lane, entry, line) => {
+    toolOutput: async (lane, entry, line, session) => {
       const label = runnerOf(lane);
       let supported: boolean;
       try { supported = (await call.laneToolOutputSupported?.(label)) ?? false; } catch { supported = false; }
@@ -602,7 +610,9 @@ export const laneOps = (call: RunnerCall, deps: { readonly now: () => number; re
         throw new LaneOpsError("RUNNER_TOOL_OUTPUT_UNSUPPORTED", label, why);
       }
       try {
-        return await query(label, "q.lane.tool-output", { key: lane.key, entry, ...(line === undefined ? {} : { line }) });
+        return await query(label, "q.lane.tool-output", {
+          key: lane.key, entry, ...(line === undefined ? {} : { line }), ...(session === undefined ? {} : { session }),
+        });
       } catch (e) {
         // The connection changed between the check and the send (call.ts refuses the query as outdated then).
         if (e instanceof LaneOpsError && e.code === "RUNNER_OUTDATED") throw new LaneOpsError("RUNNER_TOOL_OUTPUT_UNSUPPORTED", label, e.detail);

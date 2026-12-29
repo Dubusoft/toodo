@@ -27,12 +27,14 @@ import type { LaneTodoPhase } from "./lane-todos.ts";
 
 /**
  * The route of lane `key`'s conversation: the newest window, or with `after` the one after that version, or with
- * `before` the page of entries before that byte offset of the session's file (LaneConversation `older`). It asks for
- * tool outputs on demand (`LaneConversationRequest` `outputOnDemand`).
+ * `before` the page of entries before that byte offset of the session's file (LaneConversation `older`), in the lane's
+ * stretch `visit` (`olderVisit`) when the answer that gave the offset named one. It asks for tool outputs on demand and
+ * for all the lane's sessions (`LaneConversationRequest` `outputOnDemand`, `allSessions`).
  */
-export const laneConversationPath = (key: string, after?: number, before?: number): string =>
+export const laneConversationPath = (key: string, after?: number, before?: number, visit?: number): string =>
   `/api/supervisor/lanes/${encodeURIComponent(key)}/conversation?${
-    before !== undefined ? `before=${before}&` : after === undefined ? "" : `after=${after}&`}outputs=ask`;
+    before !== undefined ? `before=${before}&${visit === undefined ? "" : `visit=${visit}&`}`
+      : after === undefined ? "" : `after=${after}&`}outputs=ask&sessions=all`;
 
 /** How long the runner waits for a change when the reader already has the current version. */
 export const LANE_CONVERSATION_WAIT_MS = 20_000;
@@ -146,6 +148,17 @@ export type LaneConversation = {
    */
   readonly older?: number;
   /**
+   * Which of the stretches of time the lane had a session open these entries are of, counted from 0 (the lane's own
+   * list of them, dori's lane-sessions.ts); an answer never holds entries of two. Only for a reader that asked for all
+   * sessions (`allSessions`), from a runner that announced it, of a lane with a list.
+   */
+  readonly visit?: number;
+  /**
+   * The stretch `older` lies in, with `visit` alone: the one before once these entries reach the start of theirs. The
+   * next page is read with both; it may be empty when the lane said nothing before.
+   */
+  readonly olderVisit?: number;
+  /**
    * The to-do list the lane's agent last showed among these entries (lane-todos.ts), only when the reader asked for
    * outputs on demand: the list stands in an output, which the entries then leave out. Absent when they show none.
    */
@@ -197,21 +210,30 @@ export type LaneSessionStatus = {
 /**
  * A read of lane `laneKey`'s conversation; `after` and `before` (see laneConversationPath) are never both set. With
  * `outputOnDemand` the entries leave out what the finished tool calls put out, where the lane's runner can answer them
- * one by one; an older app does not ask, and gets them in the entries.
+ * one by one; an older app does not ask, and gets them in the entries. With `allSessions` the older pages lead on
+ * through every session the lane had open (`LaneConversation` `visit`), and `visit` goes with `before`; an older app
+ * does not ask, and gets the newest session alone.
  */
 export type LaneConversationRequest = {
   readonly laneKey: string; readonly after?: number; readonly before?: number; readonly outputOnDemand?: true;
+  readonly allSessions?: true; readonly visit?: number;
 };
 
 /**
  * The route of the output of one tool call of lane `key`'s conversation: the call of entry `entry`, whose message
- * starts at byte offset `line` of the session's file, as its entry said.
+ * starts at byte offset `line` of the session's file, as its entry said; `session` names that session when it is not
+ * the lane's newest.
  */
-export const laneToolOutputPath = (key: string, entry: string, line?: number): string =>
+export const laneToolOutputPath = (key: string, entry: string, line?: number, session?: string): string =>
   `/api/supervisor/lanes/${encodeURIComponent(key)}/tool-output?entry=${encodeURIComponent(entry)}${
-    line === undefined ? "" : `&line=${line}`}`;
+    line === undefined ? "" : `&line=${line}`}${session === undefined ? "" : `&session=${encodeURIComponent(session)}`}`;
 
-export type LaneToolOutputRequest = { readonly laneKey: string; readonly entry: string; readonly line?: number };
+export type LaneToolOutputRequest = {
+  readonly laneKey: string; readonly entry: string; readonly line?: number; readonly session?: string;
+};
+
+/** Whether `session` reads as an omo session's id. */
+export const isLaneSessionId = (session: string): boolean => /^[0-9a-f-]{1,64}$/.test(session);
 
 /**
  * Whether `entry` reads as an entry's id: the hex digits a runner makes them of. The core and the runner both check it.

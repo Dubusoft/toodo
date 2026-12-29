@@ -21,7 +21,7 @@ const setup = (over: {
   toolProgress?: boolean; entryTime?: boolean; thinkingTime?: boolean; sessionStatus?: boolean; liveThought?: boolean;
   thinkingText?: boolean; older?: boolean; toolOutput?: boolean; promptAnswer?: boolean; questionResponse?: boolean;
   questionDismiss?: boolean;
-  keepOutput?: boolean; ownerInput?: boolean; sessions?: boolean; sessionId?: boolean;
+  keepOutput?: boolean; ownerInput?: boolean; sessions?: boolean; sessionId?: boolean; allSessions?: boolean;
 } = {}) => {
   const sent: { label: string; type: string; body: Record<string, unknown> }[] = [];
   const controls: { label: string; type: string; body: Record<string, unknown> }[] = [];
@@ -48,6 +48,7 @@ const setup = (over: {
       laneToolOutputSupported: () => over.toolOutput ?? false,
       laneSessionsSupported: () => over.sessions ?? false,
       laneConversationSessionSupported: () => over.sessionId ?? false,
+      laneConversationAllSessionsSupported: () => over.allSessions ?? false,
       lanePromptAnswerSupported: () => over.promptAnswer ?? false,
       laneQuestionResponseSupported: () => over.questionResponse ?? false,
       laneQuestionDismissSupported: () => over.questionDismiss ?? false,
@@ -380,6 +381,23 @@ test("a q.lane.conversation asks which session it reads only of a connection tha
   void current.calls.query("box", "q.lane.conversation", ask).catch(() => undefined);
   expect([...older.controls, ...current.controls].map((c) => c.body)).toEqual([
     { key: "a", qid: "q:1000:1" }, { ...ask, qid: "q:1000:1" },
+  ]);
+});
+
+test("all of a lane's sessions are asked, and an earlier one read, only over a connection that announced them", async () => {
+  const ask = { key: "a", allSessions: true };
+  const page = { ...ask, before: 9, visit: 0 };
+  const output = { key: "a", entry: "0123456789abcdef", session: "01a2532f-0000-4000-8000-000000000001" };
+  const older = setup({ conversation: true, older: true, toolOutput: true });
+  void older.calls.query("box", "q.lane.conversation", ask).catch(() => undefined);
+  await expect(older.calls.query("box", "q.lane.conversation", page)).rejects.toMatchObject({ why: "outdated" });
+  await expect(older.calls.query("box", "q.lane.tool-output", output)).rejects.toMatchObject({ why: "outdated" });
+  expect(older.controls.map((c) => c.body)).toEqual([{ key: "a", qid: "q:1000:1" }]);
+  const current = setup({ conversation: true, older: true, toolOutput: true, allSessions: true });
+  for (const body of [ask, page]) void current.calls.query("box", "q.lane.conversation", body).catch(() => undefined);
+  void current.calls.query("box", "q.lane.tool-output", output).catch(() => undefined);
+  expect(current.controls.map((c) => c.body)).toEqual([
+    { ...ask, qid: "q:1000:1" }, { ...page, qid: "q:1000:2" }, { ...output, qid: "q:1000:3" },
   ]);
 });
 

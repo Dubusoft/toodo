@@ -147,6 +147,13 @@ export const LANE_SESSIONS_FEATURE = "lane-sessions-v1";
  * refuses.
  */
 export const LANE_CONVERSATION_SESSION_FEATURE = "lane-conversation-session-v1";
+/**
+ * A runner that accepts `allSessions` and then leads a conversation's older pages on through every session the lane had
+ * open (`visit`, `olderVisit`), that takes `visit` with `before` for such a page, and that reads the output of a call
+ * of one of those sessions (`session` of `q.lane.tool-output`). A supervisor sends them only to a connection that
+ * announced it, as an older runner refuses them.
+ */
+export const LANE_CONVERSATION_ALL_SESSIONS_FEATURE = "lane-conversation-all-sessions-v1";
 /** The runner clears published questions when the supervisor opts in through `hello.ok`. */
 export const LANE_ASKING_FEATURE = "lane-asking-v1";
 /** Only a supervisor answering with `trackActivity` receives live, unjournaled lane activity. */
@@ -228,6 +235,7 @@ export const RUNNER_FEATURES: readonly string[] = [
   LANE_CONVERSATION_THINKING_TIME_FEATURE, LANE_CONVERSATION_STATUS_FEATURE, LANE_CONVERSATION_LIVE_THOUGHT_FEATURE,
   LANE_CONVERSATION_THINKING_TEXT_FEATURE, LANE_CONVERSATION_OLDER_FEATURE, LANE_TOOL_OUTPUT_FEATURE,
   LANE_CONVERSATION_FORK_FEATURE, LANE_SESSIONS_FEATURE, LANE_CONVERSATION_SESSION_FEATURE,
+  LANE_CONVERSATION_ALL_SESSIONS_FEATURE,
   LANE_ASKING_FEATURE,
   LANE_PROMPT_ANSWER_FEATURE, LANE_DIR_FEATURE, LANE_ACTIVITY_FEATURE,
   LANE_QUESTION_RESPONSE_FEATURE, LANE_QUESTION_DISMISS_FEATURE, LANE_QUESTION_CLOSED_FEATURE,

@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, test, onTestFinished } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { appendFile, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -1313,6 +1313,74 @@ test("q.lane.conversation reads each session q.lane.sessions lists, wherever its
   } finally {
     rmSync(home, { recursive: true, force: true });
   }
+});
+
+/** A home where `lane` kept a list of `visits` and omo saved `sessions` by id, each message as `[at, text]`. */
+const lanesHome = (
+  lane: string, visits: readonly (readonly [string, number])[], sessions: Readonly<Record<string, readonly (readonly [number, string])[]>>,
+) => {
+  const home = mkdtempSync(join(tmpdir(), "omo-agent-"));
+  onTestFinished(() => rmSync(home, { recursive: true, force: true }));
+  const dir = join(home, "sessions", `--repo-${lane}--`);
+  mkdirSync(dir, { recursive: true });
+  for (const [session, messages] of Object.entries(sessions)) {
+    writeFileSync(join(dir, `2027-01-15T08-00-00-000Z_${session}.jsonl`), file(...messages.map(([at, content]) =>
+      JSON.stringify({ type: "message", timestamp: new Date(at).toISOString(), message: says(at, content) }))));
+  }
+  const list = laneSessionsFile(lane, home);
+  mkdirSync(dirname(list), { recursive: true });
+  if (visits.length > 0) writeFileSync(list, visits.map(([session, at]) => `${JSON.stringify({ session, at })}\n`).join(""));
+  return { deps: { run: fakeOmo().run, lane: () => undefined, sessionsDir: join(home, "sessions"), home }, dir };
+};
+const sessionNo = (n: number) => `01a2532f-0000-4000-8000-00000000000${n}`;
+
+test("with allSessions the pages of a closed lane lead back through every session it had open, and through nothing else", async () => {
+  const [a, b, unsaved, d, foreign] = [1, 2, 3, 4, 5].map(sessionNo) as [string, string, string, string, string];
+  const { deps, dir } = lanesHome("lane-m", [[a, 900], [a, 950], [b, 2000], [a, 3000], [unsaved, 4000], [d, 5000], ["", 6000]], {
+    [a]: [[500, "resumed as it launched"], [1000, "first"], [2500, "said elsewhere"], [3100, "back again"]],
+    [b]: [[1000, "first"], [2100, "forked"]],
+    [d]: [[4500, "work of another place"], [5100, "last"], [6500, "after the lane ended"]],
+    [foreign]: [[5200, "another agent's"]],
+  });
+  const later = new Date(Date.now() + 3_600_000);
+  utimesSync(join(dir, `2027-01-15T08-00-00-000Z_${foreign}.jsonl`), later, later);
+  const ask = { key: "lane-m", olderPages: true, sessionId: true, allSessions: true };
+  const pages = [await queryLaneConversation(deps, ask)];
+  for (let page = pages[0]!; page.older !== undefined; pages.push(page)) {
+    page = await queryLaneConversation(deps, { ...ask, before: page.older, visit: page.olderVisit! });
+  }
+  expect(pages.map((page) => [page.session, page.visit, said(page)])).toEqual([
+    [d, 4, ["user:last"]], [a, 2, ["user:back again"]], [b, 1, ["user:forked"]],
+    [a, 0, ["user:resumed as it launched", "user:first"]],
+  ]);
+  // An app that does not ask gets the lane's newest session alone, whole, not the newest file of the folder.
+  const alone = await queryLaneConversation(deps, { key: "lane-m", olderPages: true, sessionId: true });
+  expect(alone).toMatchObject({ session: d, more: false, entries: { length: 3 } });
+  await expect(queryLaneConversation(deps, { ...ask, before: 1, visit: 9 })).rejects.toThrow("lists no visit 9");
+  await expect(queryLaneConversation(deps, { ...ask, visit: 1 })).rejects.toThrow("only with a before");
+});
+
+test("allSessions changes nothing for a lane with one session or without a list", async () => {
+  const one = sessionNo(1);
+  const messages = { [one]: [[1000, "brief"], [2000, "more"]] } as const;
+  for (const visits of [[[one, 900], ["", 3000]], []] as const) {
+    const { deps } = lanesHome("lane-n", visits, messages);
+    const ask = { key: "lane-n", olderPages: true, sessionId: true, entryTime: true };
+    const { visit: _visit, ...all } = await queryLaneConversation(deps, { ...ask, allSessions: true });
+    expect(all).toEqual(await queryLaneConversation(deps, ask));
+    expect(all).toMatchObject({ more: false, entries: { length: 2 } });
+  }
+});
+
+test("a working session the lane opened later gives only what it gained since, also before omo has saved it", async () => {
+  const line = (at: number, content: string) =>
+    JSON.stringify({ type: "message", timestamp: new Date(at).toISOString(), message: says(at, content) });
+  const old = [line(1000, "copied"), line(1500, "copied too")];
+  expect(said(await watchedRead([...old, line(2100, "new")], ended(says(2200, "newest")), { since: 2000 }))).toEqual(["user:new", "user:newest"]);
+  // Nothing said since: empty, and omo is not asked for a window that would hold the copies.
+  expect(await watchedRead(old, ended(), { since: 2000 })).toMatchObject({ entries: [], more: false, state: "running" });
+  const unsaved = { since: 2000, transcript: async () => undefined };
+  expect(said(await watchedRead([], ended(says(2100, "first")), unsaved))).toEqual(["user:first"]);
 });
 
 /** A message as omo records it: `at` tells it from the others of the session. */

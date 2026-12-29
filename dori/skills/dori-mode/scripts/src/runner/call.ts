@@ -25,7 +25,9 @@ import { checkLaneFilesBody } from "../lane-file-contract.ts";
  * LANE_CONVERSATION_OLDER_FEATURE, which would answer the newest window instead), a `q.lane.dir` for one that
  * did not announce LANE_DIR_FEATURE, a `q.lane.commands` for one that did not announce LANE_COMMANDS_FEATURE, a
  * `q.lane.tool-output` for one that did not announce LANE_TOOL_OUTPUT_FEATURE,
- * a `q.lane.sessions` or a conversation's `session` for one that did not announce LANE_SESSIONS_FEATURE, or
+ * a `q.lane.sessions` or a conversation's `session` for one that did not announce LANE_SESSIONS_FEATURE, a
+ * conversation's `visit` or a tool output's `session` for one that did not announce
+ * LANE_CONVERSATION_ALL_SESSIONS_FEATURE, or
  * a `lane.answer` for one
  * that did not announce LANE_PROMPT_ANSWER_FEATURE (which would refuse it unknown-type). `lost`: the CLI relay
  * closed after the request was sent, so the command may have reached the runner.
@@ -170,7 +172,8 @@ export type RunnerCallsDeps = {
     | "laneConversationThinkingTextSupported" | "laneConversationOlderSupported" | "lanePromptAnswerSupported"
     | "laneQuestionResponseSupported" | "laneQuestionDismissSupported" | "laneDirSupported" | "laneToolOutputSupported" | "laneCommandsSupported"
     | "laneSessionForkSupported" | "laneConversationForkSupported" | "laneKeepOutputSupported"
-    | "laneOwnerInputSupported" | "laneSessionsSupported" | "laneConversationSessionSupported">>;
+    | "laneOwnerInputSupported" | "laneSessionsSupported" | "laneConversationSessionSupported"
+    | "laneConversationAllSessionsSupported">>;
   readonly attempts?: AttemptLog;
   /** The proto the label said hello with (hub row), undefined when unknown. */
   readonly proto: (label: string) => number | undefined;
@@ -401,6 +404,10 @@ export class RunnerCalls implements RunnerCall {
       && !(this.deps.accept.laneSessionsSupported?.(label) ?? false)) {
       throw new RunnerUnavailable(label, "outdated", "a lane's sessions need a runner that announces lane-sessions-v1");
     }
+    const allSessions = this.deps.accept.laneConversationAllSessionsSupported?.(label) ?? false;
+    if (!allSessions && ((type === "q.lane.conversation" && "visit" in body) || (type === "q.lane.tool-output" && "session" in body))) {
+      throw new RunnerUnavailable(label, "outdated", "a lane's earlier sessions need a runner that announces lane-conversation-all-sessions-v1");
+    }
     if (type === "q.lane.dir" && !this.laneDirSupported(label)) {
       throw new RunnerUnavailable(label, "outdated", "q.lane.dir needs a runner that announces lane-dir-v1");
     }
@@ -469,6 +476,10 @@ export class RunnerCalls implements RunnerCall {
     if (type === "q.lane.conversation" && "sessionId" in sending
       && !(this.deps.accept.laneConversationSessionSupported?.(label) ?? false)) {
       const { sessionId: _sessionId, ...rest } = sending;
+      sending = rest;
+    }
+    if (type === "q.lane.conversation" && "allSessions" in sending && !allSessions) {
+      const { allSessions: _allSessions, ...rest } = sending;
       sending = rest;
     }
     this.n += 1;

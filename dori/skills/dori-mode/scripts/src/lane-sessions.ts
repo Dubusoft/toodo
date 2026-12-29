@@ -34,17 +34,45 @@ export const parseLaneSessions = (text: string): LaneSessionVisit[] => text.spli
   } catch { return []; }
 });
 
-/** The session lane `key`'s agent launched at `since` has open by the lane's list; undefined when it listed none. */
-const listedSession = (key: string, since: number, home?: string): string | undefined => {
+/** The visits lane `key`'s list holds, oldest first; none without a list, or with one too large to read. */
+const listedVisits = (key: string, home?: string): LaneSessionVisit[] => {
   const file = laneSessionsFile(key, home);
   try {
-    if (statSync(file).size > LANE_SESSIONS_MAX_BYTES) return undefined;
-    const last = parseLaneSessions(readFileSync(file, "utf8")).at(-1);
-    return last !== undefined && last.at >= since && last.session !== "" ? last.session : undefined;
+    return statSync(file).size > LANE_SESSIONS_MAX_BYTES ? [] : parseLaneSessions(readFileSync(file, "utf8"));
   } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return [];
     throw e;
   }
+};
+
+/** The session lane `key`'s agent launched at `since` has open by the lane's list; undefined when it listed none. */
+const listedSession = (key: string, since: number, home?: string): string | undefined => {
+  const last = listedVisits(key, home).at(-1);
+  return last !== undefined && last.at >= since && last.session !== "" ? last.session : undefined;
+};
+
+/**
+ * A stretch of time a lane had one session open: what the session gained from `since` until `until` (epoch ms) is the
+ * lane's. Without `until` the lane has it open still.
+ */
+export type LaneSessionSpan = { readonly session: string; readonly since: number; readonly until?: number };
+
+/**
+ * The stretches lane `key` had a session open, oldest first; none without a list. A session opened again right after
+ * itself (a reload) goes on in its stretch, so the place of a stretch never changes as the list grows. The first one
+ * reaches back to its session's start: a lane that resumed or forked a session as it launched shows all of it.
+ */
+export const laneSessionSpans = (key: string, home?: string): LaneSessionSpan[] => {
+  const spans: LaneSessionSpan[] = [];
+  for (const { session, at } of listedVisits(key, home)) {
+    const last = spans.at(-1);
+    if (last !== undefined && last.until === undefined) {
+      if (last.session === session) continue;
+      spans[spans.length - 1] = { ...last, until: at };
+    }
+    if (session !== "") spans.push({ session, since: spans.length === 0 ? 0 : at });
+  }
+  return spans;
 };
 
 /**

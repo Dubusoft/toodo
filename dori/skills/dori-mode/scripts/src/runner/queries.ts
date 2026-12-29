@@ -5,7 +5,7 @@ import { platform } from "node:os";
 import { dirname, isAbsolute, join, relative, sep } from "node:path";
 
 import {
-  isLaneDirPath, isLaneEntryId, LANE_DIR_MAX_ENTRIES, type LaneDirEntry,
+  isLaneDirPath, isLaneEntryId, LANE_DIR_MAX_ENTRIES, type LaneConversation, type LaneDirEntry, type LaneToolOutput,
 } from "../../../../../../src/lib/lane-conversation.ts";
 
 import { omoSessionsDir } from "../config.ts";
@@ -13,7 +13,9 @@ import { isRecord } from "../guards.ts";
 import { type HostSample, sampleHost } from "../host-guard.ts";
 import { readLaneCommandRun, readLaneCommands } from "../lane-commands.ts";
 import { LANE_DAG_MAX_BYTES, laneDagFile, parseLaneDag } from "../lane-dag.ts";
-import { LANE_SESSIONS_MAX_BYTES, laneSessionsFile, parseLaneSessions, resolveLaneSession } from "../lane-sessions.ts";
+import {
+  LANE_SESSIONS_MAX_BYTES, laneSessionsFile, type LaneSessionSpan, laneSessionSpans, parseLaneSessions, resolveLaneSession,
+} from "../lane-sessions.ts";
 import { listPanes, type Pane, readScreen } from "../panes.ts";
 import { readProviderAccounts } from "../provider-login.ts";
 import { LANE_KEY } from "../registry.ts";
@@ -26,7 +28,9 @@ import { checkDone, type SignalIo } from "../signals.ts";
 import { gitTools, toolVersions } from "../tool-versions.ts";
 import { defaultRunnerDir, RUNNER_PATHS } from "./fs-safety.ts";
 import { gitFacts } from "./lane-git.ts";
-import { contextTokens, type LiveMessages, omoThreadRead, readSessionTail, SessionFiles, sessionItems, sessionWindow } from "./omo-read.ts";
+import {
+  contextTokens, type LiveMessages, omoThreadRead, openedItems, readSessionTail, SessionFiles, sessionItems, sessionWindow,
+} from "./omo-read.ts";
 import { readToolOutput } from "./omo-tool-output.ts";
 import type { OmoWatch } from "./omo-watch.ts";
 import { checkQuery, type RunnerPolicy } from "./policy.ts";
@@ -232,19 +236,25 @@ export const SESSION_RESOLUTION_TIMEOUT_MS = 5_000;
 /**
  * Lane `key`'s own omo session: `running`, the one the agent in its pane has open now, resolved as `lane.send`
  * resolves it (runner/lane-send.ts `laneSession`); or a closed lane's (no record, no pane or no omo running in its
- * pane), found by its file (`findSessionFile`), first in the sessions directory, then in the adjacent
- * `sessions-archive` where cleanup moves old sessions. `dir` holds the session's file, and `archived` says that it is
- * the archive, where omo finds no session to fork. A bad key, or a lane without a session, throws an error saying so.
+ * pane): the last one on the lane's list that omo saved, or without a list the one found by its file
+ * (`findSessionFile`), each first in the sessions directory, then in the adjacent `sessions-archive` where cleanup
+ * moves old sessions. `dir` holds the session's file, and `archived` says that it is the archive, where omo finds no
+ * session to fork. `visit` is its place among the lane's `spans` (`laneSessionSpans`), absent when the list does not
+ * have it. A bad key, or a lane without a session, throws an error saying so.
  */
 const laneSession = async (
   deps: Pick<QueryDeps, "run" | "lane" | "sessionsDir" | "os" | "home">, key: string,
-): Promise<{ readonly id: string; readonly dir: string; readonly cwd: string; readonly running: boolean; readonly archived?: true }> => {
+): Promise<{
+  readonly id: string; readonly dir: string; readonly cwd: string; readonly running: boolean; readonly archived?: true;
+  readonly spans: readonly LaneSessionSpan[]; readonly visit?: number;
+}> => {
   if (!LANE_KEY.test(key)) throw new Error(`RUNNER_LANE_KEY_INVALID ${JSON.stringify(key)}`);
   const record = deps.lane(key);
   const cwd = record?.cwd ?? "";
   const sessionsDir = deps.sessionsDir ?? defaultSessionsDir();
   const resolveRun: Runner = (argv, opts) => deps.run(argv, { ...opts, timeoutMs: opts?.timeoutMs ?? SESSION_RESOLUTION_TIMEOUT_MS });
   const os = deps.os ?? platform();
+  const spans = laneSessionSpans(key, deps.home);
   const hit = record?.pane
     ? await resolveLaneSession(
       { key, pane: record.pane, cwd, ...(record.startedAt === undefined ? {} : { startedAt: record.startedAt }) },
@@ -254,16 +264,24 @@ const laneSession = async (
   if (hit?.id) {
     // A session the owner resumed in the lane can lie in the folder it was started in.
     const holding = hit.via === "lane-list" && hit.dir === undefined ? sessionDirHolding(sessionsDir, hit.id) : undefined;
-    return { id: hit.id, dir: holding ?? sessionDirOf(hit, sessionsDir, cwd), cwd, running: true };
+    const last = spans.at(-1);
+    const visit = last?.session === hit.id && last.until === undefined ? { visit: spans.length - 1 } : {};
+    return { id: hit.id, dir: holding ?? sessionDirOf(hit, sessionsDir, cwd), cwd, running: true, spans, ...visit };
+  }
+  for (let visit = spans.length - 1; visit >= 0; visit -= 1) {
+    const id = spans[visit]!.session;
+    const saved = savedSession(sessionsDir, id);
+    if (saved !== undefined) return { id, ...saved, cwd, running: false, spans, visit };
   }
   const lane = { key, ...(cwd ? { cwd } : {}) };
-  const live = findSessionFile(sessionsDir, lane);
-  const closed = live ?? findSessionFile(join(dirname(sessionsDir), "sessions-archive"), lane);
+  // Another agent may have left the newest file in the folder of a lane with a list: only one without takes it.
+  const live = spans.length > 0 ? undefined : findSessionFile(sessionsDir, lane);
+  const closed = live ?? (spans.length > 0 ? undefined : findSessionFile(join(dirname(sessionsDir), "sessions-archive"), lane));
   if (!closed) {
     throw new Error(`RUNNER_LANE_CONVERSATION ${key} ${
       !record ? "is not a lane this runner holds" : !record.pane ? "has no pane" : "runs no omo session in its pane"}`);
   }
-  return { id: closed.id, dir: dirname(closed.file), cwd, running: false, ...(live ? {} : { archived: true as const }) };
+  return { id: closed.id, dir: dirname(closed.file), cwd, running: false, spans, ...(live ? {} : { archived: true as const }) };
 };
 
 /** `q.lane.sessions`: the omo sessions lane `key`'s agent had open, oldest first (lane-sessions.ts). */
@@ -278,6 +296,14 @@ export const queryLaneSessions = async (
   return { sessions: parseLaneSessions(text) };
 };
 
+/** Where the file of `session` lies, in the sessions directory or the archive; undefined when omo never saved it. */
+const savedSession = (sessionsDir: string, session: string): { readonly dir: string; readonly archived?: true } | undefined => {
+  const live = sessionDirHolding(sessionsDir, session);
+  if (live !== undefined) return { dir: live };
+  const dir = sessionDirHolding(join(dirname(sessionsDir), "sessions-archive"), session);
+  return dir === undefined ? undefined : { dir, archived: true };
+};
+
 /** The directory holding the file of `session`, one lane `key` had open; undefined when omo never saved that session. */
 const openedSessionDir = async (
   deps: Pick<QueryDeps, "sessionsDir" | "home">, key: string, session: string,
@@ -285,8 +311,43 @@ const openedSessionDir = async (
   if (session === "" || !(await queryLaneSessions(deps, { key })).sessions.some((visit) => visit.session === session)) {
     throw new Error(`RUNNER_LANE_CONVERSATION ${key} never had session ${JSON.stringify(session)} open`);
   }
-  const sessionsDir = deps.sessionsDir ?? defaultSessionsDir();
-  return sessionDirHolding(sessionsDir, session) ?? sessionDirHolding(join(dirname(sessionsDir), "sessions-archive"), session);
+  return savedSession(deps.sessionsDir ?? defaultSessionsDir(), session)?.dir;
+};
+
+/** The `older` of a page that starts at the end of a session's file. */
+const SESSION_END = Number.MAX_SAFE_INTEGER;
+
+/**
+ * `window`, of the session lane's stretch `visit`, for a reader of all the lane's sessions: which stretch it is of, and
+ * which one its `older` lies in, the one before once the window reaches the start of its own.
+ */
+const inVisit = (window: LaneConversation, visit: number): LaneConversation => {
+  if (window.older !== undefined) return { ...window, visit, olderVisit: visit };
+  return visit === 0 ? { ...window, visit } : { ...window, visit, more: true, older: SESSION_END, olderVisit: visit - 1 };
+};
+
+/**
+ * The page of entries before byte offset `before` (none: its session's end) of the lane's stretch `visit`, or, when
+ * that holds no more, of the nearest one before it that does. A page never holds entries of two stretches, and none
+ * from outside them (`openedItems`). A session omo never saved has no entries.
+ */
+const visitPage = async (
+  deps: Pick<QueryDeps, "sessionsDir" | "readSession">, key: string, spans: readonly LaneSessionSpan[],
+  from: { readonly visit: number; readonly before?: number }, input: Parameters<typeof sessionWindow>[1],
+): Promise<LaneConversation> => {
+  for (let visit = from.visit, before = from.before; visit >= 0; visit -= 1, before = undefined) {
+    const span = spans[visit]!;
+    const dir = savedSession(deps.sessionsDir ?? defaultSessionsDir(), span.session)?.dir;
+    for (let more = dir !== undefined; more;) {
+      const slice = await (deps.readSession ?? readSessionTail)(dir!, span.session, before).catch(() => undefined);
+      if (slice === undefined) throw new Error(`RUNNER_LANE_CONVERSATION ${key} has no session file to read older entries from`);
+      const window = sessionWindow(openedItems(sessionItems(slice), span), input);
+      if (window.entries.length > 0) return { ...inVisit(window, visit), session: span.session };
+      before = window.older;
+      more = before !== undefined;
+    }
+  }
+  return { entries: [], more: false, state: null };
 };
 
 /**
@@ -300,8 +361,11 @@ const openedSessionDir = async (
  * forked here and how much context it holds (`fork`). With `session` it reads the file of that one of the lane's
  * sessions (`queryLaneSessions`), empty when omo saved none: it does so with a session's first message. With
  * `sessionId` the answer names the session it was read from (`session`), which changes once the lane's terminal
- * switched to another one. A bad key, a
- * `before` with `after` or below 0, a closed lane without a session file, or a failed read throws an error saying so.
+ * switched to another one. With `allSessions` the answer holds only what its session gained while the lane had it open,
+ * says which stretch of the lane's list that is (`visit`), and leads on past its start: `olderVisit` names the stretch
+ * `older` lies in, to be sent back as `visit` with the `before` of the next page (`visitPage`). A lane without a list
+ * answers as without it. A bad key, a `before` with `after` or below 0, a `visit` without `before` or not on the list,
+ * a closed lane without a session file, or a failed read throws an error saying so.
  */
 export const queryLaneConversation = async (
   deps: Pick<QueryDeps, "run" | "lane" | "sessionsDir" | "os" | "omoWatch" | "exists" | "readSession" | "sessionFiles" | "home">,
@@ -310,15 +374,9 @@ export const queryLaneConversation = async (
   if (body.before !== undefined && (body.after !== undefined || body.before < 0)) {
     throw new Error(`RUNNER_LANE_CONVERSATION_INVALID ${body.key} takes a before of at least 0 and no after with it`);
   }
-  let found: Awaited<ReturnType<typeof laneSession>>;
-  if (body.session === undefined) found = await laneSession(deps, body.key);
-  else {
-    const dir = await openedSessionDir(deps, body.key, body.session);
-    if (dir === undefined) return { entries: [], more: false, state: null };
-    found = { id: body.session, dir, cwd: deps.lane(body.key)?.cwd ?? "", running: false };
+  if (body.visit !== undefined && (body.visit < 0 || body.before === undefined)) {
+    throw new Error(`RUNNER_LANE_CONVERSATION_INVALID ${body.key} takes a visit of at least 0 and only with a before`);
   }
-  const { id, dir, cwd, running, archived } = found;
-  const own = body.sessionId === true ? { session: id } : {};
   const titles = body.toolTitle === true ? { titles: true } : {};
   // Entries carry the times their session recorded them only for one that asks (`entryTime`), closed lanes included.
   const times = body.entryTime === true ? { times: true } : {};
@@ -328,6 +386,25 @@ export const queryLaneConversation = async (
   const thinking = body.thinkingTime === true ? { thinking: true, ...(askedText ? { thinkingText: true } : {}) } : {};
   const older = body.olderPages === true ? { older: true } : {};
   const onDemand = body.outputOnDemand === true ? { onDemand: true } : {};
+  const shape = { ...titles, ...times, ...thinking, ...older, ...onDemand };
+  if (body.visit !== undefined) {
+    if (!LANE_KEY.test(body.key)) throw new Error(`RUNNER_LANE_KEY_INVALID ${JSON.stringify(body.key)}`);
+    const spans = laneSessionSpans(body.key, deps.home);
+    if (body.visit >= spans.length) throw new Error(`RUNNER_LANE_CONVERSATION_INVALID ${body.key} lists no visit ${body.visit}`);
+    const cwd = deps.lane(body.key)?.cwd ?? "";
+    return visitPage(deps, body.key, spans, { visit: body.visit, before: body.before! }, { cwd, ...shape });
+  }
+  let found: Awaited<ReturnType<typeof laneSession>>;
+  if (body.session === undefined) found = await laneSession(deps, body.key);
+  else {
+    const dir = await openedSessionDir(deps, body.key, body.session);
+    if (dir === undefined) return { entries: [], more: false, state: null };
+    found = { id: body.session, dir, cwd: deps.lane(body.key)?.cwd ?? "", running: false, spans: [] };
+  }
+  const { id, dir, cwd, running, archived, spans } = found;
+  const own = body.sessionId === true ? { session: id } : {};
+  const visit = body.allSessions === true && body.before === undefined ? found.visit : undefined;
+  if (visit !== undefined && !running) return visitPage(deps, body.key, spans, { visit }, { cwd, ...shape });
   // Read up to `before`, or to the end of a closed session.
   if (body.before !== undefined || !running) {
     const slice = await (deps.readSession ?? readSessionTail)(dir, id, body.before).catch(() => undefined);
@@ -335,7 +412,7 @@ export const queryLaneConversation = async (
       const entries = body.before === undefined ? "entries" : "older entries";
       throw new Error(`RUNNER_LANE_CONVERSATION ${body.key} has no session file to read ${entries} from`);
     }
-    const window = sessionWindow(sessionItems(slice), { cwd, ...titles, ...times, ...thinking, ...older, ...onDemand });
+    const window = sessionWindow(sessionItems(slice), { cwd, ...shape });
     if (body.forkSource !== true || body.before !== undefined || running || archived) return { ...window, ...own };
     const tokens = contextTokens(slice);
     return { ...window, ...own, fork: { session: id, ...(tokens === undefined ? {} : { tokens }) } };
@@ -354,12 +431,13 @@ export const queryLaneConversation = async (
   const failed = body.toolStatus === true ? snapshot?.failed : undefined;
   const progress = body.toolProgress === true ? snapshot?.progress : undefined;
   let ended: LiveMessages | undefined;
-  const conversation = await omoThreadRead(deps.run, {
-    session: id, cwd, ...(failed ? { failed } : {}), ...titles, ...times, ...thinking, ...older, ...onDemand,
+  const read = await omoThreadRead(deps.run, {
+    session: id, cwd, ...(failed ? { failed } : {}), ...shape, ...(visit ? { since: spans[visit]!.since } : {}),
     ...(progress ? { progress } : {}), ...(snapshot ? { live: () => (ended = deps.omoWatch?.live?.(id)) } : {}),
     messages: async () => deps.omoWatch?.messages?.(id), busy: snapshot?.activity !== undefined,
     transcript: () => (deps.sessionFiles ?? followedSessions).read(dir, id),
   });
+  const conversation = visit === undefined ? read : inVisit(read, visit);
   if (!snapshot) return { ...conversation, ...own };
   // The message being written may have ended while the session was read: its entry then shows it, and never both do.
   const written: Partial<typeof snapshot> = ended !== undefined && ended.version > snapshot.version ? {} : snapshot;
@@ -379,16 +457,23 @@ export const queryLaneConversation = async (
 /**
  * `q.lane.tool-output`: what the call of entry `entry` of lane `key`'s conversation put out (omo-tool-output.ts), from
  * what a live watch saw end, else from the session's file, in which the entry's message starts at `line`; a closed
- * lane's too. A bad key or entry is refused, and a call the session does not hold is RUNNER_LANE_TOOL_OUTPUT_NOT_FOUND.
+ * lane's too. With `session` the entry is of that one of the lane's sessions (`queryLaneSessions`), read from its file.
+ * A bad key or entry is refused, and a call the session does not hold is RUNNER_LANE_TOOL_OUTPUT_NOT_FOUND.
  */
 export const queryLaneToolOutput = async (
-  deps: Pick<QueryDeps, "run" | "lane" | "sessionsDir" | "os" | "omoWatch">, body: Body<"q.lane.tool-output">,
+  deps: Pick<QueryDeps, "run" | "lane" | "sessionsDir" | "os" | "omoWatch" | "home">, body: Body<"q.lane.tool-output">,
 ): Promise<QueryResults["q.lane.tool-output"]> => {
   if (!isLaneEntryId(body.entry) || (body.line !== undefined && body.line < 0)) {
     throw new Error(`RUNNER_LANE_TOOL_OUTPUT_INVALID ${body.key} takes an entry's id and a line of at least 0`);
   }
-  const { id, dir, running } = await laneSession(deps, body.key);
-  const output = await readToolOutput(dir, id, body, running ? deps.omoWatch?.live?.(id) : undefined);
+  let output: LaneToolOutput | undefined;
+  if (body.session !== undefined) {
+    const dir = await openedSessionDir(deps, body.key, body.session);
+    output = dir === undefined ? undefined : await readToolOutput(dir, body.session, body);
+  } else {
+    const { id, dir, running } = await laneSession(deps, body.key);
+    output = await readToolOutput(dir, id, body, running ? deps.omoWatch?.live?.(id) : undefined);
+  }
   if (output === undefined) throw new Error(`RUNNER_LANE_TOOL_OUTPUT_NOT_FOUND ${body.key} holds no such tool call`);
   return output;
 };

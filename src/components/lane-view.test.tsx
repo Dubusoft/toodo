@@ -1129,7 +1129,7 @@ describe("LaneView conversation", () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(async (path: string, init: RequestInit = {}) => {
-        if (path === "/api/supervisor/lanes/ap-7-1/conversation?after=0&outputs=ask") {
+        if (path === "/api/supervisor/lanes/ap-7-1/conversation?after=0&outputs=ask&sessions=all") {
           reads.push(path);
           const read = { ok: true, conversation: { entries: [brief], more: false, state: "running" } } satisfies LaneConversationReply;
           return Response.json(read);
@@ -1161,7 +1161,7 @@ describe("LaneView conversation", () => {
     expect(conversation).toBeChecked();
     expect(await lane.findByText(brief.text)).toBeVisible();
     expect(lane.getByRole("combobox", { name: message })).toBeVisible();
-    expect(reads).toEqual(["/api/supervisor/lanes/ap-7-1/conversation?after=0&outputs=ask"]);
+    expect(reads).toEqual(["/api/supervisor/lanes/ap-7-1/conversation?after=0&outputs=ask&sessions=all"]);
     const recent = lane.getByLabelText("Recent screen of ap-7-1");
     expect(recent).not.toBeVisible();
 
@@ -1692,7 +1692,7 @@ describe("LoneLane with a saved workflow", () => {
     );
     expect(lane.queryByRole("heading", { name: "Subagents" })).toBeNull();
     expect(lane.queryByRole("combobox")).toBeNull();
-    await vi.waitFor(() => expect(reads).toEqual(["/api/supervisor/lanes/ap-9-1/conversation?outputs=ask"]));
+    await vi.waitFor(() => expect(reads).toEqual(["/api/supervisor/lanes/ap-9-1/conversation?outputs=ask&sessions=all"]));
   });
 
   it("on a wide window shows the closed lane's conversation and its saved workflow side by side, read once and read only", async () => {
@@ -1706,7 +1706,7 @@ describe("LoneLane with a saved workflow", () => {
     // Read as the lane left it, once, with no version to follow, and with no composer to message the closed lane.
     expect(await within(conversation).findByText("The tab is in.")).toBeVisible();
     expect(within(conversation).getByText("Add the Conversation tab.")).toBeVisible();
-    expect(reads).toEqual(["/api/supervisor/lanes/ap-9-1/conversation?outputs=ask"]);
+    expect(reads).toEqual(["/api/supervisor/lanes/ap-9-1/conversation?outputs=ask&sessions=all"]);
     expect(lane.queryByRole("combobox")).toBeNull();
 
     const heading = await lane.findByRole("heading", { name: "Workflow" });
@@ -1720,7 +1720,7 @@ describe("LoneLane with a saved workflow", () => {
     const workflow = heading.parentElement!.parentElement!.parentElement!.parentElement!;
     expect(workflow.parentElement).toBe(view);
     expect(workflow.previousElementSibling).toContainElement(conversation);
-    expect(reads).toEqual(["/api/supervisor/lanes/ap-9-1/conversation?outputs=ask"]);
+    expect(reads).toEqual(["/api/supervisor/lanes/ap-9-1/conversation?outputs=ask&sessions=all"]);
   });
 
   it("on a wide window shows the closed lane's conversation beside its saved workflow, though the workflow was chosen last", async () => {
@@ -1753,7 +1753,7 @@ describe("LoneLane with a saved workflow", () => {
     fireEvent.click(panels.getByRole("radio", { name: t.conversation.title }));
     expect(conversation).toBeVisible();
     expect(lane.queryByRole("heading", { name: "Workflow" })).toBeNull();
-    expect(reads).toEqual(["/api/supervisor/lanes/ap-9-1/conversation?outputs=ask"]);
+    expect(reads).toEqual(["/api/supervisor/lanes/ap-9-1/conversation?outputs=ask&sessions=all"]);
   });
 });
 

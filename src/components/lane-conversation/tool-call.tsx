@@ -63,7 +63,8 @@ export const toolHeader = "-mx-2 flex min-w-0 items-center gap-1.5 rounded-md px
  * up by the owner, the box stays where they put it until they scroll back to its end. Once the call ended, an opened
  * call's output runs at its full length, wrapped, in the conversation's own scroll; the runner caps a long one and
  * marks it cut. A finished call's entry says only that there is an output (`result`): it is read once the call is
- * opened, of this call (`id`, `line`) of lane `laneKey` alone, and kept from then on. Until it comes, a call that was
+ * opened, of this call (`id`, `line`, and `session` when it is of an earlier session) of lane `laneKey` alone, and kept
+ * from then on. Until it comes, a call that was
  * open as it ended keeps showing what it wrote so far, and one opened later says that it loads; a read that failed says
  * why, with Retry. An older runner's entry holds the output itself (`output`). It is memoized like `Entry`, and the
  * conversation decides its status.
@@ -71,6 +72,7 @@ export const toolHeader = "-mx-2 flex min-w-0 items-center gap-1.5 rounded-md px
 export const ToolCall = memo(function ToolCall({
   laneKey,
   id,
+  session,
   line,
   result,
   name,
@@ -82,6 +84,7 @@ export const ToolCall = memo(function ToolCall({
 }: {
   laneKey: string;
   id: string;
+  session: string | undefined;
   line: number | undefined;
   result: ToolEntry["result"];
   name: string;
@@ -107,7 +110,7 @@ export const ToolCall = memo(function ToolCall({
   const asked = output === null && result === "text";
   const read = useQuery({
     queryKey: ["lane-tool-output", laneKey, id],
-    queryFn: ({ signal }) => readLaneToolOutput(laneKey, id, line, { signal }),
+    queryFn: ({ signal }) => readLaneToolOutput(laneKey, id, line, { session, signal }),
     enabled: asked && open,
     // What a finished call put out no longer changes.
     staleTime: Infinity,

@@ -74,7 +74,9 @@ export const SESSION_TAIL_MAX_BYTES = 32 * 1_048_576;
  * those entries also carry what the message thought (`thinkingText`), which does nothing without `thinking`. `older`:
  * whether the answer says where in the session's file its oldest message starts (`olderPages`); without it the answer
  * has no `older`. `onDemand`: whether the answer leaves out what the finished calls put out, which a reader then asks
- * for one call at a time (`outputOnDemand`, omo-tool-output.ts), and says instead how each ended.
+ * for one call at a time (`outputOnDemand`, omo-tool-output.ts), and says instead how each ended. `since`: when the
+ * lane opened the session (epoch ms), if it had another one open before; the answer then holds nothing older
+ * (`openedItems`).
  */
 type OmoReadInput = {
   readonly session: string; readonly cwd: string; readonly runCwd?: string; readonly failed?: ReadonlySet<string>;
@@ -82,7 +84,7 @@ type OmoReadInput = {
   readonly live?: () => LiveMessages | undefined;
   readonly titles?: boolean; readonly transcript?: () => Promise<SessionItems | undefined>;
   readonly progress?: ReadonlyMap<string, string>; readonly times?: boolean; readonly thinking?: boolean;
-  readonly thinkingText?: boolean; readonly older?: boolean; readonly onDemand?: boolean;
+  readonly thinkingText?: boolean; readonly older?: boolean; readonly onDemand?: boolean; readonly since?: number;
 };
 
 /**
@@ -530,6 +532,22 @@ const earlierIn = ({ items, from }: SessionItems) => (offset: number): boolean =
     || (item.role === "user" && !isLaneLaunchPrompt(textOf(parsed(item.content))))));
 
 /**
+ * The items of `session` recorded from `since` on and before `until` (epoch ms), while a lane had it open. A session
+ * resumed from elsewhere holds other work before that, and a fork the messages of the one it came from with their own
+ * times. An item without a time, which only a live watch gave, goes with those around it. Once an older item lies in
+ * the slice, nothing before the slice is asked for.
+ */
+export const openedItems = (
+  { items, from }: SessionItems, { since, until = Infinity }: { readonly since: number; readonly until?: number },
+): SessionItems => {
+  const at = (item: OmoItem): number => item.timestamp === undefined ? NaN : Date.parse(item.timestamp);
+  const start = items.findLastIndex((item) => at(item) < since) + 1;
+  const opened = items.slice(start);
+  const end = opened.findIndex((item) => at(item) >= until);
+  return { items: end < 0 ? opened : opened.slice(0, end), from: start > 0 ? 0 : from };
+};
+
+/**
  * How many tokens of context the session held after its newest assistant message, as the model's usage counted them,
  * read from the tail of its file; undefined when the tail holds no usage or a compaction came after it.
  */
@@ -818,32 +836,41 @@ const once = async (run: Runner, input: OmoReadInput, allScope: boolean): Promis
  * A session omo refuses as too large for its live read (`message_too_large`, at any limit), or cannot read because
  * its host is down (`host_unavailable`) or cannot be reached (`device_unavailable`), or whose read timed out (after
  * OMO_READ_FALLBACK_TIMEOUT_MS when there is a transcript, else OMO_READ_TIMEOUT_MS), is answered from the transcript
- * alone, with no state. Throws an error saying why on a missing binary, a non-zero exit, a timeout,
+ * alone, with no state. With `since` only the file and the watch give entries, none when neither has any yet: omo's own
+ * reads give no times to tell the lane's messages by. Throws an error saying why on a missing binary, a non-zero exit,
+ * a timeout,
  * unparsable output, or an omo error (a timeout or one of those three is answered from the transcript when it is
  * readable).
  */
 export const omoThreadRead = async (run: Runner, input: OmoReadInput): Promise<LaneConversation> => {
+  const { since } = input;
+  const transcript = async (): Promise<SessionItems | undefined> =>
+    await input.transcript?.().catch(() => undefined) ?? (since === undefined ? undefined : { items: [], from: 0 });
+  const windowOf = (session: SessionItems): LaneConversation =>
+    sessionWindow(since === undefined ? session : openedItems(session, { since }), input);
+  const gives = (window: LaneConversation): boolean =>
+    since !== undefined || window.entries.length > 0 || window.older !== undefined;
   if (input.live !== undefined) {
-    const file = await input.transcript?.().catch(() => undefined);
+    const file = await transcript();
     const live = input.live();
     if (file !== undefined && live !== undefined) {
-      const window = sessionWindow(withLive(file, live), input);
-      if (window.entries.length > 0 || window.older !== undefined) return { ...window, state: input.busy ? "running" : null };
+      const window = windowOf(withLive(file, live));
+      if (gives(window)) return { ...window, state: input.busy ? "running" : null };
     }
   }
   const terminal = await terminalRead(input).catch(() => undefined);
   let read = terminal ?? await once(run, input, false);
   if ("scoped" in read) read = await once(run, input, true);
   if ("error" in read) {
-    const slice = read.fromFile === true ? await input.transcript?.().catch(() => undefined) : undefined;
+    const slice = read.fromFile === true ? await transcript() : undefined;
     if (slice === undefined) throw new Error(read.error);
-    return sessionWindow(slice, input);
+    return windowOf(slice);
   }
   const state = typeof read.answer.state === "string" ? read.answer.state : null;
-  const slice = await input.transcript?.().catch(() => undefined);
+  const slice = await transcript();
   if (slice !== undefined) {
-    const window = sessionWindow(slice, input);
-    if (window.entries.length > 0 || window.older !== undefined) return { ...window, state };
+    const window = windowOf(slice);
+    if (gives(window)) return { ...window, state };
   }
   const items = (read.answer.items as unknown[]).flatMap((item) => {
     const i = record(item);
