@@ -2,7 +2,8 @@
  * The lane panel's Conversation tab reads lane `key`'s conversation with `GET /api/supervisor/lanes/<key>/conversation`
  * and sends the owner's messages to the lane with `POST /api/supervisor/lanes/<key>/messages`
  * (`src/lib/lane-conversation.ts`), signed in as the scheduled jobs panel's calls are. It answers the question prompt
- * the lane shows with `POST /api/supervisor/lanes/<key>/answer` the same way, and lists a folder of the lane's working
+ * the lane shows with `POST /api/supervisor/lanes/<key>/answer` the same way, reads what one tool call put out, as its
+ * row is unfolded, with `GET /api/supervisor/lanes/<key>/tool-output`, and lists a folder of the lane's working
  * folder for the composer's `@` menu with `GET /api/supervisor/lanes/<key>/dir?path=<path>`.
  */
 import {
@@ -10,11 +11,14 @@ import {
   laneConversationPath,
   laneDirPath,
   laneMessagesPath,
+  laneToolOutputPath,
   type LaneAnswerReply,
   type LaneAnswerRequest,
   type LaneConversationReply,
   type LaneDirReply,
   type LaneSendReply,
+  type LaneToolOutput,
+  type LaneToolOutputReply,
 } from "@/lib/lane-conversation";
 import { LocalizedError } from "@/lib/error-messages";
 import { serverFetch } from "@/web/connection";
@@ -60,6 +64,10 @@ const isDirReply = (body: unknown): body is LaneDirReply =>
       "entries" in answer.dir &&
       Array.isArray(answer.dir.entries),
   );
+
+/** Whether `body` reads as the core's answer to a read of one tool call's output: the output, or a refusal. */
+const isToolOutputReply = (body: unknown): body is LaneToolOutputReply =>
+  readsAs(body, (answer) => "output" in answer && (answer.output === null || typeof answer.output === "string"));
 
 /** `Request` without its `laneKey`, one member of a union at a time: the body of a lane route, which names the lane. */
 type RouteBody<Request> = Request extends unknown ? Omit<Request, "laneKey"> : never;
@@ -117,6 +125,21 @@ export function readLaneConversation(
     { signal: options.signal },
     isConversationReply,
   );
+}
+
+/**
+ * Reads what the tool call of entry `entry` of lane `key`'s conversation put out, whose message starts at `line` of the
+ * session's file as the entry said. A refusal throws with why.
+ */
+export async function readLaneToolOutput(
+  key: string,
+  entry: string,
+  line: number | undefined,
+  options: { readonly signal?: AbortSignal } = {},
+): Promise<LaneToolOutput> {
+  const reply = await laneRequest(laneToolOutputPath(key, entry, line), { signal: options.signal }, isToolOutputReply);
+  if (!reply.ok) throw new Error(reply.error);
+  return reply;
 }
 
 /**

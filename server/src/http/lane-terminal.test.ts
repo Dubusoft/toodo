@@ -52,6 +52,7 @@ class FakeLanes {
       return this.terminalReply(request);
     },
     conversation: async () => ({ ok: false, code: "unsupported", error: "the lane's runner cannot read conversations" }),
+    toolOutput: async () => ({ ok: false, code: "unavailable", error: "the terminal tests read no tool output" }),
     dir: async () => ({ ok: false, code: "unavailable", error: "the terminal tests read no folder" }),
     send: async () => ({ ok: false, code: "unavailable", error: "the terminal tests send no message" }),
     answer: async () => ({ ok: false, code: "unavailable", error: "the terminal tests answer no prompt" }),

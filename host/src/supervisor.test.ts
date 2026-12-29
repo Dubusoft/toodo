@@ -231,6 +231,17 @@ describe("SupervisorHost", () => {
     await expect(silent).rejects.toThrow("the supervisor did not answer within 5000 ms");
   });
 
+  test("answers a tool output request by id", async () => {
+    const { host, latest } = setup({ terminalTimeoutMs: 5_000 });
+    host.start();
+    latest().events.message({ type: "ready" });
+    const request = { laneKey: "ap-7-1", entry: "0123456789abcdef", line: 42 };
+    const read = host.toolOutput(request);
+    expect(latest().posted).toEqual([{ type: "lane-tool-output", id: 1, request }]);
+    latest().events.message({ type: "lane-tool-output", id: 1, reply: { ok: true, output: "built" } });
+    expect(await read).toEqual({ ok: true, output: "built" });
+  });
+
   test("answers a lane folder request by id with the terminal deadline, and rejects while the Worker is down", async () => {
     const { host, timers, latest } = setup({ terminalTimeoutMs: 5_000 });
     await expect(host.dir({ laneKey: "ap-7-1", path: "src" })).rejects.toThrow("the supervisor is idle");

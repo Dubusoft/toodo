@@ -238,6 +238,8 @@ export const details: Partial<Messages["details"]> = {
       toolNoResult: "결과 없음",
       emptyOutput: "출력 없음",
       outputTruncated: "출력 일부만 표시됨",
+      loadingOutput: "출력을 불러오는 중...",
+      outputFailed: (reason) => `출력을 불러오지 못했습니다: ${reason}`,
       working: "작업 중…",
       thought: (duration) => `생각: ${duration}`,
       thinking: (duration) => `생각 중… ${duration}`,

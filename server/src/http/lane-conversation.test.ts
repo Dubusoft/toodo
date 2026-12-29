@@ -2,7 +2,8 @@ import { afterEach, describe, expect, test } from "bun:test";
 
 import {
   type LaneAnswerReply, type LaneAnswerRequest, laneAnswerPath, LANE_SEND_TEXT_MAX, type LaneConversation, type LaneConversationReply, type LaneConversationRequest, laneMessagesPath,
-  type LaneDirReply, type LaneDirRequest, type LaneSendReply, type LaneSendRequest,
+  type LaneDirReply, type LaneDirRequest, type LaneSendReply, type LaneSendRequest, type LaneToolOutputReply,
+  type LaneToolOutputRequest,
 } from "../../../src/lib/lane-conversation.ts";
 import { AGENT, signInDevice, startTestServer, type TestServer, WEB } from "./http-fixtures.ts";
 import { conversation as readConversation } from "./lane-conversation.ts";
@@ -16,9 +17,10 @@ function bridge(
   send: LaneBridge["send"],
   answer: LaneBridge["answer"],
   dir: LaneBridge["dir"],
+  toolOutput: LaneBridge["toolOutput"],
 ): LaneBridge {
   const unused = () => Promise.reject(new Error("not used by the conversation routes"));
-  return { stage: unused, discard: unused, end: unused, terminal: unused, onEnded: () => () => {}, onOutput: () => () => {}, conversation, dir, send, answer };
+  return { stage: unused, discard: unused, end: unused, terminal: unused, onEnded: () => () => {}, onOutput: () => () => {}, conversation, toolOutput, dir, send, answer };
 }
 
 async function start(
@@ -26,11 +28,12 @@ async function start(
   send?: LaneBridge["send"],
   answer?: LaneBridge["answer"],
   dir?: LaneBridge["dir"],
+  toolOutput?: LaneBridge["toolOutput"],
 ): Promise<TestServer> {
   const unused = () => Promise.reject(new Error("not used by this test"));
   const server = await startTestServer(
-    conversation || send || answer || dir
-      ? { lanes: bridge(conversation ?? unused, send ?? unused, answer ?? unused, dir ?? unused) }
+    conversation || send || answer || dir || toolOutput
+      ? { lanes: bridge(conversation ?? unused, send ?? unused, answer ?? unused, dir ?? unused, toolOutput ?? unused) }
       : {},
   );
   servers.push(server);
@@ -116,7 +119,63 @@ describe("lane folder", () => {
   });
 });
 
+describe("lane tool output", () => {
+  const OUTPUT = "/api/supervisor/lanes/ap-2730-1/tool-output";
+  const entry = "0123456789abcdef";
+  const serve = (toolOutput: LaneBridge["toolOutput"]) => start(undefined, undefined, undefined, undefined, toolOutput);
+
+  test("relays one call's output to a lane watcher, a read-only device too, and refuses anyone else", async () => {
+    const seen: LaneToolOutputRequest[] = [];
+    const server = await serve(async (request) => {
+      seen.push(request);
+      return { ok: true, output: "built", truncated: true };
+    });
+    const reader = (await signInDevice(server, { label: "Reader", scope: "read" })).body.token as string;
+    const answer = await server.fetch("GET", `${OUTPUT}?entry=${entry}&line=42`, { token: reader });
+    expect([answer.status, answer.headers.get("cache-control")]).toEqual([200, "no-store"]);
+    expect(await answer.json()).toEqual({ ok: true, output: "built", truncated: true });
+    expect((await server.fetch("GET", `${OUTPUT}?entry=${entry}`, { token: WEB })).status).toBe(200);
+    expect(seen).toEqual([{ laneKey: "ap-2730-1", entry, line: 42 }, { laneKey: "ap-2730-1", entry }]);
+    expect((await server.fetch("GET", `${OUTPUT}?entry=${entry}`, { token: AGENT })).status).toBe(401);
+    for (const query of ["", "?entry=../x", `?entry=${entry}&line=-1`]) {
+      expect((await server.fetch("GET", `${OUTPUT}${query}`, { token: WEB })).status).toBe(400);
+    }
+    expect(seen).toHaveLength(2);
+  });
+
+  test("answers 404 for a call the session does not hold, 503 when the runner cannot answer or the supervisor is down", async () => {
+    let reply: LaneToolOutputReply | Error = { ok: false, code: "not-found", error: "no such call" };
+    const server = await serve(async () => {
+      if (reply instanceof Error) throw reply;
+      return reply;
+    });
+    const ask = async (from = server) => {
+      const answer = await from.fetch("GET", `${OUTPUT}?entry=${entry}`, { token: WEB });
+      return { status: answer.status, body: await answer.json() };
+    };
+    expect(await ask()).toEqual({ status: 404, body: reply });
+    reply = { ok: false, code: "unsupported", error: "an older runner" };
+    expect(await ask()).toEqual({ status: 503, body: reply });
+    reply = new Error("the supervisor is idle");
+    expect(await ask()).toEqual({ status: 503, body: { ok: false, code: "unavailable", error: "the supervisor is idle" } });
+    expect((await ask(await start())).status).toBe(503);
+  });
+});
+
 describe("lane conversation", () => {
+  test("asks for entries without tool outputs only for an app that asks", async () => {
+    const seen: LaneConversationRequest[] = [];
+    const server = await start(async (request) => {
+      seen.push(request);
+      return { ok: true, conversation };
+    });
+    for (const query of ["?outputs=ask", "?before=7&outputs=ask", "?after=3", ""]) await server.fetch("GET", `${PATH}${query}`, { token: WEB });
+    expect(seen).toEqual([
+      { laneKey: "ap-2730-1", outputOnDemand: true }, { laneKey: "ap-2730-1", before: 7, outputOnDemand: true },
+      { laneKey: "ap-2730-1", after: 3 }, { laneKey: "ap-2730-1" },
+    ]);
+  });
+
   test("refuses a caller without the web token or a device token", async () => {
     const server = await start(async () => ({ ok: true, conversation }));
     expect((await server.fetch("GET", PATH)).status).toBe(401);
@@ -191,7 +250,7 @@ describe("lane conversation", () => {
 
   test("keeps only a read after a version open past the idle timeout: a page before an offset is answered at once", async () => {
     const never = () => Promise.reject(new Error("not used by this test"));
-    const lanes = bridge(async () => ({ ok: true, conversation }), never, never, never);
+    const lanes = bridge(async () => ({ ok: true, conversation }), never, never, never, never);
     const held: string[] = [];
     for (const query of ["?after=3", "?before=4096", ""]) {
       const answer = await readConversation(lanes, "ap-2730-1", new Request(`http://core${PATH}${query}`), () => held.push(query));

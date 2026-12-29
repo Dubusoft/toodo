@@ -71,17 +71,33 @@ const handleLaneRequest = async (message: LaneHostToWorker): Promise<void> => {
       // Read through the lane's runner on each request, never kept. Closed lanes are read from their omo session on
       // their runner. With `after` the runner may hold the answer; the deadlines on the way allow for that. With
       // `before` it answers the page of older entries before that offset of the session's file at once.
-      const { laneKey, after, before } = message.request;
+      const { laneKey, after, before, outputOnDemand } = message.request;
       try {
         const lane = (await deps.registry.open()).find((l) => l.key === laneKey) ?? await deps.registry.read(laneKey);
         if (!lane) { post({ type, id, reply: { ok: false, code: "not-found", error: `No lane ${laneKey}` } }); return; }
-        post({ type, id, reply: { ok: true, conversation: await deps.ops.conversation(lane, after, before) } });
+        post({ type, id, reply: { ok: true, conversation: await deps.ops.conversation(lane, after, before, outputOnDemand) } });
       } catch (e) {
         const error = errText(e);
         // A read that timed out: the runner's own `omo thread read timed out after` (omo-read.ts), or the supervisor's
         // deadline for a runner that never answers the query (`no q.result for q.lane.conversation`, call.ts).
         const slow = /omo thread read timed out after|no q\.result for q\.lane\.conversation .* within \d+ ms/.test(error);
         const code = e instanceof LaneOpsError && e.code === "RUNNER_CONVERSATION_UNSUPPORTED" ? "unsupported" : slow ? "slow" : "unavailable";
+        post({ type, id, reply: { ok: false, code, error } });
+      }
+      return;
+    }
+    case "lane-tool-output": {
+      // What one tool call of the conversation put out, read by the lane's runner as its row is unfolded, never kept. A
+      // closed lane's calls are answered too, as its conversation is.
+      const { laneKey, entry, line } = message.request;
+      try {
+        const lane = (await deps.registry.open()).find((l) => l.key === laneKey) ?? await deps.registry.read(laneKey);
+        if (!lane) { post({ type, id, reply: { ok: false, code: "not-found", error: `No lane ${laneKey}` } }); return; }
+        post({ type, id, reply: { ok: true, ...await deps.ops.toolOutput(lane, entry, line) } });
+      } catch (e) {
+        const error = errText(e);
+        const code = e instanceof LaneOpsError && e.code === "RUNNER_TOOL_OUTPUT_UNSUPPORTED" ? "unsupported"
+          : error.includes("RUNNER_LANE_TOOL_OUTPUT_NOT_FOUND") ? "not-found" : "unavailable";
         post({ type, id, reply: { ok: false, code, error } });
       }
       return;
@@ -158,7 +174,7 @@ self.addEventListener("message", (event: MessageEvent<HostToWorker | LaneHostToW
   // The Toodo web app's scheduled-jobs panel, relayed by the host: applied to sources.json, which the next pass reads.
   else if (message.type === "schedules") void configured.then((config) => { post({ type: "schedules", id: message.id, reply: handleScheduleRequest(config.stateDir, config.displayTimeZone, message.request, Date.now()) }); });
   else if (message.type === "manual-start" || message.type === "manual-discard" || message.type === "manual-end" || message.type === "lane-terminal" || message.type === "lane-conversation"
-    || message.type === "lane-dir" || message.type === "lane-send" || message.type === "lane-answer") {
+    || message.type === "lane-tool-output" || message.type === "lane-dir" || message.type === "lane-send" || message.type === "lane-answer") {
     void handleLaneRequest(message);
   }
   // The web app's order for a period's summary: spooled, so the next pass wakes the lead with it.

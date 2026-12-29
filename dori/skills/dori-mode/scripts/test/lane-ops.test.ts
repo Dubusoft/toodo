@@ -23,6 +23,7 @@ const recording = (answers: {
   readonly older?: (label: string) => boolean;
   readonly promptAnswer?: (label: string) => boolean;
   readonly dir?: (label: string) => boolean;
+  readonly toolOutput?: (label: string) => boolean;
 } = {}): RunnerCall & { readonly seen: Invocation[] } => {
   const seen: Invocation[] = [];
   return {
@@ -44,6 +45,7 @@ const recording = (answers: {
     laneConversationStreamSupported: (label) => answers.stream?.(label) ?? false,
     laneConversationOlderSupported: (label) => answers.older?.(label) ?? false,
     lanePromptAnswerSupported: (label) => answers.promptAnswer?.(label) ?? true,
+    laneToolOutputSupported: (label) => answers.toolOutput?.(label) ?? true,
     laneDirSupported: (label) => answers.dir?.(label) ?? true,
   };
 };
@@ -132,6 +134,7 @@ const ALL = {
     "q.lane.files": () => ({}),
     "q.lane.dag": () => ({ dag: DAG }),
     "q.lane.conversation": () => CONVERSATION,
+    "q.lane.tool-output": () => ({ output: "built" }),
     "q.lane.dir": () => DIR,
     "q.tool.job": () => TOOL_JOB,
     "q.omo.config": () => OMO_VIEW,
@@ -169,6 +172,8 @@ describe("laneOps: one runner call per method", () => {
     ["conversation", (o) => o.conversation(remote), { fn: "query", label: "box", type: "q.lane.conversation", body: {
       key: "far", toolTitle: true, entryTime: true, thinkingTime: true, thinkingText: true,
     } }, CONVERSATION],
+    ["toolOutput", (o) => o.toolOutput(remote, "0123456789abcdef", 7),
+      { fn: "query", label: "box", type: "q.lane.tool-output", body: { key: "far", entry: "0123456789abcdef", line: 7 } }, { output: "built" }],
     ["dir", (o) => o.dir(remote, "src"), { fn: "query", label: "box", type: "q.lane.dir", body: { key: "far", path: "src" } }, DIR],
     ["send", (o) => o.send(remote, "hi", { mode: "guarded", refuseWhileAsking: true, inputCheck: false, cmdId: "op:9" }),
       { fn: "call", label: "box", type: "lane.send", body: { key: "far", text: "hi", verify: false, mode: "guarded", refuseWhileAsking: true }, opts: { cmdId: "op:9" } }, "delivered"],
@@ -341,6 +346,32 @@ describe("laneOps routing", () => {
     for (const value of [{ entries: [{ name: "a", dir: false }], more: false }, { entries: [], more: false, extra: 1 }, { entries: [] }]) {
       const call = recording({ queries: { "q.lane.dir": () => value } });
       await expect(laneOps(call, clock()).dir(remote, "")).rejects.toThrow("malformed q.result q.lane.dir");
+    }
+  });
+
+  test("a tool's output is asked for only of a runner that answers it, and entries without outputs of the same one", async () => {
+    const entry = "0123456789abcdef";
+    const ended = { ...CONVERSATION, todos: [{ name: "Work", tasks: [{ content: "Ship it", status: "in_progress" }] }], entries: [
+      { kind: "tool", id: entry, name: "bash", output: null, result: "text", failed: true, line: 7 },
+    ] };
+    const answering = recording({
+      queries: { "q.lane.tool-output": () => ({ output: "x", truncated: true }), "q.lane.conversation": () => ended }, toolOutput: () => true,
+    });
+    expect(await laneOps(answering, clock()).toolOutput(remote, entry)).toEqual({ output: "x", truncated: true });
+    expect<unknown>(await laneOps(answering, clock()).conversation(remote, undefined, undefined, true)).toEqual(ended);
+    expect(answering.seen.map((s) => s.body)).toEqual([
+      { key: "far", entry }, { key: "far", toolTitle: true, entryTime: true, thinkingTime: true, thinkingText: true, outputOnDemand: true },
+    ]);
+    const older = recording({ queries: { "q.lane.tool-output": () => ({ output: "x" }) }, toolOutput: () => false });
+    await expect(laneOps(older, clock()).toolOutput(remote, entry)).rejects.toThrow(/^RUNNER_TOOL_OUTPUT_UNSUPPORTED runner=box the runner does not announce/);
+    expect(older.seen).toEqual([]);
+    for (const value of [{}, { output: 1 }, { output: "x", more: 1 }, { output: "x".repeat(LANE_CONVERSATION_OUTPUT_MAX + 1) }]) {
+      const call = recording({ queries: { "q.lane.tool-output": () => value }, toolOutput: () => true });
+      await expect(laneOps(call, clock()).toolOutput(remote, entry)).rejects.toThrow("malformed q.result q.lane.tool-output");
+    }
+    for (const bad of [{ output: "x", result: "text" }, { output: null, result: "none" }, { output: null, line: -1 }]) {
+      const call = recording({ queries: { "q.lane.conversation": () => ({ ...ended, entries: [{ kind: "tool", id: entry, name: "bash", ...bad }] }) } });
+      await expect(laneOps(call, clock()).conversation(remote)).rejects.toThrow("malformed q.result q.lane.conversation");
     }
   });
 

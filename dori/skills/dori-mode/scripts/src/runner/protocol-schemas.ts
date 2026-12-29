@@ -354,7 +354,10 @@ const QUERY_SCHEMAS = {
   /** With LANE_CONVERSATION_FEATURE: lane `key`'s omo session conversation, read and sanitized on the runner's host. */
   "q.lane.conversation": query({ key: req("string"), after: opt("int"), toolStatus: opt("bool"), toolTitle: opt("bool"),
     toolProgress: opt("bool"), entryTime: opt("bool"), thinkingTime: opt("bool"), sessionStatus: opt("bool"),
-    liveThought: opt("bool"), thinkingText: opt("bool"), before: opt("int"), olderPages: opt("bool") }),
+    liveThought: opt("bool"), thinkingText: opt("bool"), before: opt("int"), olderPages: opt("bool"),
+    outputOnDemand: opt("bool") }),
+  /** With LANE_TOOL_OUTPUT_FEATURE: the output of the call of entry `entry`, whose message starts at `line`. */
+  "q.lane.tool-output": query({ key: req("string"), entry: req("string"), line: opt("int") }),
   /** With LANE_DIR_FEATURE: folder `path` ("" for itself) of lane `key`'s working folder, on the runner's host. */
   "q.lane.dir": query({ key: req("string"), path: req("string") }),
   /** The state and log so far of the runner's tool job `job` (`tool.job`). */

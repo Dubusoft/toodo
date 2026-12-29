@@ -1145,10 +1145,9 @@ test("a message's thinking text gathers in batches across its runs as its finish
   expect(await next(false, thinks("past the cap"), thinkingEvent("thinking_end")))
     .toMatchObject({ counted: 1, thinkingText: full.thinkingText! });
 
-  // It stays while the message's text is written, goes with its end, and is handed off with that text.
+  // It stays while the message's text is written, and goes with its end.
   expect((await next(true, delta("The answer"))).thinkingText).toBe(full.thinkingText!);
   expect(await next(false, { type: "message_end" })).not.toHaveProperty("thinkingText");
-  expect(t.watch.ended(id)).toEqual({ seq: 1, text: "The answer", thought: 0, thoughtText: full.thinkingText! });
 
   // The next message starts with none, as does one after the turn or the agent ended.
   for (const type of ["turn_end", "agent_end", "message_end"]) {
@@ -1157,8 +1156,8 @@ test("a message's thinking text gathers in batches across its runs as its finish
   }
 });
 
-test("a message's thought stays with it as it is written, and its text is handed off from its end until a read holds it", async () => {
-  const { alarms, timers, fire, armed } = alarmTimers();
+test("a message's thought stays with it as it is written, and both go with its end", async () => {
+  const { timers, fire, armed } = alarmTimers();
   let clock = 10_000;
   const t = await terminal({ timers, now: () => clock });
   const initial = await t.watch.wait(id);
@@ -1196,39 +1195,43 @@ test("a message's thought stays with it as it is written, and its text is handed
   expect(written).not.toHaveProperty("thinking");
   version = written!.version;
 
-  // Its end clears both and hands the message off, waking readers each second until a read holds it.
   const end = await next({ type: "message_end" });
   expect(end).not.toHaveProperty("live");
   expect(end).not.toHaveProperty("liveThought");
-  expect(t.watch.ended(id)).toEqual({ seq: 1, text: "The answer", thought: 500 });
-  const pulse = t.watch.wait(id, end.version);
-  fire(1_000);
-  version = (await pulse)!.version;
-  expect(version).toBe(end.version + 1);
-  t.watch.settle(id, 2);
-  expect(t.watch.ended(id)?.seq).toBe(1);
-  t.watch.settle(id, 1);
-  expect(t.watch.ended(id)).toBeUndefined();
-  expect([...alarms.values()]).not.toContain(1_000);
+});
 
-  // One no read held is let go after ten wakes, and a message that ended with no text hands nothing off.
-  await next(delta("Again"), { type: "message_end" });
-  expect(t.watch.ended(id)).toEqual({ seq: 2, text: "Again" });
-  for (let i = 0; i < 9; i++) fire(1_000);
-  expect(t.watch.ended(id)?.seq).toBe(2);
-  fire(1_000);
-  expect(t.watch.ended(id)).toBeUndefined();
-  version = (await t.watch.wait(id))!.version;
-  await next(thinkingEvent("thinking_start"));
-  await next(thinkingEvent("thinking_end"));
-  await next({ type: "message_end" });
-  expect(t.watch.ended(id)).toBeUndefined();
-
-  // The next message's start lets it go.
-  await next(delta("Third"), { type: "message_end" });
-  expect(t.watch.ended(id)?.text).toBe("Third");
-  await next(thinkingEvent("thinking_start"));
-  expect(t.watch.ended(id)).toBeUndefined();
+test("what ended under a subscription is kept for reads, a result from its call's end on, until the connection is lost", async () => {
+  const t = await terminal({ now: () => 10_000 });
+  const initial = await t.watch.wait(id);
+  if (!initial) throw new Error("subscription failed");
+  const peer = await t.subscribed;
+  let version = initial.version;
+  const next = async (row: object) => {
+    const held = t.watch.wait(id, version);
+    send(peer, row);
+    version = (await held)!.version;
+    return t.watch.live(id)!;
+  };
+  const block = (text: string) => [{ type: "text", text }];
+  const calling = { role: "assistant", timestamp: 2, content: [{ type: "toolCall", id: "c1", name: "bash", arguments: { code: "secret" } }] };
+  const started = await next({ type: "message_end", message: calling });
+  expect(started.items).toMatchObject([{ role: "assistant", timestamp: new Date(10_000).toISOString() }]);
+  expect(started.version).toBe(version);
+  expect(JSON.stringify(started.items)).not.toContain("secret");
+  // omo gives the result message of a call only once the calls beside it ended too.
+  const done = await next({ type: "tool_execution_end", toolCallId: "c1", toolName: "bash", isError: true, result: { content: block("boom") } });
+  expect([...done.results]).toMatchObject([["c1", { role: "tool", callId: "c1", failed: true }]]);
+  const answered = await next({
+    type: "message_end", message: { role: "toolResult", timestamp: 3, toolCallId: "c1", isError: true, content: block("boom") },
+  });
+  expect(answered.results.size).toBe(0);
+  expect(answered.items.map((item) => item.role)).toEqual(["assistant", "tool"]);
+  // omo's own notes give no entry.
+  expect((await next({ type: "message_end", message: { role: "custom", customType: "note", content: "x", timestamp: 4 } })).items).toHaveLength(2);
+  const lost = t.watch.wait(id, version);
+  peer.destroy();
+  await lost;
+  expect(t.watch.live(id)?.items ?? []).toEqual([]);
 });
 
 /** A `get_state` answer as omo 5.1.129's TUI endpoint gives it, trimmed to the fields the status line reads and a few it does not. */

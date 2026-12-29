@@ -23,7 +23,8 @@ import { checkLaneFilesBody } from "../lane-file-contract.ts";
  * query), or a `q.lane.dag` for a runner older than LANE_DAG_PROTO (which would drop it unanswered), or a
  * `q.lane.conversation` for a connection that did not announce LANE_CONVERSATION_FEATURE (or, with `before`,
  * LANE_CONVERSATION_OLDER_FEATURE, which would answer the newest window instead), a `q.lane.dir` for one that
- * did not announce LANE_DIR_FEATURE, or a `lane.answer` for one
+ * did not announce LANE_DIR_FEATURE, a `q.lane.tool-output` for one that did not announce LANE_TOOL_OUTPUT_FEATURE, or
+ * a `lane.answer` for one
  * that did not announce LANE_PROMPT_ANSWER_FEATURE (which would refuse it unknown-type). `lost`: the CLI relay
  * closed after the request was sent, so the command may have reached the runner.
  */
@@ -71,6 +72,11 @@ export type RunnerCall = {
    * `olderPages` and `before` only then); absent on a call with no view of live connections, which never pages one.
    */
   laneConversationOlderSupported?(label: string): boolean | Promise<boolean>;
+  /**
+   * Whether the label's live connection announced LANE_TOOL_OUTPUT_FEATURE now (`q.lane.tool-output` is sent, and
+   * `q.lane.conversation` carries `outputOnDemand`, only then); absent on a call with no view of live connections.
+   */
+  laneToolOutputSupported?(label: string): boolean | Promise<boolean>;
   /**
    * Whether the label's live connection announced LANE_PROMPT_ANSWER_FEATURE now (`lane.answer` is sent only then);
    * absent on a call with no view of live connections.
@@ -149,7 +155,7 @@ export type RunnerCallsDeps = {
     | "laneConversationToolTitleSupported" | "laneConversationToolProgressSupported" | "laneConversationEntryTimeSupported"
     | "laneConversationThinkingTimeSupported" | "laneConversationStatusSupported" | "laneConversationLiveThoughtSupported"
     | "laneConversationThinkingTextSupported" | "laneConversationOlderSupported" | "lanePromptAnswerSupported"
-    | "laneQuestionResponseSupported" | "laneQuestionDismissSupported" | "laneDirSupported"
+    | "laneQuestionResponseSupported" | "laneQuestionDismissSupported" | "laneDirSupported" | "laneToolOutputSupported"
     | "laneSessionForkSupported">>;
   readonly attempts?: AttemptLog;
   /** The proto the label said hello with (hub row), undefined when unknown. */
@@ -252,6 +258,11 @@ export class RunnerCalls implements RunnerCall {
     return this.deps.accept.laneConversationOlderSupported?.(label) ?? false;
   }
 
+  /** Whether the label's live connection announced `lane-tool-output-v1` (`RunnerAccept`'s check). */
+  laneToolOutputSupported(label: string): boolean {
+    return this.deps.accept.laneToolOutputSupported?.(label) ?? false;
+  }
+
   /** Whether the label's live connection announced `lane-prompt-answer-v1` (`RunnerAccept`'s check). */
   lanePromptAnswerSupported(label: string): boolean {
     return this.deps.accept.lanePromptAnswerSupported?.(label) ?? false;
@@ -344,14 +355,17 @@ export class RunnerCalls implements RunnerCall {
     if (type === "q.lane.conversation" && "before" in body && !this.laneConversationOlderSupported(label)) {
       throw new RunnerUnavailable(label, "outdated", "a q.lane.conversation page needs a runner that announces lane-conversation-older-v1");
     }
+    if (type === "q.lane.tool-output" && !this.laneToolOutputSupported(label)) {
+      throw new RunnerUnavailable(label, "outdated", "q.lane.tool-output needs a runner that announces lane-tool-output-v1");
+    }
     if (type === "q.lane.dir" && !this.laneDirSupported(label)) {
       throw new RunnerUnavailable(label, "outdated", "q.lane.dir needs a runner that announces lane-dir-v1");
     }
     // A conversation cursor goes only to a connection that announced the stream now, and only then waits for a held
     // answer; an older runner reads at once without it. The asks for tool statuses, titles and progress and for entry
     // and thinking times, for the session's status line, for the time the message being written thought, for what the
-    // assistant thought and for older pages go only to a connection that announced them, as an older runner's schema
-    // refuses the fields.
+    // assistant thought, for older pages and for outputs on demand go only to a connection that announced them, as an
+    // older runner's schema refuses the fields.
     let held = false;
     let sending: object = body;
     if (type === "q.lane.conversation" && "after" in body) {
@@ -396,6 +410,10 @@ export class RunnerCalls implements RunnerCall {
     }
     if (type === "q.lane.conversation" && "olderPages" in sending && !this.laneConversationOlderSupported(label)) {
       const { olderPages: _olderPages, ...rest } = sending;
+      sending = rest;
+    }
+    if (type === "q.lane.conversation" && "outputOnDemand" in sending && !this.laneToolOutputSupported(label)) {
+      const { outputOnDemand: _outputOnDemand, ...rest } = sending;
       sending = rest;
     }
     this.n += 1;

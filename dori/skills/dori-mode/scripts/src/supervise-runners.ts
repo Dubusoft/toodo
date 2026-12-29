@@ -51,6 +51,7 @@ export const runnerCallsOf = (hub: () => RunnerHubHandle | undefined): RunnerCal
   laneConversationSupported: (label) => hub()?.calls.laneConversationSupported(label) ?? false,
   laneConversationStreamSupported: (label) => hub()?.calls.laneConversationStreamSupported(label) ?? false,
   laneConversationOlderSupported: (label) => hub()?.calls.laneConversationOlderSupported(label) ?? false,
+  laneToolOutputSupported: (label) => hub()?.calls.laneToolOutputSupported(label) ?? false,
   lanePromptAnswerSupported: (label) => hub()?.calls.lanePromptAnswerSupported(label) ?? false,
   laneDirSupported: (label) => hub()?.calls.laneDirSupported(label) ?? false,
   laneSessionForkSupported: (label) => hub()?.calls.laneSessionForkSupported(label) ?? false,
