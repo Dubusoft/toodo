@@ -3,7 +3,7 @@ import { basename } from "node:path";
 import type { FlowDeps } from "./done-flow.ts";
 import { FILE_LIMITS } from "./lane-file-contract.ts";
 import { LaneOpsError } from "./lane-ops.ts";
-import { attachTaskFiles } from "./lane-toodo.ts";
+import { attachTaskFiles, isReportFile } from "./lane-toodo.ts";
 import { errLine } from "./line-text.ts";
 import { factLanguage, type Language } from "./owner-post.ts";
 import { redactSecrets } from "./redact.ts";
@@ -155,7 +155,7 @@ export const attachOutputs = async (
     }
     const name = nameOf(output.path, outputs);
     const file: ToodoFile = { name, data, contentType: typeOf(name, data) };
-    const [left] = await attachTaskFiles(deps, tasks[output.topic]!, lane.key, [file]);
+    const [left] = await attachTaskFiles(deps, tasks[output.topic]!, lane, [file], isReportFile(output.path) ? [file] : []);
     if (left?.why === "upload") failure = `${name} could not be uploaded`;
     return left?.why ?? "attached";
   };

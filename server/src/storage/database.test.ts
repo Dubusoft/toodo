@@ -1,9 +1,19 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import {
+  copyFileSync,
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { listBackups, stageBackup } from "./backup.ts";
 import {
   BASELINE_SCHEMA_VERSION,
   BUSY_TIMEOUT_MS,
@@ -465,11 +475,12 @@ describe("schema creation and migrations", () => {
       expect(db.query("SELECT rowid FROM chat_search WHERE chat_search MATCH 'Fresh'").all()).toEqual([{ rowid: 9 }]);
 
       // The search index keeps every task, without pull request titles, and follows changes.
-      expect(db.query("SELECT rowid, title, pull_request FROM task_search ORDER BY rowid").all()).toEqual([
-        { rowid: 1, title: "Merged work", pull_request: "" },
-        { rowid: 2, title: "Reopened work", pull_request: "" },
-        { rowid: 3, title: "Cancelled work", pull_request: "" },
+      expect(db.query("SELECT rowid, trim(title, char(10)) AS title, trim(refs, char(10)) AS refs FROM task_search ORDER BY rowid").all()).toEqual([
+        { rowid: 1, title: "Merged work", refs: "" },
+        { rowid: 2, title: "Reopened work", refs: "" },
+        { rowid: 3, title: "Cancelled work", refs: "" },
       ]);
+      expect(db.query("SELECT rowid FROM task_search WHERE task_search MATCH 'Historical'").all()).toEqual([]);
       db.run("UPDATE tasks SET title = 'Renamed work' WHERE id = 2");
       expect(db.query("SELECT rowid FROM task_search WHERE task_search MATCH 'Renamed'").all()).toEqual([{ rowid: 2 }]);
       expect(integrityCheck(db)).toEqual(["ok"]);
@@ -504,10 +515,10 @@ describe("schema creation and migrations", () => {
         .toEqual([{ task_id: 1 }, { task_id: 3 }]);
 
       // The search index reads the refs from the new rows and follows their changes.
-      expect(db.query("SELECT rowid, branch FROM task_search ORDER BY rowid").all()).toEqual([
-        { rowid: 1, branch: "lane:login pr:https://example.com/pull/7 branch:login lane:login" },
-        { rowid: 2, branch: "" },
-        { rowid: 3, branch: "pr:https://example.com/pull/7" },
+      expect(db.query("SELECT rowid, trim(refs, char(10)) AS refs FROM task_search ORDER BY rowid").all()).toEqual([
+        { rowid: 1, refs: "lane:login pr:https://example.com/pull/7 branch:login lane:login" },
+        { rowid: 2, refs: "" },
+        { rowid: 3, refs: "pr:https://example.com/pull/7" },
       ]);
       db.run("INSERT INTO task_refs (task_id, position, ref) VALUES (2, 0, 'lane:signup')");
       expect(db.query("SELECT rowid FROM task_search WHERE task_search MATCH 'signup'").all()).toEqual([{ rowid: 2 }]);
@@ -515,7 +526,7 @@ describe("schema creation and migrations", () => {
       expect(db.query("SELECT rowid FROM task_search WHERE task_search MATCH 'signup'").all()).toEqual([]);
       expect(db.query("SELECT rowid FROM task_search WHERE task_search MATCH 'register'").all()).toEqual([{ rowid: 2 }]);
       db.run("DELETE FROM task_refs WHERE task_id = 1");
-      expect(db.query("SELECT branch FROM task_search WHERE rowid = 1").get()).toEqual({ branch: "" });
+      expect(db.query("SELECT trim(refs, char(10)) AS refs FROM task_search WHERE rowid = 1").get()).toEqual({ refs: "" });
       db.run("UPDATE tasks SET title = 'Sign in' WHERE id = 1");
       expect(db.query("SELECT rowid FROM task_search WHERE task_search MATCH 'sign'").all()).toEqual([{ rowid: 1 }]);
       db.run("DELETE FROM tasks WHERE id = 3");
@@ -706,6 +717,86 @@ describe("schema creation and migrations", () => {
     }
   });
 
+  test("version 91 adds task documents to a version 90 database, searched apart from the tasks", () => {
+    const old = new Database(path, { create: true, strict: true });
+    initializeSchema(old, 0, MIGRATIONS.slice(0, 34));
+    expect(schemaVersion(old)).toBe(90);
+    old.run("INSERT INTO workspaces (id, name) VALUES (1, 'toodo')");
+    old.run("INSERT INTO tasks (id, workspace_id, type, title, status) VALUES (4, 1, 'feat', 'Fix login', 'planned')");
+    old.close();
+
+    const db = openWriter(path);
+    try {
+      expect(schemaVersion(db)).toBe(SCHEMA_VERSION);
+      const matches = (index: string, word: string) =>
+        db.query(`SELECT rowid FROM ${index} WHERE ${index} MATCH ?`).values(word).flat();
+      const add = () => db.run(`INSERT INTO task_documents (id, task_id, name, body, created_at, updated_at)
+        VALUES (7, 4, 'report', 'Session expired', 5, 5)`);
+      add();
+      expect(db.query("SELECT source, revision FROM task_documents").all()).toEqual([{ source: "", revision: 1 }]);
+      expect(matches("task_document_search", "expired")).toEqual([7]);
+      expect(matches("task_search", "expired")).toEqual([]);
+      expect(matches("task_search", "login")).toEqual([4]);
+      expect(() => db.run(`INSERT INTO task_documents (task_id, name, body, created_at, updated_at)
+        VALUES (4, 'report', 'Again', 5, 5)`)).toThrow("UNIQUE constraint failed");
+      db.run("DELETE FROM tasks WHERE id = 4");
+      expect(matches("task_document_search", "expired")).toEqual([]);
+      expect(integrityCheck(db)).toEqual(["ok"]);
+    } finally {
+      db.close();
+    }
+  });
+
+  test.each([90, 91, 92])("version 93 splits what a version %i database searches into fields", (version) => {
+    const old = new Database(path, { create: true, strict: true });
+    initializeSchema(old, 0, MIGRATIONS.slice(0, version - BASELINE_SCHEMA_VERSION));
+    expect(schemaVersion(old)).toBe(version);
+    old.run(`INSERT INTO workspaces (id, name) VALUES (1, 'toodo');
+      INSERT INTO tasks (id, workspace_id, type, title, description, status, resolution, completion_note)
+        VALUES (4, 1, 'feat', 'Cache reads', 'Pages load slowly', 'done', 'completed', 'Reads are fast');
+      INSERT INTO task_notes (id, task_id, kind, body, at) VALUES (1, 4, 'decision', 'Use Redis', 1), (2, 4, 'progress', 'Measured', 2);
+      INSERT INTO task_criteria (task_id, position, text, kind) VALUES (4, 0, 'Hit rate above half', 'manual');
+      INSERT INTO task_refs (task_id, position, ref) VALUES (4, 0, 'lane:cache'), (4, 1, 'pr:7')`);
+    if (version > 90) {
+      old.run(`INSERT INTO task_documents (id, task_id, name, body, created_at, updated_at)
+        VALUES (7, 4, 'report', 'Load test', 5, 5)`);
+    }
+    old.close();
+
+    const db = openWriter(path);
+    try {
+      expect(schemaVersion(db)).toBe(SCHEMA_VERSION);
+      const names = ["title", "conclusion", "decisions", "description", "criteria", "notes", "refs"];
+      // Every text ends with two line breaks, so that a short word at its end has a trigram.
+      const fields = () => db.query(`SELECT rowid AS id, ${names.map((name) =>
+        `substr(${name}, 1, length(${name}) - 2) AS ${name}`)} FROM task_search`).all();
+      const migrated = {
+        id: 4, title: "Cache reads", conclusion: "Reads are fast", decisions: "Use Redis", description: "Pages load slowly",
+        criteria: "Hit rate above half", notes: "Measured", refs: "lane:cache pr:7",
+      };
+      expect(fields()).toEqual([migrated]);
+      const startingWith = (index: string, word: string) =>
+        db.query(`SELECT term FROM ${index}_vocabulary WHERE term >= ?1 AND term < ?1 || 'z'`).values(word).flat();
+      expect(startingWith("task_search", "st")).toEqual(["st\n"]);
+      expect(startingWith("task_document_search", "st")).toEqual(version > 90 ? ["st\n"] : []);
+      // A withdrawn decision and the server's own go to the notes, and a checked criterion brings its evidence.
+      db.run("UPDATE task_notes SET closed_at = 3 WHERE id = 1");
+      db.run("INSERT INTO task_notes (task_id, kind, body, at, author) VALUES (4, 'decision', 'Criterion changed', 3, 'toodo')");
+      db.run("UPDATE task_criteria SET evidence = 'Load test'");
+      expect(fields()).toEqual([{
+        ...migrated, decisions: "", notes: "Use Redis\nMeasured\nCriterion changed", criteria: "Hit rate above half\nLoad test",
+      }]);
+      db.run("DELETE FROM task_criteria");
+      db.run("DELETE FROM task_refs");
+      expect(fields()).toMatchObject([{ criteria: "", refs: "" }]);
+      db.run("DELETE FROM tasks WHERE id = 4");
+      expect(fields()).toEqual([]);
+      expect(integrityCheck(db)).toEqual(["ok"]);
+    } finally {
+      db.close();
+    }
+  });
+
   test("a migration that leaves a dangling reference is rolled back", () => {
     const db = baseline();
     expect(() =>
@@ -714,5 +805,99 @@ describe("schema creation and migrations", () => {
     expect(schemaVersion(db)).toBe(BASELINE_SCHEMA_VERSION);
     expect(db.query("SELECT count(*) AS n FROM tasks").get()).toEqual({ n: 0 });
     db.close();
+  });
+});
+
+describe("backup before a migration", () => {
+  const OLD_VERSION = SCHEMA_VERSION - 1;
+
+  /** A database one version behind with a workspace named `committed`; the caller closes it. */
+  function createOldDatabase(): Database {
+    const old = new Database(path, { create: true, strict: true });
+    initializeSchema(old, 0, MIGRATIONS.slice(0, -1));
+    old.run("INSERT INTO workspaces (name) VALUES ('committed')");
+    return old;
+  }
+
+  /** The schema version, schema, and workspace names of the database at `file`, read without migrating it. */
+  function contents(file: string): unknown {
+    const db = new Database(file);
+    try {
+      return {
+        version: pragma(db, "user_version"),
+        schema: db.query("SELECT type, name, sql FROM sqlite_master ORDER BY type, name").all(),
+        workspaces: db.query("SELECT name FROM workspaces ORDER BY id").values().flat(),
+      };
+    } finally {
+      db.close();
+    }
+  }
+
+  test("an older database is saved at its old version, with what only its write-ahead log holds", () => {
+    const old = createOldDatabase();
+    old.run("PRAGMA journal_mode = WAL");
+    old.run("PRAGMA wal_autocheckpoint = 0");
+    old.run("INSERT INTO workspaces (name) VALUES ('in the log')");
+    expect(statSync(`${path}-wal`).size).toBeGreaterThan(0);
+    const before = contents(path);
+    expect(before).toMatchObject({ version: OLD_VERSION, workspaces: ["committed", "in the log"] });
+
+    const writer = openWriter(path);
+    expect(schemaVersion(writer)).toBe(SCHEMA_VERSION);
+    writer.close();
+    old.close();
+
+    const [saved, ...others] = listBackups(join(dir, "backups"));
+    expect(others).toEqual([]);
+    expect(saved).toMatchObject({ kind: "preMigration", schemaVersion: OLD_VERSION });
+    expect(readdirSync(join(dir, "backups"))).toHaveLength(1);
+
+    // Restored by hand, as docs/troubleshooting.md describes, it is the old state again.
+    for (const suffix of ["", "-wal", "-shm"]) rmSync(path + suffix, { force: true });
+    copyFileSync(saved!.path, path);
+    expect(contents(path)).toEqual(before);
+    openWriter(path).close();
+    expect(contents(path)).toMatchObject({ version: SCHEMA_VERSION, workspaces: ["committed", "in the log"] });
+    expect(contents(saved!.path)).toEqual(before);
+  });
+
+  test("a database is left unchanged when its backup directory cannot be written", () => {
+    createOldDatabase().close();
+    const before = contents(path);
+    const blocked = join(dir, "blocked");
+    writeFileSync(blocked, "a file where the directory should be");
+
+    expect(() => openWriter(path, blocked)).toThrow(
+      `before migrating it from schema version ${OLD_VERSION} to ${SCHEMA_VERSION}`,
+    );
+    expect(() => openWriter(path, blocked)).toThrow(`Make ${blocked} a directory the toodo-server user can write`);
+    expect(contents(path)).toEqual(before);
+
+    rmSync(blocked);
+    openWriter(path, blocked).close();
+    expect(listBackups(blocked)).toHaveLength(1);
+  });
+
+  test("a database too damaged to copy is left unchanged and leaves no backup file", () => {
+    createOldDatabase().close();
+    const bytes = readFileSync(path);
+    bytes.fill(0x5a, 4096, 3 * 4096);
+    writeFileSync(path, bytes);
+
+    expect(() => openWriter(path)).toThrow("the database was not changed");
+    expect(readFileSync(path).equals(bytes)).toBe(true);
+    expect(readdirSync(join(dir, "backups"))).toEqual([]);
+  });
+
+  test("a new database, a current one, and the copy a restore stages are not saved", () => {
+    createNewDatabase(path);
+    openWriter(path).close();
+    openWriter(path).close();
+    expect(existsSync(join(dir, "backups"))).toBe(false);
+
+    rmSync(path);
+    createOldDatabase().close();
+    stageBackup(path);
+    expect(existsSync(join(dir, "backups"))).toBe(false);
   });
 });

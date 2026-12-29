@@ -83,18 +83,26 @@ export function makeCommands(invoke: Invoke) {
 		limit?: number | null,
 	} | null) => typedError<Task[], CommandError>(invoke("list_tasks", { filter })),
 		/**
-		 *  IDs of live tasks of every workspace whose title, description, notes, branch or PR contain
-		 *  every word of the query, best match first, then tasks with at least half the words; at most
-		 *  `limit` (default 20, at most 100). A blank query finds none.
+		 *  IDs of live tasks of every workspace, or of `workspaceId` alone, whose title, description,
+		 *  notes, branch or PR contain every word of the query, best match first, then tasks with some
+		 *  of the words; at most `limit` (default 20, at most 100). A blank query finds none.
 		 */
-		searchTasks: (query: string, limit: number | null) => typedError<TaskId[], CommandError>(invoke("search_tasks", { query, limit })),
+		searchTasks: (query: string, limit: number | null, workspaceId?: WorkspaceId | null) => typedError<TaskId[], CommandError>(invoke("search_tasks", { query, limit, workspaceId })),
 		/**  Every related link between tasks, which neither block nor wait on each other. */
 		listTaskRelations: () => typedError<TaskRelation[], CommandError>(invoke("list_task_relations")),
 		/**  Links two tasks, from any workspaces, as related; linking twice keeps one link. */
 		addTaskRelation: (taskId: TaskId, relatedId: TaskId) => typedError<null, CommandError>(invoke("add_task_relation", { taskId, relatedId })),
 		/**  Removes the related link between two tasks, given in either order. */
 		removeTaskRelation: (taskId: TaskId, relatedId: TaskId) => typedError<null, CommandError>(invoke("remove_task_relation", { taskId, relatedId })),
-		getTask: (id: TaskId) => typedError<Task, CommandError>(invoke("get_task", { id })),
+		getTask: (id: TaskId) => typedError<Task & { documents: TaskDocument[] }, CommandError>(invoke("get_task", { id })),
+		/**
+		 *  What to know of a task before working on it, in at most `limit` characters of JSON: 2,000 to
+		 *  24,000, 8,000 by default. `getTask` has its whole history.
+		 */
+		getTaskContext: (id: TaskId, limit: number | null) => typedError<TaskContext, CommandError>(invoke("get_task_context", { id, limit })),
+		listTaskDocuments: (taskId: TaskId) => typedError<TaskDocument[], CommandError>(invoke("list_task_documents", { taskId })),
+		/**  Read up to 16,000 Unicode code points, starting at zero by default. */
+		getTaskDocument: (id: DocumentId, offset: number | null, limit: number | null) => typedError<TaskDocumentPart, CommandError>(invoke("get_task_document", { id, offset, limit })),
 		/**
 		 *  The files attached to a task, in the order they were uploaded; people's apps read each
 		 *  at `/api/chat/attachments/<id>`.
@@ -1409,7 +1417,7 @@ export type Task = {
 	 */
 	timeline: TaskEvent[],
 	milestones: TaskMilestones,
-	/**  Notes agents left on the task through the MCP server, oldest first. */
+	/**  Notes agents left on the task through the MCP server and those the server wrote, oldest first. */
 	notes: TaskNote[],
 	/**  What has to hold for the task to be done, in order. */
 	criteria: Criterion[],
@@ -1474,6 +1482,75 @@ export type TaskEvent = {
 
 export type TaskId = number;
 
+export type DocumentId = number;
+
+/**
+ *  A task as `get_task_context` returns it, each text cut to a length and each list to a number of
+ *  items; a cut text ends in `…`.
+ */
+export type TaskContext = {
+	id: TaskId,
+	workspaceId: WorkspaceId,
+	taskType: TaskType,
+	title: string,
+	status: TaskStatus,
+	resolution: TaskResolution | null,
+	wait: TaskWait | null,
+	/**  Its latest `lane:` and `pr:` refs, in the order they were added. */
+	refs: string[],
+	description: string,
+	/**  Those not met first. `target` is the URL of a URL criterion, `null` for a manual one. */
+	criteria: { id: CriterionId, state: CriterionState, text: string, target: string | null, evidence: string | null }[],
+	/**  Its completion note. */
+	conclusion: string | null,
+	/**  The decisions in force, newest first. */
+	decisions: { id: number, at: Timestamp, decidedBy: DecidedBy | null, text: string }[],
+	/**  The open blockers, newest first. */
+	blockers: { id: number, at: Timestamp, text: string }[],
+	/**  The tasks it depends on, unfinished ones first, with their decisions in force. */
+	prerequisites: {
+		id: TaskId,
+		title: string,
+		status: TaskStatus,
+		resolution: TaskResolution | null,
+		conclusion: string | null,
+		decisions: string[],
+	}[],
+	/**  The latest progress notes, newest first. */
+	progress: { id: number, at: Timestamp, text: string }[],
+	/**  The start of each document, newest first; `length` counts the characters of the whole. */
+	documents: { id: DocumentId, name: string, source: string, length: number, text: string }[],
+	/**  Related tasks, newest first. */
+	related: {
+		id: TaskId,
+		title: string,
+		status: TaskStatus,
+		resolution: TaskResolution | null,
+		conclusion: string | null,
+	}[],
+	/**  What was left out, how much of it, and how to read it; `null` when nothing was. */
+	cut: string | null,
+};
+
+/** Metadata only. A task may have documents of the same name from different sources. */
+export type TaskDocument = {
+	id: DocumentId,
+	taskId: TaskId,
+	name: string,
+	source: string,
+	revision: number,
+	length: number,
+	createdAt: number,
+	updatedAt: number,
+};
+
+export type TaskDocumentPart = {
+	document: TaskDocument,
+	text: string,
+	/** Unicode code points, not UTF-16 units. Null at the end; restart if revision changes. */
+	nextOffset: number | null,
+};
+
 /**
  *  Which tasks `list_tasks` returns; every condition given must hold. Without a limit,
  *  every matching task.
@@ -1521,12 +1598,35 @@ export type TaskMilestones = {
 	pauseCount: number,
 };
 
-/**  A note an agent left on a task while working on it. */
+/**  Who wrote a note: a person in the web app, an agent over MCP, or the server itself. */
+export type NoteAuthor = "user" | "agent" | "toodo";
+
+/**  Who took a decision. */
+export type DecidedBy = "owner" | "agent";
+
+/**
+ *  A note left on a task while working on it. This server always sends every field; one older than
+ *  the state of notes leaves out all but `kind`, `body`, and `at`.
+ */
 export type TaskNote = {
+	id?: number,
 	kind: NoteKind,
 	/**  Markdown. */
 	body: string,
 	at: Timestamp,
+	/**  `null` on a note recorded before authors were kept. */
+	author?: NoteAuthor | null,
+	/**  Who took the decision; `null` when not recorded, and on the other kinds. */
+	decidedBy?: DecidedBy | null,
+	/**
+	 *  When the blocker was resolved, or the decision replaced or withdrawn; `null` while it stands,
+	 *  and on progress notes.
+	 */
+	closedAt?: Timestamp | null,
+	/**  ID of the decision that replaced this one; `null` when none did. */
+	closedBy?: number | null,
+	/**  How the blocker was resolved or why the decision was withdrawn; `null` when not said. */
+	closedNote?: string | null,
 };
 
 /**

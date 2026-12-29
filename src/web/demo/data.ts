@@ -1,12 +1,13 @@
 /**
- * The sample data the demo starts from: two workspaces whose tasks depend on each other, in every status, with notes
- * and criteria. Times are relative to `now`, so the timeline shows the work around today.
+ * The sample data the demo starts from: two workspaces whose tasks depend on each other, in every status, with notes,
+ * criteria, and a document. Times are relative to `now`, so the timeline shows the work around today.
  */
 import type {
   ChatChannel,
   ChatMessage,
   Criterion,
   Task,
+  TaskDocument,
   TaskEvent,
   TaskNote,
   TaskRelation,
@@ -17,9 +18,13 @@ import type {
 } from "@/lib/api";
 import { milestonesOf } from "@/web/demo/milestones";
 
+/** A document of a sample task with its text. */
+export type DemoDocument = { document: TaskDocument; body: string };
+
 export type DemoData = {
   workspaces: Workspace[];
   tasks: Task[];
+  documents: DemoDocument[];
   relations: TaskRelation[];
   channels: ChatChannel[];
   messages: ChatMessage[];
@@ -37,6 +42,12 @@ function dayAfter(at: Timestamp, days: number): string {
 
 type Step = readonly [status: TaskStatus, daysAgo: number, reason?: string];
 
+/**
+ * How a note stopped standing, `daysAgo`: a blocker resolved, a decision withdrawn, or one replaced by the decision at
+ * `replacedBy` in the task's notes; `note` is how or why.
+ */
+type NoteEnd = { daysAgo: number; replacedBy?: number; note?: string };
+
 type Sample = {
   id: number;
   workspaceId: number;
@@ -49,10 +60,40 @@ type Sample = {
   refs?: string[];
   dueInDays?: number;
   estimateDays?: number;
-  notes?: readonly (readonly [kind: TaskNote["kind"], daysAgo: number, body: string])[];
+  notes?: readonly (readonly [kind: TaskNote["kind"], daysAgo: number, body: string, end?: NoteEnd])[];
   criteria?: readonly (readonly [text: string, met: boolean])[];
   completionNote?: string;
+  documents?: readonly (readonly [name: string, source: string, daysAgo: number, body: string])[];
 };
+
+const STORAGE_REPORT = `# Offline storage for the mobile app
+
+## Question
+
+Which storage keeps the task list on the phone while it is offline, and syncs it once the connection is back?
+
+## Options compared
+
+| Option | Offline reads | Sync | Size limit |
+| --- | --- | --- | --- |
+| SQLite on the device | Yes | Written by us | None in practice |
+| IndexedDB in the web view | Yes | Written by us | Set by the system |
+| A hosted sync service | Yes | Built in | Set by the plan |
+
+## Findings
+
+- SQLite opened a sample of 5,000 tasks in 40 ms on a mid-range phone.
+- IndexedDB was as fast, but the system may clear it when the phone runs low on storage.
+- A hosted service would send the task data to another company.
+
+## Decision
+
+SQLite on the device. The server keeps its data in SQLite too, so the two can share the schema and the sync code.
+
+## Limits
+
+Only Android was measured. iOS should behave the same, but it was not checked.
+`;
 
 const SAMPLES: readonly Sample[] = [
   {
@@ -120,6 +161,9 @@ const SAMPLES: readonly Sample[] = [
     description: "Count visits and signups without cookies.",
     steps: [["planned", 8], ["in_progress", 3], ["in_review", 1, "Ready for a look"]],
     labels: ["launch"],
+    notes: [
+      ["blocker", 2, "No access to the analytics account yet.", { daysAgo: 1, note: "The owner shared the account." }],
+    ],
     criteria: [["Signups show on the dashboard", true]],
   },
   {
@@ -142,8 +186,12 @@ const SAMPLES: readonly Sample[] = [
     description: "Which storage keeps tasks on the phone while it is offline, and syncs when it is back?",
     steps: [["planned", 14], ["in_progress", 13], ["done", 11, "SQLite it is"]],
     labels: ["mobile"],
-    notes: [["decision", 11, "SQLite on the device: mature, fast, and the server already uses it."]],
-    completionNote: "Chose SQLite; notes in the decision log.",
+    notes: [
+      ["decision", 13, "Keep the tasks in IndexedDB in the web view: nothing to install.", { daysAgo: 11, replacedBy: 1 }],
+      ["decision", 11, "SQLite on the device: mature, fast, and the server already uses it."],
+    ],
+    completionNote: "SQLite on the device keeps the task list readable offline. Only Android was measured.",
+    documents: [["report.md", "lane:storage-study", 11, STORAGE_REPORT]],
   },
   {
     id: 8,
@@ -156,7 +204,10 @@ const SAMPLES: readonly Sample[] = [
     labels: ["mobile"],
     estimateDays: 5,
     dueInDays: 6,
-    notes: [["progress", 2, "Reading from the cache works; marking stale data is next."]],
+    notes: [
+      ["decision", 5, "Sync in the background every five minutes.", { daysAgo: 2, note: "Syncing when the app opens is enough for now." }],
+      ["progress", 2, "Reading from the cache works; marking stale data is next."],
+    ],
     criteria: [["Works in airplane mode", false]],
   },
   {
@@ -218,12 +269,39 @@ function sampleTask(sample: Sample, now: Timestamp): Task {
     completionNote: sample.completionNote ?? null,
     timeline,
     milestones: milestonesOf(timeline),
-    notes: (sample.notes ?? []).map(([kind, daysAgo, body]) => ({ kind, body, at: at(daysAgo) })),
+    notes: (sample.notes ?? []).map(([kind, daysAgo, body, end], index) => ({
+      id: sample.id * 100 + index + 1,
+      kind,
+      body,
+      at: at(daysAgo),
+      author: "agent",
+      decidedBy: kind === "decision" ? "owner" : null,
+      closedAt: end === undefined ? null : at(end.daysAgo),
+      closedBy: end?.replacedBy === undefined ? null : sample.id * 100 + end.replacedBy + 1,
+      closedNote: end?.note ?? null,
+    })),
     criteria,
     wait: null,
     autopilot: false,
     autopilotAt: null,
   };
+}
+
+function sampleDocuments(sample: Sample, now: Timestamp): DemoDocument[] {
+  return (sample.documents ?? []).map(([name, source, daysAgo, body], index) => ({
+    document: {
+      id: sample.id * 100 + index + 1,
+      taskId: sample.id,
+      name,
+      source,
+      revision: 1,
+      // In Unicode code points, as the server counts.
+      length: [...body].length,
+      createdAt: now - daysAgo * DAY,
+      updatedAt: now - daysAgo * DAY,
+    },
+    body,
+  }));
 }
 
 /** A fresh copy of the sample data as of `now` (seconds since the epoch). */
@@ -248,6 +326,7 @@ export function sampleData(now: Timestamp): DemoData {
       },
     ],
     tasks: SAMPLES.map((sample) => sampleTask(sample, now)),
+    documents: SAMPLES.flatMap((sample) => sampleDocuments(sample, now)),
     relations: [{ taskId: 5, relatedId: 10 }],
     channels: [{ id: 1, name: "general", push: false, createdAt: now - 20 * DAY, unread: 0 }],
     messages: [

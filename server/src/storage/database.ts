@@ -12,6 +12,9 @@
 // waiting for a write in progress.
 
 import { Database } from "bun:sqlite";
+import { dirname, join } from "node:path";
+
+import { backupBeforeMigration } from "./backup.ts";
 import BASELINE_SCHEMA from "./schema.sql" with { type: "text" };
 
 /** The schema `schema.sql` creates: the last version the Rust server migrated to. */
@@ -482,6 +485,117 @@ export const MIGRATIONS: readonly string[] = [
     written_at INTEGER NOT NULL
   );
   CREATE UNIQUE INDEX review_summaries_period ON review_summaries (coalesce(workspace_id, 0), from_day, to_day);`,
+  // 91: documents, the long texts a task produced, one per name and source (such as `lane:<key>`, empty when it has
+  // none), and an index of their own to search them, kept by triggers. A document's revision counts its bodies.
+  // The index holds the trigrams of a text, so a word of one or two characters is found by the trigrams that start with
+  // it, which the vocabulary table lists. The two line breaks after each text give such a word at its end one too.
+  `CREATE TABLE task_documents (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    task_id INTEGER NOT NULL REFERENCES tasks (id) ON DELETE CASCADE,
+    name TEXT NOT NULL CHECK (trim(name) <> ''),
+    source TEXT NOT NULL DEFAULT '',
+    body TEXT NOT NULL CHECK (trim(body) <> ''),
+    revision INTEGER NOT NULL DEFAULT 1 CHECK (revision > 0),
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    UNIQUE (task_id, name, source)
+  );
+  CREATE VIRTUAL TABLE task_document_search USING fts5 (name, body, tokenize = 'trigram');
+  CREATE VIRTUAL TABLE task_document_search_vocabulary USING fts5vocab (task_document_search, row);
+  CREATE TRIGGER task_document_search_inserted AFTER INSERT ON task_documents BEGIN
+    INSERT INTO task_document_search (rowid, name, body)
+      VALUES (NEW.id, NEW.name || char(10, 10), NEW.body || char(10, 10));
+  END;
+  CREATE TRIGGER task_document_search_updated AFTER UPDATE OF name, body ON task_documents BEGIN
+    DELETE FROM task_document_search WHERE rowid = OLD.id;
+    INSERT INTO task_document_search (rowid, name, body)
+      VALUES (NEW.id, NEW.name || char(10, 10), NEW.body || char(10, 10));
+  END;
+  CREATE TRIGGER task_document_search_deleted AFTER DELETE ON task_documents BEGIN
+    DELETE FROM task_document_search WHERE rowid = OLD.id;
+  END;`,
+  // 92: leave old authors unknown. Preserve openBlocker's old verdict, including note order by id,
+  // strict resume times and the latest pause after work started, regardless of its reason.
+  `ALTER TABLE task_notes ADD COLUMN author TEXT CHECK (author IN ('user', 'agent', 'toodo'));
+  ALTER TABLE task_notes ADD COLUMN decided_by TEXT
+    CHECK (decided_by IS NULL OR (kind = 'decision' AND decided_by IN ('owner', 'agent')));
+  ALTER TABLE task_notes ADD COLUMN closed_at INTEGER CHECK (closed_at IS NULL OR kind <> 'progress');
+  ALTER TABLE task_notes ADD COLUMN closed_by INTEGER REFERENCES task_notes (id) ON DELETE SET NULL
+    CHECK (closed_by IS NULL OR (kind = 'decision' AND closed_at IS NOT NULL));
+  ALTER TABLE task_notes ADD COLUMN closed_note TEXT CHECK (closed_note IS NULL OR closed_at IS NOT NULL);
+  ALTER TABLE task_notes ADD COLUMN effect_key TEXT;
+  CREATE UNIQUE INDEX task_notes_effect_key ON task_notes (task_id, effect_key) WHERE effect_key IS NOT NULL;
+
+  UPDATE task_notes AS b SET closed_at = (
+    SELECT max(b.at, min(at)) FROM (
+      SELECT n.at FROM task_notes n WHERE n.task_id = b.task_id AND n.id > b.id
+      UNION ALL
+      SELECT e.at FROM task_events e WHERE e.task_id = b.task_id AND e.at > b.at
+        AND (e.status = 'in_progress' OR (e.status = 'done' AND
+          EXISTS (SELECT 1 FROM tasks t WHERE t.id = b.task_id AND t.status = 'done')))
+    )
+  ) WHERE kind = 'blocker';
+  UPDATE task_notes AS b SET closed_at = at WHERE kind = 'blocker' AND closed_at IS NULL
+    AND EXISTS (SELECT 1 FROM tasks t WHERE t.id = b.task_id AND t.status = 'done');
+  UPDATE task_notes AS b SET closed_at = at WHERE kind = 'blocker' AND closed_at IS NULL
+    AND EXISTS (SELECT 1 FROM tasks t WHERE t.id = b.task_id AND t.status = 'planned')
+    AND b.at = (SELECT CASE WHEN e.status = 'planned' THEN e.at END FROM task_events e
+      WHERE e.task_id = b.task_id AND e.status <> 'done' ORDER BY e.id DESC LIMIT 1)
+    AND EXISTS (SELECT 1 FROM task_events e WHERE e.task_id = b.task_id AND e.status = 'in_progress')
+    AND NOT EXISTS (SELECT 1 FROM task_dependencies d JOIN tasks p ON p.id = d.depends_on_id
+      JOIN workspaces w ON w.id = p.workspace_id WHERE d.task_id = b.task_id AND p.status <> 'done'
+        AND p.archived_at IS NULL AND w.archived_at IS NULL);`,
+  // 93: search keeps a task's conclusion, decisions in force, and criteria in columns of their own, so each can be
+  // searched alone. A withdrawn or replaced decision and the server's own notes are with the other notes.
+  // Short words are found as in the index of documents (91).
+  `DROP TRIGGER task_search_task_inserted;
+  DROP TRIGGER task_search_task_updated;
+  DROP TRIGGER task_search_task_deleted;
+  DROP TRIGGER task_search_note_inserted;
+  DROP TRIGGER task_search_note_deleted;
+  DROP TRIGGER task_search_ref_inserted;
+  DROP TRIGGER task_search_ref_updated;
+  DROP TRIGGER task_search_ref_deleted;
+  DROP VIEW task_search_source;
+  DROP TABLE task_search;
+  CREATE VIRTUAL TABLE task_search USING fts5 (
+    title, conclusion, decisions, description, criteria, notes, refs, tokenize = 'trigram'
+  );
+  CREATE VIRTUAL TABLE task_search_vocabulary USING fts5vocab (task_search, row);
+  CREATE VIEW task_search_source (id, title, conclusion, decisions, description, criteria, notes, refs) AS
+    SELECT t.id, t.title || char(10, 10), coalesce(t.completion_note, '') || char(10, 10),
+      coalesce((SELECT group_concat(n.body, char(10)) FROM task_notes n WHERE n.task_id = t.id
+        AND n.kind = 'decision' AND n.closed_at IS NULL AND n.author IS NOT 'toodo'), '') || char(10, 10),
+      t.description || char(10, 10),
+      coalesce((SELECT group_concat(c.text || coalesce(char(10) || c.evidence, ''), char(10))
+        FROM task_criteria c WHERE c.task_id = t.id), '') || char(10, 10),
+      coalesce((SELECT group_concat(n.body, char(10)) FROM task_notes n WHERE n.task_id = t.id
+        AND NOT (n.kind = 'decision' AND n.closed_at IS NULL AND n.author IS NOT 'toodo')), '') || char(10, 10),
+      coalesce((SELECT group_concat(r.ref, ' ') FROM
+        (SELECT ref FROM task_refs WHERE task_id = t.id ORDER BY position) r), '') || char(10, 10)
+    FROM tasks t;
+  CREATE TRIGGER task_search_task_deleted AFTER DELETE ON tasks BEGIN
+    DELETE FROM task_search WHERE rowid = OLD.id;
+  END;
+  ${([
+    ["task_inserted", "INSERT ON tasks", "NEW.id"],
+    ["task_updated", "UPDATE OF title, description, completion_note ON tasks", "NEW.id"],
+    ["note_inserted", "INSERT ON task_notes", "NEW.task_id"],
+    ["note_updated", "UPDATE OF body, kind, closed_at, author ON task_notes", "NEW.task_id"],
+    ["note_deleted", "DELETE ON task_notes", "OLD.task_id"],
+    ["criterion_inserted", "INSERT ON task_criteria", "NEW.task_id"],
+    ["criterion_updated", "UPDATE OF text, evidence ON task_criteria", "NEW.task_id"],
+    ["criterion_deleted", "DELETE ON task_criteria", "OLD.task_id"],
+    ["ref_inserted", "INSERT ON task_refs", "NEW.task_id"],
+    ["ref_updated", "UPDATE ON task_refs", "OLD.task_id, NEW.task_id"],
+    ["ref_deleted", "DELETE ON task_refs", "OLD.task_id"],
+  ] as const).map(([name, event, tasks]) => `CREATE TRIGGER task_search_${name} AFTER ${event} BEGIN
+    DELETE FROM task_search WHERE rowid IN (${tasks});
+    INSERT INTO task_search (rowid, title, conclusion, decisions, description, criteria, notes, refs)
+      SELECT * FROM task_search_source WHERE id IN (${tasks});
+  END;`).join("\n  ")}
+  INSERT INTO task_search (rowid, title, conclusion, decisions, description, criteria, notes, refs)
+    SELECT * FROM task_search_source;`,
 ];
 
 /** The schema version this server reads and writes. */
@@ -561,15 +675,20 @@ export function schemaVersion(db: Database): number {
 
 /**
  * Opens the writer connection to the existing database at `path`, migrates it to
- * `SCHEMA_VERSION`, and switches it to write-ahead logging. A database of a version it
+ * `SCHEMA_VERSION`, and switches it to write-ahead logging. An older database is first saved
+ * into `backupDir`; when that fails, it is closed unchanged. A database of a version it
  * cannot migrate is closed unchanged and rejected with `SchemaVersionError`.
  */
-export function openWriter(path: string): Database {
+export function openWriter(path: string, backupDir = join(dirname(path), "backups")): Database {
   const db = new Database(path, { readwrite: true, create: false, strict: true });
   try {
     db.run(`PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS}`);
     checkSchemaVersion(db, path, BASELINE_SCHEMA_VERSION);
-    migrate(db);
+    if (schemaVersion(db) < SCHEMA_VERSION) {
+      const saved = backupBeforeMigration(db, backupDir, Math.floor(Date.now() / 1000));
+      console.log(`toodo: saved the database before migrating it as ${saved.path}`);
+      migrate(db);
+    }
     const mode = pragmaValue(db, "journal_mode = WAL");
     if (mode !== "wal") {
       throw new Error(`${path} could not be switched to write-ahead logging (journal mode ${mode})`);
@@ -615,8 +734,9 @@ export interface Connections {
   close(): void;
 }
 
-export function openConnections(path: string): Connections {
-  const writer = openWriter(path);
+/** The writer, which migrates the database after a backup into `backupDir` (see `openWriter`), and a reader. */
+export function openConnections(path: string, backupDir?: string): Connections {
+  const writer = openWriter(path, backupDir);
   let reader: Database;
   try {
     reader = openReader(path);

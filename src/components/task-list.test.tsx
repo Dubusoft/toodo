@@ -6,6 +6,7 @@ import { beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import { TaskList, type ShownTask, type TaskDraft } from "@/components/task-list";
 import { commands, type Task, type TaskId, type TaskListFilter, type Workspace } from "@/lib/bindings";
 import { apiRequest } from "@/web/session";
+import * as connection from "@/web/connection";
 import { useDoriConnected } from "@/components/dori-config-panel";
 import { queryKeys } from "@/lib/queries";
 
@@ -20,6 +21,7 @@ vi.mock("@/lib/bindings", () => ({
     updateWorkspace: vi.fn(),
     deleteDoneTasks: vi.fn(),
     listTaskAttachments: vi.fn(),
+    listTaskDocuments: vi.fn(),
     removeTaskAttachment: vi.fn(),
   },
 }));
@@ -190,6 +192,7 @@ describe("TaskList of a workspace", () => {
       removeEventListener: () => {},
     }));
     mocked.listTaskRelations.mockResolvedValue(ok([]));
+    mocked.listTaskDocuments.mockResolvedValue(ok([]));
     vi.mocked(useDoriConnected).mockReturnValue(false);
   });
 
@@ -626,6 +629,65 @@ describe("TaskList of a workspace", () => {
     ).toBeNull();
   });
 
+  it("uses local text matches offline even with cached server hits", async () => {
+    const state = vi.spyOn(connection, "reachability").mockReturnValue("unreachable");
+    onTestFinished(() => state.mockRestore());
+    const client = renderTasks(app, [task(1, app, "Local text"), task(2, app, "Partial")]);
+    client.setQueryData([...queryKeys.tasks, "search", "local"], [2]);
+    const search = await screen.findByRole("searchbox", { name: "Search tasks" });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    onTestFinished(() => void vi.useRealTimers());
+    fireEvent.change(search, { target: { value: "local" } });
+    act(() => void vi.advanceTimersByTime(250));
+    expect(screen.getByRole("button", { name: "Local text" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Partial" })).toBeNull();
+  });
+
+  it("shows a hit without the query's particle only after the server answers for that text", async () => {
+    const word = "\uac80\uc0c9";
+    const query = `${word}\uc744`;
+    renderTasks(app, [task(1, app, word), task(2, app, query)]);
+    mocked.searchTasks.mockResolvedValueOnce(ok([1, 2])).mockImplementation(() => new Promise(() => {}));
+    const search = await screen.findByRole("searchbox", { name: "Search tasks" });
+    const result = () => screen.queryByRole("button", { name: word });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    onTestFinished(() => void vi.useRealTimers());
+    fireEvent.change(search, { target: { value: query } });
+    expect(result()).toBeNull();
+    expect(screen.getByRole("button", { name: query })).toBeInTheDocument();
+    act(() => void vi.advanceTimersByTime(250));
+    vi.useRealTimers();
+    expect(mocked.searchTasks).toHaveBeenCalledWith(query, null);
+    expect(await screen.findByRole("button", { name: word })).toBeInTheDocument();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    fireEvent.change(search, { target: { value: "other" } });
+    expect(result()).toBeNull();
+    act(() => void vi.advanceTimersByTime(250));
+    expect(mocked.searchTasks).toHaveBeenCalledWith("other", null);
+    expect(result()).toBeNull();
+  });
+
+  it("shows a task the server found by a document, unless another filter leaves it out", async () => {
+    const done = task(2, app, "Finished", { status: "done" });
+    renderTasks(app, [task(1, app, "Compare caches"), done, task(3, app, "Unrelated")]);
+    mocked.searchTasks.mockResolvedValue(ok([1, 2]));
+    const search = await screen.findByRole("searchbox", { name: "Search tasks" });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    onTestFinished(() => void vi.useRealTimers());
+    // No task of the list has the word: only documents, which the list does not load, do.
+    fireEvent.change(search, { target: { value: "eviction" } });
+    expect(screen.queryByRole("button", { name: "Compare caches" })).toBeNull();
+    act(() => void vi.advanceTimersByTime(250));
+    vi.useRealTimers();
+    expect(await screen.findByRole("button", { name: "Compare caches" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Finished" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Unrelated" })).toBeNull();
+    const statuses = screen.getByRole("group", { name: "Status filter" });
+    fireEvent.click(within(statuses).getByRole("button", { name: "Done" }));
+    expect(await screen.findByRole("button", { name: "Finished" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Compare caches" })).toBeNull();
+  });
+
   it("asks the server's search once the text rests and shows an older task it finds beyond the loaded pages", async () => {
     // A full page of newer finished tasks keeps the older one off the loaded pages.
     const newer = Array.from({ length: 100 }, (_, index) => task(index + 101, app, `Finished ${index + 101}`, { status: "done" }));
@@ -697,6 +759,7 @@ describe("TaskList of every workspace showing a task", () => {
       removeEventListener: () => {},
     }));
     mocked.listTaskRelations.mockResolvedValue(ok([]));
+    mocked.listTaskDocuments.mockResolvedValue(ok([]));
   });
 
   /** Renders the list of every workspace with buttons that show #5 and close its details, as the app does. */
@@ -779,6 +842,7 @@ describe("TaskList of every workspace on the timeline", () => {
       removeEventListener: () => {},
     }));
     mocked.listTaskRelations.mockResolvedValue(ok([]));
+    mocked.listTaskDocuments.mockResolvedValue(ok([]));
   });
 
   /**

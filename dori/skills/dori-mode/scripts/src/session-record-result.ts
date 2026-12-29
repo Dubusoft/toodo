@@ -3,6 +3,7 @@ import { isRecord } from "./guards.ts";
 import { factLanguage, type Language } from "./owner-post.ts";
 import { redactSecrets } from "./redact.ts";
 import type { Transcript, TranscriptEntry } from "./session-transcript.ts";
+import type { LaneDecision } from "./toodo-client.ts";
 
 /*
  * What a recording lane hands in (`record.json`), checked against the transcript it read, and the Toodo text made of
@@ -27,6 +28,7 @@ export type Topic = {
   readonly task: number | null;
   readonly finished: boolean;
   readonly purpose: string;
+  readonly conclusion?: string;
   readonly done: readonly string[];
   readonly decisions: readonly Decision[];
   readonly pulls: readonly string[];
@@ -134,6 +136,7 @@ export const parseRecord = (text: string, { transcript, tasks, outputs = [] }: C
     if (topic.finished === true && !done.length) bad("finished is true, but done is empty");
     return {
       title, type: type ?? "chore", task: task as number | null, finished: topic.finished === true, purpose: words(topic, "purpose"), done, decisions,
+      ...("conclusion" in topic ? { conclusion: words(topic, "conclusion") } : {}),
       pulls: found("pulls", PULL, "a pull request URL"), commits: found("commits", COMMIT, "a commit hash"), files: found("files", undefined, "a file"),
       outputs: Array.isArray(topic.outputs) ? topic.outputs.filter((v) => typeof v === "string") : [],
       remaining: rows("remaining").flatMap((v) => (typeof v === "string" && v.trim() ? [redactSecrets(v.trim())] : (bad("remaining must hold texts"), []))),
@@ -177,7 +180,12 @@ const WORDS: Readonly<Record<Language, Words>> = {
 };
 
 /** The Toodo text of one topic: its note, one decision note per decision, and the reasons of its status moves. */
-export type TopicText = { readonly note: string; readonly decisions: readonly string[]; readonly started: string; readonly paused: string };
+export type TopicText = {
+  readonly note: string; readonly conclusion?: string;
+  /** A text alone is a decision of a record stored by an older dori. */
+  readonly decisions: readonly (LaneDecision | string)[];
+  readonly started: string; readonly paused: string;
+};
 
 const when = ({ entries }: Transcript, zone: string): string => {
   const times = entries.flatMap((entry) => (entry.at === undefined ? [] : [entry.at]));
@@ -195,11 +203,17 @@ export const topicText = (
   const files = [...topic.files, ...topic.outputs.filter((path) => !topic.files.some((file) => file === path || file.endsWith(`/${path}`)))];
   const results = [...topic.pulls, ...topic.commits.map((sha) => `\`${sha}\``), ...files.map((file) => `\`${file}\``)];
   return {
+    ...(topic.conclusion ? { conclusion: topic.conclusion } : {}),
     note: [
       `### ${w.did}`, list(topic.done), `### ${w.results}`, list(results), `### ${w.remaining}`, list(topic.remaining),
       w.origin(lane, when(transcript, config.displayTimeZone)),
     ].join("\n\n"),
-    decisions: topic.decisions.map((d) => `**${w.by[d.by]}**: ${d.what}\n\n${w.why}: ${d.why ?? w.unsaid}`),
+    decisions: topic.decisions.map((d): LaneDecision => {
+      const text = `${d.what}\n\n${w.why}: ${d.why ?? w.unsaid}`;
+      const signed = `**${w.by[d.by]}**: ${text}`;
+      // Toodo knows owner and agent only: that the owner approved a proposal of the agent's stays in the text.
+      return d.by === "approved" ? { text: signed, decidedBy: "owner", signed } : { text, decidedBy: d.by, signed };
+    }),
     started: w.started(lane), paused: w.paused,
   };
 };

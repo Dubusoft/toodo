@@ -2,6 +2,7 @@
 // their JSON schemas are those of `tools.json`.
 
 import type * as B from "../../../../src/lib/api.ts";
+import { SEARCH_FIELDS } from "../../storage/search.ts";
 import {
   aliased,
   bool,
@@ -29,6 +30,7 @@ const concludeOutcome = variants("not_adopted", "shipped_with");
 export const reviewPeriodKind = variants("week", "month", "quarter", "year", "custom");
 export const reportFormat = variants("markdown", "brief", "csv");
 const progressNoteKind = variants("progress", "decision");
+const decidedBy = variants("owner", "agent");
 /** The orders list_tasks lists tasks in: by ID, by what finishing each one frees, or by due date. */
 const listOrder = variants("id", "unblocks", "due");
 export const threadStatus = variants("open", "closed");
@@ -218,6 +220,18 @@ export const addProgressNote = struct("AddProgressNote", {
   task_id: required(i64),
   note: required(string),
   kind: optional(progressNoteKind),
+  decided_by: optional(decidedBy),
+  supersedes: optional(i64),
+  effect_key: optional(string),
+  verbose: optional(bool),
+});
+
+export type AddProgressNote = ReturnType<typeof addProgressNote>;
+
+export const closeNote = struct("CloseNote", {
+  task_id: required(i64),
+  note_id: required(i64),
+  note: optional(string),
   verbose: optional(bool),
 });
 
@@ -260,6 +274,7 @@ export const completeTask = struct("CompleteTask", {
 
 export const searchTasks = struct("SearchTasks", {
   query: required(string),
+  fields: optional(vec(variants(...SEARCH_FIELDS))),
   workspace_id: optional(i64),
   status: optional(taskStatus),
   limit: optional(u32),
@@ -294,6 +309,21 @@ export const saveReviewSummary = struct("SaveReviewSummary", {
 });
 
 export const getTask = struct("GetTask", { id: required(i64) });
+
+export const getTaskContext = struct("GetTaskContext", { id: required(i64), limit: optional(i64) });
+
+export const getTaskDocument = struct("GetTaskDocument", {
+  id: required(i64),
+  offset: optional(i64),
+  limit: optional(i64),
+});
+
+export const putTaskDocument = struct("PutTaskDocument", {
+  task_id: required(i64),
+  name: required(string),
+  source: optional(string),
+  body: required(string),
+});
 
 export const related = struct("Related", { task_id: required(i64), related_id: required(i64) });
 

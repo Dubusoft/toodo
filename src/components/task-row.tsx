@@ -70,6 +70,7 @@ const TaskPlan = lazy(() => taskDetails().then((module) => ({ default: module.Ta
 const TaskCriteria = lazy(() => taskDetails().then((module) => ({ default: module.TaskCriteria })));
 const AutopilotToggle = lazy(() => taskDetails().then((module) => ({ default: module.AutopilotToggle })));
 const TaskAttachments = lazy(() => taskDetails().then((module) => ({ default: module.TaskAttachments })));
+const TaskDocuments = lazy(() => taskDetails().then((module) => ({ default: module.TaskDocuments })));
 const TaskWorkspace = lazy(() => taskDetails().then((module) => ({ default: module.TaskWorkspace })));
 
 /** Statuses whose task is not being worked on, so it can be deleted. */
@@ -521,6 +522,12 @@ export const TaskRow = memo(function TaskRow({
             )}
           </div>
           {detailed && <h3 className="break-words-keep text-base font-semibold leading-snug">{breakAtHyphens(task.title)}</h3>}
+          {/* What a finished task came to comes first, before what it set out to do. */}
+          {detailed && final && (task.completionNote !== null || addingNote) && (
+            <DetailField label={m.details.fields.conclusion}>
+              <CompletionNote task={task} adding={addingNote} onAdded={() => setAddingNote(false)} />
+            </DetailField>
+          )}
           {detailed && task.description.trim() && (
             <Suspense
               fallback={<p className="whitespace-pre-line break-words-keep text-sm text-foreground">{breakAtHyphens(task.description)}</p>}
@@ -715,10 +722,11 @@ export const TaskRow = memo(function TaskRow({
       {detailed && <Suspense fallback={null}><TaskPlan task={task} /></Suspense>}
       {detailed && <Suspense fallback={null}><TaskTimeline task={task} detailed /></Suspense>}
       {detailed && <Suspense fallback={null}><TaskTechnicalInfo task={task} /></Suspense>}
-      {detailed && <Suspense fallback={null}><TaskNotes task={task} detailed /></Suspense>}
+      {detailed && <Suspense fallback={null}><TaskNotes task={task} /></Suspense>}
+      {detailed && <Suspense fallback={null}><TaskDocuments task={task} /></Suspense>}
       {detailed && <Suspense fallback={null}><TaskAttachments task={task} /></Suspense>}
-      {final && !editing && (detailed || addingNote) && (
-        <CompletionNote task={task} adding={addingNote} onAdded={() => setAddingNote(false)} />
+      {final && !editing && !detailed && addingNote && (
+        <CompletionNote task={task} adding onAdded={() => setAddingNote(false)} />
       )}
       {actionError && (
         <p role="alert" className="text-xs text-destructive">

@@ -31,6 +31,7 @@ import { DATABASE_FILE, WEB_TOKEN_FILE } from "./home/data-files.ts";
 import { httpClientMetadataFetcher } from "./oauth/clients.ts";
 import { Push } from "./push/push.ts";
 import { PushWorker } from "./push/worker.ts";
+import { copySummary, copyTextAttachments } from "./storage/attachment-documents.ts";
 import { watchedTasks } from "./storage/task-watch.ts";
 import { createDatabase, openConnections, openWriter } from "./storage/database.ts";
 import { Storage } from "./storage/storage.ts";
@@ -76,6 +77,9 @@ Environment:
                   private takes the server password over plain HTTP from a private
                   network (LAN, VPN), off only over HTTPS or from this machine
                   (default private)
+  TOODO_COPY_ATTACHMENTS
+                  on copies the text attachments of tasks into documents on
+                  start, off does not (default on)
 `;
 
 function address(listen: Listen): string {
@@ -83,7 +87,7 @@ function address(listen: Listen): string {
 }
 
 /** The database of the data directory, created there when it is missing; opening its
- * writer migrates it. */
+ * writer backs up and migrates an older one. */
 function databasePath(config: Config): string {
   const path = join(config.dataDir, DATABASE_FILE);
   if (!existsSync(path)) {
@@ -95,7 +99,7 @@ function databasePath(config: Config): string {
 function runImport(config: Config, source: string): void {
   createPrivateDir(config.dataDir);
   const backups = Backups.load(config.dataDir);
-  const db = openWriter(databasePath(config));
+  const db = openWriter(databasePath(config), backups.dir());
   try {
     const { safety, summary } = importFile(new Storage(db), backups, source);
     console.log(`Saved the data before the import as ${safety.path}`);
@@ -167,10 +171,10 @@ export type CoreOptions = {
 
 export async function openCore(config: Config, options: CoreOptions = {}): Promise<Core> {
   createPrivateDir(config.dataDir);
-  const connections = openConnections(databasePath(config));
+  const backups = Backups.load(config.dataDir);
+  const connections = openConnections(databasePath(config), backups.dir());
   const storage = new Storage(connections.writer);
   const reader = new Storage(connections.reader);
-  const backups = Backups.load(config.dataDir);
   const mcpTokenPath = join(config.dataDir, MCP_TOKEN_FILE);
   const mcpToken = loadToken(mcpTokenPath);
   const webTokenPath = join(config.dataDir, WEB_TOKEN_FILE);
@@ -218,6 +222,20 @@ export async function openCore(config: Config, options: CoreOptions = {}): Promi
   };
   checkDevices();
   const deviceChecks = setInterval(checkDevices, DEVICE_CHECK_PERIOD_MS);
+
+  let closing = false;
+  const copyAttachments = async () => {
+    try {
+      const copy = await copyTextAttachments(storage, services.attachmentDir, () => closing);
+      for (const workspace of copy.workspaces) services.tasksChanged(workspace);
+      console.log(`toodo: ${copySummary(copy)}`);
+    } catch (error) {
+      console.error(
+        `toodo: cannot copy task attachments to documents; the next start tries the rest: ${storageMessage(error)}`,
+      );
+    }
+  };
+  const attachmentCopy = config.copyAttachments ? copyAttachments() : Promise.resolve();
 
   const machineJobs = new MachineJobFeed();
   // Port 0 listens on a free port, which the sign-in commands name once it is known.
@@ -279,6 +297,8 @@ export async function openCore(config: Config, options: CoreOptions = {}): Promi
       clearInterval(waitChecks);
       clearInterval(deviceChecks);
       stopBackups();
+      closing = true;
+      await attachmentCopy;
       await pushWorker.close();
       await services.nativeRegistrations.close();
       connections.close();

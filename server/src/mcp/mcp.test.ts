@@ -106,7 +106,7 @@ test("The tool list is the Rust server's, every tool of it served", async () => 
   const listed = (await rpc(served, "tools/list")).result.tools as Array<{ name: string; inputSchema: Json }>;
   expect(listed).toEqual(TOOL_LIST as never);
   expect(listed.map((tool) => tool.name).sort()).toEqual(Object.keys(TOOLS).sort());
-  expect(listed).toHaveLength(53);
+  expect(listed).toHaveLength(57);
   const start = listed.find((tool) => tool.name === "start_task");
   expect(start?.inputSchema.properties.agent_command).toBeUndefined();
 });
@@ -135,6 +135,66 @@ test("A summary of a period is saved from the brief report, announced, and read 
   ]);
   expect(await value(served, "get_review_summary", week)).toEqual(saved);
   expect(summaries).toEqual([{ workspaceId: task.workspaceId, from: brief.from, to: brief.to }]);
+});
+
+test("Each lane's report reads back in parts and only a changed document announces a change", async () => {
+  const [storage, task] = storageWithTask();
+  const { served, changed } = endpoint(storage);
+  const put = (source: string, body: string) =>
+    value(served, "put_task_document", { task_id: String(task.id), name: "report", source, body });
+  const documents = [];
+  for (const [source, body] of [["lane:first", "A🌍 first"], ["lane:second", "B🌙 second"]] as const) {
+    const { document, changed: written } = await put(source, body);
+    expect(written).toBe(true);
+    expect(document).toMatchObject({ source, name: "report", revision: 1, length: [...body].length });
+    expect(document).not.toHaveProperty("body");
+    documents.push(document);
+    expect(await put(source, body)).toEqual({ document, changed: false });
+  }
+  expect(documents[0].id).not.toBe(documents[1].id);
+  expect((await value(served, "get_task", { id: task.id })).documents).toEqual(documents);
+  for (const [index, document] of documents.entries()) {
+    let text = "";
+    let offset: number | null = 0;
+    do {
+      const part = await value(served, "get_task_document", { id: String(document.id), offset, limit: "2" });
+      expect(part.document).toEqual(document);
+      expect(part.nextOffset).toBe(offset + 2 < document.length ? offset + 2 : null);
+      text += part.text;
+      offset = part.nextOffset;
+    } while (offset !== null);
+    expect(text).toBe(index === 0 ? "A🌍 first" : "B🌙 second");
+    const { tasks } = await value(served, "search_tasks", { query: index === 0 ? "first" : "second" });
+    expect(tasks).toHaveLength(1);
+    expect(tasks[0]).toMatchObject({ id: task.id, document: { id: document.id, name: "report", text } });
+  }
+  expect(changed).toEqual([task.workspaceId, task.workspaceId]);
+  const updated = await put("lane:first", "Updated");
+  expect(updated).toMatchObject({ changed: true, document: { id: documents[0].id, revision: 2 } });
+  expect(changed).toEqual([task.workspaceId, task.workspaceId, task.workspaceId]);
+  for (const args of [{ offset: -1 }, { limit: 0 }]) {
+    const error = await call(served, "get_task_document", { id: updated.document.id, ...args });
+    expect(error.structuredContent.error.kind).toBe("invalidInput");
+  }
+});
+
+test("get_task_context sends a task in the length asked for and refuses another", async () => {
+  const [storage, task] = storageWithTask();
+  storage.setTaskStatus(task.id, "in_progress");
+  const { served, changed } = endpoint(storage);
+  for (let n = 1; n <= 10; n++) {
+    await value(served, "add_progress_note", { task_id: task.id, kind: "decision", note: `${n} "quoted"\n`.repeat(60) });
+  }
+  const announced = changed.length;
+  for (const limit of [undefined, "2000", 24_000]) {
+    const reply = await call(served, "get_task_context", { id: String(task.id), limit });
+    const { text } = reply.content[0];
+    expect(text.length).toBeLessThanOrEqual(Number(limit ?? 8_000));
+    expect(JSON.parse(text)).toMatchObject({ id: task.id, title: "Add login", status: "in_progress" });
+  }
+  const refused = await call(served, "get_task_context", { id: task.id, limit: 1_999 });
+  expect(refused.content[0].text).toContain("from 2000 to 24000");
+  expect(changed).toHaveLength(announced);
 });
 
 test("Files the agent uploaded go onto a task, and get_task lists them", async () => {
@@ -194,9 +254,11 @@ test("Task changes reply with a receipt, and with the whole task when verbose", 
   const noted = await value(served, "add_progress_note", { task_id: id, note: "Plan: log in" });
   const blocked = await value(served, "report_blocker", { task_id: id, note: "Needs a key" });
   const notes = (await full()).notes;
+  const open = (note: Json) => ({ id: note.id, closedAt: null, closedBy: null, closedNote: null });
+  const receipt = { id, status: "in_progress", ready: false };
   expect([noted, blocked]).toEqual([
-    { id, status: "in_progress", ready: false, noteId: notes.length - 2, at: notes.at(-2).at },
-    { id, status: "in_progress", ready: false, noteId: notes.length - 1, at: notes.at(-1).at },
+    { ...receipt, noteId: notes.length - 2, at: notes.at(-2).at, note: open(notes.at(-2)) },
+    { ...receipt, noteId: notes.length - 1, at: notes.at(-1).at, note: open(notes.at(-1)) },
   ]);
   expect(notes.at(-1).body).toBe("Needs a key");
 
@@ -675,6 +737,98 @@ test("A task id sent as a string reaches the tool", async () => {
   expect(missing.structuredContent.error).toEqual({ code: "taskNotFound", kind: "notFound", message: "task 999 does not exist" });
 });
 
+test("A decision is replaced, withdrawn, and adopted again, and a repeated effect_key writes nothing", async () => {
+  const [storage, task] = storageWithTask();
+  const { served, changed } = endpoint(storage);
+  const task_id = task.id;
+  const decide = (note: string, extra: object) =>
+    value(served, "add_progress_note", { task_id, kind: "decision", note, decided_by: "owner", ...extra });
+  const notes = async (): Promise<Json[]> => (await value(served, "get_task", { id: task_id })).task.notes;
+  const standing = async () => (await notes()).filter((note) => note.closedAt === null).map((note) => note.id);
+
+  const blue = await decide("Use blue", { effect_key: "run-1:1" });
+  storage.setClock(() => 200);
+  // IDs are numbers or numeric strings, as in the other tools.
+  const red = await decide("Use red", { effect_key: "run-1:2", supersedes: String(blue.note.id) });
+  expect((await notes())[0]).toEqual({
+    id: blue.note.id, kind: "decision", body: "Use blue", at: 100, author: "agent", decidedBy: "owner",
+    closedAt: 200, closedBy: red.note.id, closedNote: null,
+  });
+  expect(await standing()).toEqual([red.note.id]);
+
+  const withdrawn = await value(served, "close_note", { task_id, note_id: red.note.id, note: " Low contrast " });
+  expect(withdrawn).toEqual({
+    id: task_id, status: "planned", ready: true, noteId: 1, at: 200,
+    note: { id: red.note.id, closedAt: 200, closedBy: null, closedNote: "Low contrast" },
+  });
+  expect(await standing()).toEqual([]);
+  const again = await decide("Use red", { effect_key: "run-1:3" });
+  expect(await standing()).toEqual([again.note.id]);
+
+  const before = await notes();
+  const announced = changed.length;
+  const replayed = await decide("Use red", { effect_key: "run-1:2", supersedes: blue.note.id });
+  expect(replayed).toEqual({ ...withdrawn, replayed: true });
+  const verbose = await decide("Use red", { effect_key: "run-1:3", verbose: true });
+  expect([verbose.replayed, verbose.notes]).toEqual([true, before]);
+  expect(await notes()).toEqual(before);
+  expect(changed).toHaveLength(announced);
+});
+
+test("A blocker stays open past a progress note until it is closed or the task resumes", async () => {
+  const [storage, task] = storageWithTask();
+  const { served } = endpoint(storage);
+  const id = task.id;
+  await value(served, "start_task", { id });
+  const access = await value(served, "report_blocker", { task_id: id, note: "Needs access" });
+  const key = await value(served, "report_blocker", { task_id: id, note: "Needs a key" });
+  await value(served, "add_progress_note", { task_id: id, note: "Asked for both" });
+  const blockers = async () => {
+    const { notes } = (await value(served, "get_task", { id })).task;
+    return notes.filter((note: Json) => note.kind === "blocker").map((note: Json) => note.closedAt);
+  };
+  expect(await blockers()).toEqual([null, null]);
+  storage.setClock(() => 200);
+  await value(served, "close_note", { task_id: id, note_id: access.note.id });
+  expect(await blockers()).toEqual([200, null]);
+  await value(served, "pause_task", { id, reason: "Waiting for the key" });
+  expect(await blockers()).toEqual([200, null]);
+  storage.setClock(() => 300);
+  const resumed = await value(served, "resume_task", { id, verbose: true });
+  expect(resumed.notes.find((note: Json) => note.id === key.note.id).closedAt).toBe(300);
+  // The server words the note of a pause itself.
+  expect(resumed.notes.map((note: Json) => note.author)).toEqual(["agent", "agent", "agent", "toodo"]);
+});
+
+test("A refused note change says what to do instead and writes nothing", async () => {
+  const [storage, task] = storageWithTask();
+  const { served, changed } = endpoint(storage);
+  const task_id = task.id;
+  const progress = await value(served, "add_progress_note", { task_id, note: "Drafted" });
+  const decision = await value(served, "add_progress_note", { task_id, kind: "decision", note: "Use blue" });
+  await value(served, "close_note", { task_id, note_id: decision.note.id });
+  const before = await value(served, "get_task", { id: task_id });
+  const announced = changed.length;
+  const refusals: [string, object, string, string][] = [
+    ["add_progress_note", { note: "x", decided_by: "owner" }, "rejected", "use kind decision"],
+    ["add_progress_note", { note: "x", supersedes: decision.note.id }, "rejected", "use kind decision"],
+    ["add_progress_note", { note: "x", kind: "decision", supersedes: decision.note.id }, "rejected", "omit supersedes"],
+    ["add_progress_note", { note: "x", effect_key: " " }, "invalidInput", "or omit it"],
+    ["close_note", { note_id: progress.note.id }, "rejected", "choose an open blocker or decision"],
+    ["close_note", { note_id: decision.note.id }, "rejected", "add a new note"],
+    ["close_note", { note_id: 999 }, "rejected", `get_task ${task_id}`],
+  ];
+  for (const [name, args, kind, remedy] of refusals) {
+    const refused = await call(served, name, { task_id, ...args });
+    expect(refused.structuredContent.error.kind).toBe(kind);
+    expect(refused.content[0].text).toContain(remedy);
+  }
+  const unknown = await call(served, "add_progress_note", { task_id, note: "x", kind: "decision", decided_by: "someone" });
+  expect(unknown.isError).toBe(true);
+  expect(await value(served, "get_task", { id: task_id })).toEqual(before);
+  expect(changed).toHaveLength(announced);
+});
+
 test("Arguments that do not fit the tool fail with the serde message", async () => {
   const { served } = endpoint(memoryStorage());
   expect(await call(served, "get_task", {})).toEqual({
@@ -911,7 +1065,8 @@ test("In public mode chat apps reach the tools their OAuth grant allows from any
   const names = async (token: string) =>
     new Set(((await rpcAs(token, "tools/list")).tools as Json[]).map((tool) => tool.name as string));
   const read = await names("read-access");
-  const READ = ["read_toodo_skill", "list_workspaces", "list_tasks", "search_tasks", "get_task", "review_report", "get_review_summary"];
+  const READ = ["read_toodo_skill", "list_workspaces", "list_tasks", "search_tasks", "get_task",
+    "get_task_context", "get_task_document", "review_report", "get_review_summary"];
   expect(read).toEqual(new Set(READ));
   const all = await names("secret");
   expect(all).toEqual(new Set(TOOL_LIST.map((tool) => tool.name)));
@@ -921,7 +1076,8 @@ test("In public mode chat apps reach the tools their OAuth grant allows from any
       ...READ,
       ...["create_workspace", "create_task", "create_plan", "update_task", "move_task", "add_dependency"],
       ...["remove_dependency", "add_related", "remove_related", "add_criterion", "remove_criterion"],
-      ...["check_criterion", "add_progress_note", "report_blocker", "pause_task", "wait_task"],
+      ...["check_criterion", "add_progress_note", "report_blocker", "close_note", "pause_task", "wait_task"],
+      "put_task_document",
       "save_review_summary",
     ]),
   );
@@ -949,6 +1105,14 @@ test("In public mode chat apps reach the tools their OAuth grant allows from any
   const workspace = JSON.parse(created.content[0].text);
   const task = await callAs("write-access", "create_task", { workspace_id: workspace.id, task_type: "feat", title: "Plan the feature" });
   expect(task.isError).toBe(false);
+  const report = { task_id: JSON.parse(task.content[0].text).id, name: "report", body: "Ready" };
+  const denied = await callAs("read-access", "put_task_document", report);
+  expect(denied.structuredContent.error.code).toBe("notPermitted");
+  const saved = await callAs("write-access", "put_task_document", report);
+  const { document } = JSON.parse(saved.content[0].text);
+  expect(document.source).toBe("");
+  const part = await callAs("read-access", "get_task_document", { id: document.id });
+  expect(JSON.parse(part.content[0].text)).toEqual({ document, text: report.body, nextOffset: null });
   expect((await rpcAs("read-access", "resources/list")).resources).toHaveLength(1);
 
   oauthRevokeGrant(storage.db, readGrant, storage.now());

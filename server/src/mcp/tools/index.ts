@@ -6,6 +6,8 @@
 
 import type * as B from "../../../../src/lib/api.ts";
 import type { Notifier } from "../../commands/events.ts";
+import { getTaskContext } from "../../commands/task-context.ts";
+import { getTaskDocument } from "../../commands/task-documents.ts";
 import { task } from "../../commands/types.ts";
 import { workspaceId } from "../../domain/model.ts";
 import type { Storage } from "../../storage/storage.ts";
@@ -62,14 +64,34 @@ function changedTask<T extends B.Task>(
   extra: (task: T) => Record<string, unknown> = () => ({}),
   notice: { notice?: string; autopilotWarnings?: string[] } = {},
 ): unknown {
-  changed(context, task, null);
-  return verbose === true ? { ...task, ...notice } : { ...queries.receipt(context.storage, task.id), ...extra(task), ...notice };
+  return changed(context, task, taskReply(context, verbose, task, extra(task), notice));
 }
 
-/** The receipt fields of the note a tool just added: its position in the task's notes, which
- * have no ID of their own, and when it was left. */
-function addedNote(task: B.Task) {
-  return { noteId: task.notes.length - 1, at: task.notes.at(-1)!.at };
+/** `task` whole when `verbose` is true, else its receipt with `extra`; `notice` joins either. */
+function taskReply(
+  context: ToolContext,
+  verbose: boolean | null,
+  task: B.Task,
+  extra: Record<string, unknown>,
+  notice: Record<string, unknown>,
+): unknown {
+  return verbose === true
+    ? { ...task, ...notice }
+    : { ...queries.receipt(context.storage, task.id), ...extra, ...notice };
+}
+
+/** Replies with the note a tool added or closed: `noteId` is its position in the task's notes,
+ * `at` when it was left, and `note` its ID and state. A repeated `effect_key` changed nothing, so it
+ * announces nothing and replies with the stored note as `replayed`. */
+function notedTask(context: ToolContext, verbose: boolean | null, noted: edits.NotedTask): unknown {
+  const { task, note } = noted;
+  const { id, closedAt, closedBy, closedNote } = note;
+  const reply = taskReply(context, verbose, task, {
+    noteId: task.notes.findIndex((candidate) => candidate.id === id),
+    at: note.at,
+    note: { id, closedAt, closedBy, closedNote },
+  }, noted.changed ? {} : { replayed: true });
+  return noted.changed ? changed(context, task, reply) : reply;
 }
 
 /** The receipt fields of a criterion of `task`. */
@@ -102,6 +124,15 @@ export const TOOLS: Readonly<Record<string, Tool>> = {
   list_tasks: tool(R.listTasks, ({ reader }, args) => queries.listTasks(reader, args)),
   search_tasks: tool(R.searchTasks, ({ reader }, args) => queries.searchTasks(reader, args)),
   get_task: tool(R.getTask, ({ reader }, args) => queries.taskDetails(reader, args.id)),
+  get_task_context: tool(R.getTaskContext, ({ reader }, args) => getTaskContext(reader, args.id, args.limit)),
+  get_task_document: tool(R.getTaskDocument, ({ reader }, args) =>
+    getTaskDocument(reader, args.id, args.offset, args.limit)),
+  put_task_document: tool(R.putTaskDocument, (context, { task_id, name, source, body }) => {
+    const task = workspaces.storedTask(context.storage, task_id);
+    const [document, written] = context.storage.putDocument(task.id, { name, source: source ?? "", body });
+    const reply = { document, changed: written };
+    return written ? changed(context, task, reply) : reply;
+  }),
   add_related: tool(R.related, (context, args) => {
     const details = queries.addRelated(context.storage, args);
     return changed(context, details.task, details);
@@ -163,14 +194,11 @@ export const TOOLS: Readonly<Record<string, Tool>> = {
     return changed(context, reply.task.task, reply);
   }),
   add_progress_note: tool(R.addProgressNote, (context, args) =>
-    changedTask(
-      context,
-      args.verbose,
-      edits.addNote(context.storage, args.kind === "decision" ? "decision" : "progress", args),
-      addedNote,
-    )),
+    notedTask(context, args.verbose, edits.addNote(context.storage, args.kind ?? "progress", args))),
   report_blocker: tool(R.addNote, (context, args) =>
-    changedTask(context, args.verbose, edits.addNote(context.storage, "blocker", args), addedNote)),
+    notedTask(context, args.verbose, edits.addNote(context.storage, "blocker", args))),
+  close_note: tool(R.closeNote, (context, args) =>
+    notedTask(context, args.verbose, edits.closeNote(context.storage, args))),
   pause_task: tool(R.pauseTask, (context, args) =>
     changedTask(context, args.verbose, lifecycle.pauseTask(context.storage, args))),
   wait_task: tool(R.waitTask, (context, args) =>

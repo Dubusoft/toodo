@@ -286,9 +286,10 @@ export const routeReports = async (
         route = "decision";
       } else if (report.kind === "done") {
         if (lane.fileRun && !report.fileReceipt) throw new LaneFileError("LANE_REPORT_FILES_MISSING", lane.key, "this managed lane's done report has no file snapshot; claim done again through its runner");
-        const result = await claimDone(deps, lane, oneLine(report.evidence ?? report.text), report.fileReceipt, report.text, report.at);
+        const result = await claimDone(deps, lane, oneLine(report.evidence ?? report.text), report.fileReceipt, report.text, report.at, report.seq);
         notClaimed = result.startsWith("LANE_DONE_NOT_CLAIMED ");
-        if (result.startsWith(`LANE_DONE_NOT_CLAIMED ${lane.key}: GitHub access failed:`)) {
+        if (result.startsWith(`LANE_DONE_NOT_CLAIMED ${lane.key}: GitHub access failed:`)
+          || result.startsWith(`LANE_DONE_NOT_CLAIMED ${lane.key}: fix result.json`)) {
           eventId = `lane-report-refused:${report.id}`;
           await enqueue(eventId, result, laneMeta(lane));
         }

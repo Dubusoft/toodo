@@ -26,18 +26,26 @@ An agent gets two texts from Toodo:
   any role.
 - `read_toodo_skill` returns the skill (`server/src/mcp/toodo-skill.md`).
 
-Rules both texts state, such as the task description format, how completion criteria are
-checked, and how tasks are concluded, live once in `server/src/mcp/shared/`. A template
+Rules both texts state, such as what each field of a task holds
+([`fields.md`](../server/src/mcp/shared/fields.md), the only definition), how completion
+criteria are checked, and how tasks are concluded, live once in `server/src/mcp/shared/`. A template
 marks where one goes with `{{name}}`, and the server fills it in from `shared/<name>.md`
 when it builds the texts. Change such a rule in its fragment file only; a test checks
-that every fragment appears in both texts and that no placeholder is left.
+that each text holds the fragments it shares and that no placeholder is left. A client may cut
+off the end of long `initialize` instructions, so keep them short.
 
 ## Planning a DAG
 
 1. Find earlier work before you plan: `search_tasks` with two or three distinctive
-   words. Each match shows an `excerpt` of its conclusion (or of the text that matched);
-   call `get_task` on the ones that matter to read all of what was decided, including
-   decision notes and `completionNote` for research that wasn't adopted.
+   words, in the language the tasks are written in. It returns 10 matches unless you pass
+   `limit`. Each shows its `lane:` and `pr:` refs and an `excerpt` of its conclusion (or of
+   the text that matched), without the title repeated. `match` shows where the other words
+   are (`from`: a decision, a note, the description, a criterion). When a document has words
+   that the task's own text lacks, `document` shows the passage with its `id` for
+   `get_task_document`. To find only what was concluded or decided, pass
+   `"fields": ["conclusion", "decisions"]`; for reports, `["documents"]`. Call
+   `get_task_context` on the ones that matter to read what was concluded and decided, and
+   `get_task` when you need a task's whole history and refs.
 
    ```json
    { "query": "push notifications" }
@@ -64,9 +72,8 @@ that every fragment appears in both texts and that no placeholder is left.
    make a cycle is rejected. Create independent tasks when the work can run in parallel.
    `create_plan` creates several tasks and their dependencies in one call.
 
-3. Write every description so that a worker can start from it alone: `## Purpose` and
-   `## Background` in the description, what has to hold in `criteria` (`manual`, or
-   `url` with a target Toodo fetches on completion).
+3. Write every task so that a worker can start from it alone, with what has to hold in
+   `criteria`.
 
 ## Recording the Work
 
@@ -94,14 +101,23 @@ that every fragment appears in both texts and that no placeholder is left.
 3. A worker finds its task again with `current_task` and one of those refs, e.g.
    `{"ref": "lane:search"}`, or with `get_task` when it knows the id.
 
-4. While working, record what later readers need: `add_progress_note` with kind
-   `progress` for a milestone and kind `decision` for a choice and its reason,
-   `report_blocker` when someone has to step in, and `pause_task` with a reason when the
-   work stops. `resume_task` continues it. `wait_task` pauses it until a time, after
-   which it returns on its own; `end_wait` returns it sooner. These tools reply with a
+4. While working, record what later readers need (what goes where is in
+   [`fields.md`](../server/src/mcp/shared/fields.md)): `add_progress_note` with kind `progress` or
+   `decision`, `report_blocker`, and `pause_task` with a reason when the work stops.
+   `resume_task` continues it. `wait_task` pauses it until a time, after which it returns on its own; `end_wait` returns it sooner. These tools reply with a
    receipt, the task's `id`, `status`, and `ready` with what the call added (such as
-   `noteId` or `criterionId`), and the whole task with `"verbose": true`; see
+   `note` with its `id`, or `criterionId`), and the whole task with `"verbose": true`; see
    [Agent MCP Tools](server.md#agent-mcp-tools).
+
+   A new decision that replaces an earlier one names it in `supersedes`, and
+   `decided_by` says who took it (`owner` or `agent`). `close_note` resolves a blocker, or
+   withdraws a decision, with an optional note. An executor that may send a note twice gives
+   it an `effect_key`, so the repeat returns the stored note:
+
+   ```json
+   { "task_id": 42, "kind": "decision", "note": "Send through the gateway: no keys on the server.",
+     "decided_by": "owner", "supersedes": 31, "effect_key": "run-7:3" }
+   ```
 
 5. When the work awaits review, move the task with `update_task`:
 
@@ -114,8 +130,22 @@ that every fragment appears in both texts and that no placeholder is left.
 - `list_tasks` with `status` (e.g. `["in_progress", "in_review"]`) and `limit` (50 when
   omitted) keeps the overview short; `more: true` says the limit left tasks out, and by
   ID you page back with `before_id`.
-- `get_task` shows a task's notes, refs, criteria, and status history. A blocker note
-  means the worker needs someone; answer it or tell the user.
+- `get_task_context` reads what to know of a task in one reply of at most 8,000 characters
+  of JSON; `limit` sets 2,000 to 24,000. It holds the description, the criteria (unmet
+  first), the conclusion, the decisions in force, the open blockers, the conclusions and
+  decisions of its prerequisites, the last three progress notes, the start of its newest
+  five documents, and five related tasks. Each text and list has a maximum. When the reply
+  would still be too long, progress, documents, and related tasks are shortened first, then
+  prerequisites, then the description, then the rest. `cut` says what was left out, how
+  much, and where to read it.
+
+  ```json
+  { "id": 42, "limit": 4000 }
+  ```
+
+- `get_task` shows a task's notes, refs, criteria, and status history. An open
+  blocker note (`closedAt` is `null`) means the worker needs someone; answer it or tell the
+  user.
 - `review_report` renders the review of a week, month, quarter, year, or custom period as
   Markdown or CSV, the same report the app's Recap exports, e.g. `{"period": "week"}`
   for a weekly status update. Chat apps can call it with the `toodo.read` scope.
@@ -135,17 +165,31 @@ shared fragments the agents read:
 [`completion.md`](../server/src/mcp/shared/completion.md),
 [`review-timing.md`](../server/src/mcp/shared/review-timing.md),
 [`other-tasks.md`](../server/src/mcp/shared/other-tasks.md), and
-[`merge-policy.md`](../server/src/mcp/shared/merge-policy.md). In short:
+[`notes.md`](../server/src/mcp/shared/notes.md). In short:
 
 - Shipped work: check each `manual` criterion with `check_criterion` and evidence, then
-  call `complete_task` with a note and refs. Toodo fetches the `url` criteria and
+  call `complete_task` with the completion note and refs. Toodo fetches the `url` criteria and
   rejects the call with whatever isn't met.
 
   ```json
   { "id": 42, "note": "Push sent on every new blocker note.", "refs": ["pr:17"] }
   ```
 
-- Files the work produced (a report, screenshots): upload each with
+- For a long text, call `put_task_document` with `task_id`, `name`, optional `source`
+  (defaults to `""`) and `body` (up to 256 KiB of UTF-8). Each task keeps up to 20
+  documents. Reusing a name and source replaces the body and raises `revision` only
+  when the text changes. Use distinct sources for different lanes' reports.
+
+  ```json
+  { "task_id": 42, "name": "report", "source": "lane:login", "body": "Sign-in checks passed." }
+  ```
+
+  `get_task` lists `documents` without bodies. Call `get_task_document` with a document's
+  `id`, optional `offset` (default 0) and `limit` (default and cap 16,000 Unicode code
+  points). Append `text` and pass `nextOffset` as `offset` until null. Restart if
+  `document.revision` changes. Chat apps may read documents and need `toodo.write` to store them.
+
+- Files the work produced (such as screenshots): upload each with
   `POST /mcp/attachments?name=<file name>`, then attach the returned ids to the task; the
   app shows them in the task's details and `get_task` lists them.
 

@@ -327,7 +327,7 @@ export const RUNNER_CONTROL_SCHEMAS = {
   /** Since proto 9: ask for the lanes of this runner the registry records as closed (the cleanup sweep's closedNodeModules). */
   "lanes.closed": { rid: req("string") },
   /** Since proto 10: a read-only Toodo read (`op` get or search) for lane `key`, answered sealed. */
-  "toodo.read": { rid: req("string"), key: req("string"), op: req("string"), id: opt("int"), query: opt("string") },
+  "toodo.read": { rid: req("string"), key: req("string"), op: req("string"), id: opt("int"), query: opt("string"), offset: opt("int") },
 } satisfies Readonly<Record<string, Shape>>;
 
 const SECRET_ANSWER = {
@@ -394,11 +394,13 @@ export const SUPERVISOR_CONTROL_SCHEMAS = {
    * `questionClosed` goes only to a runner announcing LANE_QUESTION_CLOSED_FEATURE: the supervisor takes
    * `lane.progress` `questionClosed`. `questionTimedOut` goes only to a runner announcing
    * LANE_QUESTION_TIMEOUT_FEATURE: the supervisor takes `lane.progress` `questionTimedOut`. `laneSession` goes only to
-   * a runner announcing LANE_SESSION_FEATURE: the supervisor takes `lane.progress` `omoSession`.
+   * a runner announcing LANE_SESSION_FEATURE: the supervisor takes `lane.progress` `omoSession`. `toodoContext` goes
+   * only to a runner announcing TOODO_CONTEXT_FEATURE: the supervisor takes the `context` and `document` ops and the
+   * `offset` of `toodo.read`.
    */
   "hello.ok": {
     proto: req("int"), epoch: req("int"), eventAck: req("int"), trackAsking: opt("bool"), trackActivity: opt("bool"),
-    questionClosed: opt("bool"), laneSession: opt("bool"), questionTimedOut: opt("bool"),
+    questionClosed: opt("bool"), laneSession: opt("bool"), questionTimedOut: opt("bool"), toodoContext: opt("bool"),
   },
   "hello.reject": {
     code: req({ enum: ["RUNNER_PROTO_MISMATCH", "RUNNER_CONFLICT", "RUNNER_REVOKED", "RUNNER_AUTH_FAILED", "RUNNER_ENROLL_REFUSED"] }),

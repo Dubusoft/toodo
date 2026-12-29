@@ -39,7 +39,7 @@ Control frames, used in this release:
   `lane.activity {key, doing, text?, step?, at}` (negotiated below),
   `cmd.status.result {cmdId, state, detail?}`, `q.result {qid, ok, detail, result?}` (protocol 3, see [Queries](#queries)),
   `secret.get {rid, key, names, repo?}` and `secret.run {rid, key, op, repo?}` (protocol 6, see [Secrets](#secrets-over-the-link)),
-  `toodo.read {rid, key, op, id?, query?}` (protocol 10, see [Toodo reads](#toodo-reads-over-the-link)).
+  `toodo.read {rid, key, op, id?, query?, offset?}` (protocol 10, see [Toodo reads](#toodo-reads-over-the-link)).
 - Supervisor to runner: `enroll.ok`, `hello.challenge {nonce, dh, sig, keyFp}`, `hello.ok {proto, epoch, eventAck, trackAsking?, trackActivity?}`,
   `hello.reject {code, detail}`, `rotate.ok`, `ack {eventAck}`, `cmd.status {cmdId}`, and the queries `q.panes`,
   `q.screen`, `q.process`, `q.stat`, `q.lane.inspect`, `q.machine.observe` (protocol 3), and `secret.value` and
@@ -1287,17 +1287,24 @@ command's output. Past 1 MiB the file moves to `secret-audit.jsonl.1`, replacing
 
 ### Toodo reads over the link
 
-Protocol 10. A lane reads Toodo read-only with `dori toodo get [<id>] | search <query>` (lane socket
-verb `toodo {key, token, op, id?, query?}`). Toodo's token lives only on the supervisor host, so the local runner
-reads there itself and a remote runner sends `toodo.read {rid, key, op, id?, query?}`; the supervisor checks the link
+Protocol 10. A lane reads Toodo read-only with `dori toodo get [<id>] | search <query> | context [<id>] | document <id> [<offset>]`
+(lane socket verb `toodo {key, token, op, id?, query?, offset?}`). Toodo's token lives only on the supervisor host, so the local runner
+reads there itself and a remote runner sends `toodo.read {rid, key, op, id?, query?, offset?}`; the supervisor checks the link
 and lane ownership (not `allowUnsandboxed`: no secret is handed out) and answers `toodo.read.result`, shaped like
-`secret.value`, whose sealed box opens to `{text, truncated}`. Both sides check `op` again: only `get` and `search`
-exist, each mapped to toodo-server's read commands (`get_task`, `list_tasks`, `list_task_relations`), so no lane
+`secret.value`, whose sealed box opens to `{text, truncated}`. Both sides check `op` again: only `get`, `search`,
+`context` and `document` exist, each mapped to toodo-server's read commands (`get_task`, `list_tasks`, `search_tasks`,
+`list_task_relations`, `get_task_context`, `get_task_document`), so no lane
 request can reach a Toodo write; the supervisor answers any other `op` with `TOODO_LANE_BAD_REQUEST`. The scope is the
 lane's recorded task (its registry `task`, else `parentTask`): that task, the tasks it depends on or is related to and
-the tasks of its workspace. Anything else is refused with `TOODO_LANE_OUT_OF_SCOPE`; a lane without a task gets `TOODO_LANE_NO_TASK`.
+the tasks of its workspace, and the documents of all these. Anything else is refused with `TOODO_LANE_OUT_OF_SCOPE`; a lane without a task gets `TOODO_LANE_NO_TASK`.
 The text goes through `redactSecrets` and is cut at 256 KiB. A runner whose supervisor is below protocol 10 answers
 `RUNNER_SECRET_OUTDATED`.
+
+`context` and `document`, and `offset` with them, came later: a runner that has them announces `toodo-context-v1` in its
+`hello`, and a supervisor that takes them answers `hello.ok` with `toodoContext: true`. To any other supervisor the
+runner does not send them, since it would refuse the unknown field and close the link: the lane gets
+`RUNNER_SECRET_OUTDATED`, which names `dori toodo get` as the read that works. A lane CLI newer than its running runner
+says `RUNNER_OUTDATED` with the same advice.
 
 **Ownership.** The supervisor takes a lane event only from the runner that `Lane.runner` names, over that runner's
 authenticated connection. Anything else (another runner's lane, a lane no runner owns, a key the registry does not

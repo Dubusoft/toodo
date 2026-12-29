@@ -70,7 +70,7 @@ test("adds pull request sizes completion notes and conclusions", () => {
   expect(text).toContain("- Completed by type: feat 2, rnd 1\n");
   expect(text).toContain("- Changes in completed pull requests: +240/-60 in 5 files (2 pull requests)\n");
   expect(text).toContain(
-    "- [feat] Task 1 (toodo, 2026-10-13, #12, +120/-30 in 4 files, 2 reviews)\n  - Note: Sign-in is twice as fast for everyone\n",
+    "- [feat] Task 1 (toodo, 2026-10-13, #12, +120/-30 in 4 files, 2 reviews)\n  - Conclusion: Sign-in is twice as fast for everyone\n",
   );
   expect(text).toContain("- [feat] Task 2 (toodo, 2026-10-13, #13, +120/-30 in 1 file, 1 review)\n");
   expect(text).toContain(

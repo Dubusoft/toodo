@@ -4,7 +4,8 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { askingLine, REPORTED_QUESTION } from "../ask-user.ts";
 import { markClosedInLane, markTimedOutInLane } from "../decision-store.ts";
-import { ackLaneMessage, LaneMessageError, type LaneMessageStore } from "../lane-messages.ts";
+import { ackLaneMessage, LaneMessageError, type LaneMessageStore, openLaneMessages } from "../lane-messages.ts";
+import { queueSteering } from "../lane-steering.ts";
 import { LANE_QUESTION_TOOL_DOC } from "./decision-text.ts";
 import { laneGeneration, type LaneReportStore } from "../lane-report-store.ts";
 import type { RecoveryLane } from "../recover.ts";
@@ -17,6 +18,7 @@ import type { SupervisorLaneActivity } from "../../../../../../src/lib/superviso
 import { journalId, type AnyRunnerEvent, type CommandStatusState, type InventoryLane } from "./protocol.ts";
 import type { LaneBriefFiles, LaneFileReceipt } from "./protocol.ts";
 import { installLaneReports, validateLaneOutput, checkLaneReportText } from "../lane-files.ts";
+import { snapshotRefusal } from "../lane-result.ts";
 import { invalidFiles, LaneFileError, checkLaneFilesBody } from "../lane-file-contract.ts";
 import { RunnerUnavailable } from "./call.ts";
 import { recoveryFields } from "../launch.ts";
@@ -338,6 +340,17 @@ const onReport = async (deps: LaneHubDeps, label: string, frame: LaneEventFrame<
   if (!store) throw new Error(`RUNNER_REPORT_UNSTORED no lane report store for ${key}`);
   const b = frame.body;
   const answering = b.replyTo !== undefined || b.token !== undefined;
+  const refuse = (reason: string): void => {
+    const id = `claim-refused-${label}-${frame.seq}`;
+    const shared = deps.messages?.();
+    const messages = shared ?? openLaneMessages(deps);
+    try {
+      if (!messages.get(id)) queueSteering(messages, deps.now(), lane, {
+        id, subject: id, text: `[system] done claim not recorded: ${reason}`,
+      });
+    } finally { if (!shared) messages.close(); }
+    deps.emit(`lane-report-refused:${label}:${frame.seq}`, reason);
+  };
   if ((b.kind === "reply" || answering) && (!b.replyTo || !b.token || (b.kind !== "reply" && b.kind !== "blocked"))) {
     deps.emit(`lane-report-refused:${label}:${frame.seq}`, `LANE_REPORT_REFUSED ${key} ${b.kind}: replyTo and token go together, on reply (required) or blocked only`);
     return;
@@ -350,11 +363,14 @@ const onReport = async (deps: LaneHubDeps, label: string, frame: LaneEventFrame<
         deps.emit(`lane-report-late:${label}:${frame.seq}`, `LANE_REPORT_LATE ${key} done ${oneLine(b.text)} (from a replaced session)`);
         return;
       }
+      if (lane.fileRun && lane.resultBrief && (!b.files || b.files.tree?.files?.length === 0)) return refuse(snapshotRefusal(lane)!);
       if (lane.fileRun && !b.files) throw new LaneFileError("LANE_REPORT_FILES_MISSING", key, "this managed lane's done report has no file snapshot; claim done again through its runner");
       if (b.files && lane.fileRun) {
         validateLaneOutput(key, b.files, lane.fileRun);
         checkLaneReportText(key, b.text, b.evidence);
         checkLaneFilesBody(key, b);
+        const refusal = snapshotRefusal(lane, b.files);
+        if (refusal) return refuse(refusal);
         fileReceipt = await installLaneReports(deps.stateDir, key, b.files, {
           now: deps.now, emit: deps.emit, checkCurrent: () => deps.registry.read(key), step: deps.fileStep,
         });
@@ -362,6 +378,7 @@ const onReport = async (deps: LaneHubDeps, label: string, frame: LaneEventFrame<
     }
   } catch (e) {
     if (!(e instanceof LaneFileError)) throw e;
+    if (lane.resultBrief && b.kind === "done" && !e.transient && e.code !== "LANE_REPORT_STALE") return refuse(e.message);
     deps.emit(`lane-report-refused:${label}:${frame.seq}`, e.message);
     if (e.transient) throw e;
     return;

@@ -12,6 +12,8 @@ import * as review from "../commands/review.ts";
 import { getReviewSummary } from "../commands/review-summaries.ts";
 import * as snapshots from "../commands/snapshots.ts";
 import * as taskAttachments from "../commands/task-attachments.ts";
+import { getTaskContext } from "../commands/task-context.ts";
+import * as taskDocuments from "../commands/task-documents.ts";
 import * as tasks from "../commands/tasks.ts";
 import type { Args, Reply } from "../commands/types.ts";
 import { appUpdateCheck } from "../commands/updates.ts";
@@ -94,7 +96,10 @@ export const READ_COMMANDS: ReadonlySet<string> = new Set([
   "search_tasks",
   "list_task_relations",
   "get_task",
+  "get_task_context",
   "list_task_attachments",
+  "list_task_documents",
+  "get_task_document",
   "review_period",
   "list_archive",
   ...EMPTY_LIST_COMMANDS,
@@ -205,13 +210,18 @@ const ENTRIES: readonly Entry[] = [
   def("purgeWorkspace", ["id:int"], (s, id) => workspaces.purgeWorkspace(s.storage, id)),
   def("listArchive", [], (s) => workspaces.listArchive(s.reader)),
   def("listTasks", ["filter:object:TaskListFilter?"], (s, filter) => tasks.listTasks(s.reader, filter)),
-  def("searchTasks", ["query:string", "limit:int?"], (s, query, limit) => tasks.searchTasks(s.reader, query, limit)),
+  def("searchTasks", ["query:string", "limit:int?", "workspaceId:int?"], (s, query, limit, workspace) =>
+    tasks.searchTasks(s.reader, query, limit, workspace)),
   def("listTaskRelations", [], (s) => tasks.listTaskRelations(s.reader)),
   def("addTaskRelation", ["taskId:int", "relatedId:int"], (s, task, related) =>
     tasks.addTaskRelation(s.storage, task, related)),
   def("removeTaskRelation", ["taskId:int", "relatedId:int"], (s, task, related) =>
     tasks.removeTaskRelation(s.storage, task, related)),
   def("getTask", ["id:int"], (s, id) => tasks.getTask(s.reader, id)),
+  def("getTaskContext", ["id:int", "limit:int?"], (s, id, limit) => getTaskContext(s.reader, id, limit)),
+  def("listTaskDocuments", ["taskId:int"], (s, task) => taskDocuments.listTaskDocuments(s.reader, task)),
+  def("getTaskDocument", ["id:int", "offset:int?", "limit:int?"], (s, id, offset, limit) =>
+    taskDocuments.getTaskDocument(s.reader, id, offset, limit)),
   def("listTaskAttachments", ["taskId:int"], (s, task) => taskAttachments.listTaskAttachments(s.reader, task)),
   def("attachToTask", ["taskId:int", "attachments:ints"], (s, task, ids) =>
     taskAttachments.attachToTask(s.storage, "user", task, ids)),

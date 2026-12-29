@@ -26,7 +26,7 @@ afterEach(() => { store.close(); rmSync(dir, { recursive: true, force: true }); 
 /** A planned task marked for autopilot with an owner ref and one criterion: it launches unless a case changes it. */
 const task = (id: number, over: Partial<ToodoTask> = {}): ToodoTask => ({
   id, workspaceId: WS, title: `task ${id}`, description: `do ${id}`, status: "planned", resolution: null, dependsOn: [],
-  refs: ["owner:discord:c/m"], criteria: [{ text: "tests pass", kind: "manual" }], wait: null, autopilot: true, dueDate: null, pausedAt: null, waitSetAt: null, ...over,
+  refs: ["owner:discord:c/m"], criteria: [{ id: 11, text: "tests pass", kind: "manual" }], wait: null, autopilot: true, dueDate: null, pausedAt: null, waitSetAt: null, ...over,
 });
 const merged = (id: number, over: Partial<ToodoTask> = {}): ToodoTask => task(id, { status: "done", resolution: "merged", ...over });
 
@@ -265,7 +265,7 @@ test("the fingerprint covers description, refs other than lane: and criteria, an
   expect(taskFingerprint(task(12, { refs: ["lane:ap-12-1", ...base.refs], status: "in_progress", title: "renamed", pausedAt: SEC }))).toBe(taskFingerprint(base));
   expect(taskFingerprint(task(12, { description: `  ${base.description}\n` }))).toBe(taskFingerprint(base));
   expect(taskFingerprint(task(12, { refs: ["z:1", "owner:discord:c/m"] }))).toBe(taskFingerprint(task(12, { refs: ["owner:discord:c/m", "z:1"] })));
-  for (const over of [{ description: "do it elsewhere" }, { refs: [...base.refs, "machine:mac-mini"] }, { criteria: [{ text: "tests pass", kind: "url", target: "http://x" }] }]) {
+  for (const over of [{ description: "do it elsewhere" }, { refs: [...base.refs, "machine:mac-mini"] }, { criteria: [{ id: 11, text: "tests pass", kind: "url", target: "http://x" }] }]) {
     expect(taskFingerprint(task(12, over))).not.toBe(taskFingerprint(base));
   }
 });

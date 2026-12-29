@@ -1,4 +1,4 @@
-import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { suggestedTasks } from "@/components/chat/composer";
 import { uploadChatAttachment } from "@/lib/queries";
@@ -231,6 +231,14 @@ describe("voice input", () => {
       await elapse(500);
       fireEvent.click(screen.getByRole("button", { name: "Voice input" }));
       await elapse(10000);
+      expect(mocked.sendChatMessage).not.toHaveBeenCalled();
+    });
+
+    it("never sends after the chat is closed while it listens", async () => {
+      const { recognition } = await dictate();
+      act(() => recognition.say("call the bank", true));
+      cleanup();
+      await elapse(10_000);
       expect(mocked.sendChatMessage).not.toHaveBeenCalled();
     });
 

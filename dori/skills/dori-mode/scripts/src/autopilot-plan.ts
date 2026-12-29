@@ -5,6 +5,7 @@ import { blogCheck } from "./autopilot-blog.ts";
 import { oracleCheck } from "./autopilot-oracle.ts";
 import { githubRepoFromRemote } from "./git-remote.ts";
 import { LANE_NOT_ADOPTED_NAME, LANE_REPORT_NAME } from "./lane-files.ts";
+import { type ResultBrief, resultInstructions } from "./lane-result.ts";
 import { LANE_MODES, type LaneMode } from "./registry.ts";
 import { type RepoFacts, repoBase } from "./repo-facts.ts";
 import { LABEL_PATTERN } from "./runner/protocol.ts";
@@ -173,7 +174,8 @@ type PlanInput = {
 };
 
 export type Plan =
-  | { readonly kind: "ready"; readonly contract: AutopilotContract; readonly brief: string; readonly policy: LanePolicy }
+  | { readonly kind: "ready"; readonly contract: AutopilotContract; readonly brief: string; readonly policy: LanePolicy;
+      readonly resultBrief: ResultBrief }
   | { readonly kind: "review"; readonly taskId: number; readonly version: string; readonly reasons: readonly ReviewReason[] };
 
 const sha = (value: unknown): string => createHash("sha256").update(JSON.stringify(value)).digest("hex").slice(0, VERSION_LENGTH);
@@ -330,26 +332,30 @@ export const taskContract = (input: PlanInput, options: ContractOptions): Plan =
     ...(oracle.applies ? { oracle: oracle.reason } : {}), ...(blog.applies ? { blog: blog.reason } : {}),
     approvedVersion,
   };
-  return { kind: "ready", contract, brief: renderBrief(task, contract, input, allowedBase), policy };
+  const resultBrief: ResultBrief = {
+    version: 1, criteria: task.criteria.map(({ id, text, kind, target }) => ({ id, text, kind, target: target ?? null })),
+  };
+  return { kind: "ready", contract, brief: renderBrief(task, contract, input, allowedBase), policy, resultBrief };
 };
 
 const bullet = (text: string): string => `- ${text.trim().replace(/\n/g, "\n  ")}`;
 
 /**
  * The lane brief for a ready contract: the task's title and description as written, its criteria, dependencies,
- * other refs, its decision notes (an owner decision answered before the lane starts), and the execution contract (with
- * the oracle and blog-post narrative bullets when they apply). `dori launch` appends the lane footer (reporting, Done,
- * worktree rules, or for a conversation lane a pointer to the lane skill that holds them), so the brief does not repeat
- * it. A dependency that left a plan file names its exact path, which the launch ships to the lane like any lead file the
- * description names. `config.mergeBase` is the configured one and `ownBase` the repo's own base: a contract on the
- * repo's default branch (a repo without the merge base), one on a feature base (the owner merges its PR) and one
- * without CI each get a line saying so.
+ * other refs, its decision notes in force (an owner decision answered before the lane starts), and the execution
+ * contract (with the oracle and blog-post narrative bullets when they apply). `dori launch` appends the lane footer
+ * (reporting, Done, worktree rules, or for a conversation lane a pointer to the lane skill that holds them), so the
+ * brief does not repeat it. A dependency that left a plan file names its exact path, which the launch ships to the
+ * lane like any lead file the description names. The launch adds what the prerequisites recorded (task-context.ts),
+ * which is no part of the contract. `config.mergeBase` is the configured one and `ownBase` the repo's own base: a
+ * contract on the repo's default branch (a repo without the merge base), one on a feature base (the owner merges its
+ * PR) and one without CI each get a line saying so.
  */
 const renderBrief = (
   task: ToodoTask, contract: AutopilotContract, { tasks, plans, config: { mergeBase } }: PlanInput, ownBase: string,
 ): string => {
   const out: string[] = [`# ${task.title.trim()} (Toodo #${task.id})`, "", task.description.trim(), "", "## 완료 기준"];
-  out.push(...task.criteria.map((c) => bullet(`${c.text} (${c.kind}${c.target ? `: ${c.target}` : ""})`)));
+  out.push(resultInstructions, "", ...task.criteria.map((c) => bullet(`#${c.id}: ${c.text} (${c.kind}${c.target ? `: ${c.target}` : ""})`)));
   const deps = [...new Set(task.dependsOn)].sort((a, b) => a - b);
   if (deps.length > 0) {
     out.push("", "## 의존성");
@@ -365,14 +371,14 @@ const renderBrief = (
     return !isContractKey(key) && !r.startsWith(APPROVED_PREFIX);
   });
   if (other.length > 0) out.push("", "## 참조", ...other.map(bullet));
-  const decisions = (task.notes ?? []).filter((n) => n.kind === "decision");
+  const decisions = (task.notes ?? []).filter((n) => n.kind === "decision" && !n.closed);
   if (decisions.length > 0) out.push("", "## 결정", ...decisions.map((n) => bullet(n.body)));
   out.push("", "## 실행 계약");
   if (contract.repo === null) {
     out.push(
       bullet("저장소 없음: 레인 작업 폴더에서 작업하고 브랜치·커밋·PR을 만들지 않는다. 푸터의 PR·머지 규칙은 이 레인에 해당하지 않는다."),
       bullet("deliverable: report"),
-      bullet(`결과를 DORI_LANE_OUT/${LANE_REPORT_NAME}에 쓴다: 완료 기준마다 기준 문구를 그대로 목록 항목이나 제목으로 쓰고 바로 뒤에 결과와 근거(링크, 파일, 확인한 내용)를 붙인다. 근거가 없는 기준은 체크되지 않고 리드에게 남는다. 다른 산출물도 DORI_LANE_OUT에 둔다. 다 쓴 뒤 done을 보고하면 그 파일이 리드에 설치되어 Done이 된다.`),
+      bullet(`결과를 DORI_LANE_OUT/${LANE_REPORT_NAME}에 자세히 쓰고, 기준별 근거는 result.json에 쓴다. result.json에 근거가 없는 기준은 체크되지 않고 리드에게 남는다. 다른 산출물도 DORI_LANE_OUT에 둔다. 다 쓴 뒤 done을 보고하면 그 파일이 리드에 설치되어 Done이 된다.`),
     );
   } else {
     out.push(
@@ -382,7 +388,7 @@ const renderBrief = (
         : contract.base === mergeBase ? []
         : [bullet(`이 저장소에는 ${mergeBase} 브랜치가 없어 기본 브랜치(${contract.base})를 쓴다. 푸터 규칙이 ${mergeBase} 브랜치를 말하면 이 레인에서는 ${contract.base} 브랜치를 뜻한다.`)]),
       ...(contract.ci === false ? [bullet(`이 저장소에는 CI 워크플로가 없어 PR에 체크가 붙지 않는다. 열린 PR이면 PR 신호가 충족된다. 체크를 만들려고 CI 워크플로나 테스트를 추가하지 않는다. 슈퍼바이저는 체크가 통과한 PR만 ${mergeBase} 브랜치에 머지하므로 이 PR은 오너가 머지한다.`)] : []),
-      bullet(`PR 없이 끝나는 일(보고서·조사 등)을 다 했으면 PR을 열지 않고 브랜치도 푸시하지 않는다. DORI_LANE_OUT/${LANE_REPORT_NAME}에 완료 기준마다 기준 문구를 그대로 목록 항목이나 제목으로 쓰고 바로 뒤에 결과와 근거(링크, 파일, 확인한 내용)를 붙인 뒤 done을 보고한다. 그 파일이 있고 ${contract.branch}에서 연 PR이 없으면 레인은 Done의 PR 대신 그 보고서로 닫히고, 태스크는 근거가 있는 기준만 체크되어 모든 기준에 근거가 있을 때 완료(completed)된다. 근거가 없는 기준은 체크되지 않고 리드에게 남는다. 이때 ${LANE_NOT_ADOPTED_NAME}는 쓰지 않는다.`),
+      bullet(`PR 없이 끝나는 일(보고서·조사 등)을 다 했으면 PR을 열지 않고 브랜치도 푸시하지 않는다. DORI_LANE_OUT/${LANE_REPORT_NAME}에 결과를 자세히 쓰고, 기준별 근거는 result.json에 쓴 뒤 done을 보고한다. 그 파일이 있고 ${contract.branch}에서 연 PR이 없으면 레인은 Done의 PR 대신 그 보고서로 닫히고, 태스크는 result.json에 근거가 있는 기준만 체크되어 모든 기준에 근거가 있을 때 완료(completed)된다. 근거가 없는 기준은 체크되지 않고 리드에게 남는다. 이때 ${LANE_NOT_ADOPTED_NAME}는 쓰지 않는다.`),
       bullet(`조사 결과 수정할 것이 없거나 채택하지 않기로 했으면(not adopted) PR을 열지 않고 브랜치도 푸시하지 않는다. DORI_LANE_OUT/${LANE_NOT_ADOPTED_NAME}에 결론과 근거(확인한 내용, 파일, 링크)를 쓰고 done을 보고한다. 그 파일이 있고 ${contract.branch}에서 연 PR이 없으면 레인은 Done의 PR 대신 그 결론으로 닫히고 태스크는 not_adopted로 마무리된다(${LANE_REPORT_NAME}가 함께 있어도 not_adopted).`),
     );
   }

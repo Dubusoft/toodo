@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { DEFAULT_AUTOPILOT, type ToodoTask } from "../src/autopilot.ts";
 import { contractVersion, type Plan, planTask, taskContract, taskRepo, validBranch } from "../src/autopilot-plan.ts";
 import type { RepoFacts } from "../src/repo-facts.ts";
+import { resultInstructions } from "../src/lane-result.ts";
 import { doneSyntaxErrors, parseSignal } from "../src/signals.ts";
 import { ToodoClient, type ToodoFetch, ToodoUnreadable } from "../src/toodo-client.ts";
 
@@ -13,7 +14,7 @@ const WS = 7;
 
 const task = (id: number, over: Partial<ToodoTask> = {}): ToodoTask => ({
   id, workspaceId: WS, title: `task ${id}`, description: `## Purpose\ndo ${id}\n\n## Background\nwhy ${id}`, status: "planned", resolution: null,
-  dependsOn: [], refs: ["owner:discord:c/m", "repo:Dubusoft/dori-mode"], criteria: [{ text: "tests pass", kind: "manual" }],
+  dependsOn: [], refs: ["owner:discord:c/m", "repo:Dubusoft/dori-mode"], criteria: [{ id: 11, text: "tests pass", kind: "manual" }],
   wait: null, autopilot: true, dueDate: null, pausedAt: null, waitSetAt: null, ...over,
 });
 
@@ -69,7 +70,7 @@ test("without a mode: ref the mode is judged from the content: investigation or 
   expect(mode({ title: "읽기 전용 RPC가 검토 대기 알림을 삼킴" })).toMatchObject({ mode: "ulw" });
   // One weak signal is not enough; two are.
   expect(mode({ description: "Measure first." })).toMatchObject({ mode: "ulw" });
-  const five = Array.from({ length: 5 }, (_, i) => ({ text: `criterion ${i}`, kind: "manual" as const }));
+  const five = Array.from({ length: 5 }, (_, i) => ({ id: i + 1, text: `criterion ${i}`, kind: "manual" as const }));
   expect(mode({ description: "Split it across repos.", criteria: five }))
     .toMatchObject({ mode: "mass-ulw", modeReason: "judged from the task: wide scope (\"across repos\"), 5 criteria" });
 });
@@ -226,7 +227,7 @@ test("an approval binds to its version: it holds while the content does and is s
   const approved = { ...t, refs: [...t.refs, `approved:${version}`] };
   expect(ready(plan(approved)).contract.approvedVersion).toBe(version);
   expect(contractVersion({ ...approved, refs: [...approved.refs, "lane:ap-1-1"], status: "in_progress" })).toBe(version);
-  const rescoped = { ...approved, criteria: [...t.criteria, { text: "docs updated", kind: "manual" }] };
+  const rescoped = { ...approved, criteria: [...t.criteria, { id: 12, text: "docs updated", kind: "manual" }] };
   expect(contractVersion(rescoped)).not.toBe(version);
   expect(plan(rescoped)).toEqual({ kind: "review", taskId: 1, version: contractVersion(rescoped), reasons: ["approval-stale"] });
 });
@@ -242,7 +243,7 @@ test("the brief carries the title, description, criteria, dependencies, refs and
   const dep = task(5, { title: "prerequisite", status: "done", resolution: "merged" });
   const t = task(958, {
     title: "Execution contract", dependsOn: [5], refs: ["owner:discord:c/m", "repo:dubusoft/dori-mode", "branch:feat/x", "see:#12"],
-    criteria: [{ text: "tests pass", kind: "manual" }, { text: "health", kind: "url", target: "https://x.test/health" }],
+    criteria: [{ id: 11, text: "tests pass", kind: "manual" }, { id: 12, text: "health", kind: "url", target: "https://x.test/health" }],
   });
   const { brief, contract } = ready(plan(t, { tasks: [dep, t] }));
   expect(brief).toBe([
@@ -251,8 +252,10 @@ test("the brief carries the title, description, criteria, dependencies, refs and
     "## Purpose\ndo 958\n\n## Background\nwhy 958",
     "",
     "## 완료 기준",
-    "- tests pass (manual)",
-    "- health (url: https://x.test/health)",
+    resultInstructions,
+    "",
+    "- #11: tests pass (manual)",
+    "- #12: health (url: https://x.test/health)",
     "",
     "## 의존성",
     "- #5 prerequisite (done, merged)",
@@ -263,7 +266,7 @@ test("the brief carries the title, description, criteria, dependencies, refs and
     "",
     "## 실행 계약",
     "- 저장소 dubusoft/dori-mode. 수정할 것이 있으면 origin/dev에서 브랜치 feat/x를 만들어 dev 브랜치로 PR을 연다. PR 전에 origin/dev 위로 리베이스한다. 수정할 것이 없으면 아래 not-adopted 또는 보고서 경로로 끝낸다.",
-    "- PR 없이 끝나는 일(보고서·조사 등)을 다 했으면 PR을 열지 않고 브랜치도 푸시하지 않는다. DORI_LANE_OUT/report.md에 완료 기준마다 기준 문구를 그대로 목록 항목이나 제목으로 쓰고 바로 뒤에 결과와 근거(링크, 파일, 확인한 내용)를 붙인 뒤 done을 보고한다. 그 파일이 있고 feat/x에서 연 PR이 없으면 레인은 Done의 PR 대신 그 보고서로 닫히고, 태스크는 근거가 있는 기준만 체크되어 모든 기준에 근거가 있을 때 완료(completed)된다. 근거가 없는 기준은 체크되지 않고 리드에게 남는다. 이때 not-adopted.md는 쓰지 않는다.",
+    "- PR 없이 끝나는 일(보고서·조사 등)을 다 했으면 PR을 열지 않고 브랜치도 푸시하지 않는다. DORI_LANE_OUT/report.md에 결과를 자세히 쓰고, 기준별 근거는 result.json에 쓴 뒤 done을 보고한다. 그 파일이 있고 feat/x에서 연 PR이 없으면 레인은 Done의 PR 대신 그 보고서로 닫히고, 태스크는 result.json에 근거가 있는 기준만 체크되어 모든 기준에 근거가 있을 때 완료(completed)된다. 근거가 없는 기준은 체크되지 않고 리드에게 남는다. 이때 not-adopted.md는 쓰지 않는다.",
     "- 조사 결과 수정할 것이 없거나 채택하지 않기로 했으면(not adopted) PR을 열지 않고 브랜치도 푸시하지 않는다. DORI_LANE_OUT/not-adopted.md에 결론과 근거(확인한 내용, 파일, 링크)를 쓰고 done을 보고한다. 그 파일이 있고 feat/x에서 연 PR이 없으면 레인은 Done의 PR 대신 그 결론으로 닫히고 태스크는 not_adopted로 마무리된다(report.md가 함께 있어도 not_adopted).",
     "- Done = pr dubusoft/dori-mode feat/x",
     "- 모드 ulw (judged from the task: no investigation, wide-scope or staged signal)",

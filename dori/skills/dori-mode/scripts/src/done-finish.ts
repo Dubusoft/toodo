@@ -179,7 +179,7 @@ export const finishClosedTask = async (deps: FlowDeps, lane: Lane): Promise<Task
     // A lane closed not adopted concludes its task with its conclusion, one closed on its report (or repo-less) finishes it
     // on that report, criterion by criterion (task-finish.ts reportFinish). With no merge (or no report) read back the
     // finisher completes nothing; it only reads whether the task is already done.
-    finish = await deps.finishTask(lane, task, await closedLaneRead(deps, lane, attempt), deps.registry);
+    finish = await deps.finishTask(lane, task, await closedLaneRead(deps, lane, attempt), deps.registry, deps.config.stateDir);
   } catch (e) {
     why = e instanceof Error ? e.message : String(e);
     finish = { tag: "failed", lines: [notCompletedLine(lane, task, why)] };

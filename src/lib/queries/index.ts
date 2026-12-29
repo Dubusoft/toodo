@@ -28,6 +28,7 @@ export {
   useChatAttachmentUrls,
   useChatAttachmentText,
 } from "./attachments";
+export { useTaskDocuments, useTaskDocumentText } from "./documents";
 export {
   useMcpServerInfo,
   useBackups,

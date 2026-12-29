@@ -76,8 +76,13 @@ export function taskNumber(query: string): TaskId | null {
   return match === null ? null : Number(match[1]);
 }
 
-/** Whether every query word appears in the task's title, description, refs, notes, or completion note. */
-export function matchesFilter(task: Task, filter: TaskFilter, byId: ReadonlyMap<TaskId, Task>): boolean {
+/** Only tasks outside the current server hits need the local, every-word text check. */
+export function matchesFilter(
+  task: Task,
+  filter: TaskFilter,
+  byId: ReadonlyMap<TaskId, Task>,
+  serverHits?: ReadonlySet<TaskId>,
+): boolean {
   if (filter.statuses.length > 0 && !filter.statuses.includes(shownStatus(task, byId))) {
     return false;
   }
@@ -87,6 +92,7 @@ export function matchesFilter(task: Task, filter: TaskFilter, byId: ReadonlyMap<
   if (filter.autopilot && !task.autopilot) {
     return false;
   }
+  if (filter.query === "" || serverHits?.has(task.id)) return true;
   const text = [
     task.title,
     task.description,

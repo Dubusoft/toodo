@@ -6,7 +6,7 @@ import { attachment } from "../../commands/chat-types.ts";
 import { invalidInput, rejected } from "../../commands/errors.ts";
 import { attachToTask as attachFiles } from "../../commands/task-attachments.ts";
 import { reviewReport as renderReport } from "../../commands/review.ts";
-import { DEFAULT_SEARCH_LIMIT, MAX_SEARCH_LIMIT, task as taskShape, taskPageLimit } from "../../commands/types.ts";
+import { MAX_SEARCH_LIMIT, task as taskShape, taskPageLimit } from "../../commands/types.ts";
 import { blocksDependents } from "../../domain/dag.ts";
 import type { Task, TaskId } from "../../domain/model.ts";
 import type { TaskStatus } from "../../domain/status.ts";
@@ -14,9 +14,11 @@ import { taskId, workspaceId } from "../../domain/model.ts";
 import { debugString, trim } from "../../domain/rust.ts";
 import { taskAttachments } from "../../storage/chat-attachments.ts";
 import { StorageError } from "../../storage/errors.ts";
+import type { DocumentMatch } from "../../storage/search.ts";
 import type { Storage } from "../../storage/storage.ts";
 import type { TaskSummary } from "../../storage/task-query.ts";
-import { excerpt, type Excerpt } from "./excerpt.ts";
+import { MAX_DOCUMENT_BYTES } from "../../storage/task-documents.ts";
+import { excerpt, passage, textMatch, type DocumentExcerpt, type Excerpt, type TextMatch } from "./excerpt.ts";
 import type * as R from "./requests.ts";
 import { storedTask } from "./workspaces.ts";
 
@@ -285,6 +287,13 @@ export function currentTask(storage: Storage, request: ReturnType<typeof R.curre
 /** How many tasks list_tasks returns when no limit is given. */
 const DEFAULT_LIST_LIMIT = 50;
 
+/** How many tasks search_tasks returns when no limit is given: fewer than the web search, to keep
+ * the reply an agent reads short. */
+const DEFAULT_SEARCH_HITS = 10;
+
+/** The refs search_tasks shows: the lanes and pull requests of a task. get_task has them all. */
+const HIT_REF_PREFIXES = ["lane:", "pr:"];
+
 /** A task that search_tasks found, with its links to other tasks. */
 export type SearchHit = {
   id: number;
@@ -295,6 +304,7 @@ export type SearchHit = {
   title: string;
   status: TaskStatus;
   resolution: B.TaskResolution | null;
+  /** Its `lane:` and `pr:` refs. */
   refs: string[];
   /** Tasks this task waits on. */
   dependsOn: number[];
@@ -304,6 +314,11 @@ export type SearchHit = {
   related: number[];
   /** Its conclusion, or without one the part of its text that matched. */
   excerpt: Excerpt | null;
+  /** The passage of its own text that matched, when the title and the excerpt do not show it; null when they do, or
+   * when the reply has no room for it (`MATCHES_REPLY_CHARS`). */
+  match: TextMatch | null;
+  /** The document with words of the query that the task's own text lacks, else null. */
+  document: DocumentExcerpt | null;
 };
 
 /** What search_tasks replies: at most `SEARCH_REPLY_CHARS` characters as JSON. */
@@ -314,9 +329,11 @@ export type SearchResult = {
   omitted: number[];
 };
 
-/** How long the reply of search_tasks may be: room for the default 20 hits, which take some 600
- * characters each. */
+/** How long the reply of search_tasks may be: room for some 30 hits of 600 characters each. */
 export const SEARCH_REPLY_CHARS = 20_000;
+
+/** How long a reply may grow by showing the matches of its tasks, best match first, when every field is searched. */
+export const MATCHES_REPLY_CHARS = 6_000;
 
 /** A task with its whole history and its links, as get_task returns it. */
 export type TaskDetails = {
@@ -339,6 +356,7 @@ export type TaskDetails = {
   /** The files attached to the task, such as the outputs of the work on it; read each at
    * `/mcp/attachments/<id>`. */
   attachments: B.ChatAttachment[];
+  documents: B.TaskDocument[];
 };
 
 const ascending = (ids: Iterable<TaskId>) => [...ids].sort((a, b) => a - b);
@@ -427,6 +445,11 @@ function fitting(hits: readonly SearchHit[]): SearchResult {
   return result;
 }
 
+function documentExcerpt(storage: Storage, match: DocumentMatch, title: string): DocumentExcerpt {
+  const { document, text } = storage.readDocument(match.id, 0, MAX_DOCUMENT_BYTES);
+  return { id: document.id, name: document.name, text: passage(text, match.words, title).text };
+}
+
 /** Tasks matching the query, best match first, each with its links and an excerpt. A query that
  * is a task number puts that task first, in any workspace, ahead of the text matches. */
 export function searchTasks(storage: Storage, request: ReturnType<typeof R.searchTasks>): SearchResult {
@@ -434,26 +457,31 @@ export function searchTasks(storage: Storage, request: ReturnType<typeof R.searc
   if (request.workspace_id !== null && storage.getWorkspace(workspaceId(request.workspace_id)) === null) {
     throw new StorageError({ kind: "workspace_not_found", workspace: request.workspace_id });
   }
-  const status = request.status;
-  const limit = Math.min(request.limit ?? DEFAULT_SEARCH_LIMIT, MAX_SEARCH_LIMIT);
-  let ids = storage.searchTasks({
+  const { fields, status } = request;
+  if (fields?.length === 0) throw invalidInput("fields must name a field; leave it out to search every field");
+  const limit = Math.min(request.limit ?? DEFAULT_SEARCH_HITS, MAX_SEARCH_LIMIT);
+  const hits = storage.searchTaskHits({
     query: request.query,
+    fields,
     workspace: request.workspace_id === null ? null : workspaceId(request.workspace_id),
     status,
     limit,
   });
+  const matches = new Map(hits.map((hit) => [hit.task, hit]));
+  let ids = hits.map((hit) => hit.task);
   const numbered = taskNumber(request.query);
   const tasks = new Map(
     storage.queryTasks({ ids: numbered === null ? ids : [...new Set([...ids, numbered])] }).map((task) => [task.id, task]),
   );
-  const found = numbered === null ? undefined : tasks.get(numbered);
-  if (numbered !== null && found !== undefined && (status === null || found.status === status)) {
+  const named = numbered === null ? undefined : tasks.get(numbered);
+  if (numbered !== null && named !== undefined && (status === null || named.status === status)) {
     ids = [numbered, ...ids.filter((other) => other !== numbered)].slice(0, limit);
   }
   const links = new Links(storage, ids);
-  return fitting(ids.map((id) => {
+  const found = ids.map((id): SearchHit => {
     const task = tasks.get(id);
     if (task === undefined) throw new StorageError({ kind: "task_not_found", task: id });
+    const document = matches.get(id)?.document ?? null;
     return {
       id,
       workspaceId: task.workspaceId,
@@ -462,13 +490,24 @@ export function searchTasks(storage: Storage, request: ReturnType<typeof R.searc
       title: task.title,
       status: task.status,
       resolution: task.resolution,
-      refs: [...task.refs],
+      refs: task.refs.filter((ref) => HIT_REF_PREFIXES.some((prefix) => ref.startsWith(prefix))),
       dependsOn: [...task.dependsOn],
       dependents: links.dependents(id),
       related: links.related(id),
       excerpt: excerpt(task, request.query),
+      match: null,
+      document: document === null ? null : documentExcerpt(storage, document, task.title),
     };
-  }));
+  });
+  // Showing where the words are is worth more the better a task matches, and most when the search named the fields.
+  let room = fields === null ? MATCHES_REPLY_CHARS - JSON.stringify({ tasks: found, omitted: [] }).length : Infinity;
+  for (const hit of found) {
+    if (room <= 0) break;
+    const match = textMatch(tasks.get(taskId(hit.id))!, matches.get(taskId(hit.id))?.words ?? [], fields, hit.excerpt);
+    room -= JSON.stringify(match).length;
+    if (room > 0) hit.match = match;
+  }
+  return fitting(found);
 }
 
 /** A task with its history and the tasks it is linked to. */
@@ -485,6 +524,7 @@ export function taskDetails(storage: Storage, id: number): TaskDetails {
     dependents: links.links(links.dependents(task.id)),
     related: links.links(links.related(task.id)),
     attachments: taskAttachments(storage.db, task.id).map(attachment),
+    documents: storage.listDocuments(task.id),
   };
 }
 

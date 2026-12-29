@@ -31,6 +31,10 @@ type LaneToodoDeps = Pick<FlowDeps, "tunables">;
 export const pullRequestRef = (repo: string, number: number): string =>
   `pr:https://github.com/${repo.toLowerCase()}/pull/${number}`;
 
+/** Names one run of `lane` in Toodo: a relaunch is another run. An adopted lane has no file run and counts as one. */
+export const laneRunId = (lane: Pick<Lane, "key" | "fileRun">): string =>
+  `lane:${lane.key}${lane.fileRun ? `:${lane.fileRun.id}` : ""}`;
+
 /**
  * Starts the task of a freshly launched or adopted task lane with the `lane:<key>` ref (nothing is written when it
  * already is) and finds or opens its thread. Only a task lane calls it: an internal lane serves another lane's task and
@@ -359,6 +363,7 @@ const isReviewMedia = (contentType: string): boolean => contentType.startsWith("
 
 /** The reports a lane writes at the top of DORI_LANE_OUT, whose text its report post carries. */
 const REPORT_FILES = new Set(["report.md", "not-adopted.md"]);
+export const isReportFile = (path: string): boolean => REPORT_FILES.has(basename(path));
 
 /**
  * The files lane `key` left in DORI_LANE_OUT, as installed on the lead (lane-files.ts laneOutputDir), in path order,
@@ -520,16 +525,45 @@ export const laneFollowUps = (
 export const laneTaskFiles = (stateDir: string, key: string): ToodoFile[] =>
   outputFiles(stateDir, key, (path, contentType) => REPORT_FILES.has(path) || isReviewMedia(contentType));
 
+/** The longest document toodo-server stores, in UTF-8 bytes. */
+const DOCUMENT_BYTES_MAX = 256 * 1024;
+
 /**
- * Attaches `files` to task `task` of lane `key`. A file the task has already, by name and size, is not attached again.
+ * Stores the text of each of `reports` as a document of task `task`, named after its file, with the lane's run
+ * as source: another lane or run gets its own, and the same text sent again changes nothing. An older server gets no
+ * call. A report that is not stored is logged. Never throws: the file is attached all the same.
+ */
+const putReportDocuments = async (mcp: ToodoMcp, task: number, lane: Lane, reports: readonly ToodoFile[]): Promise<void> => {
+  for (const file of reports) {
+    const skip = (why: string): void => { console.error(`TOODO_TASK_DOCUMENT_SKIPPED ${lane.key} ${file.name}: ${why}; not stored as a document`); };
+    try {
+      if (!(await mcp.probeCapabilities()).taskDocuments) return;
+      const secret = fileSecretKind(file);
+      const body = Buffer.from(file.data).toString("utf8");
+      const bytes = Buffer.byteLength(body);
+      if (secret) skip(`it holds ${secret === "stored" ? "a value from the secret store" : "a credential"}`);
+      else if (bytes > DOCUMENT_BYTES_MAX) skip(`it has ${bytes} bytes, over the limit of ${DOCUMENT_BYTES_MAX}`);
+      else await mcp.call("put_task_document", { task_id: task, name: file.name, source: laneRunId(lane), body });
+    } catch (e) {
+      console.error(`TOODO_TASK_DOCUMENT_FAILED ${lane.key} ${file.name}: ${toodoErrorText(e)}`);
+    }
+  }
+};
+
+/**
+ * Attaches `files` to task `task` of `lane`, and stores `reports`, those of them that are the lane's reports, as
+ * documents too (putReportDocuments). A file the task has already, by name and size, is not attached again.
  * A file that holds a secret, or whose upload fails (logged as TOODO_TASK_UPLOAD_FAILED), is left out and returned with
  * why; reading the task or attaching throws.
  */
 export const attachTaskFiles = async (
-  deps: Pick<FlowDeps, "tunables">, task: number, key: string, files: readonly ToodoFile[],
+  deps: Pick<FlowDeps, "tunables">, task: number, lane: Lane, files: readonly ToodoFile[],
+  reports: readonly ToodoFile[] = files.filter((f) => isReportFile(f.name)),
 ): Promise<readonly { readonly file: ToodoFile; readonly why: "secret" | "upload" }[]> => {
+  const { key } = lane;
   const left: { file: ToodoFile; why: "secret" | "upload" }[] = [];
   const mcp = new ToodoMcp(deps.tunables.toodoWriter);
+  await putReportDocuments(mcp, task, lane, reports);
   const read = await mcp.call("get_task", { id: task });
   const listed = isRecord(read) && Array.isArray(read.attachments) ? read.attachments : [];
   const kept = new Set(listed.flatMap((raw) => { const a = toAttachment(raw); return a ? [`${a.size} ${a.name}`] : []; }));
@@ -562,7 +596,7 @@ export const attachLaneOutput = async (deps: Pick<FlowDeps, "config" | "tunables
   if (lane.task === undefined) return false;
   const files = laneTaskFiles(deps.config.stateDir, lane.key);
   try {
-    if (files.length) await attachTaskFiles(deps, lane.task, lane.key, files);
+    if (files.length) await attachTaskFiles(deps, lane.task, lane, files);
     const read = await new ToodoMcp(deps.tunables.toodoWriter).call("get_task", { id: lane.task });
     const listed = isRecord(read) && Array.isArray(read.attachments) ? read.attachments : [];
     return listed.some((raw) => toAttachment(raw)?.name === "report.md");
@@ -589,7 +623,7 @@ export const attachLaneDag = async (deps: Pick<FlowDeps, "tunables" | "ops">, la
     const dag = await deps.ops.dag(lane);
     if (dag === undefined || (dag.runs.length === 0 && !dag.tasks?.length)) return;
     const file: ToodoFile = { name: laneDagAttachmentName(lane.key), data: new TextEncoder().encode(JSON.stringify(dag)), contentType: "application/json" };
-    await attachTaskFiles(deps, lane.task, lane.key, [file]);
+    await attachTaskFiles(deps, lane.task, lane, [file]);
   } catch (e) {
     console.error(`TOODO_LANE_DAG_ATTACH_FAILED ${lane.key}: ${toodoErrorText(e)}`);
   }

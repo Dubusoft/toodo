@@ -120,7 +120,7 @@ export type ToodoTask = {
   readonly resolution: "merged" | "completed" | "not_adopted" | null;
   readonly dependsOn: readonly number[];
   readonly refs: readonly string[];
-  readonly criteria: readonly { readonly text: string; readonly kind: string; readonly target?: string }[];
+  readonly criteria: readonly { readonly id: number; readonly text: string; readonly kind: string; readonly target?: string }[];
   /** `until` in seconds; a waiting in-progress task reads status planned with this set. */
   readonly wait: { readonly until: number; readonly status: string } | null;
   /** Marked for autopilot in toodo. */
@@ -135,8 +135,11 @@ export type ToodoTask = {
   readonly waitSetAt: number | null;
   /** Seconds: the latest completion (`milestones.completedAt`), unless the task was reopened after it; absent when none. */
   readonly completedAt?: number;
-  /** The task's notes, oldest first; absent when it has none. The lane brief carries the `decision` ones. */
-  readonly notes?: readonly { readonly kind: string; readonly body: string }[];
+  /**
+   * The task's notes, oldest first; absent when it has none. The lane brief carries the `decision` ones but those
+   * `closed`: replaced or withdrawn.
+   */
+  readonly notes?: readonly { readonly kind: string; readonly body: string; readonly closed?: true }[];
 };
 
 // ---------------------------------------------------------------------------------------------------------------------

@@ -1,11 +1,12 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { fileName } from "../domain/backup.ts";
 import {
+  backupBeforeMigration,
   backupDatabase,
   backupInto,
   checkIntegrity,
@@ -280,4 +281,51 @@ test("listing skips other files and sorts newest first", () => {
   mkdirSync(join(backups, fileName("automatic", 3_000)));
 
   expect(listBackups(backups)).toEqual([newer, older]);
+});
+
+/** Saves `db` before a migration from `version` at time `at`; returns the names left, oldest first. */
+function savedBefore(version: number, at: number): string[] {
+  db.run(`PRAGMA user_version = ${version}`);
+  backupBeforeMigration(db, join(dir, "backups"), at);
+  return readdirSync(join(dir, "backups")).sort();
+}
+
+test("repeated backups before a migration keep the newest three of a version, and those of other versions", () => {
+  const name = (version: number, at: number) => fileName("preMigration", at, version);
+  savedBefore(88, 1_000);
+  for (const at of [2_000, 3_000, 4_000]) savedBefore(89, at);
+
+  expect(savedBefore(89, 5_000)).toEqual([name(88, 1_000), name(89, 3_000), name(89, 4_000), name(89, 5_000)]);
+  // A clock turned back does not cost the backup just written.
+  expect(savedBefore(89, 500)).toEqual([name(88, 1_000), name(89, 500), name(89, 4_000), name(89, 5_000)]);
+});
+
+test("backups before a migration keep three versions and leave other backups alone", () => {
+  const backups = join(dir, "backups");
+  const others = [
+    backupInto(db, backups, "automatic", 1_000).path,
+    backupInto(db, backups, "preRestore", 1_000).path,
+    join(backups, fileName("preMigration", 1_000)),
+  ];
+  writeFileSync(others[2]!, "written by the Rust server");
+  for (const version of [86, 87, 88]) savedBefore(version, version * 1_000);
+
+  savedBefore(89, 89_000);
+
+  const versions = listBackups(backups).map((backup) => backup.schemaVersion);
+  expect(versions).toEqual([89, 88, 87, undefined, undefined, undefined]);
+  for (const path of others) expect(existsSync(path)).toBe(true);
+});
+
+test("a backup cut short by a crash is not listed, and the next one before a migration removes it", () => {
+  const backups = join(dir, "backups");
+  mkdirSync(backups);
+  writeFileSync(join(backups, `${fileName("preMigration", 1_000, 89)}.partial`), "cut short");
+  writeFileSync(join(backups, `${fileName("automatic", 1_000)}.partial`), "being written");
+  expect(listBackups(backups)).toEqual([]);
+
+  expect(savedBefore(89, 2_000)).toEqual([
+    `${fileName("automatic", 1_000)}.partial`,
+    fileName("preMigration", 2_000, 89),
+  ]);
 });

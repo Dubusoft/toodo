@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import type { GitHubView } from "../../../../../src/lib/remote-access.ts";
 import { isRecord } from "./guards.ts";
 import { OWNER_REF_INVALID, ownerMessageWhy, type OwnerRefMessage, ownerRefTarget, type ToodoTask } from "./autopilot.ts";
+import type { TaskContext } from "./task-context.ts";
 
 /**
  * The toodo-server clients. ToodoClient reads for autopilot: `list_tasks`, `get_task` and `get_workspace` over
@@ -27,6 +28,8 @@ const TOODO_RETRY_DELAY_MS = 500;
 const GITHUB_VIEW_TIMEOUT_MS = 5_000;
 /** list_tasks takes at most this many ids per call. */
 const TOODO_MAX_IDS = 500;
+/** The most characters get_task_context answers with; a smaller reply cuts the prerequisites a brief takes. */
+const TOODO_CONTEXT_CHARS = 24_000;
 /** list_tasks returns at most this many tasks per page (its `limit`, highest ids first). */
 export const TOODO_PAGE_SIZE = 500;
 
@@ -35,14 +38,18 @@ export type ToodoFetch = (url: string, init: RequestInit) => Promise<Response>;
 
 /** The read commands of toodo-server's `/api/rpc` that ToodoClient sends (all in toodo's read-only device scope). */
 export type ToodoReadCommand =
-  | "list_tasks" | "get_task" | "get_workspace" | "list_task_relations" | "get_chat_message" | "list_chat";
+  | "list_tasks" | "search_tasks" | "get_task" | "get_task_context" | "get_task_document" | "get_workspace"
+  | "list_task_relations" | "get_chat_message" | "list_chat";
 
 export class ToodoUnreadable extends Error {
-  constructor(message: string, readonly status?: number) {
+  constructor(message: string, readonly status?: number, readonly unknownCommand = false) {
     super(message);
     this.name = "ToodoUnreadable";
   }
 }
+
+/** Whether toodo-server is too old to know a command (ToodoClient.raw answers undefined for a missing record). */
+export const isUnknownCommand = (e: unknown): boolean => e instanceof ToodoUnreadable && e.unknownCommand;
 
 /** The token in `tokenFile`; `fail` builds the error for a file that cannot be read or is empty. */
 export const readToken = (tokenFile: string, fail: (message: string) => Error): string => {
@@ -109,7 +116,8 @@ const toTask = (raw: unknown): ToodoTask => {
   const refs = raw.refs ?? [];
   if (!Array.isArray(refs) || !refs.every((r) => typeof r === "string")) return bad(`unreadable refs (#${id})`);
   const criteria = raw.criteria ?? [];
-  if (!Array.isArray(criteria) || !criteria.every((c) => isRecord(c) && typeof c.text === "string" && typeof c.kind === "string")) return bad(`unreadable criteria (#${id})`);
+  if (!Array.isArray(criteria) || !criteria.every((c) => isRecord(c) && isId(c.id) && typeof c.text === "string"
+    && typeof c.kind === "string" && (c.target == null || typeof c.target === "string"))) return bad(`unreadable criteria (#${id})`);
   const wait = raw.wait ?? null;
   if (wait !== null && (!isRecord(wait) || typeof wait.until !== "number" || typeof wait.status !== "string")) return bad(`unreadable wait (#${id})`);
   const autopilot = raw.autopilot ?? false;
@@ -131,13 +139,15 @@ const toTask = (raw: unknown): ToodoTask => {
     id, workspaceId: raw.workspaceId, title: raw.title, description: raw.description, status: raw.status as ToodoTask["status"],
     resolution: resolution as ToodoTask["resolution"], dependsOn: dependsOn as number[], refs: refs as string[],
     criteria: (criteria as Record<string, unknown>[]).map((c) => ({
-      text: c.text as string, kind: c.kind as string, ...(typeof c.target === "string" ? { target: c.target } : {}),
+      id: c.id as number, text: c.text as string, kind: c.kind as string, ...(typeof c.target === "string" ? { target: c.target } : {}),
     })),
     wait: wait === null ? null : { until: (wait as { until: number }).until, status: (wait as { status: string }).status },
     autopilot, dueDate, pausedAt, waitSetAt: waitSet.length ? Math.max(...waitSet) : null,
     ...(autopilotAt !== null ? { autopilotAt } : {}),
     ...(completedAt !== null ? { completedAt } : {}),
-    ...(notes.length > 0 ? { notes: (notes as Record<string, unknown>[]).map((n) => ({ kind: n.kind as string, body: n.body as string })) } : {}),
+    ...(notes.length > 0 ? { notes: (notes as Record<string, unknown>[]).map((n) => ({
+      kind: n.kind as string, body: n.body as string, ...(typeof n.closedAt === "number" ? { closed: true as const } : {}),
+    })) } : {}),
   };
 };
 
@@ -165,6 +175,18 @@ const toTaskMoves = (raw: unknown): ToodoTaskMoves => {
     task, startedAt,
     latest: last === undefined ? null : { status: last.status as ToodoTask["status"], reason: (last.reason as string | null | undefined) ?? null },
   };
+};
+
+const isTextOrNull = (v: unknown): v is string | null => v === null || typeof v === "string";
+
+const toTaskContext = (raw: unknown): TaskContext => {
+  const prerequisites = isRecord(raw) ? raw.prerequisites : undefined;
+  if (!Array.isArray(prerequisites) || !prerequisites.every((p) => isRecord(p) && isId(p.id) && typeof p.title === "string"
+    && typeof p.status === "string" && isTextOrNull(p.resolution) && isTextOrNull(p.conclusion)
+    && Array.isArray(p.decisions) && p.decisions.every((d) => typeof d === "string"))) {
+    throw new ToodoUnreadable("toodo-server get_task_context answered unreadable prerequisites");
+  }
+  return { prerequisites };
 };
 
 /** The tasks of a `list_tasks` reply; one that toTask cannot read is skipped and logged unless it is (or may be) marked for autopilot. */
@@ -235,7 +257,7 @@ export class ToodoClient {
       // An older toodo-server answers an unknown command 404 as well; that is no missing record.
       if (allow404 && response.status === 404 && !text.includes(`"unknownCommand"`)) return undefined;
       if (response.status === 404 && text.includes(`"unknownCommand"`)) {
-        throw new ToodoUnreadable(`toodo-server does not know ${command}; update it with \`toodo update\``, 404);
+        throw new ToodoUnreadable(`toodo-server does not know ${command}; update it with \`toodo update\``, 404, true);
       }
       if (!last && (response.status === 429 || response.status >= 500)) { await this.sleep(TOODO_RETRY_DELAY_MS); continue; }
       if (response.status !== 200) throw new ToodoUnreadable(`toodo-server ${command} answered HTTP ${response.status}${response.status === 401 ? " (the token was refused)" : ""}${tried}`, response.status);
@@ -294,6 +316,21 @@ export class ToodoClient {
   async task(id: number): Promise<ToodoTask | undefined> {
     const reply = await this.call("get_task", { id }, true);
     return reply === undefined ? undefined : toTask(reply);
+  }
+
+  /**
+   * What a brief takes of task `id`'s context (task-context.ts), or undefined when toodo-server is older than
+   * `get_task_context`. It only adds to a brief, so any other failure is logged and undefined too.
+   */
+  async taskContext(id: number): Promise<TaskContext | undefined> {
+    try {
+      const reply = await this.call("get_task_context", { id, limit: TOODO_CONTEXT_CHARS });
+      return toTaskContext(reply);
+    } catch (e) {
+      if (!(e instanceof ToodoUnreadable)) throw e;
+      if (!isUnknownCommand(e)) this.log(`TOODO_CONTEXT_SKIPPED #${id} the brief goes without its prerequisites' records: ${e.message}`);
+      return undefined;
+    }
   }
 
   /** One task with its start and latest status move (ToodoTaskMoves), or undefined when toodo-server has no such task. */
@@ -387,7 +424,19 @@ export type ToodoTaskRecord = {
   /** Oldest first; `kind` is `progress`, `decision` or `blocker`. */
   readonly notes: readonly { readonly kind: string; readonly body: string }[];
   /** `state` is `pending`, `met` or `failed`; `text` is empty when toodo sent none. */
-  readonly criteria: readonly { readonly id: number; readonly text: string; readonly kind: string; readonly state: string; readonly evidence: string | null }[];
+  readonly criteria: readonly {
+    readonly id: number; readonly text: string; readonly kind: string; readonly target?: string | null;
+    readonly state: string; readonly evidence: string | null;
+  }[];
+};
+
+/** A decision a lane handed in, with the texts it gets on a newer and on an older server. */
+export type LaneDecision = {
+  /** The decision and why, without who took it unless `decidedBy` cannot say it. */
+  readonly text: string;
+  readonly decidedBy: "owner" | "agent";
+  /** `text` with who took it, for a server whose decisions have no field for it. */
+  readonly signed: string;
 };
 
 /** A confirmed write: `wrote` is false when the task already was in the wanted state and nothing was sent. */
@@ -411,12 +460,14 @@ const toTaskRecord = (reply: unknown): ToodoTaskRecord => {
   if (!Array.isArray(notes) || !notes.every((n) => isRecord(n) && typeof n.kind === "string" && typeof n.body === "string")) return bad(`unreadable notes (#${id})`);
   const criteria = raw.criteria ?? [];
   if (!Array.isArray(criteria) || !criteria.every((c) => isRecord(c) && isId(c.id) && typeof c.kind === "string" && typeof c.state === "string"
+    && (c.target == null || typeof c.target === "string")
     && (c.evidence === undefined || c.evidence === null || typeof c.evidence === "string"))) return bad(`unreadable criteria (#${id})`);
   return {
     id, status: raw.status as ToodoTask["status"], resolution: resolution as ToodoTask["resolution"], refs: refs as string[],
     notes: (notes as Record<string, unknown>[]).map((n) => ({ kind: n.kind as string, body: n.body as string })),
     criteria: (criteria as Record<string, unknown>[]).map((c) => ({
       id: c.id as number, text: typeof c.text === "string" ? c.text : "", kind: c.kind as string, state: c.state as string, evidence: (c.evidence as string | null | undefined) ?? null,
+      ...(typeof c.target === "string" ? { target: c.target } : {}),
     })),
   };
 };
@@ -440,15 +491,17 @@ export const toAttachment = (raw: unknown): ToodoAttachment | undefined =>
  * `status_line`, and `ids` on both `take_pending` and `take_deleted_chat`. A conversation lane needs all three.
  * `decided` is `close_chat_actions` `decided_key`: the lock of a card the lead settled records its choice and answer.
  * `form` is `reply_in_chat` `form`: a message can carry a chat form, so a lane's questions can be bundled into one.
- * `formNotice` is the tool `set_form_notice`: an open form can show a notice.
+ * `formNotice` is the tool `set_form_notice`: an open form can show a notice. `taskDocuments` is the tool
+ * `put_task_document`. `keyedDecisions` is `add_progress_note` with both `decided_by` and `effect_key`.
  */
 export type ToodoCapabilities = {
   readonly effectKey: boolean; readonly statusLine: boolean; readonly takeIds: boolean; readonly decided: boolean;
-  readonly form: boolean; readonly formNotice: boolean;
+  readonly form: boolean; readonly formNotice: boolean; readonly taskDocuments: boolean; readonly keyedDecisions: boolean;
 };
 
 export const NO_CAPABILITIES: ToodoCapabilities = {
   effectKey: false, statusLine: false, takeIds: false, decided: false, form: false, formNotice: false,
+  taskDocuments: false, keyedDecisions: false,
 };
 
 /**
@@ -560,31 +613,37 @@ export class ToodoMcp {
     return reply;
   }
 
+  /** What probeCapabilities answers, or every capability false when the probe fails; it is asked again next time. */
+  async capabilities(): Promise<ToodoCapabilities> {
+    try { return await this.probeCapabilities(); } catch (e) {
+      if (!(e instanceof ToodoWriteFailed)) throw e;
+      return NO_CAPABILITIES;
+    }
+  }
+
   /**
    * What the server's tools take (MCP `tools/list`, read-only), cached per server URL (`capabilityCache`). A failed probe
-   * answers every capability false and is asked again next time.
+   * throws, for a caller that must not take a server that did not answer for an older one.
    */
-  async capabilities(): Promise<ToodoCapabilities> {
+  async probeCapabilities(): Promise<ToodoCapabilities> {
     const url = this.url("/mcp");
     const cached = capabilityCache.get(url);
     if (cached) return cached;
     for (const other of [...capabilityCache.keys()]) if (other !== url) capabilityCache.delete(other);
-    let tools: unknown;
-    try {
-      const result = (await this.rpc("tools/list", "tools/list", {})).result;
-      tools = isRecord(result) ? result.tools : undefined;
-    } catch (e) {
-      if (!(e instanceof ToodoWriteFailed)) throw e;
-      return NO_CAPABILITIES;
-    }
+    const result = (await this.rpc("tools/list", "tools/list", {})).result;
+    const tools = isRecord(result) ? result.tools : undefined;
     if (!Array.isArray(tools)) return NO_CAPABILITIES;
+    const has = (name: string): boolean => tools.some((tool) => isRecord(tool) && tool.name === name);
+    const noteArguments = argumentsOf(tools, "add_progress_note");
     const found: ToodoCapabilities = {
       effectKey: argumentsOf(tools, "reply_in_chat").includes("effect_key"),
       statusLine: argumentsOf(tools, "update_thread").includes("status_line"),
       takeIds: argumentsOf(tools, "take_pending").includes("ids") && argumentsOf(tools, "take_deleted_chat").includes("ids"),
       decided: argumentsOf(tools, "close_chat_actions").includes("decided_key"),
       form: argumentsOf(tools, "reply_in_chat").includes("form"),
-      formNotice: tools.some((tool) => isRecord(tool) && tool.name === "set_form_notice"),
+      formNotice: has("set_form_notice"),
+      taskDocuments: has("put_task_document"),
+      keyedDecisions: noteArguments.includes("decided_by") && noteArguments.includes("effect_key"),
     };
     capabilityCache.set(url, found);
     return found;
@@ -643,9 +702,10 @@ export class ToodoWriter {
   private async write(
     id: number, written: (task: ToodoTaskRecord) => boolean, name: string,
     args: Record<string, unknown> | ((before: ToodoTaskRecord) => Record<string, unknown>),
+    allow?: (before: ToodoTaskRecord) => boolean,
   ): Promise<ToodoWrite> {
     const before = await this.read(id);
-    if (written(before)) return { wrote: false, task: before };
+    if (written(before) || (allow && !allow(before))) return { wrote: false, task: before };
     let failure: ToodoWriteFailed | undefined;
     try { await this.tool(name, typeof args === "function" ? args(before) : args); } catch (e) {
       if (!(e instanceof ToodoWriteFailed)) throw e;
@@ -700,6 +760,24 @@ export class ToodoWriter {
     return this.write(taskId, (t) => t.notes.some((n) => n.kind === kind && n.body === body), "add_progress_note", { task_id: taskId, note: body, kind });
   }
 
+  /**
+   * Adds a decision note once per `key` in the task, also when the same words stand there already or its note was closed
+   * since. The server's answer confirms it, and a write without one is sent again: the key makes that safe. An older
+   * server gets the `signed` text by addProgressNote's rule. A server that does not say which it is throws, as each
+   * rule would add its own note.
+   */
+  async addDecision(taskId: number, decision: LaneDecision, key: string): Promise<void> {
+    if (!(await this.mcp.probeCapabilities()).keyedDecisions) {
+      await this.addProgressNote(taskId, decision.signed, "decision");
+      return;
+    }
+    const args = { task_id: taskId, note: decision.text, kind: "decision", decided_by: decision.decidedBy, effect_key: key };
+    try { await this.tool("add_progress_note", args); } catch (e) {
+      if (!(e instanceof ToodoWriteFailed)) throw e;
+      await this.tool("add_progress_note", args);
+    }
+  }
+
   /** Records what blocks the task (a `blocker` note; the status stays). */
   reportBlocker(taskId: number, note: string): Promise<ToodoWrite> {
     const body = note.trim();
@@ -707,20 +785,22 @@ export class ToodoWriter {
   }
 
   /** Checks a manual criterion with its evidence (`met` false unchecks it); already written when it shows that state and evidence. */
-  checkCriterion(taskId: number, criterionId: number, evidence: string, met = true): Promise<ToodoWrite> {
+  checkCriterion(taskId: number, criterionId: number, evidence: string, met = true,
+    allow?: (before: ToodoTaskRecord) => boolean): Promise<ToodoWrite> {
     const shown = evidence.trim();
     return this.write(taskId, (t) => {
       const c = t.criteria.find((x) => x.id === criterionId);
       return c !== undefined && (met ? c.state === "met" && c.evidence === shown : c.state === "pending");
-    }, "check_criterion", { task_id: taskId, criterion_id: criterionId, met, evidence: shown });
+    }, "check_criterion", { task_id: taskId, criterion_id: criterionId, met, evidence: shown }, allow);
   }
 
   /** Completes the task (`done`, `completed`) and appends `refs`; toodo refuses while a criterion is not met. */
-  completeTask(id: number, opts: { readonly note?: string; readonly refs?: readonly string[] } = {}): Promise<ToodoWrite> {
+  completeTask(id: number, opts: { readonly note?: string; readonly refs?: readonly string[];
+    readonly allow?: (before: ToodoTaskRecord) => boolean } = {}): Promise<ToodoWrite> {
     const refs = (opts.refs ?? []).map((r) => r.trim());
     return this.write(id, (t) => t.status === "done" && t.resolution === "completed" && hasRefs(t, refs), "complete_task", {
       id, refs, ...(opts.note === undefined ? {} : { note: opts.note }),
-    });
+    }, opts.allow);
   }
 
   /** Concludes the task not adopted (`done`, `not_adopted`) with its required note; already written when it reads so. */

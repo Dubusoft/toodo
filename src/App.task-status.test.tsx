@@ -358,6 +358,56 @@ describe("App: task status and completion", () => {
     expect(mocked.setCompletionNote).toHaveBeenCalledWith(1, "Cut sign-in time in half");
   });
 
+  it("shows a done task's conclusion first in its details, before what it set out to do", async () => {
+    const done = task(1, 1, "Speed up sign-in", {
+      status: "done",
+      resolution: "completed",
+      description: "Measure where sign-in spends its time.",
+      completionNote: "Sign-in takes half as long. The mobile app is not measured yet.",
+    });
+    mocked.listWorkspaces.mockResolvedValue({ status: "ok", data: [toodo] });
+    mocked.listTasks.mockResolvedValue({ status: "ok", data: [done] });
+    await renderWorkspace();
+
+    fireEvent.click(await within(await taskList()).findByRole("button", { name: "Done 1" }));
+    const details = await openDetails("Speed up sign-in");
+    const conclusion = within(details).getByRole("region", { name: "Conclusion" });
+    expect(within(conclusion).getByLabelText("Completion note of #1")).toHaveTextContent("Sign-in takes half as long.");
+    const description = await within(details).findByText("Measure where sign-in spends its time.");
+    expect(conclusion.compareDocumentPosition(description) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("lists a task's documents in its details and opens one in the app", async () => {
+    const studied = task(1, 1, "Compare caches", { status: "in_progress" });
+    const report = {
+      id: 5,
+      taskId: 1,
+      name: "report.md",
+      source: "lane:cache-study",
+      revision: 1,
+      length: 27,
+      createdAt: 1_750_000_000,
+      updatedAt: 1_750_000_000,
+    };
+    mocked.listWorkspaces.mockResolvedValue({ status: "ok", data: [toodo] });
+    mocked.listTasks.mockResolvedValue({ status: "ok", data: [studied] });
+    mocked.listTaskDocuments.mockResolvedValue({ status: "ok", data: [report] });
+    mocked.getTaskDocument.mockResolvedValue({
+      status: "ok",
+      data: { document: report, text: "# Findings\n\nThe second cache wins", nextOffset: null },
+    });
+    await renderWorkspace();
+
+    const details = await openDetails("Compare caches");
+    const documents = await within(details).findByRole("list", { name: "Documents of #1" });
+    fireEvent.click(within(documents).getByRole("button", { name: /^report\.md/ }));
+    const viewer = await screen.findByRole("dialog", { name: "report.md" });
+    expect(await within(viewer).findByRole("heading", { name: "Findings" })).toBeInTheDocument();
+    expect(within(viewer).getByText("The second cache wins")).toBeInTheDocument();
+    expect(mocked.listTaskDocuments).toHaveBeenCalledWith(1);
+    expect(mocked.getTaskDocument).toHaveBeenCalledWith(5, 0, null);
+  });
+
   it("shows work completed without a pull request and its ready dependent", async () => {
     const shipped = task(1, 1, "Deploy configuration", {
       status: "done", resolution: "completed", completionNote: "Deployed directly",

@@ -324,6 +324,7 @@ bun host/src/main.ts     # a checkout
 | `TOODO_CHAT_AGENT_NAME` | `Dori` | Name the chat shows for the agent connected over MCP (see [Chat](#chat)) |
 | `TOODO_CHAT_AGENT_AVATAR` | none | Avatar of that agent: an `https:` URL, or a path on the server such as `/avatar.png` |
 | `TOODO_PASSWORD_OVER_HTTP` | `private` | Whether the server password is taken over plain HTTP from a private network: `private`, or `off` for HTTPS and this machine only (see [Devices](#devices)) |
+| `TOODO_COPY_ATTACHMENTS` | `on` | Whether the text attachments of tasks are copied into documents on start: `on` or `off` (see [Chat](#chat), Task attachments) |
 
 On first start the data directory gets two access tokens:
 
@@ -370,14 +371,19 @@ directory stay there and are no longer listed. There are three kinds:
   the newest 7 kept).
 - `toodo-pre-restore-<time>.sqlite3`: right before a restore or an import replaces or
   adds data.
-- `toodo-pre-migration-<time>.sqlite3`: on start, right before a newer version migrates
-  the database to its schema. If this backup cannot be written, the server does not start
-  and leaves the database unchanged; its error names the directory to fix. When the
+- `toodo-pre-migration-v<version>-<time>.sqlite3`: on start or import, right before a newer
+  version migrates the database from schema `<version>` to its own. The newest 3 of each of the
+  latest 3 schema versions are kept, so a migration that fails on every start neither fills
+  the disk nor pushes out the state from before it. If this backup cannot be written, the
+  server does not start and leaves the database unchanged; its error names the directory to
+  fix. The migration is one-way: to go back to the older server, put this backup in place by
+  hand, which loses what was written after it. When the
   database itself is damaged, restore a backup by hand; see
   [Troubleshooting](troubleshooting.md#the-server-does-not-start-restore-a-backup-by-hand).
 
 Each backup is a `VACUUM INTO` snapshot that must pass `PRAGMA integrity_check` before it
-takes its name; a damaged one is deleted. Automatic backups and exports read the
+takes its name; a damaged one is deleted. Until then its name ends in `.partial`, so one cut
+short by a crash is never taken for a backup. Automatic backups and exports read the
 database through a connection of their own, so requests keep being served while they
 run. When an automatic backup fails, the account button and *Settings > Backup & restore* say so,
 with the reason, until one succeeds again.
@@ -719,13 +725,16 @@ names the instance in `serverInfo.title`.
 
 ### Agent MCP Tools
 
-The MCP server has 53 tools:
+The MCP server has 57 tools:
 
 - Skill: `read_toodo_skill`.
 - Workspaces: `list_workspaces`, `create_workspace`, `update_workspace`,
   `archive_workspace`.
-- Reading tasks: `list_tasks`, `search_tasks`, `get_task`, `current_task` (finds a task by
-  one of its refs, such as `lane:search`). `list_tasks` replies `{ "tasks": [...], "more" }`,
+- Reading tasks: `list_tasks`, `search_tasks`, `get_task`, `get_task_context`, `current_task`
+  (finds a task by one of its refs, such as `lane:search`). `get_task_context` replies with
+  [what still holds of a task](agents.md#following-progress) in at most `limit` characters of
+  JSON (8,000 when omitted, 2,000 to 24,000); web clients, including read-only devices, call
+  it with the same `id` and `limit`. `list_tasks` replies `{ "tasks": [...], "more" }`,
   at most `limit` tasks (50 when omitted), with `more` true when the limit left matching
   tasks out. Each task carries `ready`, `blockedBy`, `dependents`, `dependentCount` (the
   unfinished tasks waiting on it, directly or not), and `unblocksDue` (the nearest due
@@ -734,12 +743,20 @@ The MCP server has 53 tools:
   freed), or `due` (the task's own due date, none last); `brief: true` lists only the
   fields needed to choose, with links as IDs. `search_tasks` replies
   `{ "tasks": [...], "omitted": [...] }` in at most 20,000 characters: each task carries an
-  `excerpt` of its conclusion or of the text that matched, and `omitted` lists the IDs of
-  the tasks that did not fit.
+  `excerpt` of its conclusion or of the text that matched, the `match` (`from` and `text`)
+  that its title and excerpt do not show, and, when only a document of it has some of the
+  words, that `document` (`id`, `name`, and the passage as `text`); `omitted` lists the IDs
+  of the tasks that did not fit. `fields` limits the search to parts of a task, e.g.
+  `["conclusion", "decisions"]`.
+- Task outputs: `attach_to_task` for files, `put_task_document` and `get_task_document`
+  for [long texts](agents.md#closing-out). MCP and web `get_task` include `documents`
+  without bodies. Web clients, including read-only devices, can call `list_task_documents`
+  with `taskId` and `get_task_document` with `id`, `offset` and `limit`. Only a new
+  document or changed body triggers `tasks-changed`.
 - Planning: `create_task`, `create_plan`, `update_task`, `move_task`, `add_dependency`,
   `remove_dependency`, `add_related`, `remove_related`, `add_criterion`,
   `remove_criterion`.
-- Recording work: `start_task`, `add_progress_note`, `report_blocker`, `check_criterion`,
+- Recording work: `start_task`, `add_progress_note`, `report_blocker`, `close_note`, `check_criterion`,
   `pause_task`, `resume_task`, `wait_task`, `end_wait`, `complete_task`, `conclude_task`,
   `reopen_task`, `delete_task`, `delete_done_tasks`.
 - Review: `review_report`, `get_review_summary`, `save_review_summary`.
@@ -764,9 +781,11 @@ task's fields, criteria, notes, or status reply with a small receipt rather than
 task: `{ "id", "status", "ready" }` of the task, `ready` computed as `list_tasks` computes
 it, plus what the call changed:
 
-- `add_progress_note`, `report_blocker`: `noteId` and `at` of the note added. Notes have no
-  ID of their own, so `noteId` is the note's position in the task's `notes` (from 0,
-  oldest first).
+- `add_progress_note`, `report_blocker`, `close_note`: `at` and `note` of the note added or
+  closed, with `note` its `{ "id", "closedAt", "closedBy", "closedNote" }`. `close_note` and
+  `supersedes` take `note.id`. `noteId` is only the note's position in the task's `notes` (from
+  0, oldest first). A repeated `effect_key` adds nothing and replies with the stored note and
+  `replayed: true`.
 - `add_criterion`, `check_criterion`: `criterionId` and `state` of the new or checked
   criterion; `remove_criterion`: `criterionId` of the removed one.
 - `update_task`, `start_task`, `pause_task`, `end_wait`, `resume_task`: nothing more;
@@ -933,6 +952,26 @@ details list, open, and remove them (`list_task_attachments`, `remove_task_attac
 file is on a message or on a task, never both, and is not dropped as an unsent upload; a
 purged task's files are.
 
+On start the server copies the Markdown and plain text attachments of tasks (`.md`,
+`.markdown`, `.txt`, or a text type and no file extension) into
+[documents](agents.md#closing-out), whose text can be searched. The attachments stay, and
+each is copied once: its document has the source `attachment:<id>`, and later starts copy
+only those that have none. It skips a file that is over 256 KiB, missing, empty, not
+UTF-8 text, or holding what looks like a credential, one whose name is over 200
+characters, and one whose task is archived, has 20 documents, or already has a document
+with the same text from elsewhere. One log line has both counts:
+
+```
+toodo: copied 12 task attachments to documents, skipped 3 (2 credential, 1 too large)
+```
+
+To undo it, restart the server with `TOODO_COPY_ATTACHMENTS=off` first, or the next start
+copies them again. Then stop the server and run this on the database in the data directory:
+
+```sql
+DELETE FROM task_documents WHERE source LIKE 'attachment:%';
+```
+
 **Search.** `search_chat` (and the search in the app's chat) finds earlier messages: every
 word of `query` must appear in a message, ignoring case; `channel_id` keeps to a channel and
 its threads, `thread_id` to a thread. Each hit carries the message, `channelName`, and
@@ -1007,12 +1046,13 @@ on loopback as before and still see every tool.
 **What a chat app can do.** An app gets one or both scopes:
 
 - `toodo.read`: `read_toodo_skill`, `list_workspaces`, `list_tasks`, `search_tasks`,
-  `get_task`, `review_report`, `get_review_summary`, and the
+  `get_task`, `get_task_context`, `get_task_document`, `review_report`,
+  `get_review_summary`, and the
   [task resources](#task-resources).
 - `toodo.write`: the read tools, plus `create_workspace`, `create_task`, `create_plan`,
   `update_task`, `move_task`, `add_dependency`, `remove_dependency`, `add_related`,
   `remove_related`, `add_criterion`, `remove_criterion`, `check_criterion`, `add_progress_note`,
-  `report_blocker`, `pause_task`, `wait_task`, and `save_review_summary`.
+  `put_task_document`, `report_blocker`, `close_note`, `pause_task`, `wait_task`, and `save_review_summary`.
 
 The other tools stay local: `current_task`, `start_task`, `resume_task`, `end_wait`,
 `complete_task`, `conclude_task`, `delete_task`, `delete_done_tasks`, `reopen_task`,

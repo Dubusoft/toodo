@@ -121,9 +121,8 @@ Context that doesn't block goes in a **related** link (`add_related`,
 `remove_related`). The creation time is recorded as the task's `plannedAt`.
 
 Each task has a type (`feat`, `fix`, `modify`, `refactor`, `docs`, `test`, `chore`,
-`rnd`), a title, and a description in GitHub-flavored Markdown with `## Purpose` and
-`## Background`. Optional fields are labels, an estimate, a due date, criteria, and refs,
-which can carry an issue reference (Toodo creates no issues).
+`rnd`), a title, and a description. Optional fields are labels, an estimate, a due date, criteria,
+and refs, which can carry an issue reference (Toodo creates no issues).
 
 Refs are an ordered list of strings without duplicates, by convention
 `<kind>:<value>`: `lane:<key>`, `slack:<thread>`, `pr:<url or number>`,
@@ -146,13 +145,14 @@ stays the time of the first start.
 
 ### 4. Record progress
 
-While work goes on, the executor writes down what matters for later:
+While work goes on, the executor writes down what matters for later; what belongs in each kind of
+note is defined in [`fields.md`](../server/src/mcp/shared/fields.md):
 
-- `add_progress_note` with kind `progress` for a milestone, or kind `decision` for a
-  choice and its reason. The review report lists decisions on their own.
-- `report_blocker` when the work needs someone. A blocker shows as a "Blocker" chip and
-  puts the task under "Needs attention" until a later progress note, a resume, or the
-  task's completion.
+- `add_progress_note` with kind `progress` or `decision`. The review report lists decisions on their
+  own. A decision stands until another replaces it (`supersedes`) or `close_note` withdraws it.
+- `report_blocker`. A blocker shows as a "Blocker" chip and
+  puts the task under "Needs attention" until `close_note` resolves it, the task starts or
+  resumes, or the task is done. A progress note leaves it open.
 - `pause_task` with a required reason when the work stops for now, and `resume_task`
   when it can go on.
 - `wait_task` with a time when the work can only go on later, e.g. after a reply; the
@@ -160,8 +160,9 @@ While work goes on, the executor writes down what matters for later:
 
 Work found during a task that the task needs before it can finish becomes a
 **prerequisite** of that task, never a dependent. Adding a prerequisite that isn't done
-to an `in_progress` task pauses it, and a blocker note names what it waits on. It shows
-as ready again once those prerequisites are done.
+to an `in_progress` task pauses it, and a blocker note names what it waits on. The
+blocker closes, and the task shows as ready again, once those prerequisites are done, or
+are removed.
 
 ### 5. Review
 
@@ -209,9 +210,8 @@ becomes ready once its other dependencies are done too. In the app, "Complete" d
 same.
 
 Work that ends without being adopted, typically research, is concluded instead.
-`conclude_task` takes a required note (what was tried, what was found, why it isn't
-adopted) and ends the task as `not_adopted`. The work wasn't needed, so its dependents
-are released as if it had completed; each one becomes ready once its other dependencies
+`conclude_task` takes a required completion note and ends the task as `not_adopted`. The
+work wasn't needed, so its dependents are released as if it had completed; each one becomes ready once its other dependencies
 are done too, and the last one announces it with a `task-ready` event. A `planned` task
 can be concluded as well, without starting it first, e.g. an idea that is dropped before anyone works on it; its
 prerequisites don't have to be done. In the app, "Conclude" does the same.

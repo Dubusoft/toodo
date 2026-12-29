@@ -21,8 +21,8 @@ import type { Connector, Transport } from "./transport.ts";
 /**
  * The `dori` a lane runs on a worker machine (design 3.4): the runner bundle in lane mode, set by `DORI_LANE_KEY`. It
  * takes only `report` (and `report ack <id>`), `claim-done`, `lane status`, `heavy`, `secret names|env|exec|run`
- * (run alias `host <op>`) and the read-only `toodo get|search`, and only for the lane's own key; any other
- * subcommand exits 2 with `DORI_CLI_LANE_ONLY <cmd>`, a removed one with `DORI_CLI_REMOVED` and what replaces it
+ * (run alias `host <op>`) and the read-only `toodo get|search|context|document`, and only for the lane's own key; any
+ * other subcommand exits 2 with `DORI_CLI_LANE_ONLY <cmd>`, a removed one with `DORI_CLI_REMOVED` and what replaces it
  * (REMOVED_COMMANDS). A report goes to the runner's lane socket with the lane's token, read from the file
  * `DORI_LANE_TOKEN_FILE` names (or, for a lane an older runner started, `DORI_LANE_TOKEN` itself), so the runner
  * accepts it only from the lane it started. `heavy` uses the host's `<root>/heavy/slot.N` directories (heavyDirOf),
@@ -216,10 +216,14 @@ const checkedGrant = async (deps: LaneCliDeps, key: string, exec: boolean, comma
   }
 };
 
-const LANE_ONLY_TEXT = "inside a lane dori takes only report, claim-done, report ack, lane status and heavy, plus secret names|env|exec|run (run alias host <op>) and toodo get|search";
+const LANE_ONLY_TEXT = "inside a lane dori takes only report, claim-done, report ack, lane status and heavy, plus secret names|env|exec|run (run alias host <op>) and toodo get|search|context|document";
 const SECRET_EXEC_USAGE = "usage: dori secret exec -- <command> [<arg> ...]";
 
-const TOODO_USAGE = "usage: dori toodo get [<task id>] | dori toodo search <query> (read-only: Toodo writes go through dori report)";
+const TOODO_USAGE = "usage: dori toodo get [<task id>] | dori toodo search <query> | dori toodo context [<task id>] | dori toodo document <document id> [<offset>] (read-only: Toodo writes go through dori report)";
+
+/** What the lane is told when its runner predates the read `op`: this CLI only sends well-formed requests. */
+const toodoOutdated = (op: string): string =>
+  `RUNNER_OUTDATED the runner of this lane is older than this dori and does not serve toodo ${op}; read the task with dori toodo get <task id> until the runner restarts on the installed version`;
 
 const REPORT_USAGE = "usage: dori report <key> <progress|blocked|milestone|done> --text \"...\" [--evidence \"...\"] | dori report <key> reply --to <message id> --token <token> --text \"<answer>\" | dori report <key> blocked --to <message id> --token <token> --text \"<why the lead should answer>\" | dori report <key> request --text \"<what you need from the owner>\" --reason \"<why>\" [--file <path>] [--waiting \"<what is paused>\"] [--nonblocking]";
 const CLAIM_DONE_USAGE = "usage: dori claim-done <key> --evidence \"<merge SHA, ...>\"";
@@ -309,7 +313,11 @@ const LANE_HELP: Record<(typeof LANE_CLI_COMMANDS)[number], string> = {
   toodo: [
     TOODO_USAGE,
     "  get without an id shows this lane's own task (description, criteria, notes, refs) with its dependencies and related tasks",
-    "  search looks through the titles, descriptions and refs of the tasks in the lane task's workspace",
+    "  search finds the tasks of the lane task's workspace, best match first: search in the language the tasks are written in",
+    "  context shows what still holds of a task (default: this lane's): description, criteria, conclusion, decisions in force,",
+    "  open blockers, what its prerequisites concluded, and the start and id of its documents. Its cut names what was left out;",
+    "  the get_task and get_task_document it names are get and document here",
+    "  document shows one part of a document; while nextOffset is not null, pass it as <offset> for the next part",
     "  A lane reads its own task, the tasks it depends on or is related to, and its workspace; anything else is refused.",
   ].join("\n"),
 };
@@ -335,8 +343,11 @@ export const laneCliMain = async (args: readonly string[], deps: LaneCliDeps): P
   }
   const own = deps.env.DORI_LANE_KEY?.trim() ?? "";
   const withoutOk = ({ ok: _ok, ...others }: Reply): object => others;
-  /** One authenticated request for the lane's own key; `done` prints on success. See `request` for `repeatable`. */
-  const send = async (verb: object, done: (reply: Reply) => void, repeatable = true): Promise<number> => {
+  /**
+   * One authenticated request for the lane's own key; `done` prints on success, and `refusal` may word a refusal.
+   * See `request` for `repeatable`.
+   */
+  const send = async (verb: object, done: (reply: Reply) => void, repeatable = true, refusal?: (reply: Reply) => string | undefined): Promise<number> => {
     const token = laneToken(deps, own);
     if (!token) { deps.err("RUNNER_LANE_AUTH_FAILED no lane token: DORI_LANE_TOKEN_FILE unreadable or empty, no DORI_LANE_TOKEN, and no briefs/<key>.token"); return 1; }
     let reply: Reply;
@@ -345,7 +356,7 @@ export const laneCliMain = async (args: readonly string[], deps: LaneCliDeps): P
       deps.err(detail);
       return 1;
     }
-    if (!reply.ok) { deps.err(`${reply.code ?? "RUNNER_LANE_REFUSED"} ${reply.detail ?? ""}`.trim()); return 1; }
+    if (!reply.ok) { deps.err(refusal?.(reply) ?? `${reply.code ?? "RUNNER_LANE_REFUSED"} ${reply.detail ?? ""}`.trim()); return 1; }
     done(reply);
     return 0;
   };
@@ -368,13 +379,15 @@ export const laneCliMain = async (args: readonly string[], deps: LaneCliDeps): P
     const [op, ...args] = rest;
     const query = args.join(" ").trim();
     let verb: object | undefined;
-    if (op === "get" && args.length <= 1) {
-      const id = args[0] === undefined ? undefined : Number(args[0].replace(/^#/, ""));
-      if (id === undefined || (Number.isSafeInteger(id) && id >= 0)) verb = id === undefined ? { op } : { op, id };
+    const added = op === "context" || op === "document";
+    if (((op === "get" || op === "context") && args.length <= 1) || (op === "document" && (args.length === 1 || args.length === 2))) {
+      const [id, offset] = args.map((arg) => Number(arg.replace(/^#/, "")));
+      if ([id, offset].every((n) => n === undefined || (Number.isSafeInteger(n) && n >= 0))) verb = { op, id, offset };
     } else if (op === "search" && query) verb = { op, query };
     if (!verb) { deps.err(TOODO_USAGE); return 2; }
     let reply: Reply = { ok: true };
-    const code = await send({ kind: "toodo", ...verb }, (r) => { reply = r; });
+    const code = await send({ kind: "toodo", ...verb }, (r) => { reply = r; }, true,
+      (refused) => (added && refused.code === "RUNNER_LANE_BAD_REQUEST" ? toodoOutdated(op) : undefined));
     if (code !== 0) return code;
     if (typeof reply.text === "string") deps.out(reply.text);
     if (reply.truncated === true) deps.err("dori: the Toodo answer was cut at 256 KiB");

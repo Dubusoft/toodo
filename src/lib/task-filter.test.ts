@@ -31,6 +31,17 @@ function task(overrides: Partial<Task> = {}): Task {
 const noTasks = new Map<number, Task>();
 
 describe("matchesFilter", () => {
+  it("trusts server hits only for text, while checking local tasks and all other filters", () => {
+    const hit = task();
+    const hits = new Set([hit.id]);
+    const filter = { ...emptyTaskFilter, query: "storage timeline" };
+    expect(matchesFilter(hit, filter, noTasks, hits)).toBe(true);
+    expect(matchesFilter(task({ id: 2 }), filter, noTasks, hits)).toBe(false);
+    expect(matchesFilter(hit, { ...filter, statuses: ["done"] }, noTasks, hits)).toBe(false);
+    expect(matchesFilter(hit, { ...filter, type: "fix" }, noTasks, hits)).toBe(false);
+    expect(matchesFilter(hit, { ...filter, autopilot: true }, noTasks, hits)).toBe(false);
+  });
+
   it("finds every word of the query in the title or description, ignoring case", () => {
     const storage = task({ title: "Add SQLite storage", description: "Use rusqlite with migrations" });
     expect(matchesFilter(storage, { ...emptyTaskFilter, query: "sqlite" }, noTasks)).toBe(true);
@@ -109,6 +120,12 @@ describe("matchesFilter", () => {
     expect(matchesFilter(pausedTask("blocker"), ready, noTasks)).toBe(true);
     // Paused by hand through MCP, which records the reason as a progress note.
     expect(matchesFilter(pausedTask("progress"), paused, noTasks)).toBe(true);
+    // A server that keeps the state of notes closes that blocker, and says when an agent wrote it.
+    const noted = (author: "agent" | "toodo", closedAt: number | null) =>
+      task({ id: 9, milestones, notes: [{ kind: "blocker", body: "Waiting on #3", at: 30, author, closedAt }] });
+    expect(matchesFilter(noted("toodo", 40), ready, noTasks)).toBe(true);
+    expect(matchesFilter(noted("toodo", null), paused, noTasks)).toBe(true);
+    expect(matchesFilter(noted("agent", 40), paused, noTasks)).toBe(true);
   });
 
   it("shows a task that waits until a time as waiting, neither ready nor blocked, until the wait ends", () => {

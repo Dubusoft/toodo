@@ -25,7 +25,7 @@ import {
   type Command,
 } from "./types.ts";
 
-function storedTask(storage: Storage, id: number): Task {
+export function storedTask(storage: Storage, id: number): Task {
   const found = storage.getTask(taskId(id));
   if (found === null) throw new StorageError({ kind: "task_not_found", task: id });
   return found;
@@ -44,19 +44,22 @@ function trimmedOrNull(text: string | null): string | null {
 export const listTasks: Command<"listTasks"> = command((storage, filter) =>
   storage.queryTasks(taskQuery(filter)).map(task));
 
-/** IDs of the live tasks the full-text search finds in every workspace, best match first, at most `limit`
- * (the default and the cap of MCP's search_tasks). A blank query finds none. */
-export const searchTasks: Command<"searchTasks"> = command((storage, query, limit) =>
+/** IDs of the live tasks the full-text search finds in every workspace, or only in `workspace`, best match
+ * first, at most `limit` (20 when `null`, never more than 100). A blank query finds none. */
+export const searchTasks: Command<"searchTasks"> = command((storage, query, limit, workspace) =>
   trim(query) === ""
     ? []
     : storage.searchTasks({
       query,
-      workspace: null,
+      workspace: workspace === undefined || workspace === null ? null : workspaceId(workspace),
       status: null,
       limit: Math.min(Math.max(limit ?? DEFAULT_SEARCH_LIMIT, 1), MAX_SEARCH_LIMIT),
     }));
 
-export const getTask: Command<"getTask"> = command((storage, id) => task(storedTask(storage, id)));
+export const getTask: Command<"getTask"> = command((storage, id) => {
+  const found = storedTask(storage, id);
+  return { ...task(found), documents: storage.listDocuments(found.id) };
+});
 
 /** Creates a `planned` task without dependencies, with its completion criteria. */
 export const createTask: Command<"createTask"> = command((storage, input) => {

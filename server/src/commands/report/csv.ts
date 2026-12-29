@@ -2,6 +2,7 @@
 
 import { displayFloat } from "../../domain/rust.ts";
 import type { ReviewEntry } from "../../../../src/lib/api.ts";
+import { conclusion } from "./conclusion.ts";
 import {
   activeSeconds,
   issueRefs,
@@ -42,6 +43,7 @@ const CSV_COLUMNS = [
   "Changed files",
   "Reviews",
   "Completion note",
+  "Conclusion",
 ];
 
 const DUE_STATUS: Record<DueState, string> = {
@@ -107,6 +109,7 @@ function row(report: Report, entry: ReviewEntry): Array<string | null> {
     pullRequest === null ? null : String(pullRequest.changedFiles),
     pullRequest === null ? null : String(pullRequest.reviewCount),
     task.completionNote === null ? null : oneLine(task.completionNote),
+    conclusion(task) || null,
   ];
 }
 

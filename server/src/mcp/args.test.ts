@@ -72,6 +72,8 @@ test("Every integer argument takes a numeric string", () => {
     "create_task.depends_on",
     "check_criterion.task_id",
     "check_criterion.criterion_id",
+    "add_progress_note.supersedes",
+    "close_note.note_id",
     "add_related.related_id",
     "add_dependency.depends_on",
     "remove_dependency.depends_on",

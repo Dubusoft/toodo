@@ -19,9 +19,10 @@ const tool = (name: string, ...args: string[]) => ({ name, inputSchema: { type: 
 const NEW_TOOLS = [
   tool("reply_in_chat", "body", "thread_id", "effect_key", "form"), tool("update_thread", "id", "status_line", "status_source"),
   tool("take_pending", "ids"), tool("take_deleted_chat", "ids"), tool("close_chat_actions", "id", "decided_key", "decided_note"),
-  tool("set_form_notice", "id", "notice"),
+  tool("set_form_notice", "id", "notice"), tool("put_task_document", "task_id", "name", "source", "body"),
+  tool("add_progress_note", "task_id", "note", "kind", "decided_by", "supersedes", "effect_key"),
 ];
-const OLD_TOOLS = [tool("reply_in_chat", "body", "thread_id"), tool("update_thread", "id"), tool("take_pending"), tool("take_deleted_chat"), tool("close_chat_actions", "id")];
+const OLD_TOOLS = [tool("reply_in_chat", "body", "thread_id"), tool("update_thread", "id"), tool("take_pending"), tool("take_deleted_chat"), tool("close_chat_actions", "id"), tool("add_progress_note", "task_id", "note", "kind")];
 
 /** A fake MCP endpoint: `tools/list` answers `server.tools` (or fails), `tools/call` refuses `server.refuse` as an unknown field. */
 const fakeMcp = () => {
@@ -46,16 +47,16 @@ test("tools/list is probed once per server URL and reports each capability", asy
   const f = fakeMcp();
   const mcp = new ToodoMcp({ url: "http://a:1", tokenFile }, { fetch: f.fetch });
   expect(await mcp.capabilities()).toEqual({
-    effectKey: true, statusLine: true, takeIds: true, decided: true, form: true, formNotice: true,
+    effectKey: true, statusLine: true, takeIds: true, decided: true, form: true, formNotice: true, taskDocuments: true, keyedDecisions: true,
   });
   // Another client of the same URL reuses the probe.
   expect(await new ToodoMcp({ url: "http://a:1/", tokenFile }, { fetch: f.fetch }).capabilities()).toEqual({
-    effectKey: true, statusLine: true, takeIds: true, decided: true, form: true, formNotice: true,
+    effectKey: true, statusLine: true, takeIds: true, decided: true, form: true, formNotice: true, taskDocuments: true, keyedDecisions: true,
   });
   expect(f.methods).toEqual(["a:1 tools/list"]);
-  f.server.tools = [tool("reply_in_chat", "effect_key"), tool("update_thread", "status_line"), tool("take_pending", "ids"), tool("take_deleted_chat")];
+  f.server.tools = [tool("reply_in_chat", "effect_key"), tool("update_thread", "status_line"), tool("take_pending", "ids"), tool("take_deleted_chat"), tool("add_progress_note", "decided_by")];
   expect(await new ToodoMcp({ url: "http://b:2", tokenFile }, { fetch: f.fetch }).capabilities()).toEqual({
-    effectKey: true, statusLine: true, takeIds: false, decided: false, form: false, formNotice: false,
+    effectKey: true, statusLine: true, takeIds: false, decided: false, form: false, formNotice: false, taskDocuments: false, keyedDecisions: false,
   });
 });
 
@@ -74,7 +75,7 @@ test("a URL change, an unknown-field refusal and a failed probe each make the ne
   const refused = await a.call("reply_in_chat", { body: "x", thread_id: 1, effect_key: "k" }).catch((e: unknown) => e);
   expect(refused).toBeInstanceOf(ToodoWriteFailed);
   expect(await a.capabilities()).toEqual({
-    effectKey: false, statusLine: false, takeIds: false, decided: false, form: false, formNotice: false,
+    effectKey: false, statusLine: false, takeIds: false, decided: false, form: false, formNotice: false, taskDocuments: false, keyedDecisions: false,
   });
   expect(f.methods.slice(3)).toEqual(["a:1 tools/call reply_in_chat", "a:1 tools/list"]);
 
@@ -82,12 +83,14 @@ test("a URL change, an unknown-field refusal and a failed probe each make the ne
   resetToodoCapabilities();
   f.server.fail = true;
   expect(await a.capabilities()).toEqual({
-    effectKey: false, statusLine: false, takeIds: false, decided: false, form: false, formNotice: false,
+    effectKey: false, statusLine: false, takeIds: false, decided: false, form: false, formNotice: false, taskDocuments: false, keyedDecisions: false,
   });
+  // A caller that must not mistake it for an older server gets the failure.
+  await expect(a.probeCapabilities()).rejects.toThrow("HTTP 503");
   f.server.fail = false;
   f.server.tools = NEW_TOOLS;
   expect(await a.capabilities()).toEqual({
-    effectKey: true, statusLine: true, takeIds: true, decided: true, form: true, formNotice: true,
+    effectKey: true, statusLine: true, takeIds: true, decided: true, form: true, formNotice: true, taskDocuments: true, keyedDecisions: true,
   });
-  expect(f.methods.slice(5)).toEqual(["a:1 tools/list", "a:1 tools/list"]);
+  expect(f.methods.slice(5)).toEqual(["a:1 tools/list", "a:1 tools/list", "a:1 tools/list"]);
 });

@@ -22,7 +22,7 @@ const SOURCE = "import_source";
 
 /**
  * How a column of an imported table gets its value: the expression to select, in which
- * `{w}` and `{t}` are the workspace and task ID offsets, or `null` to leave it to its
+ * `{w}`, `{t}` and `{n}` are the workspace, task and note ID offsets, or `null` to leave it to its
  * default (a new row ID, for example).
  */
 type Columns = Record<string, string | null>;
@@ -33,16 +33,17 @@ export const IMPORTED_TABLES: readonly (readonly [string, Columns])[] = [
   ["tasks", { id: "id + {t}", workspace_id: "workspace_id + {w}" }],
   ["task_dependencies", { task_id: "task_id + {t}", depends_on_id: "depends_on_id + {t}" }],
   ["task_events", { id: null, task_id: "task_id + {t}" }],
-  ["task_notes", { id: null, task_id: "task_id + {t}" }],
+  ["task_notes", { id: "id + {n}", task_id: "task_id + {t}", closed_by: "closed_by + {n}" }],
   ["task_relations", { task_id: "task_id + {t}", related_id: "related_id + {t}" }],
   ["task_criteria", { id: null, task_id: "task_id + {t}" }],
   ["task_labels", { task_id: "task_id + {t}" }],
   ["task_refs", { task_id: "task_id + {t}" }],
+  ["task_documents", { id: null, task_id: "task_id + {t}" }],
 ];
 
 /**
- * Tables that are deliberately left out, see the module comment. `task_search` is filled
- * by the triggers on the imported tables.
+ * Tables that are deliberately left out, see the module comment. `task_search` and
+ * `task_document_search` are filled by the triggers on the imported tables.
  */
 export const SKIPPED_TABLES: readonly string[] = [
   "devices",
@@ -64,6 +65,7 @@ export const SKIPPED_TABLES: readonly string[] = [
   "chat_deleted_messages",
   "chat_search",
   "task_search",
+  "task_document_search",
   "settings",
   "review_snapshots",
   "review_summaries",
@@ -84,6 +86,7 @@ function merge(db: Database): ImportSummary {
   db.run("PRAGMA defer_foreign_keys = ON");
   const w = offset(db, "workspaces");
   const t = offset(db, "tasks");
+  const n = offset(db, "task_notes");
   const count = (table: string) =>
     db.query<{ n: number }, []>(`SELECT count(*) AS n FROM ${SOURCE}.${table}`).get()?.n ?? 0;
   const summary = { workspaces: count("workspaces"), tasks: count("tasks"), taskIdOffset: t };
@@ -102,7 +105,7 @@ function merge(db: Database): ImportSummary {
         continue;
       }
       names.push(name);
-      values.push(value.replaceAll("{w}", String(w)).replaceAll("{t}", String(t)));
+      values.push(value.replaceAll("{w}", String(w)).replaceAll("{t}", String(t)).replaceAll("{n}", String(n)));
     }
     db.run(
       `INSERT INTO main.${table} (${names.join(", ")}) SELECT ${values.join(", ")} FROM ${SOURCE}.${table}${order}`,

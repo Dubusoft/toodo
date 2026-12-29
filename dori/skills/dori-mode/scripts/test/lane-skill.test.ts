@@ -54,8 +54,8 @@ const frozenGhWording = (text: string): string => text
   .replace("; request (owner input, see the owner-input rule above)", "; question (with --option choices, see the owner-decision rule above), request (owner input, see the owner-input rule above)")
   .replace(/- Git and GitHub: [^\n]*? Use every secret only through/, "- Only GH_TOKEN and GITHUB_TOKEN are in the lane environment. Use every other secret only through")
   .replace("transcript. Production deploys", "transcript. GitHub access uses GH_TOKEN directly: gh and git push https://... read it. Production deploys")
-  .replace(/, and `(\S+) toodo search <query>` that workspace's tasks\./, ", `$1 toodo search <query>` that workspace's tasks and `$1 toodo guidelines` its rules and memories.")
-  .replace("toodo get|search, and only", "toodo get|search|guidelines, and only");
+  .replace(/, and `(\S+) toodo search <query>` that workspace's tasks\.[^\n]*? (?=Progress and results)/, ", `$1 toodo search <query>` that workspace's tasks and `$1 toodo guidelines` its rules and memories. ")
+  .replace("toodo get|search|context|document, and only", "toodo get|search|guidelines, and only");
 
 /**
  * The footer without the no-change lines of a `pr` lane, the remote-effect rule, the input-text rule, the task-name

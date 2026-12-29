@@ -3,7 +3,7 @@ import { secretsSupported, SECRET_PROTO } from "./protocol.ts";
 import { secretGranter, type SecretGranterDeps } from "./secret-grant.ts";
 import { secretCommandRunner, type SecretRunnerDeps, type SecretRunResult } from "./secret-run.ts";
 import { SECRET_ANSWER_TYPE, type SecretFrame, type SecretReplyContext } from "./serve.ts";
-import { laneToodoRequest, type LaneToodoReader } from "../toodo-lane-read.ts";
+import { LANE_TOODO_OPS, laneToodoRequest, type LaneToodoReader } from "../toodo-lane-read.ts";
 
 export type LaneGranter = (key: string, names: readonly string[]) => Promise<SecretGrant>;
 export type LaneCommandRunner = (key: string, op: string) => Promise<SecretRunResult>;
@@ -36,8 +36,8 @@ export const supervisorSecretHandler = (deps: SupervisorSecretDeps) => async (la
     }
     if (frame.type === "toodo.read") {
       if (!deps.toodoReader) { refuse("RUNNER_SECRET_UNSUPPORTED", "this supervisor does not serve Toodo reads"); return; }
-      const request = laneToodoRequest(frame.body.op, frame.body.id, frame.body.query);
-      if (!request) { refuse("TOODO_LANE_BAD_REQUEST", "toodo.read needs op get [id] or search with a query"); return; }
+      const request = laneToodoRequest(frame.body.op, frame.body.id, frame.body.query, frame.body.offset);
+      if (!request) { refuse("TOODO_LANE_BAD_REQUEST", `toodo.read needs ${LANE_TOODO_OPS}`); return; }
       const result = await deps.toodoReader(key, request);
       if (!result.ok) { refuse(result.code, result.detail); return; }
       ctx.reply(type, { rid, ok: true, sealed: session.sealSecret("s2r", { ...ctx.head, type, rid }, JSON.stringify({ text: result.text, truncated: result.truncated })) });

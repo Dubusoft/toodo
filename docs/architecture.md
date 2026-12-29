@@ -65,7 +65,7 @@ A unit of work inside a workspace.
 | `id` | Stable identifier. |
 | `workspaceId` | Owning workspace. `move_task` (or the workspace picker in the task's details) moves a task, in any status, into another live workspace; everything else about the task stays, since its links and refs may cross workspaces anyway. |
 | `type` | Kind of change, one of the [task types](#task-types). |
-| `title`, `description` | What the task is for. The description is GitHub-flavored Markdown with `## Purpose` and `## Background` sections. |
+| `title`, `description` | What the task is for. |
 | `estimate` | Optional expected size: an amount greater than 0 in `hours`, `days` (24 hours), `weeks` (7 days), or `months` (30 days) of active work. Reviews compare it with the task's active time. |
 | `dueDate` | Optional calendar day (`YYYY-MM-DD`) the task should be done by. It's met when the task is completed before the end of that day in local time. |
 | `labels` | Free text such as a project or goal; each trimmed, at most 40 characters, without commas, at most 20 per task. |
@@ -77,9 +77,18 @@ A unit of work inside a workspace.
 | `issue` | A linked GitHub issue that a task may carry. Toodo doesn't create issues; record an issue as a ref. |
 | `refs` | Where the work is tracked or discussed; see [Refs](#refs). |
 | `notes` | Progress, blocker, and decision notes; see [Notes](#notes). |
-| `completionNote` | What was written about the outcome of a `done` task. For a `not_adopted` task it's the required conclusion: why the work isn't adopted. |
+| `completionNote` | The conclusion of a `done` task; required for a `not_adopted` one. |
 | `criteria` | Completion criteria; see [Completion Criteria](#completion-criteria). |
 | `timeline` | Status history; see [Task Timeline](#task-timeline). |
+
+What belongs in each field, and what doesn't, is defined once, in
+[`server/src/mcp/shared/fields.md`](../server/src/mcp/shared/fields.md), which every agent reads.
+
+Long texts such as reports are **documents** (table `task_documents`, one per task, name, and
+source such as `lane:<key>`; `source` is empty when there is none). `put_task_document`
+writes one: a changed body replaces the old one and raises `revision`, the same body changes nothing. A task holds at most
+20, each up to 256 KiB. They aren't part of a task in lists: `get_task` names them, and
+`get_task_document` reads one in parts.
 
 Tasks completed before the tracker-only model may also carry a pull request snapshot and
 commit records. Those are kept read-only for past reviews; nothing new is recorded in
@@ -137,15 +146,24 @@ shown as a link. Toodo stores refs without interpreting them.
 Notes are timestamped Markdown entries on a task (table `task_notes`) that don't change
 its status. There are three kinds:
 
-| Kind | Added with | Use for |
-| --- | --- | --- |
-| `progress` | `add_progress_note` | What was done or found along the way. |
-| `decision` | `add_progress_note` with `kind: "decision"` | A choice made and why. |
-| `blocker` | `report_blocker` | What stops the work. |
+| Kind | Added with |
+| --- | --- |
+| `progress` | `add_progress_note` |
+| `decision` | `add_progress_note` with `kind: "decision"` |
+| `blocker` | `report_blocker` |
 
-Decisions are the task's work memory. `get_task` returns them with the other notes and
-the review report lists them, so a later task (found with
-`search_tasks` and read with `get_task`) can see what was decided and why without going
+Each note keeps who wrote it (`author`: `agent` over MCP, `user` in the web app, `toodo` for
+the notes the server words itself, `null` when it is older than authors) and whether it still
+stands (`closedAt`, with `closedNote` saying why). A decision closes when another one replaces
+it (`supersedes`, kept as `closedBy`) or `close_note` withdraws it. A blocker closes with
+`close_note`, when its task starts, resumes, or is done, and, for the server's own blocker on
+unfinished prerequisites, once none is left. `decidedBy` says whether the owner or an agent took
+a decision. A note sent with an `effect_key` is stored once per key in its task, so a retry adds
+nothing.
+
+Decisions are the task's work memory. `get_task` returns them with the other notes,
+`get_task_context` those in force, and the review report lists them, so a later task (found
+with `search_tasks` and read with `get_task_context`) can see what was decided and why without going
 back to chat logs or pull requests.
 
 ### Completion Criteria
@@ -356,8 +374,8 @@ of the records it was written from.
   they come first, under "Summary". A report narrowed to a label, or in another time zone
   than the review's, has none, and the CSV never does.
 - The Markdown report lists each task once, under its outcome, with its workspace, the
-  day of the outcome, its completion note, its refs, and the notes left in the period. A
-  started task also shows its active time (`in_progress` or `in_review`) against its
+  day of the outcome, its conclusion (the first sentence of its completion note), its refs, and the
+  notes left in the period. A started task also shows its active time (`in_progress` or `in_review`) against its
   waiting time (back in `planned` after its first start: paused, blocked by a
   prerequisite, or reopened, until it was started again), and each wait in the period
   with the reason its event recorded; time still under way counts until now. The CSV
@@ -408,7 +426,8 @@ of the records it was written from.
   milestones (or without status history, for active time) is left out of that median.
 - The Markdown report also counts the completed tasks by task type and by workspace, and
   those of each month in a period over several calendar months. It says how many were
-  concluded without adopting them, marks those "not adopted", and lists their conclusion.
+  concluded without adopting them, marks those "not adopted", and lists the first
+  sentence of their conclusion.
 - When reviewed tasks have estimates or due dates, "Time and plan" and the Markdown report
   compare the plan with what happened: the summed estimates of the completed tasks against
   their summed active time, how many completed tasks met their due date, and the late tasks:
@@ -418,12 +437,14 @@ of the records it was written from.
   late tasks in a "Late" section.
 - A year review adds a "Year in review" section, also in its Markdown report, from the
   tasks completed in the year: every completed `rnd` task with whether it was adopted and
-  its conclusion, and the three tasks whose active time overran their estimate the most.
+  the first sentence of its conclusion, and the three tasks whose active time overran
+  their estimate the most.
   For years with historic pull request snapshots it also sums them.
 - The review can be copied as Markdown, or saved as a Markdown or CSV file (one row per
   task with its milestones as local times, its resolution, its active hours so far, its
   estimate and unit, its due date and whether it was met (`On time`, `Late`, `Overdue`,
-  or `Not due yet`), and its completion note; UTF-8 with a byte order mark; a text cell
+  or `Not due yet`), its completion note, and its conclusion, the first
+  sentence of that note; UTF-8 with a byte order mark; a text cell
   that starts with `=`, `+`, `-`, `@`, a tab, or a carriage return gets a leading `'` so
   spreadsheet apps don't evaluate it as a formula, while numbers stay as they are). The server
   renders the reports with the `review_report` command, in the review time zone unless
@@ -507,10 +528,12 @@ An agent can write a short summary of a period with the MCP tool `save_review_su
     hex encoded, created once in `mcp-token` in the server's data directory. rmcp also
     rejects non-loopback `Host` headers against DNS rebinding.
   - Tools: `read_toodo_skill`, `list_workspaces`, `create_workspace`, `update_workspace`,
-    `archive_workspace`, `list_tasks`, `search_tasks`, `get_task`, `add_related`,
+    `archive_workspace`, `list_tasks`, `search_tasks`, `get_task`,
+    `get_task_context`, `get_task_document`,
+    `put_task_document`, `attach_to_task`, `add_related`,
     `remove_related`, `current_task`, `create_task`, `create_plan`, `check_criterion`,
     `add_criterion`, `remove_criterion`, `update_task`, `move_task`, `add_dependency`,
-    `remove_dependency`, `add_progress_note`, `report_blocker`, `pause_task`,
+    `remove_dependency`, `add_progress_note`, `report_blocker`, `close_note`, `pause_task`,
     `resume_task`, `delete_task`, `delete_done_tasks`, `reopen_task`, `start_task`,
     `complete_task`, `conclude_task`, `review_report`, `get_review_summary`, and
     `save_review_summary`. They reuse the storage rules, so cycles are rejected.
@@ -525,26 +548,44 @@ An agent can write a short summary of a period with the MCP tool `save_review_su
   - `delete_task`, `delete_done_tasks`, `reopen_task`, and `archive_workspace` change
     nothing unless called with `confirm: true`; without it the reply says what the change would do.
   - `search_tasks` finds tasks of all workspaces (or one, or one status) by words in their
-    title, description, completion note, notes, and refs; tasks containing every word come first, then
-    (when fewer than the limit do) tasks containing at least half of the words, those with
-    more words first, and
-    results come best match first with their `depends_on`, `dependents`, and `related`
-    IDs. A task number alone (`431` or `#431`) puts that task first. Each result has an
-    `excerpt` of up to 200 characters (`tools/excerpt.ts`): the start of its completion note,
-    else the part of a note or the description that matches, else the start of its newest
-    note or description. The reply, `{ "tasks", "omitted" }`, is at most 20,000 characters;
-    `omitted` lists the IDs of the tasks that did not fit. `get_task` returns
-    one task with its whole history and its linked tasks. Search runs on `task_search`,
+    title, conclusion (completion note), decisions, description, criteria with their evidence,
+    notes, refs, and documents, or only in the `fields` named. `decisions` are those in force;
+    withdrawn and replaced ones and the server's own notes are in `notes`. Tasks with every
+    word in their own text besides the criteria come first. When fewer than the limit do,
+    tasks with some of the words follow: first those with most of the words in that text, two
+    thirds of them in the title, or all of them together with their criteria and documents,
+    then by score. Rarer words count more, words in the title most, those that only a
+    document has half, and those only in the criteria least. A Korean word also matches without its ending and, next to other words, by
+    its first two syllables, both for less than the word as written. The best 50 of these
+    tasks are ranked again: words within 100 characters of each other, or in the title, raise
+    a score up to twofold. Results come best match first with their `depends_on`,
+    `dependents`, and `related` IDs. A task number alone (`431` or `#431`) puts that task
+    first.
+  - Each result has an `excerpt` of up to 200 characters (`tools/excerpt.ts`): the start of its
+    completion note, else the part of a note or the description that matches, else the start of
+    its newest note or description. `match` is the passage, up to 120 characters, that has words
+    the title and the excerpt do not show, with `from` naming its text; the best results get
+    theirs first, and those that would take the reply past 6,000 characters get null, unless the
+    search names `fields`. When a document has words of the query that the task's own text lacks,
+    `document` gives its `id`, `name`, and the matching passage as `text`; otherwise it is null.
+    The reply, `{ "tasks", "omitted" }`, is at most 20,000 characters; `omitted` lists the IDs of
+    the tasks that did not fit. `get_task` returns
+    one task with its whole history and its linked tasks, and `get_task_context`
+    (`server/src/commands/task-context.ts`) what still holds of it within a length the caller
+    sets. Search runs on `task_search`,
     an FTS5 table with the trigram tokenizer, ranked by bm25 with the title weighted
-    highest; words shorter than three characters are matched with `LIKE`.
+    highest, and on `task_document_search`, the same for the documents. A word shorter than
+    three characters is looked up as the trigrams that start with it, which the `_vocabulary`
+    tables of both list; the indexed texts end with two line breaks so that a word at their end
+    has such a trigram.
   - Tool failures come back as tool errors with the error's kind, code, and message as
     structured content `{ "error": { "kind", "code", "message" } }`; unknown arguments
     are rejected, naming the ones the tool accepts.
   - The `initialize` instructions and the `toodo` skill (`toodo-skill.md`) share rules
     kept once in `server/src/mcp/shared/` and filled in where a template says
-    `{{name}}`; see [agents.md](agents.md). They tell agents to search before planning,
-    record decisions and blockers as they work, and use `add_dependency` only for real
-    prerequisites. Toodo never prompts agents itself.
+    `{{name}}`; see [agents.md](agents.md). They tell agents what each field holds, to search
+    before planning, to read `get_task_context` before relying on a task, and to record decisions
+    and blockers as they work. Toodo never prompts agents itself.
   - The coding agents card under Settings > External AI connections copies the Claude Code and
     Codex commands or an MCP client config with the URL and token (`mcp_server_info`), tests that the server accepts that
     token, and shows the last request `/mcp` turned away with its reason; Settings >
@@ -560,11 +601,18 @@ An agent can write a short summary of a period with the MCP tool `save_review_su
 - **Web Push** (`server/src/push/`): notifications to subscribed browsers.
 - **Storage**: SQLite database `toodo.sqlite3` in the server's data directory
   (`TOODO_DATA_DIR`) for workspaces, tasks, dependencies, related links, notes,
-  criteria, status history, reviews, and the historic records
+  criteria, documents, status history, reviews, and the historic records
   (`server/src/storage/`).
   - The schema is versioned with `PRAGMA user_version` and migrated forward on startup;
     a database from a newer Toodo version is refused rather than modified. Migrations
     are only appended, never edited once released.
+  - Before it migrates an existing database, the server writes a backup of it,
+    `toodo-pre-migration-v<version>-<time>.sqlite3`, and does not start when it can't; see
+    [server.md](server.md) for the ones it keeps.
+  - The search index `task_search` has the columns `title`, `conclusion` (the completion note),
+    `decisions` (those in force that the server did not write), `description`, `criteria` (with
+    their evidence), `notes` (all other notes), and `refs`; `task_document_search` has the name and
+    body of each document. Triggers keep both in step with their tables.
   - Workspace and task IDs are never reused after a delete.
   - Writes that touch the task DAG run in one transaction: new edges are validated
     against the DAG rules, and starting a task checks in the same transaction that all
@@ -690,6 +738,23 @@ version the Android `versionName` uses. To run the
 script on a Mac, export the same variables plus `BUILD_NUMBER` (greater than any earlier upload)
 and `UPLOAD=0` to export only the signed `.ipa`, or `UPLOAD=1` to upload it. Output goes to
 `mobile/ios/build/`. The upload fails until the app's App Store Connect record exists.
+
+## Search Benchmark
+
+`bun scripts/search-eval.ts --db <file> --questions <file.json> [--json <out>] [--time]`
+measures how well `search_tasks` finds known tasks, before and after a change to search.
+It copies the database to a temporary directory, never writing the given file, migrates the
+copy to the checkout's schema, and calls the MCP tool's own search with the default limit.
+
+A question file is a JSON array of `{ "id", "kind", "query", "expect" }`, where `expect`
+lists the IDs of the tasks that answer the query, plus optionally `fields`, passed to the
+tool as is (`scripts/search-eval.example.json`). For each kind it prints the questions,
+those with an expected task in the top 5 and top 10, those without any result, and the
+median and maximum characters of the reply's JSON. `--json` also writes each question's
+best rank, the rank of each expected task (null outside the top 10), the first 10 result
+IDs, and the reply length. The same database and questions give the same output on every
+run. `--time` prints each query's median time over 5 repeats after a warm-up, apart from
+that output. The logic is in `server/src/search-eval/`.
 
 ## Decisions
 

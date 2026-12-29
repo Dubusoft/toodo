@@ -76,8 +76,11 @@ function criterion(c: Criterion): B.Criterion {
   };
 }
 
-function note(n: TaskNote): B.TaskNote {
-  return { kind: n.kind, body: n.body, at: n.at };
+export function taskNote(n: TaskNote): Required<B.TaskNote> {
+  return {
+    id: n.id, kind: n.kind, body: n.body, at: n.at, author: n.author, decidedBy: n.decidedBy,
+    closedAt: n.closedAt, closedBy: n.closedBy, closedNote: n.closedNote,
+  };
 }
 
 export function task(t: Task): B.Task {
@@ -102,7 +105,7 @@ export function task(t: Task): B.Task {
       reason: event.reason,
     })),
     milestones: milestones(t.timeline),
-    notes: t.notes.map(note),
+    notes: t.notes.map(taskNote),
     criteria: t.criteria.map(criterion),
     wait: t.wait === null ? null : { until: t.wait.until, status: t.wait.status },
     autopilot: t.autopilotAt !== null,

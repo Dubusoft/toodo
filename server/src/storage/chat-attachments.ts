@@ -82,12 +82,12 @@ function take(
   column: "message_id" | "task_id",
   id: number,
 ): void {
-  const free = db.run(
+  // RETURNING tells whether the row changed, which Bun's `changes` may misreport after a trigger.
+  const taken = db.query<{ id: number }, [number, number, string]>(
     `UPDATE chat_attachments SET ${column} = ?2
-     WHERE id = ?1 AND message_id IS NULL AND task_id IS NULL AND uploader = ?3`,
-    [attachment, id, chatAuthorAsStr(author)],
-  ).changes;
-  if (free === 0) {
+     WHERE id = ?1 AND message_id IS NULL AND task_id IS NULL AND uploader = ?3 RETURNING id`,
+  ).get(attachment, id, chatAuthorAsStr(author));
+  if (taken === null) {
     const exists = db
       .query<{ 1: number }, [number]>("SELECT 1 FROM chat_attachments WHERE id = ?1")
       .get(attachment);

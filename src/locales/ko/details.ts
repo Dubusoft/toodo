@@ -91,10 +91,19 @@ export const details: Partial<Messages["details"]> = {
     decision: "결정",
   },
   notes: {
-    latest: (id: number) => `#${id} 최신 메모`,
     ofTask: (id: number) => `#${id} 메모`,
-    more: (n: number) => `외 ${n}개`,
     count: (n: number) => `메모 (${n}개)`,
+    ended: (blockers: number, decisions: number) =>
+      decisions === 0
+        ? `해결된 차단 요인 (${blockers}개)`
+        : blockers === 0
+          ? `이전 결정 (${decisions}개)`
+          : `해결된 차단 요인과 이전 결정 (${blockers + decisions}개)`,
+    endedOf: (id: number) => `#${id}의 해결된 차단 요인과 이전 결정`,
+    resolved: "{when} 해결됨",
+    withdrawn: "{when} 철회됨",
+    superseded: "{when} 대체됨",
+    supersededBy: "{when} 새 결정으로 대체됨: “{decision}”",
   },
   fields: {
     reasons: (id: number) => `#${id} 상태 변경 사유`,
@@ -110,6 +119,7 @@ export const details: Partial<Messages["details"]> = {
     refs: "관련 링크",
     technical: "기술 정보",
     timeline: "타임라인",
+    conclusion: "결론",
     addRelatedHint: "관련 태스크 추가...",
     related: "참고용",
     relatedHint: "이 태스크를 기다리지도 막지도 않음",
@@ -137,6 +147,16 @@ export const details: Partial<Messages["details"]> = {
     download: (name: string) => `${name} 다운로드`,
     removeFile: (name: string) => `${name} 삭제`,
     remove: "삭제",
+  },
+  documents: {
+    count: (n: number) => `문서 (${n}개)`,
+    ofTask: (id: number) => `#${id} 문서`,
+    length: (n: number) => `${n.toLocaleString("ko-KR")}자`,
+    fromFile: "첨부 파일 사본",
+    loading: "문서를 불러오는 중...",
+    loadingRest: (percent: number) => `문서의 나머지를 불러오는 중... (${percent}%)`,
+    failed: (error: string) => `문서를 읽지 못했습니다: ${error}`,
+    restFailed: (error: string) => `문서의 나머지를 읽지 못했습니다: ${error}`,
   },
   sheet: {
     title: "태스크 상세",

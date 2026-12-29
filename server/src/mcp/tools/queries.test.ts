@@ -1,13 +1,15 @@
 import { expect, test } from "bun:test";
+import { parseNewCriterion } from "../../domain/criteria.ts";
 import { taskId } from "../../domain/model.ts";
 import { workspace } from "../../storage/storage-fixtures.ts";
 import { createTask } from "./create.ts";
 import { addNote } from "./edits.ts";
-import { EXCERPT_CHARS } from "./excerpt.ts";
+import { EXCERPT_CHARS, MATCH_CHARS } from "./excerpt.ts";
 import {
   addRelated,
   currentTask,
   listTasks,
+  MATCHES_REPLY_CHARS,
   removeRelated,
   SEARCH_REPLY_CHARS,
   searchTasks,
@@ -287,12 +289,119 @@ test("A search hit shows the task's conclusion, else the text that matched, else
   expect(excerptOf("redis")).toEqual({ from: "completionNote", text: "Not needed: reads are fast enough" });
 });
 
+test("A search hit's excerpt leaves out the task's title repeated at its start", () => {
+  const { storage, ws } = storageWithWorkspace();
+  const create = createTaskIn(storage, ws.id);
+  const excerptOf = (query: string) => searchTasks(storage, R.searchTasks({ query })).tasks[0]?.excerpt;
+  const { id } = create("Cache `reads` layer");
+  const note = (body: string) => storage.addTaskNote(taskId(id), "progress", body);
+
+  note("## Cache reads layer (#12): Measured the hit rate");
+  expect(excerptOf("cache")).toEqual({ from: "progress", text: "Measured the hit rate" });
+  // A note that only repeats the title gives way to the next text.
+  note("**Cache reads layer** #12.");
+  expect(excerptOf("cache")).toEqual({ from: "progress", text: "Measured the hit rate" });
+  // A longer word that begins like the title is not a repetition of it.
+  note("Cache reads layers are slow");
+  expect(excerptOf("cache")?.text).toBe("Cache reads layers are slow");
+  note(`${"a ".repeat(100)}Cache reads layer: ${"b".repeat(30)} chose Redis ${"c ".repeat(200)}`);
+  expect(excerptOf("chose redis")?.text).toMatch(/^…b{30} chose Redis [c ]+…$/);
+
+  storage.setTaskStatus(taskId(id), "in_progress");
+  storage.concludeTask(taskId(id), "#7 Cache reads layer — Cache reads layer: merged.", null);
+  expect(excerptOf("cache")).toEqual({ from: "completionNote", text: "merged." });
+});
+
+test("A search hit shows where its other words matched, in the searched fields only", () => {
+  const { storage, ws } = storageWithWorkspace();
+  const id = taskId(createTaskIn(storage, ws.id)("Cache layer").id);
+  const matchOf = (query: string, fields: string[] | null = null) =>
+    searchTasks(storage, R.searchTasks({ query, fields })).tasks[0]?.match;
+  storage.writeTaskNote(id, { kind: "decision", body: "Redis over Memcached", author: "agent", decidedBy: "agent" });
+  storage.addTaskNote(id, "progress", `${"x ".repeat(200)}measured eviction ${"y ".repeat(200)}`);
+  storage.setCriteria(id, [{ id: null, criterion: parseNewCriterion("Survives a restart", "manual", null) }]);
+  storage.setTaskStatus(id, "in_progress");
+  storage.concludeTask(id, "Reads are fast enough", null);
+
+  expect(matchOf("cache reads fast")).toBeNull();
+  expect(matchOf("cache redis")).toEqual({ from: "decision", text: "Redis over Memcached" });
+  expect(matchOf("restart")).toEqual({ from: "criterion", text: "Survives a restart" });
+  const eviction = matchOf("eviction");
+  expect(eviction?.from).toBe("progress");
+  expect(eviction?.text).toMatch(/^…[x ]+measured eviction [y ]+…$/);
+  expect(eviction?.text.length).toBeLessThanOrEqual(MATCH_CHARS + 2);
+  expect(matchOf("fast", ["conclusion"])).toBeNull();
+  storage.updateTask({ ...storage.getTask(id)!, title: "Redis cache" });
+  // The title shows the word, but it is not what was searched.
+  expect(matchOf("redis", ["decisions"])).toEqual({ from: "decision", text: "Redis over Memcached" });
+});
+
+test("Matches are shown for the best hits while the reply stays short, and for all when fields are named", () => {
+  const { storage, ws } = storageWithWorkspace();
+  const create = createTaskIn(storage, ws.id);
+  for (let n = 0; n < 10; n++) {
+    const id = taskId(create(`Task ${n}`).id);
+    storage.addTaskNote(id, "progress", `ledger ${"text ".repeat(40)}`);
+    storage.concludeTask(id, "Done ".repeat(60), null);
+  }
+  const reply = searchTasks(storage, R.searchTasks({ query: "ledger" }));
+  const shown = reply.tasks.map((hit) => hit.match !== null);
+  expect(shown).toHaveLength(10);
+  expect(shown).toEqual(shown.toSorted((a, b) => Number(b) - Number(a)));
+  expect([shown[0], shown[9]]).toEqual([true, false]);
+  expect(JSON.stringify(reply).length).toBeLessThanOrEqual(MATCHES_REPLY_CHARS);
+  const narrowed = searchTasks(storage, R.searchTasks({ query: "ledger", fields: ["notes"] })).tasks;
+  expect(narrowed.every((hit) => hit.match?.from === "progress")).toBe(true);
+});
+
+test("Fields must be known and not empty", () => {
+  const { storage } = storageWithWorkspace();
+  const request = (fields: string[]) => () => searchTasks(storage, R.searchTasks({ query: "cache", fields }));
+  expect(request(["conclusions"])).toThrow(
+    /unknown variant `conclusions`, expected one of `title`, `conclusion`, .*`documents`/,
+  );
+  expect(toolFailure(request([])).message).toBe("fields must name a field; leave it out to search every field");
+});
+
+test("A search hit names the document that has the words its own text lacks, with the passage", () => {
+  const { storage, ws } = storageWithWorkspace();
+  const { id } = createTaskIn(storage, ws.id)("Cache layer");
+  const put = (name: string, body: string) => storage.putDocument(taskId(id), { name, source: "", body })[0].id;
+  const documentOf = (query: string) => searchTasks(storage, R.searchTasks({ query })).tasks[0]?.document;
+  storage.addTaskNote(taskId(id), "progress", "Measured the hit rate");
+  const report = put("report",
+    `# Cache layer\n\nLatency first. ${"x ".repeat(300)}\nEviction\nraises latency ${"y ".repeat(300)}`);
+  const found = documentOf("cache latency eviction");
+  expect(found).toMatchObject({ id: report, name: "report" });
+  expect(found?.text).toMatch(/^…(x )+Eviction raises latency (y )+y?…$/);
+  expect(found?.text.length).toBeLessThanOrEqual(EXCERPT_CHARS + 2);
+  expect(documentOf("latency")?.text).toStartWith("Latency first. x");
+  expect(documentOf("cache")).toBeNull();
+  const named = put("Benchmarks", "Numbers of June");
+  expect(documentOf("benchmarks")).toEqual({ id: named, name: "Benchmarks", text: "Numbers of June" });
+});
+
+test("A search hit shows only the lane and pull request refs, and ten tasks unless more are asked for", () => {
+  const { storage, ws } = storageWithWorkspace();
+  const create = createTaskIn(storage, ws.id);
+  const ids = Array.from({ length: 12 }, () => create("Ledger").id);
+  const refs = ["lane:ledger", "branch:feat/ledger", "pr:https://example.com/pull/1", "worktree:/tmp/ledger"];
+  storage.setTaskRefs(taskId(ids[11]), refs);
+  const search = (limit: number | null) => searchTasks(storage, R.searchTasks({ query: "ledger", limit })).tasks;
+
+  expect(search(null)).toHaveLength(10);
+  expect(search(12)).toHaveLength(12);
+  const hit = search(12).find((found) => found.id === ids[11]);
+  expect(hit?.refs).toEqual(["lane:ledger", "pr:https://example.com/pull/1"]);
+  expect(taskDetails(storage, ids[11]).task.refs).toEqual(refs);
+});
+
 test("A search reply stays within its length and lists the tasks that did not fit", () => {
   const { storage, ws } = storageWithWorkspace();
   const create = createTaskIn(storage, ws.id);
   const ids = Array.from({ length: 30 }, (_, n) => {
     const { id } = create("Wide");
-    storage.setTaskRefs(taskId(id), Array.from({ length: 4 }, (_, ref) => `${10 + n}-${ref}-${"x".repeat(400)}`));
+    storage.setTaskRefs(taskId(id), Array.from({ length: 4 }, (_, ref) => `lane:${10 + n}-${ref}-${"x".repeat(400)}`));
     return id;
   });
   const { tasks, omitted } = searchTasks(storage, R.searchTasks({ query: "wide", limit: 100 }));

@@ -383,6 +383,18 @@ const answering = (replies: (object | undefined)[], requests: object[]): Connect
 
 const STOPPING = { ok: false, code: "RUNNER_STOPPING", detail: "the runner is stopping; send the request again" };
 
+test("a runner older than context and document refuses them with the read that works; other refusals stay as sent", async () => {
+  const old = { ok: false, code: "RUNNER_LANE_BAD_REQUEST", detail: "toodo is read-only: op get [id] or search with a query" };
+  for (const args of [["context"], ["document", "5"]]) {
+    const o = io();
+    expect(await laneCliMain(["toodo", ...args], { env, connect: answering([old], []), ...o.deps })).toBe(1);
+    expect(o.err).toEqual([`RUNNER_OUTDATED the runner of this lane is older than this dori and does not serve toodo ${args[0]}; read the task with dori toodo get <task id> until the runner restarts on the installed version`]);
+  }
+  const o = io();
+  expect(await laneCliMain(["toodo", "get"], { env, connect: answering([old], []), ...o.deps })).toBe(1);
+  expect(o.err).toEqual([`${old.code} ${old.detail}`]);
+});
+
 test.each([
   ["report ack", ["report", "ack", "m-1"], { ok: true }],
   ["lane status", ["lane", "status"], { ok: true, status: "working" }],

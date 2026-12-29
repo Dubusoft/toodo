@@ -81,6 +81,22 @@ test("Searching finds a finished task by a word of its title", () => {
   expect(searchTasks(storage, "legacy exporter", 1)).toEqual([old.id]);
 });
 
+test("Searching one workspace leaves out the others before the limit", () => {
+  const [storage, , ws] = storageWithTask();
+  const own = storage.createTask({ ...newTask(ws, "Tidy up"), description: "once the ledger export is done" });
+  const other = workspace(storage, "other");
+  for (let i = 0; i < 25; i++) storage.createTask(newTask(other, "Ledger export"));
+  expect(searchTasks(storage, "ledger export", 5)).not.toContain(own.id);
+  expect(searchTasks(storage, "ledger export", 5, ws.id)).toEqual([own.id]);
+});
+
+test("Searching finds a task by a word that only its document has", () => {
+  const [storage, original] = storageWithTask();
+  expect(searchTasks(storage, "eviction", null)).toEqual([]);
+  storage.putDocument(original.id, { name: "report", source: "lane:cache", body: "Eviction by age wins" });
+  expect(searchTasks(storage, "eviction", null)).toEqual([original.id]);
+});
+
 test("Searching with a blank query finds nothing", () => {
   const [storage] = storageWithTask();
   expect(searchTasks(storage, "   ", null)).toEqual([]);

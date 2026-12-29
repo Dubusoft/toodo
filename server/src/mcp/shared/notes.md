@@ -1,0 +1,1 @@
+Record notes as you work: add_progress_note with kind progress or decision, and report_blocker. When a decision changes, add the new one with supersedes naming the old one's id. close_note withdraws a decision that no longer holds or resolves a blocker.

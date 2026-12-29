@@ -62,15 +62,19 @@ type Rpc = { id: unknown; method: string; params?: { name?: string; arguments?: 
 /**
  * A fake toodo-server for task 12 (thread 7): `tools/list` advertises effect keys unless `effectKey` is false,
  * `reply_in_chat` records each post (or fails with HTTP 503 when `replyFails`), uploads are numbered in order (an
- * upload named in `tooLarge` is refused 413), and the task lists `attachments` until attach_to_task adds more.
+ * upload named in `tooLarge` is refused 413), and the task lists `attachments` until attach_to_task adds more. With
+ * `documents` it has put_task_document, which records each call in `puts` and keeps one body per name and source;
+ * `"refused"` refuses every one.
  */
-const fakeToodo = (dir: string, opts: { readonly effectKey?: boolean; readonly replyFails?: boolean; readonly attachments?: unknown[]; readonly tooLarge?: string } = {}) => {
+const fakeToodo = (dir: string, opts: { readonly effectKey?: boolean; readonly replyFails?: boolean; readonly attachments?: unknown[]; readonly tooLarge?: string; readonly documents?: true | "refused" } = {}) => {
   const tokenFile = join(dir, "mcp-token");
   writeFileSync(tokenFile, "mcp-1\n");
   const posts: Record<string, unknown>[] = [];
   const uploads: string[] = [];
   const sizes: number[] = [];
   const attached: unknown[] = [];
+  const puts: Record<string, unknown>[] = [];
+  const documents = new Map<string, unknown>();
   const attachments = [...(opts.attachments ?? [])];
   const tool = (name: string, ...args: string[]) => ({ name, inputSchema: { type: "object", properties: Object.fromEntries(args.map((a) => [a, {}])) } });
   const answer = (id: unknown, result: unknown) => Response.json({ jsonrpc: "2.0", id, result: { content: [{ type: "text", text: JSON.stringify(result) }] } });
@@ -87,7 +91,7 @@ const fakeToodo = (dir: string, opts: { readonly effectKey?: boolean; readonly r
     const rpc = await req.json() as Rpc;
     if (rpc.method === "tools/list") {
       const reply = opts.effectKey === false ? tool("reply_in_chat", "thread_id", "body") : tool("reply_in_chat", "thread_id", "body", "effect_key");
-      return Response.json({ jsonrpc: "2.0", id: rpc.id, result: { tools: [reply] } });
+      return Response.json({ jsonrpc: "2.0", id: rpc.id, result: { tools: [reply, ...(opts.documents ? [tool("put_task_document", "task_id")] : [])] } });
     }
     const args = rpc.params?.arguments ?? {};
     switch (rpc.params?.name) {
@@ -97,6 +101,11 @@ const fakeToodo = (dir: string, opts: { readonly effectKey?: boolean; readonly r
         posts.push(args);
         return answer(rpc.id, { id: 31, channelId: 1, threadId: args.thread_id, author: "agent", body: args.body, attachments: [] });
       case "get_task": return answer(rpc.id, { task: { id: 12 }, attachments });
+      case "put_task_document":
+        puts.push(args);
+        if (opts.documents !== true) return Response.json({ jsonrpc: "2.0", id: rpc.id, result: { isError: true, content: [{ type: "text", text: "Rejected: task 12 has 20 documents" }] } });
+        documents.set(`${args.name} ${args.source}`, args.body);
+        return answer(rpc.id, { document: {}, changed: true });
       case "attach_to_task": {
         attached.push(args);
         const ids = Array.isArray(args.attachments) ? args.attachments : [];
@@ -108,7 +117,7 @@ const fakeToodo = (dir: string, opts: { readonly effectKey?: boolean; readonly r
     }
   } });
   cleanups.push(() => { server.stop(true); });
-  return { toodoWriter: { url: server.url.href, tokenFile }, posts, uploads, attached };
+  return { toodoWriter: { url: server.url.href, tokenFile }, posts, uploads, attached, puts, documents };
 };
 
 /** The supervisor's poster over a fresh state dir holding `lane`, talking to `toodo`, in Korean. */
@@ -217,4 +226,51 @@ test("attaching a lane's outputs again, as a merge or not-adopted close does aft
   writeFileSync(join(out, "report.md"), "# report, revised");
   expect(await attachLaneOutput(deps, lane)).toBe(true);
   expect(toodo.attached).toEqual([{ task_id: 12, attachments: [1, 2, 3] }, { task_id: 12, attachments: [4] }]);
+});
+
+/** A lane's output directory with `files`, and what attaching it to the task on `toodo` needs. */
+const outputsFor = (files: Record<string, string>, opts: Parameters<typeof fakeToodo>[1]) => {
+  const state = withState();
+  cleanups.push(state.done);
+  const stateDir = join(state.dir, "state"), out = join(state.dir, "research", lane.key);
+  mkdirSync(stateDir);
+  mkdirSync(out, { recursive: true });
+  for (const [name, text] of Object.entries(files)) writeFileSync(join(out, name), text);
+  const toodo = fakeToodo(state.dir, opts);
+  return { out, toodo, deps: depsFor(newWorld(), fakeClock(T0), stateDir, { toodoWriter: toodo.toodoWriter }) };
+};
+const runOf = (id: string): Lane => ({ ...lane, fileRun: { id, requiredReport: false } });
+
+test("a lane's reports are stored as documents of its task, one per lane run, and are still attached", async () => {
+  const { out, toodo, deps } = outputsFor({ "report.md": "# report", "not-adopted.md": "# none", "notes.md": "# notes" }, { documents: true });
+  expect(await attachLaneOutput(deps, runOf("run-1"))).toBe(true);
+  expect(toodo.puts).toEqual([
+    { task_id: 12, name: "not-adopted.md", source: "lane:ap-12-1:run-1", body: "# none" },
+    { task_id: 12, name: "report.md", source: "lane:ap-12-1:run-1", body: "# report" },
+  ]);
+  expect(toodo.uploads.toSorted()).toEqual(["not-adopted.md", "report.md"]);
+  // The close attaches again what the auto report did: the same documents, no attachment.
+  await attachLaneOutput(deps, runOf("run-1"));
+  expect(toodo.documents.size).toBe(2);
+  expect(toodo.uploads).toHaveLength(2);
+  writeFileSync(join(out, "report.md"), "# second");
+  await attachLaneOutput(deps, runOf("run-2"));
+  expect(toodo.documents.get("report.md lane:ap-12-1:run-1")).toBe("# report");
+  expect(toodo.documents.get("report.md lane:ap-12-1:run-2")).toBe("# second");
+});
+
+test("a server without documents gets only the attachments, and a refused document costs nothing else", async () => {
+  for (const documents of [undefined, "refused"] as const) {
+    const { toodo, deps } = outputsFor({ "report.md": "# report" }, documents ? { documents } : {});
+    expect(await attachLaneOutput(deps, lane)).toBe(true);
+    expect(toodo.puts).toHaveLength(documents ? 1 : 0);
+    expect(toodo.attached).toEqual([{ task_id: 12, attachments: [1] }]);
+  }
+});
+
+test("a report that holds a secret or is too long is not sent as a document", async () => {
+  const { toodo, deps } = outputsFor({ "report.md": `token ghp_${"a1B2".repeat(9)}`, "not-adopted.md": "x".repeat(256 * 1024 + 1) }, { documents: true });
+  await attachLaneOutput(deps, lane);
+  expect(toodo.puts).toEqual([]);
+  expect(toodo.uploads).toEqual(["not-adopted.md"]);
 });

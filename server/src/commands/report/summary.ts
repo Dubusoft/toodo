@@ -2,6 +2,7 @@
 
 import { displayFloat } from "../../domain/rust.ts";
 import type { PullRequestSnapshot, ReviewEntry, ReviewOutcome, ReviewSummary, Task } from "../../../../src/lib/api.ts";
+import { conclusion } from "./conclusion.ts";
 import {
   activeSeconds,
   countBy,
@@ -10,7 +11,6 @@ import {
   formatDuration,
   formatStat,
   median,
-  nonEmpty,
   oneLine,
   outcomeLabel,
   plural,
@@ -135,9 +135,9 @@ export function yearInReviewLines(report: Report, lines: string[]): void {
   if (research.length > 0) {
     lines.push("- Research conclusions:");
     for (const { task } of research) {
-      const note = nonEmpty(task.completionNote);
-      const conclusion = note === null ? "" : `: ${oneLine(note)}`;
-      lines.push(`  - ${task.title} (${task.resolution === "not_adopted" ? "not adopted" : "adopted"})${conclusion}`);
+      const concluded = conclusion(task);
+      const adopted = task.resolution === "not_adopted" ? "not adopted" : "adopted";
+      lines.push(`  - ${task.title} (${adopted})${concluded === "" ? "" : `: ${concluded}`}`);
     }
   }
   if (overruns.length > 0) {

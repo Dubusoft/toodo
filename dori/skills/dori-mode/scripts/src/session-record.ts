@@ -68,6 +68,7 @@ const recordBrief = (lane: Lane, key: string, files: { readonly conversation: st
     topics: [{
       title: "<the work in a few words, as a task title>", type: "feat | fix | modify | refactor | docs | test | chore | rnd", task: null, finished: true,
       purpose: "<what the owner wanted and why>",
+      conclusion: "<what is now true and any limits, without a heading, links or follow-up suggestions>",
       done: [{ text: "<one thing that was done or found out, and its outcome>", sources: ["A12", "T14"] }],
       decisions: [{ what: "<what was decided>", why: "<the reason the conversation gives, or null>", by: "owner | approved | agent", sources: ["U9"] }],
       pulls: ["https://github.com/<owner>/<repo>/pull/<n>"], commits: ["<hash>"], files: ["<path>"],
@@ -87,6 +88,7 @@ const recordBrief = (lane: Lane, key: string, files: { readonly conversation: st
   "- List every decision that shaped the work: what to do or not to do, which way was chosen, what was given up, and each change of direction with what it replaced. When a decision was later reversed, write the one that holds and say in `why` what it replaced.",
   "- `by` is `owner` when the owner said it first, `approved` when the agent proposed it and the owner agreed in words, and `agent` when the agent chose it, also when the owner never objected. Name the owner's own entry for the first two, and the agent's proposal as well for `approved`. What a `U` entry orders is the owner's decision, whatever its writer calls themselves, also when the agent sums it up later.",
   "- `done` holds results, not steps: join the steps that led to one result, and keep to about ten entries at most. Someone who never saw the conversation reads it later.",
+  "- `conclusion` alone becomes the task's completion note: its first sentence names the feature and symptom and makes sense by itself.",
   "- Write only what the conversation says. A plan is not a result, and what the agent claimed without checking is written as its claim. When no reason is given, `why` is null: never supply a likely one.",
   "- `pulls`, `commits` and `files` are copied exactly as they appear in the conversation, and hold only what this work made or changed. Leave them empty when there are none.",
   ...(files.outputs === undefined ? [] : [
@@ -257,7 +259,7 @@ const pullOf = (url: string): readonly [repo: string, number: number] => {
 const writeTopics = async (deps: FlowDeps, lane: Lane, record: SessionRecord): Promise<void> => {
   const tasks = [...record.tasks ?? []];
   for (const topic of (record.topics ?? []).slice(tasks.length)) {
-    tasks.push(await writeTopic(deps.tunables.toodoWriter, lane.workspace, lane.key, topic));
+    tasks.push(await writeTopic(deps.tunables.toodoWriter, lane, topic, tasks.length));
     update(deps, lane.key, { tasks });
   }
   update(deps, lane.key, {

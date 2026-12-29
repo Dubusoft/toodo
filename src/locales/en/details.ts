@@ -87,10 +87,21 @@ export const details = {
     decision: "Decision",
   },
   notes: {
-    latest: (id: number) => `Latest note of #${id}`,
     ofTask: (id: number) => `Notes of #${id}`,
-    more: (n: number) => `+${n} more`,
     count: (n: number) => `Notes (${n})`,
+    // The notes that no longer stand, folded below the others: resolved blockers, and decisions replaced or withdrawn.
+    ended: (blockers: number, decisions: number) =>
+      decisions === 0
+        ? `Resolved blockers (${blockers})`
+        : blockers === 0
+          ? `Former decisions (${decisions})`
+          : `Resolved blockers and former decisions (${blockers + decisions})`,
+    endedOf: (id: number) => `Resolved blockers and former decisions of #${id}`,
+    // What ended such a note: {when} is when, {decision} the start of the decision that replaced it.
+    resolved: "Resolved {when}",
+    withdrawn: "Withdrawn {when}",
+    superseded: "Superseded {when}",
+    supersededBy: "Superseded {when} by “{decision}”",
   },
   fields: {
     reasons: (id: number) => `Reasons of #${id}`,
@@ -106,6 +117,7 @@ export const details = {
     refs: "Links",
     technical: "Technical details",
     timeline: "Timeline",
+    conclusion: "Conclusion",
     addRelatedHint: "Add related task...",
     related: "For reference",
     relatedHint: "Neither waits on nor blocks this task",
@@ -133,6 +145,18 @@ export const details = {
     download: (name: string) => `Download ${name}`,
     removeFile: (name: string) => `Remove ${name}`,
     remove: "Remove",
+  },
+  // Long texts agents keep with a task, such as a lane's report, read in the app.
+  documents: {
+    count: (n: number) => `Documents (${n})`,
+    ofTask: (id: number) => `Documents of #${id}`,
+    length: (n: number) => `${n.toLocaleString("en-US")} characters`,
+    // The source of a document copied from a text file attached to the task.
+    fromFile: "Copy of an attached file",
+    loading: "Loading the document...",
+    loadingRest: (percent: number) => `Loading the rest of the document... (${percent}%)`,
+    failed: (error: string) => `The document could not be read: ${error}`,
+    restFailed: (error: string) => `The rest of the document could not be read: ${error}`,
   },
   sheet: {
     title: "Task details",

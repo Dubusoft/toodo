@@ -353,6 +353,9 @@ Run from the repository root unless noted. Package manager is npm.
 - Test (host): `npm run test:host`
 - Test (site Worker): `npm run test:site`
 - Test (push gateway Worker): `npm run test:push`
+- Search benchmark: `bun scripts/search-eval.ts --db <file> --questions <file.json> [--json <out>]
+  [--time]` (`docs/architecture.md`, Search benchmark); real databases and questions stay outside
+  the repository
 - Dev (site Worker): `npx --yes wrangler@4 dev` in `site/`; see `site/README.md` for local D1 setup
 - Dev (relay Worker): `npm install`, then
   `npx wrangler dev --local-upstream 127.0.0.1:8787 --var LINK_CHECK:off` in `relay/`; see

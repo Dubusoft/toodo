@@ -16,6 +16,7 @@ import { SqliteOperations, type Observed, type Operation, type OperationStore, p
 import type { Lane } from "../src/registry.ts";
 import { type RepoFacts, repoBase } from "../src/repo-facts.ts";
 import { dequeueLaunch, enqueueLaunch, launchQueue } from "../src/routing.ts";
+import type { TaskContext } from "../src/task-context.ts";
 import { ToodoClient, type ToodoFetch, type ToodoTaskRecord, ToodoUnreadable } from "../src/toodo-client.ts";
 import { HUB_FILE, RunnerHub } from "../src/runner/hub.ts";
 import { PROTO } from "../src/runner/protocol.ts";
@@ -26,7 +27,7 @@ const T0 = Date.parse("2026-01-01T12:00:00.000Z");
 const KEY = "ap-12-1";
 const task = (over: Partial<ToodoTask> = {}): ToodoTask => ({
   id: 12, workspaceId: 7, title: "Build the feature", description: "Ship the complete feature.", status: "planned", resolution: null,
-  dependsOn: [], refs: ["owner:discord:c/m", "repo:owner/repo"], criteria: [{ text: "tests pass", kind: "manual" }],
+  dependsOn: [], refs: ["owner:discord:c/m", "repo:owner/repo"], criteria: [{ id: 11, text: "tests pass", kind: "manual" }],
   wait: null, autopilot: true, dueDate: null, pausedAt: null, waitSetAt: null, ...over,
 });
 
@@ -63,6 +64,7 @@ const harness = (initial = task(), attempt = 1) => {
   const inputs: LaunchInput[] = [];
   const placements: PlacedLaunch[] = [];
   let dependencies: ToodoTask[] = [];
+  let context: TaskContext | undefined;
   let workspaceRepository: string | null = "owner/repo";
   let ownerRefFailures = new Map<string, string>();
   let facts: RepoFacts | undefined;
@@ -83,6 +85,7 @@ const harness = (initial = task(), attempt = 1) => {
       flaggedTasks: async () => { checkpoint(); calls.reserve++; return current.status === "planned" ? [current] : []; },
       workspaceRepository: async () => { checkpoint(); return workspaceRepository; },
       ownerRefFailures: async (refs) => { checkpoint(); return new Map([...ownerRefFailures].filter(([ref]) => refs.includes(ref))); },
+      taskContext: async () => { checkpoint(); return context; },
     }),
     openLanes: async () => new Set(lanes.keys()),
     laneTasks: async () => new Map([...lanes].flatMap(([key, lane]) => lane.task === undefined ? [] : [[key, lane.task] as const])),
@@ -164,6 +167,7 @@ const harness = (initial = task(), attempt = 1) => {
     crashAfter: (step: string) => { crashAfter = step; }, crashed: () => crashed,
     changeOnStart: () => { mutateOnStart = true; },
     dependencies: (value: ToodoTask[]) => { dependencies = value; },
+    context: (value: TaskContext) => { context = value; },
     workspaceRepository: (value: string | null) => { workspaceRepository = value; },
     ownerRefFailures: (value: Map<string, string>) => { ownerRefFailures = value; },
     repoFacts: (value: RepoFacts | undefined) => { facts = value; }, factsAsked,
@@ -177,6 +181,25 @@ const plannedBrief = (h: { inputs: LaunchInput[] }): string => {
 };
 const row = (action: string): Operation => store.get(`toodo:12/autopilot-${action}/1`)!;
 const freshStore = () => new SqliteOperations(storePath(dir));
+
+test("a launch's brief ends with what its prerequisite recorded, and neither the contract nor its guards see it", async () => {
+  const dependency = task({ id: 11, status: "done", resolution: "merged", autopilot: false });
+  const plain = harness(task({ dependsOn: [11] }));
+  plain.dependencies([dependency]);
+  await runExecutor(plain.fresh(), [12]);
+  const { contract, brief } = JSON.parse(row("execute").data!);
+  store.close();
+  rmSync(storePath(dir), { force: true });
+  store = freshStore();
+  const h = harness(task({ dependsOn: [11] }));
+  h.dependencies([dependency]);
+  const missing = join(dir, "briefs", "gone.md");
+  h.context({ prerequisites: [{ id: 11, title: "Format", status: "done", resolution: "merged", conclusion: `Kept CSV, see ${missing}.`, decisions: ["No migration."] }] });
+  expect(await runExecutor(h.fresh(), [12])).toMatchObject([{ kind: "launched" }]);
+  expect(JSON.parse(row("execute").data!).contract).toEqual(contract);
+  expect(plannedBrief(h)).toStartWith(brief);
+  expect(plannedBrief(h)).toEndWith(`- #11 Format (done, merged)\n  - 결론: Kept CSV, see ${missing}.\n  - 결정: No migration.\n`);
+});
 
 test("ready contract reserves, starts, writes, launches and settles exactly once, with no thread", async () => {
   const h = harness(task({ refs: [...task().refs, "mode:mass-ulw", "model:test-model"] }));
@@ -555,6 +578,7 @@ const overRpc = (h: ReturnType<typeof harness>) => {
       if (status) return new Response("{}", { status });
       const args = JSON.parse(init.body as string) as { id?: number; filter?: { ids?: number[] } };
       const reader = base.toodo();
+      if (url.endsWith("/get_task_context")) return new Response(JSON.stringify({ code: "unknownCommand" }), { status: 404 });
       const reply = url.endsWith("/get_task") ? await reader.task(args.id!)
         : url.endsWith("/get_workspace") ? { repository: await reader.workspaceRepository(args.id!) }
         : args.filter?.ids ? await reader.tasksByIds(args.filter.ids) : await reader.flaggedTasks();
@@ -567,8 +591,9 @@ const overRpc = (h: ReturnType<typeof harness>) => {
 
 // One launch reads the contract (get_task, list_tasks for prerequisites, get_workspace) four times:
 // once to plan it and again before start-task, before placement and before admission. The reservation reads
-// list_tasks twice and start-task reads get_task back before and after its write. All of it runs under the launch lock.
-const LAUNCH_READS_MAX = 4 * 3 + 2 + 2;
+// list_tasks twice and start-task reads get_task back before and after its write. The brief reads the context once.
+// All of it runs under the launch lock.
+const LAUNCH_READS_MAX = 4 * 3 + 2 + 2 + 1;
 
 test("one launch reads Toodo at most LAUNCH_READS_MAX times", async () => {
   const h = harness(task({ dependsOn: [3] }));

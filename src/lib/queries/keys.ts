@@ -4,6 +4,7 @@ import type {
   ChatAttachmentId,
   ChatPlace,
   ChatThreadFilter,
+  DocumentId,
   ReviewSnapshotId,
   ReviewSummaryRequest,
   TaskId,
@@ -41,6 +42,13 @@ export const queryKeys = {
   archive: ["tasks", "archive"] as const,
   /** The files attached to a task; under "tasks", so a tasks-changed event refetches them. */
   taskAttachments: (task: TaskId | null) => ["tasks", "attachments", task] as const,
+  /** The documents of a task, without their text; under "tasks", so a tasks-changed event refetches them. */
+  taskDocuments: (task: TaskId) => ["tasks", "documents", task] as const,
+  /**
+   * The text of a document as of one revision, read in parts. Not under "tasks": a revision never changes, and a new
+   * one shows in the task's documents.
+   */
+  taskDocumentText: (document: DocumentId, revision: number) => ["task-document", document, revision] as const,
   backups: ["backups"] as const,
   backupSettings: ["backup-settings"] as const,
   backupStatus: ["backup-status"] as const,

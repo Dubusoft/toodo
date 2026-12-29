@@ -153,7 +153,7 @@ describe("supervisorSecretHandler", () => {
     const ctx = context(supervisor, 10);
     await handler(LABEL, runnerControl(HEAD, "toodo.read", { rid: RID, key: "lane-a", op: "guidelines" }), ctx);
     expect(ctx.replies).toEqual([{
-      type: "toodo.read.result", body: { rid: RID, ok: false, code: "TOODO_LANE_BAD_REQUEST", detail: "toodo.read needs op get [id] or search with a query" },
+      type: "toodo.read.result", body: { rid: RID, ok: false, code: "TOODO_LANE_BAD_REQUEST", detail: "toodo.read needs op get [id], search with a query, context [id] or document with an id [offset]" },
     }]);
     expect(read).toBe(false);
   });

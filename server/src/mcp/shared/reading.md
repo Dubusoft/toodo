@@ -1,0 +1,1 @@
+Before creating records, call list_workspaces and search_tasks and reuse what matches. Search in the language the tasks are written in; fields narrows it, e.g. ["conclusion", "decisions"] or ["documents"]. Before you work on a task or rely on it, read get_task_context first: what still holds of it and what its prerequisites concluded. get_task has the whole history.

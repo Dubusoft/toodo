@@ -276,7 +276,7 @@ test("a lane.start whose relay closed after sending keeps its reservation, marke
 
 // The CLI paths that need no host or network: Toodo is a fake server the CLI reaches through its install record.
 const TODO_TASKS = [
-  { id: 7, workspaceId: 1, title: "Open work", description: "goal", status: "planned" as const, criteria: [{ text: "report written", kind: "manual" }] },
+  { id: 7, workspaceId: 1, title: "Open work", description: "goal", status: "planned" as const, criteria: [{ id: 31, text: "report written", kind: "manual" }] },
   { id: 8, workspaceId: 1, title: "Finished work", description: "goal", status: "done" as const, resolution: "merged" },
 ];
 let toodo: ReturnType<typeof serveToodo> | undefined;

@@ -57,8 +57,11 @@ test("A status change ends a wait and a new prerequisite keeps it paused", () =>
   const still = stored(storage, blocked);
   expect(still).toMatchObject({ status: "planned", wait: null });
   expect(still.notes.at(-1)).toEqual({
+    id: 5, author: "toodo", decidedBy: null, closedAt: null, closedBy: null, closedNote: null,
     kind: "blocker", body: `The wait ended, but the task stays paused: waiting on #${other} (planned)`, at: 1_000,
   });
+  storage.concludeTask(other, "No longer needed", null);
+  expect(stored(storage, blocked).notes.at(-1)?.closedAt).toBe(1_000);
 });
 
 test("An archived waiting task keeps its wait until restored and holds no other wait back", () => {

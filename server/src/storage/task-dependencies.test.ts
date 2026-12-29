@@ -86,7 +86,10 @@ test("A prerequisite that is not done pauses a task in progress", () => {
     { status: "in_progress", at: 200, reason: null },
     { status: "planned", at: 300, reason: `Waiting on ${waiting}` },
   ]);
-  expect(task.notes).toEqual([{ kind: "blocker", body: `Paused: waiting on ${waiting}`, at: 300 }]);
+  expect(task.notes).toEqual([{
+    id: 1, kind: "blocker", body: `Paused: waiting on ${waiting}`, at: 300, author: "toodo",
+    decidedBy: null, closedAt: null, closedBy: null, closedNote: null,
+  }]);
 });
 
 test("Asking before a pause adds nothing that would pause the task", () => {
