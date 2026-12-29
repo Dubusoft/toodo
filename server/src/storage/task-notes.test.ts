@@ -115,6 +115,27 @@ test("starts, resumes, waits returning to work and completion close blockers, no
   expect(storage.completeTask(id, null, []).notes.at(-1)?.closedAt).toBe(300);
 });
 
+test("archiving a workspace closes the automatic blockers it frees outside it, not those that wait inside it", () => {
+  const storage = memoryStorage();
+  const [library, app] = ["Library", "App"].map((name) => workspace(storage, name));
+  const [api, inside] = ["API", "Inside"].map((title) => storage.createTask(newTask(library, title)).id);
+  const [outside, waiting, other] = ["Outside", "Waiting", "Other"].map((title) =>
+    storage.createTask(newTask(app, title)).id);
+  for (const id of [inside, outside, waiting]) {
+    storage.startTask(id, null, []);
+    storage.addDependencies(id, id === waiting ? [api, other] : [api]);
+  }
+  // A live planned dependent would keep the workspace from being archived.
+  storage.archiveTask(outside);
+  storage.archiveTask(waiting);
+  storage.setClock(() => 200);
+  storage.archiveWorkspace(library.id);
+  expect(storage.restoreTask(outside).notes[0].closedAt).toBe(200);
+  expect(storage.restoreTask(waiting).notes[0].closedAt).toBeNull();
+  storage.restoreWorkspace(library.id);
+  expect(stored(storage, inside).notes[0].closedAt).toBeNull();
+});
+
 for (const action of ["finish", "remove", "archive", "conclude", "delete"]) {
   test(`only the last prerequisite releases the automatic blocker: ${action}`, () => {
     const storage = memoryStorage();

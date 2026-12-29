@@ -39,11 +39,16 @@ export function recordEvent(db: Database, event: {
 /** A server blocker records unmet prerequisites, including after a wait. For pre-92 notes require
  * the matching pause event as well as its text: a person could have written the same words. */
 export function closeDependencyBlockers(
-  db: Database, affected: { prerequisite: TaskId } | { task: TaskId }, at: number,
+  db: Database, affected: { prerequisite: TaskId } | { task: TaskId } | { archivedWorkspace: WorkspaceId }, at: number,
 ): void {
   const [condition, id] = "task" in affected
     ? ["b.task_id = ?1", affected.task]
-    : ["b.task_id IN (SELECT task_id FROM task_dependencies WHERE depends_on_id = ?1)", affected.prerequisite];
+    : "prerequisite" in affected
+      ? ["b.task_id IN (SELECT task_id FROM task_dependencies WHERE depends_on_id = ?1)", affected.prerequisite]
+      // The workspace's own tasks went with their prerequisites and come back with them, still waiting.
+      : [`b.task_id IN (SELECT e.task_id FROM task_dependencies e JOIN tasks t ON t.id = e.task_id
+          JOIN tasks p ON p.id = e.depends_on_id WHERE p.workspace_id = ?1 AND t.workspace_id <> ?1)`,
+        affected.archivedWorkspace];
   db.run(`UPDATE task_notes AS b SET closed_at = ?2
     WHERE ${condition} AND b.kind = 'blocker' AND b.closed_at IS NULL
       AND (b.author = 'toodo' OR (b.author IS NULL AND EXISTS (
