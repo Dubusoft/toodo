@@ -122,7 +122,7 @@ The Dori sees `LANE_DONE_CLAIMED`, and the lane is told it closes in five minute
 dori object-done fix-login --reason "the changelog entry is missing"
 ```
 
-The reason goes straight to the lane, which keeps working and claims again later. If nobody objects, `dori watch` closes the lane once the window is up. Before it does, it reads every `Done =` signal live again, and it refuses if a worktree still has commits that never reached a remote, uncommitted changes or untracked files. Either one turns the claim back into not-done, with the reason. Restarting the watcher doesn't reset the clock.
+The reason goes straight to the lane, which keeps working and claims again later. If nobody objects, `dori watch` closes the lane once the window is up. Before it does, it reads every `Done =` signal live again, and it refuses if a worktree still has commits that never reached a remote, uncommitted changes or untracked files. Either one turns the claim back into not-done, with the reason. Writing to the lane yourself withdraws its claim too: nothing is merged or closed until it has answered you and claimed again. Restarting the watcher doesn't reset the clock.
 
 ### What counts as done
 

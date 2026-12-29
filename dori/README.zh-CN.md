@@ -120,7 +120,7 @@ Dori 收到 `LANE_DONE_CLAIMED`,lane 会被告知 5 分钟后关闭。这期间�
 dori object-done fix-login --reason "缺少 changelog 条目"
 ```
 
-理由会原样发给 lane,lane 修好后再次声明完成。如果没人反对，时间一到 `dori watch` 就会关闭这条 lane。关闭前它会重新实时读取每个 `Done =` 信号；如果 worktree 里还有没推到远端的提交或未提交的改动，它就不关闭，声明会带着原因退回 not-done。重启 watcher 不会让 5 分钟重新计时。
+理由会原样发给 lane,lane 修好后再次声明完成。如果没人反对，时间一到 `dori watch` 就会关闭这条 lane。关闭前它会重新实时读取每个 `Done =` 信号；如果 worktree 里还有没推到远端的提交或未提交的改动，它就不关闭，声明会带着原因退回 not-done。你直接给 lane 发消息也会撤回它的完成声明，在它回复并再次声明完成之前，既不合并也不关闭。重启 watcher 不会让 5 分钟重新计时。
 
 ### 怎样才算完成
 

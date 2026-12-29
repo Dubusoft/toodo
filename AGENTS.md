@@ -46,9 +46,9 @@ worktrees, runs coding agents, and opens pull requests, then records the result 
 MCP: `start_task`, notes, `update_task` with status `in_review`, then `complete_task` or
 `conclude_task`. A lane's own status changes move its task too: a done claim sets
 `in_review` with `pr:` refs, a pause or resume of the lane pauses or resumes the task, and
-a not-done objection returns it to `in_progress`. A person or another agent records work
-the same way, through MCP or the web app. The Toodo server itself runs no git, gh, ssh,
-herdr, tmux, or agent CLI.
+a not-done objection, or an owner's message to the lane, returns it to `in_progress`. A
+person or another agent records work the same way, through MCP or the web app. The Toodo
+server itself runs no git, gh, ssh, herdr, tmux, or agent CLI.
 
 Toodo doubles as the record for a year-end performance report: every task status change
 is timestamped and kept as history (planned, started, in review, completed), and the

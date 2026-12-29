@@ -85,6 +85,17 @@ You get `[system] not done: the Done check of <key> did not pass. Read the reaso
 
 Fix every reason, then claim again. A new claim starts a fresh 5-minute window.
 
+## If the user writes after your claim
+
+A message of the user withdraws your claim at once, without a report from you: text in the lane panel, a message in the
+task thread, an answer to your question or to a prompt on your screen, or files in the task thread (the Dori passes
+those on). The lane and its task are in progress again. You get the message as the user wrote it, and once
+`[system] the done claim of <at> was withdrawn because <why>. ...`.
+
+Answer the user and finish any work they ask for, then claim done again, even when nothing had to change. Until then
+nothing is merged or closed for the lane. A PR that was merged already stays merged; only the lane stays open. Messages
+from the Dori and the supervisor don't withdraw a claim.
+
 ## Messages from the supervisor
 
 A `[system]` or `[LEAD]` line that ends with `dori report ack <id>` (for example failing CI on your PR) needs that confirmation: run `dori report ack <id>` once you have read it, then act on it. After a fix for a failed check or a conflict, claim done again at the new head; never wait for CI or the merge. Without the ack the lead is told after 20 minutes. Once your PR is green and mergeable into `dev`, the supervisor merges it for you, but only at the head SHA your done claim recorded: push everything before you claim, and claim again after any later push; a conflict with `dev` may get its own merge lane. A merge lane doesn't merge either: it pushes the resolution to the PR branch and claims done at that head, and the supervisor reviews and merges it like any lane PR.

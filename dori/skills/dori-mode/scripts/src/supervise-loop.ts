@@ -28,6 +28,7 @@ import { handOverLegacyOwnerMessages } from "./lane-thread-inbound.ts";
 import { appendOwnerPost, attachLaneOutput, laneFollowUps, laneQuestionCaptures, laneSummary, resumeWaitingLaneTasks, settleOwnerPostReceipts } from "./lane-toodo.ts";
 import { remindOwnerDecisions, routeToodoOwnerMessage, toodoDecisionTick } from "./decision-toodo-cards.ts";
 import type { LaneThreadRouting } from "./lane-thread-inbound.ts";
+import { withdrawForOwner } from "./owner-withdrawal.ts";
 import { OwnerQuestions, questionServer } from "./owner-questions.ts";
 import { taskBlocker, taskFinisher } from "./task-finish.ts";
 import { ToodoClient, ToodoMcp, ToodoWriter } from "./toodo-client.ts";
@@ -755,6 +756,7 @@ export const supervise = async (
       stateDir: deps.config.stateDir, store: laneMessageStore, now: () => deps.clock.now(), log: (line) => { console.error(line); },
       lanes: async () => (await deps.registry.open()).filter((lane) => statusOf(lane) !== "closed"),
       emit: async (id, line) => { enqueueToodo(id, line); },
+      withdrawForFiles: (key) => withdrawForOwner(deps, key, "the user sent files in its task thread after it (the lead passes them on)"),
       questions: { server: writerServer, ackMs: () => deps.config.laneQuestionAckMs, runnerSupported: (label) => runners?.handle?.accept.laneAnswerSupported(label) ?? false },
       // A direct message is sent now, not at the next 30 s pass; before CI follow-up exists the pass delivers it.
       attempt: async (message) => { await ci?.deliverDecisionAnswer(message); },

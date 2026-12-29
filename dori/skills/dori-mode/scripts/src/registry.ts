@@ -14,6 +14,8 @@ export type LaneMode = (typeof LANE_MODES)[number];
 export type LaneStatus = "working" | "paused" | "done-claimed" | "verified-done" | "not-done" | "closed";
 export type Claim = {
   readonly at: string;
+  /** When the lane wrote the done report behind the claim, a few seconds before `at`. Absent for `dori claim-done`. */
+  readonly reportedAt?: string;
   /** Unique per claim, so two claims made in the same millisecond stay two (claimVersion). Absent on an older claim. */
   readonly id?: string;
   readonly evidence: string;
@@ -47,8 +49,22 @@ export type Claim = {
 /** Which claim a lane holds: its id, else its time (an older claim), null with none. A report receipt answers one version. */
 export const claimVersion = (claim: Pick<Claim, "at" | "id"> | undefined): string | null => claim?.id ?? claim?.at ?? null;
 
+/** Whether the owner's message withdrew the lane's last claim and the lane has not claimed done again since. */
+export const ownerWithdrew = (lane: Pick<Lane, "closedAt" | "status" | "objection">): boolean =>
+  statusOf(lane) === "working" && lane.objection?.by === "owner";
+
 export type ClaimedPull = { readonly repo: string; readonly number: number; readonly sha: string };
-export type Objection = { readonly at: string; readonly reasons: readonly string[] };
+export type Objection = {
+  readonly at: string;
+  readonly reasons: readonly string[];
+  /** The owner's message withdrew the claim (done-claim.ts withdrawClaim): the lane reads working, not not-done. */
+  readonly by?: "owner";
+  /**
+   * What an owner's withdrawal still owes: `effects` (the task, the runner, the status line and the lane's notice),
+   * then `lead` (the LANE_NOT_DONE line, which the watcher hands over). Absent once both are done.
+   */
+  readonly pending?: "effects" | "lead";
+};
 export type HistoryEntry = { readonly at: string; readonly status: LaneStatus; readonly note: string };
 
 export type Lane = {

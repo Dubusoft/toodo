@@ -17,6 +17,7 @@ import type { FlowDeps, Emit } from "./done-flow.ts";
 import { EVENT_TEXT_MAX, eventText, machineClose, claimWaitsForLead, claimEventId, blockingWait, objectDone, unpushedIn } from "./done-claim.ts";
 import { closedEvent, CLOSE_ACTION, closeId, closeLane, noPrClose, resumeOperations, laneMeta, settleSkipped } from "./done-close.ts";
 import { releaseFinalReport, pushClaimClose, finishSupervisorClose, laneMerges, mergeConfirmed } from "./done-finish.ts";
+import { claimHold, watchOwnerWithdrawal } from "./owner-withdrawal.ts";
 
 /**
  * The objection window of a claim that waits for the lead's judgment (claimWaitsForLead); other claims settle at once,
@@ -260,9 +261,10 @@ const noPrConfirmed = async (deps: FlowDeps, lane: Lane): Promise<string | undef
 /**
  * Settles a claim whose window ended, or that closes at once inside it: closes the lane, or objects. A claim only waiting for the supervisor's merge of
  * its bound PR (mergeWait, boundMergeWait) is kept: undefined, nothing to report, and the next pass settles it again.
+ * `held` is a claim that would close now, but its lane is back at work or owed an owner message: it is kept too.
  * Returns the line to report and, after a close, the autopilot outcome lines it produced.
  */
-const settle = async (deps: FlowDeps, lane: Lane, evidence: string, start: number): Promise<{ readonly line: string; readonly outcomes?: readonly string[] } | undefined> => {
+const settle = async (deps: FlowDeps, lane: Lane, evidence: string, start: number): Promise<{ readonly line: string; readonly outcomes?: readonly string[] } | "held" | undefined> => {
   // A blocking owner decision the lane opened after its claim (a question during the merge wait) withdraws the claim:
   // nothing is merged or closed while it waits on the owner.
   const waiting = blockingWait(deps, lane);
@@ -284,6 +286,9 @@ const settle = async (deps: FlowDeps, lane: Lane, evidence: string, start: numbe
     if (wait.why.length) return { line: await objectDone(deps, lane, wait.why) };
     if (wait.waiting) return undefined;
   }
+  // A claim that moved is left to the verification below, which reports it as superseded.
+  const hold = await claimHold(deps, lane);
+  if (hold && hold !== "moved") return "held";
   // The close's intent is durable before the lane reads verified-done: a crash from here on resumes it.
   await withOperations(deps, async (store) => {
     const prior = store.get(closeId(lane.key));
@@ -307,6 +312,7 @@ const settle = async (deps: FlowDeps, lane: Lane, evidence: string, start: numbe
   const result = await closeLane(deps, verified, `Done: ${evidence}`, { pre: { checks }, ...noPr, finishTask: Boolean(deps.finishTask) });
   if (!result.closed) {
     if (result.githubAuth) throw new GitHubAuthError(result.githubAuth);
+    if (result.held) return "held";
     if (result.superseded) return { line: settleSkipped(lane.key, result.superseded) };
     const current = (await deps.registry.read(lane.key)) ?? verified;
     if (statusOf(current) !== "verified-done" || claimVersion(current.claim) !== claimVersion(verified.claim)) {
@@ -330,6 +336,12 @@ const watchLane = async (deps: FlowDeps, listed: Lane, push: Emit): Promise<void
     return;
   }
   // A lane is heard only through its reports (`dori report` or its runner's `lane.report`); its screen is never read for one.
+  const withdrawn = await watchOwnerWithdrawal(deps, listed);
+  if (withdrawn) {
+    await push(withdrawn.line, withdrawn.id, laneMeta(listed));
+    await withdrawn.heard();
+    return;
+  }
   let lane = listed;
   let claim = lane.claim;
   if (statusOf(lane) !== "done-claimed" || !claim) return;
@@ -393,6 +405,8 @@ const watchLane = async (deps: FlowDeps, listed: Lane, push: Emit): Promise<void
     return remember();
   }
   const settled = await settle(deps, lane, evidence, start ?? deps.clock.now());
+  // Never remembered in claimChecks: nothing it is keyed by changes when the lane goes idle or takes the message.
+  if (settled === "held") return;
   if (settled === undefined) {
     const stallMin = deps.tunables.mergeStallMin;
     if (claim.finalReport === "owed" && deps.clock.now() - Date.parse(claim.at) >= stallMin * 60_000) {
