@@ -200,12 +200,15 @@ test("Words of a task's text and documents count together, after tasks with ever
   const spread = storage.createTask(newTask(ws, "alpha"));
   const [document] = storage.putDocument(spread.id, { name: "report", source: "", body: "alpha Bravo and charlie" });
   const some = storage.createTask(newTask(ws, "alpha bravo"));
-  expect(search(storage, "alpha bravo charlie")).toEqual([own.id, spread.id, some.id]);
+  // Two of the three words in a title lead too, and there they count more than in a document.
+  expect(search(storage, "alpha bravo charlie")).toEqual([own.id, some.id, spread.id]);
   const hits = storage.searchTaskHits({ query: "alpha bravo charlie", workspace: null, status: null, limit: 20 });
   // Only the words that the task's own text lacks are the document's.
-  expect(hits.map((hit) => hit.document)).toEqual([null, { id: document.id, words: ["bravo", "charlie"] }, null]);
+  expect(hits.map((hit) => hit.document)).toEqual([null, null, { id: document.id, words: ["bravo", "charlie"] }]);
   expect(search(storage, "alpha bravo charlie", { limit: 1 })).toEqual([own.id]);
   expect(search(storage, "bravo", { status: "done" })).toEqual([]);
+  storage.createTask(newTask(ws, "Other", { description: "bravo charlie" }));
+  expect(search(storage, "alpha bravo charlie", { limit: 3 })).toEqual([own.id, some.id, spread.id]);
 });
 
 test("Search strips surrounding punctuation without interpreting operators or wildcards", () => {
@@ -276,11 +279,19 @@ test("A word in the title, conclusion, or decisions counts for more than in the 
   storage.addTaskNote(note, "progress", "alpha");
   storage.writeTaskNote(decision, { kind: "decision", body: "alpha", author: "agent", decidedBy: "agent" });
   storage.concludeTask(conclusion, "alpha", null);
-  for (const query of ["alpha", "alpha missing"]) {
-    const ids = search(storage, query);
-    expect(ids[0]).toBe(title);
-    expect(ids[3]).toBe(note);
-  }
+  const ids = search(storage, "alpha");
+  expect([ids[0], ids[3]]).toEqual([title, note]);
+});
+
+test("A title with two thirds of the words comes before a task with a rarer word", () => {
+  const storage = memoryStorage();
+  const ws = workspace(storage);
+  for (let i = 0; i < 20; i++) storage.createTask(newTask(ws, "Other", { description: "alpha bravo" }));
+  const titled = storage.createTask(newTask(ws, "alpha bravo")).id;
+  const rare = storage.createTask(newTask(ws, "charlie")).id;
+  expect(search(storage, "alpha bravo charlie", { limit: 2 })).toEqual([titled, rare]);
+  // One of three words in the title is not enough.
+  expect(search(storage, "alpha charlie delta", { limit: 1 })).toEqual([rare]);
 });
 
 test("Words close together come before the same words scattered over a text", () => {

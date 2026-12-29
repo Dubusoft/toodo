@@ -49,7 +49,7 @@ const COLUMNS: Readonly<Record<Column, { readonly bm25: number; readonly word: n
   decisions: { bm25: 5, word: 1 },
   description: { bm25: 2, word: 1 },
   criteria: { bm25: 1, word: 0.1 },
-  notes: { bm25: 1, word: 0.9 },
+  notes: { bm25: 1, word: 1 },
   refs: { bm25: 5, word: 1 },
 };
 const BM25_WEIGHTS = Object.values(COLUMNS).map(({ bm25 }) => bm25.toFixed(1)).join(", ");
@@ -58,8 +58,6 @@ const DOCUMENT_WEIGHT = 0.5;
 /** What a word counts for that is not there as written. Below 1 / the title's weight, so that the word as written comes
  * first even when the bare one is in a title. */
 const STEM_WEIGHT = 0.5;
-/** In how many tasks a word may be to be looked for by its start too: that of a common word adds little but noise. */
-const COMMON_TASKS = 200;
 /** How many tasks with some of the words are ranked again by how close together the words are. */
 const NEAR_TASKS = 50;
 /** Within how many characters words are close. */
@@ -189,11 +187,10 @@ export function searchTaskHits(storage: Storage, search: TaskSearch): TaskHit[] 
   if (full.length >= search.limit) return full;
   const ranked = (terms: Term[]) =>
     partialMatches(storage, scope, terms, filters, filterParameters, full, search.limit - full.length);
-  const partial = ranked(words.flatMap((word, index) =>
-    searchTerms(storage, word, index, (phrase) => words.length > 1 && !isCommon(storage, scope, phrase))));
+  const partial = ranked(words.flatMap((word, index) => searchTerms(storage, word, index, words.length > 1)));
   if (full.length || partial.length) return [...full, ...partial];
   const parts = [...new Set(words.flatMap(compoundParts))];
-  return parts.length ? ranked(parts.flatMap((part, index) => searchTerms(storage, part, index, () => false))) : [];
+  return parts.length ? ranked(parts.flatMap((part, index) => searchTerms(storage, part, index, false))) : [];
 }
 
 /** The SQL that limits a search to `fields`. Column names are the only text it puts in the SQL. */
@@ -240,20 +237,13 @@ function phraseOf(storage: Storage, index: "task_search" | "task_document_search
   return trigrams.length === 0 ? ftsString(word) : `(${trigrams.map(({ term }) => ftsString(term)).join(" OR ")})`;
 }
 
-function isCommon(storage: Storage, scope: Scope, phrase: string): boolean {
-  const index = scope.text === null ? "task_document_search" : "task_search";
-  return storage.db.query<{ readonly tasks: number }, [string, number]>(
-    `SELECT count(*) AS tasks FROM (SELECT 1 FROM ${index} WHERE ${index} MATCH '${scope.match}' || ?1 LIMIT ?2)`,
-  ).get(phrase, COMMON_TASKS + 1)!.tasks > COMMON_TASKS;
-}
-
 /**
- * The word without its ending and, when `start` allows it for that phrase, the first two syllables of a longer Korean
- * one, where most inflected words keep their root whatever follows.
+ * The word without its ending and, with `start`, the first two syllables of a longer Korean one, where most inflected
+ * words keep their root whatever follows.
  */
-function searchTerms(storage: Storage, word: string, query: number, start: (phrase: string) => boolean): Term[] {
+function searchTerms(storage: Storage, word: string, query: number, start: boolean): Term[] {
   const bare = stem(word);
-  const forms = /^[\uac00-\ud7a3]{3,}$/u.test(bare) && start(ftsString(bare)) ? [bare, bare.slice(0, 2)] : [bare];
+  const forms = start && /^[\uac00-\ud7a3]{3,}$/u.test(bare) ? [bare, bare.slice(0, 2)] : [bare];
   return forms.map((form) => ({
     query,
     word: form,
@@ -293,11 +283,13 @@ function partialMatches(
     ...(scope.documents ? [documents("document_phrase", written), documents("original", "1")] : []),
   ];
   // Rarity alone would put one rare word ahead of nearly the whole query, so tasks with most of its words as
-  // written in their own text, or all of them together with their documents, come first. A long report has most words
-  // of many queries by chance. Two words as written, or three distinct stems, in the title raise the score;
+  // written in their own text, or all of them together with their documents, come first. So do tasks whose title has two
+  // thirds of the words: it names the subject, which tells more than a rare word elsewhere. A long report has most
+  // words of many queries by chance. Two words as written, or three distinct stems, in the title raise the score;
   // inflections of one stem count once.
   const count = new Set(terms.map(({ query }) => query)).size;
   const most = count > 2 ? Math.ceil(count * 0.75) : count;
+  const titled = count > 2 ? Math.ceil(count * 2 / 3) : count;
   type Row = {
     readonly id: number; readonly own: string; readonly documents: string; readonly rarities: string;
     readonly leads: number; readonly score: number;
@@ -327,7 +319,8 @@ function partialMatches(
       json_group_array(json_object('term', term, 'documents', json(documents)))
         FILTER (WHERE documents IS NOT NULL) AS documents,
       json_group_object(query, rarity) AS rarities,
-      sum(boost = 1 AND leading) >= ? OR sum(boost = 1) = ? AS leads,
+      sum(boost = 1 AND leading) >= ? OR sum(boost = 1) = ?
+        OR count(DISTINCT subject) FILTER (WHERE boost = 1) >= ? AS leads,
       sum(score) * (1 + 0.2 * max(0, count(DISTINCT subject) FILTER (WHERE boost = 1) - 1)
         + 0.2 * max(0, count(DISTINCT subject) - 2)) AS score
     FROM best JOIN tasks t ON t.id = best.id
@@ -337,6 +330,7 @@ function partialMatches(
     JSON.stringify(terms),
     most,
     count,
+    titled,
     ...filterParameters,
     JSON.stringify(full.map(({ task }) => task)),
     Math.max(limit, NEAR_TASKS),

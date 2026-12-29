@@ -757,6 +757,10 @@ describe("schema creation and migrations", () => {
       INSERT INTO task_notes (id, task_id, kind, body, at) VALUES (1, 4, 'decision', 'Use Redis', 1), (2, 4, 'progress', 'Measured', 2);
       INSERT INTO task_criteria (task_id, position, text, kind) VALUES (4, 0, 'Hit rate above half', 'manual');
       INSERT INTO task_refs (task_id, position, ref) VALUES (4, 0, 'lane:cache'), (4, 1, 'pr:7')`);
+    if (version > 90) {
+      old.run(`INSERT INTO task_documents (id, task_id, name, body, created_at, updated_at)
+        VALUES (7, 4, 'report', 'Load test', 5, 5)`);
+    }
     old.close();
 
     const db = openWriter(path);
@@ -771,7 +775,10 @@ describe("schema creation and migrations", () => {
         criteria: "Hit rate above half", notes: "Measured", refs: "lane:cache pr:7",
       };
       expect(fields()).toEqual([migrated]);
-      expect(db.query("SELECT term FROM task_search_vocabulary WHERE term >= 'st' AND term < 'su'").values()).toEqual([["st\n"]]);
+      const startingWith = (index: string, word: string) =>
+        db.query(`SELECT term FROM ${index}_vocabulary WHERE term >= ?1 AND term < ?1 || 'z'`).values(word).flat();
+      expect(startingWith("task_search", "st")).toEqual(["st\n"]);
+      expect(startingWith("task_document_search", "st")).toEqual(version > 90 ? ["st\n"] : []);
       // A withdrawn decision and the server's own go to the notes, and a checked criterion brings its evidence.
       db.run("UPDATE task_notes SET closed_at = 3 WHERE id = 1");
       db.run("INSERT INTO task_notes (task_id, kind, body, at, author) VALUES (4, 'decision', 'Criterion changed', 3, 'toodo')");

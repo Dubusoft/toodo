@@ -550,16 +550,17 @@ An agent can write a short summary of a period with the MCP tool `save_review_su
   - `search_tasks` finds tasks of all workspaces (or one, or one status) by words in their
     title, conclusion (completion note), decisions, description, criteria with their evidence,
     notes, refs, and documents, or only in the `fields` named. `decisions` are those in force;
-    withdrawn and replaced ones and the server's own notes are in `notes`. Tasks with every word
-    in their own text besides the criteria come first. When fewer than the limit do, tasks with
-    some of the words follow: first those with most of the words in that text or all of them
-    together with their criteria and documents, then by score. Rarer words count more, words in
-    the title most, those in the conclusion and the decisions more than in the notes, those that
-    only a document has half, and those only in the criteria least. A Korean word also matches
-    without its ending and, next to other words, by its first two syllables unless it is common,
-    both for less than the word as written. The best 50 of these tasks are ranked again: words
-    within 100 characters of each other, or in the title, raise a score up to twofold. Results come best match first with their `depends_on`, `dependents`, and
-    `related` IDs. A task number alone (`431` or `#431`) puts that task first.
+    withdrawn and replaced ones and the server's own notes are in `notes`. Tasks with every
+    word in their own text besides the criteria come first. When fewer than the limit do,
+    tasks with some of the words follow: first those with most of the words in that text, two
+    thirds of them in the title, or all of them together with their criteria and documents,
+    then by score. Rarer words count more, words in the title most, those that only a
+    document has half, and those only in the criteria least. A Korean word also matches without its ending and, next to other words, by
+    its first two syllables, both for less than the word as written. The best 50 of these
+    tasks are ranked again: words within 100 characters of each other, or in the title, raise
+    a score up to twofold. Results come best match first with their `depends_on`,
+    `dependents`, and `related` IDs. A task number alone (`431` or `#431`) puts that task
+    first.
   - Each result has an `excerpt` of up to 200 characters (`tools/excerpt.ts`): the start of its
     completion note, else the part of a note or the description that matches, else the start of
     its newest note or description. `match` is the passage, up to 120 characters, that has words

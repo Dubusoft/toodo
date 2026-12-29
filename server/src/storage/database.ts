@@ -487,6 +487,8 @@ export const MIGRATIONS: readonly string[] = [
   CREATE UNIQUE INDEX review_summaries_period ON review_summaries (coalesce(workspace_id, 0), from_day, to_day);`,
   // 91: documents, the long texts a task produced, one per name and source (such as `lane:<key>`, empty when it has
   // none), and an index of their own to search them, kept by triggers. A document's revision counts its bodies.
+  // The index holds the trigrams of a text, so a word of one or two characters is found by the trigrams that start with
+  // it, which the vocabulary table lists. The two line breaks after each text give such a word at its end one too.
   `CREATE TABLE task_documents (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     task_id INTEGER NOT NULL REFERENCES tasks (id) ON DELETE CASCADE,
@@ -499,12 +501,15 @@ export const MIGRATIONS: readonly string[] = [
     UNIQUE (task_id, name, source)
   );
   CREATE VIRTUAL TABLE task_document_search USING fts5 (name, body, tokenize = 'trigram');
+  CREATE VIRTUAL TABLE task_document_search_vocabulary USING fts5vocab (task_document_search, row);
   CREATE TRIGGER task_document_search_inserted AFTER INSERT ON task_documents BEGIN
-    INSERT INTO task_document_search (rowid, name, body) VALUES (NEW.id, NEW.name, NEW.body);
+    INSERT INTO task_document_search (rowid, name, body)
+      VALUES (NEW.id, NEW.name || char(10, 10), NEW.body || char(10, 10));
   END;
   CREATE TRIGGER task_document_search_updated AFTER UPDATE OF name, body ON task_documents BEGIN
     DELETE FROM task_document_search WHERE rowid = OLD.id;
-    INSERT INTO task_document_search (rowid, name, body) VALUES (NEW.id, NEW.name, NEW.body);
+    INSERT INTO task_document_search (rowid, name, body)
+      VALUES (NEW.id, NEW.name || char(10, 10), NEW.body || char(10, 10));
   END;
   CREATE TRIGGER task_document_search_deleted AFTER DELETE ON task_documents BEGIN
     DELETE FROM task_document_search WHERE rowid = OLD.id;
@@ -541,9 +546,8 @@ export const MIGRATIONS: readonly string[] = [
       JOIN workspaces w ON w.id = p.workspace_id WHERE d.task_id = b.task_id AND p.status <> 'done'
         AND p.archived_at IS NULL AND w.archived_at IS NULL);`,
   // 93: search keeps a task's conclusion, decisions in force, and criteria in columns of their own, so each can be
-  // searched alone. A withdrawn or replaced decision and the server's own notes are with the other notes. The index holds
-  // the trigrams of a text, so a word of one or two characters is found by the trigrams that start with it, which the
-  // vocabulary tables list. The two line breaks after each text give such a word at its end a trigram too.
+  // searched alone. A withdrawn or replaced decision and the server's own notes are with the other notes.
+  // Short words are found as in the index of documents (91).
   `DROP TRIGGER task_search_task_inserted;
   DROP TRIGGER task_search_task_updated;
   DROP TRIGGER task_search_task_deleted;
@@ -591,24 +595,7 @@ export const MIGRATIONS: readonly string[] = [
       SELECT * FROM task_search_source WHERE id IN (${tasks});
   END;`).join("\n  ")}
   INSERT INTO task_search (rowid, title, conclusion, decisions, description, criteria, notes, refs)
-    SELECT * FROM task_search_source;
-
-  DROP TRIGGER task_document_search_inserted;
-  DROP TRIGGER task_document_search_updated;
-  DROP TABLE task_document_search;
-  CREATE VIRTUAL TABLE task_document_search USING fts5 (name, body, tokenize = 'trigram');
-  CREATE VIRTUAL TABLE task_document_search_vocabulary USING fts5vocab (task_document_search, row);
-  CREATE TRIGGER task_document_search_inserted AFTER INSERT ON task_documents BEGIN
-    INSERT INTO task_document_search (rowid, name, body)
-      VALUES (NEW.id, NEW.name || char(10, 10), NEW.body || char(10, 10));
-  END;
-  CREATE TRIGGER task_document_search_updated AFTER UPDATE OF name, body ON task_documents BEGIN
-    DELETE FROM task_document_search WHERE rowid = OLD.id;
-    INSERT INTO task_document_search (rowid, name, body)
-      VALUES (NEW.id, NEW.name || char(10, 10), NEW.body || char(10, 10));
-  END;
-  INSERT INTO task_document_search (rowid, name, body)
-    SELECT id, name || char(10, 10), body || char(10, 10) FROM task_documents;`,
+    SELECT * FROM task_search_source;`,
 ];
 
 /** The schema version this server reads and writes. */
