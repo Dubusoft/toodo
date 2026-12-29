@@ -123,8 +123,12 @@ const mergeAnchor = (merges: readonly LaneMerge[]): string => shaAnchor(merges.m
 
 const appendedText = (appended: AppendOutcome): string => appended.appended ? `appended (${appended.message})` : `not appended: ${appended.why}`;
 
-/** The lead's fallback for a follow-up the supervisor could not post: `dori reported` posts it from the lane's records. */
-const appendYourself = (lane: Lane): string => `dori reported ${lane.key} --text SUBJECT --owner none --next none`;
+/**
+ * The lead's fallback for a follow-up the supervisor could not post: `dori reported` posts it from the lane's records,
+ * without the lane's suggestions once they are settled (Lane.followUpsSettled).
+ */
+const appendYourself = (lane: Lane): string =>
+  `dori reported ${lane.key} --text SUBJECT --owner none --next none${lane.followUpsSettled ? " --follow-up none" : ""}`;
 
 /**
  * Appends the merge fact line with no Toodo part (a lane with no task, or one whose task the supervisor did not complete)

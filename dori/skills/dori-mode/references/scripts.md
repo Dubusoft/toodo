@@ -422,7 +422,7 @@ Any other argument exits 1 with `CONFIRM_UNKNOWN ...`; no argument prints the us
 
 ### `dori reported <key> --text|--append SUBJECT --owner TEXT|none --next TEXT|none [--next-by lead|lane|auto] [--reason TEXT] [--follow-up "WHAT | WHY"]...|none [--link URL]... [--title] [--note TEXT]`
 
-`--follow-up "WHAT | WHY"` (repeatable, at most 3) lists suggested follow-up work in the post; `--follow-up none` alone posts none. Without the flag, the lane's `summary.md` `follow-up:` lines are used. A value without ` | ` dies with the usage. A post with suggestions prints `FOLLOW_UPS_OFFERED <key> <n>`; ask the owner in a chat message whether to create each, and create nothing before they say so (`references/done-protocol.md`, Follow-up suggestions).
+`--follow-up "WHAT | WHY"` (repeatable, at most 3) lists suggested follow-up work in the post; `--follow-up none` alone posts none. Without the flag, the lane's `summary.md` `follow-up:` lines are used. Once a post of yours offered or declined follow-ups, the supervisor's later posts for the lane, the merge follow-up included, offer none. A value without ` | ` dies with the usage. A post with suggestions prints `FOLLOW_UPS_OFFERED <key> <n>`; ask the owner in a chat message whether to create each, and create nothing before they say so (`references/done-protocol.md`, Follow-up suggestions).
 
 
 

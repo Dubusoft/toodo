@@ -132,6 +132,8 @@ export type PersonPost = {
  * Another text for a result already posted is a duplicate, unless the writer appends to it: then the text is a second
  * post, a fact of its own that the same text again only replays, without the summary, suggestions, links and files the
  * result carried. An append with no result posted yet is the result.
+ * A post that offers follow-up work, or whose writer declined it, settles the lane's suggestions for the supervisor's
+ * later posts. The writer's own default stays the lane's list, so the same command renders the same post and replays.
  * Returns how it was published and how many follow-up suggestions the post carried.
  */
 export const publishPersonPost = async (deps: FlowDeps, lane: Lane, input: PersonPost, note?: string): Promise<Published & { readonly followUps: number }> => {
@@ -141,7 +143,11 @@ export const publishPersonPost = async (deps: FlowDeps, lane: Lane, input: Perso
     throw new OwnerPostRefused([{ slot: "state", code: "STATE_UNKNOWN", detail }], `state STATE_UNKNOWN: ${detail}`);
   }
   const summary = input.summary ?? laneSummary(deps.config.stateDir, lane.key, deps.config.ownerLanguage, { shas: derived.shas, bannedTerms: deps.config.ownerBannedTerms });
-  const followUps = input.followUps ?? laneFollowUps(deps.config.stateDir, lane.key, deps.config.ownerLanguage, { shas: derived.shas, bannedTerms: deps.config.ownerBannedTerms });
+  const followUps = input.followUps ?? laneFollowUps(deps.config.stateDir, { key: lane.key }, deps.config.ownerLanguage, { shas: derived.shas, bannedTerms: deps.config.ownerBannedTerms });
+  const settled = async (published: Published, offered: number): Promise<Published & { readonly followUps: number }> => {
+    if (published.kind === "posted" && (input.followUps || offered)) await deps.registry.patch(lane.key, { followUpsSettled: true });
+    return { ...published, followUps: offered };
+  };
   const post: OwnerPost = {
     subject: input.subject, form: input.title ? "title" : "sentence", state: derived.state,
     ...(input.reason !== undefined ? { reason: input.reason } : {}),
@@ -152,7 +158,7 @@ export const publishPersonPost = async (deps: FlowDeps, lane: Lane, input: Perso
   const anchor = anchorOf(lane, derived, renderOwnerPost(post, deps.config.ownerLanguage));
   const options = { keyed: "preferred", shas: derived.shas, ...(note ? { note } : {}) } as const;
   const published = await publishOwnerPost(deps, lane, post, { ...options, anchor, files: laneOutputFiles(deps.config.stateDir, lane.key) });
-  if (published.kind !== "duplicate" || !input.append) return { ...published, followUps: followUps.length };
+  if (published.kind !== "duplicate" || !input.append) return settled(published, followUps.length);
   const { summary: _summary, followUps: _followUps, ...rest } = post;
   const added: OwnerPost = {
     ...rest, links: input.links,
@@ -160,5 +166,5 @@ export const publishPersonPost = async (deps: FlowDeps, lane: Lane, input: Perso
     ...(input.followUps?.length ? { followUps: input.followUps } : {}),
   };
   const text = digestOf(renderOwnerPost(added, deps.config.ownerLanguage)).slice(0, 16);
-  return { ...(await publishOwnerPost(deps, lane, added, { ...options, anchor: `${anchor}-text-${text}` })), followUps: input.followUps?.length ?? 0 };
+  return settled(await publishOwnerPost(deps, lane, added, { ...options, anchor: `${anchor}-text-${text}` }), input.followUps?.length ?? 0);
 };

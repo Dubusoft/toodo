@@ -6,10 +6,12 @@ import { join } from "node:path";
 import { depsFor, fakeClock, newWorld, withState } from "./fakes.ts";
 import { LANE_SUMMARY_NAME, laneOutputDir } from "../src/lane-files.ts";
 import { OutcomeTracking, pendingReported, publishedUnreported, unreported } from "../src/lane-outcomes.ts";
+import { appendOwnerPost, laneFollowUps } from "../src/lane-toodo.ts";
 import { finalReportRefusal, messageMain, personPost, REPORTED_OPTIONS, REPORTED_USAGE } from "../src/message-cli.ts";
 import { ToodoChat } from "../src/messenger/toodo-chat.ts";
 import type { Lane } from "../src/registry.ts";
 import { JournalCore } from "../src/supervise-journal.ts";
+import { taskFinisher, type TaskFinisherDeps } from "../src/task-finish.ts";
 
 const fixture = async (claim?: Lane["claim"], effectKey = true) => {
   // A private root: the lane's output directory (laneOutputDir) sits beside the state dir, never in a shared tmpdir.
@@ -141,3 +143,46 @@ test("dori reported --follow-up none posts no suggestions even when the lane wro
   expect(String(f.reply.mock.calls[0]?.[1])).not.toContain("Suggested follow-up work");
   expect(posted.lines.join("\n")).not.toContain("FOLLOW_UPS_OFFERED");
 });
+
+test("the same dori reported again is only a replay when its post offered the lane's follow-ups", async () => {
+  const f = await fixture({ at: new Date(1_800_000_000_000).toISOString(), id: "claim-r", evidence: "Load time measured" });
+  mkdirSync(laneOutputDir(f.stateDir, f.lane.key), { recursive: true });
+  writeFileSync(join(laneOutputDir(f.stateDir, f.lane.key), LANE_SUMMARY_NAME), "follow-up: Cache the fonts | They block the first paint\n");
+  await f.report();
+  expect((await f.report()).lines).toContainEqual(expect.stringMatching(/^REPORTED_ALREADY_RECORDED alpha /));
+  expect(new Set(f.reply.mock.calls.map(([, body]) => body)).size).toBe(1);
+});
+
+const REPORTS: readonly { readonly name: string; readonly reports: readonly Record<string, string | string[]>[]; readonly offered: boolean }[] = [
+  { name: "after the lead declined them", reports: [{ "follow-up": ["none"] }], offered: false },
+  { name: "after the lead offered one of them", reports: [{ "follow-up": ["Cache the fonts | They block the first paint"] }], offered: false },
+  { name: "after the lead's report offered them all", reports: [{}], offered: false },
+  { name: "with no report from the lead", reports: [], offered: true },
+];
+for (const { name, reports, offered } of REPORTS) {
+  test(`the merge follow-up of a restarted supervisor ${offered ? "offers" : "does not offer"} the lane's follow-ups ${name}`, async () => {
+    const f = await fixture({ at: new Date(1_800_000_000_000).toISOString(), id: "claim-m", evidence: "Load time measured" });
+    mkdirSync(laneOutputDir(f.stateDir, f.lane.key), { recursive: true });
+    writeFileSync(join(laneOutputDir(f.stateDir, f.lane.key), LANE_SUMMARY_NAME),
+      "follow-up: Cache the fonts | They block the first paint\nfollow-up: Measure the mobile page too | Phones load it slower\n");
+    for (const values of reports) await f.report(values);
+    f.reply.mockClear();
+
+    const deps = depsFor(newWorld(), f.clock, f.stateDir);
+    const closed = await deps.registry.patch(f.lane.key, { status: "closed" });
+    if (!closed) throw new Error("the lane is registered");
+    const finish = taskFinisher({
+      writer: { read: async () => ({ id: 1, status: "done", resolution: "completed", criteria: [] }) } as unknown as TaskFinisherDeps["writer"],
+      append: (lane, post, anchor) => appendOwnerPost(deps, lane, post, anchor),
+      followUps: (lane) => laneFollowUps(f.stateDir, lane, "English"),
+    });
+    const { lines } = await finish(closed, 1, {
+      merges: [{ repo: "acme/app", number: 1, url: "https://github.com/acme/app/pull/1", base: "main", sha: "a".repeat(40) }],
+    });
+    expect(f.reply).toHaveBeenCalledTimes(1);
+    const body = String(f.reply.mock.calls[0]?.[1]);
+    expect(body.includes("Cache the fonts")).toBe(offered);
+    expect(body.includes("Measure the mobile page too")).toBe(offered);
+    expect(lines.join("\n").includes(" follow-ups=2")).toBe(offered);
+  });
+}
