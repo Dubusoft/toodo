@@ -251,7 +251,7 @@ refuses or fails leaves the lane without an agent and raises `RUNNER_LAUNCH_FAIL
 
 Edits apply without restarting the runner. It watches `runner-config.json` (the local runner also watches the
 `config.json` its derived policy and guard defaults come from), debounced by 0.5 s, with a stat check every 30 s for
-filesystems that miss watch events. A file that loads and validates replaces the live policy in place: the next command,
+filesystems that miss watch events and one reload as the watch begins for an edit made while it was starting. A file that loads and validates replaces the live policy in place: the next command,
 query and guard tick use it, and running lanes are left alone. `RUNNER_CONFIG_RELOADED <keys>` is logged and sent as a
 `runner.config` event (`state` `reloaded`), which the supervisor journals for the lead as digest
 `RUNNER_CONFIG_RELOADED runner=<label> <keys>`. When the reported workspaces change, the runner reconnects at once so
