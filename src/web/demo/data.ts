@@ -155,7 +155,7 @@ const SAMPLES: readonly Sample[] = [
       ["decision", 13, "Keep the tasks in IndexedDB in the web view: nothing to install.", { daysAgo: 11, replacedBy: 1 }],
       ["decision", 11, "SQLite on the device: mature, fast, and the server already uses it."],
     ],
-    completionNote: "Chose SQLite; notes in the decision log.",
+    completionNote: "SQLite on the device keeps the task list readable offline. Only Android was measured.",
   },
   {
     id: 8,

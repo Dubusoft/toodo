@@ -119,6 +119,7 @@ export const details: Partial<Messages["details"]> = {
     refs: "관련 링크",
     technical: "기술 정보",
     timeline: "타임라인",
+    conclusion: "결론",
     addRelatedHint: "관련 태스크 추가...",
     related: "참고용",
     relatedHint: "이 태스크를 기다리지도 막지도 않음",

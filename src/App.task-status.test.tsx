@@ -358,6 +358,25 @@ describe("App: task status and completion", () => {
     expect(mocked.setCompletionNote).toHaveBeenCalledWith(1, "Cut sign-in time in half");
   });
 
+  it("shows a done task's conclusion first in its details, before what it set out to do", async () => {
+    const done = task(1, 1, "Speed up sign-in", {
+      status: "done",
+      resolution: "completed",
+      description: "Measure where sign-in spends its time.",
+      completionNote: "Sign-in takes half as long. The mobile app is not measured yet.",
+    });
+    mocked.listWorkspaces.mockResolvedValue({ status: "ok", data: [toodo] });
+    mocked.listTasks.mockResolvedValue({ status: "ok", data: [done] });
+    await renderWorkspace();
+
+    fireEvent.click(await within(await taskList()).findByRole("button", { name: "Done 1" }));
+    const details = await openDetails("Speed up sign-in");
+    const conclusion = within(details).getByRole("region", { name: "Conclusion" });
+    expect(within(conclusion).getByLabelText("Completion note of #1")).toHaveTextContent("Sign-in takes half as long.");
+    const description = await within(details).findByText("Measure where sign-in spends its time.");
+    expect(conclusion.compareDocumentPosition(description) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
   it("shows work completed without a pull request and its ready dependent", async () => {
     const shipped = task(1, 1, "Deploy configuration", {
       status: "done", resolution: "completed", completionNote: "Deployed directly",

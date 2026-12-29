@@ -117,6 +117,7 @@ export const details = {
     refs: "Links",
     technical: "Technical details",
     timeline: "Timeline",
+    conclusion: "Conclusion",
     addRelatedHint: "Add related task...",
     related: "For reference",
     relatedHint: "Neither waits on nor blocks this task",

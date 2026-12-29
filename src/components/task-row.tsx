@@ -521,6 +521,12 @@ export const TaskRow = memo(function TaskRow({
             )}
           </div>
           {detailed && <h3 className="break-words-keep text-base font-semibold leading-snug">{breakAtHyphens(task.title)}</h3>}
+          {/* What a finished task came to comes first, before what it set out to do. */}
+          {detailed && final && (task.completionNote !== null || addingNote) && (
+            <DetailField label={m.details.fields.conclusion}>
+              <CompletionNote task={task} adding={addingNote} onAdded={() => setAddingNote(false)} />
+            </DetailField>
+          )}
           {detailed && task.description.trim() && (
             <Suspense
               fallback={<p className="whitespace-pre-line break-words-keep text-sm text-foreground">{breakAtHyphens(task.description)}</p>}
@@ -717,8 +723,8 @@ export const TaskRow = memo(function TaskRow({
       {detailed && <Suspense fallback={null}><TaskTechnicalInfo task={task} /></Suspense>}
       {detailed && <Suspense fallback={null}><TaskNotes task={task} /></Suspense>}
       {detailed && <Suspense fallback={null}><TaskAttachments task={task} /></Suspense>}
-      {final && !editing && (detailed || addingNote) && (
-        <CompletionNote task={task} adding={addingNote} onAdded={() => setAddingNote(false)} />
+      {final && !editing && !detailed && addingNote && (
+        <CompletionNote task={task} adding onAdded={() => setAddingNote(false)} />
       )}
       {actionError && (
         <p role="alert" className="text-xs text-destructive">
