@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 
-import { footer, footerDoneRules, laneCli } from "../src/launch-footer.ts";
+import { footer, footerDoneRules, laneCli, ULW_CONTEXT_RULE } from "../src/launch-footer.ts";
 import { LANE_SKILL_PATH } from "../src/lane-skill.ts";
 import { continuedSession, laneBriefPath, LaunchError, type LaunchInput, launchLane, parseLaneTask, type TaskLaunch, SandboxRefusal, STARTUP_POLL_MS, STARTUP_POLLS, startupLine, validateLaunch } from "../src/launch.ts";
 import { defaultWorktreeBase } from "../src/launch-service.ts";
@@ -228,11 +228,13 @@ test("--mode mass-ulw opens with massLaunchKeywords and records the mode; the de
   const d = deps();
   const mass = await launchLane(d, { ...input({ cwd: wt }), mode: "mass-ulw" });
   expect(starts()[0]).toMatchObject({ keywords: "/mass-ulw set goal and work", mode: "mass-ulw" });
+  expect(starts()[0]!.briefText).not.toContain(ULW_CONTEXT_RULE);
   expect(mass.lane.mode).toBe("mass-ulw");
   expect((await d.registry.read("pane-lane"))?.mode).toBe("mass-ulw");
   await d.registry.write({ ...mass.lane, closedAt: new Date(T0).toISOString() });
   const plain = await launchLane(deps(), input({ key: "pane-lane-2", cwd: wt }));
   expect(starts()[1]).toMatchObject({ keywords: "ulw set goal and work", mode: "ulw" });
+  expect(starts()[1]!.briefText).toContain(ULW_CONTEXT_RULE);
   expect(plain.lane.mode).toBe("ulw");
 });
 

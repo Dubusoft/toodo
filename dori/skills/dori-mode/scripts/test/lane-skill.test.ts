@@ -3,7 +3,7 @@ import { expect, test } from "bun:test";
 import { languageInstruction } from "../src/config.ts";
 import { FILE_FOOTER_HEADING } from "../src/lane-files.ts";
 import { INPUT_TEXT_RULE, LANE_SKILL_PATH, laneSkillText, remoteEffectRule, SUMMARY_RULE, TASK_NAME_RULE } from "../src/lane-skill.ts";
-import { footer, laneCli, RUNNER_LANE_CLI } from "../src/launch-footer.ts";
+import { footer, laneCli, RUNNER_LANE_CLI, ULW_CONTEXT_RULE } from "../src/launch-footer.ts";
 import type { Lane } from "../src/registry.ts";
 import type { RepoFacts } from "../src/repo-facts.ts";
 import { REPORT_KINDS } from "../src/runner/report-kinds.ts";
@@ -58,13 +58,13 @@ const frozenGhWording = (text: string): string => text
   .replace("toodo get|search, and only", "toodo get|search|guidelines, and only");
 
 /**
- * The footer without the no-change lines of a `pr` lane, the remote-effect rule, the input-text rule, the task-name rule
- * and the summary rule, which the frozen legacy footer predates, without the done, `merged`-signal, owner-decision,
- * owner-input, permission, sandbox-table and login rules (reworded since, so both sides drop them), and with its
- * first-progress, git sign-in and Toodo read wording turned back into the frozen one.
+ * The footer without the no-change lines of a `pr` lane, the remote-effect rule, the input-text rule, the task-name
+ * rule, the ulw context rule and the summary rule, which the frozen legacy footer predates, without the done,
+ * `merged`-signal, owner-decision, owner-input, permission, sandbox-table and login rules (reworded since, so both sides
+ * drop them), and with its first-progress, git sign-in and Toodo read wording turned back into the frozen one.
  */
 const REWORDED_RULE_START = /^- Done: once |^ {2}A `merged` signal |^- Owner decisions go (?:only )?through (?:the dori report question|omo's question tool)|^- Owner input \(|^- The lane's omo never stops |^- Sandbox permissions: (?!none)|^- Logins \(web consoles/;
-const withoutNoChange = (text: string): string => text.split("\n").filter((l) => !l.includes("Open the PR only when there is a change to ship.") && !l.startsWith("- The PR rules above apply only when the work changes the repo") && !l.startsWith("- Remote effects outlive your session only as receipts") && l !== INPUT_TEXT_RULE && l !== TASK_NAME_RULE && l !== `  ${SUMMARY_RULE.slice(2)}` && !REWORDED_RULE_START.test(l)).join("\n").replace("as soon as you have read your task and set the goal", "as soon as the brief is read and the goal set").replace(/^[^]*$/, frozenGhWording);
+const withoutNoChange = (text: string): string => text.split("\n").filter((l) => !l.includes("Open the PR only when there is a change to ship.") && !l.startsWith("- The PR rules above apply only when the work changes the repo") && !l.startsWith("- Remote effects outlive your session only as receipts") && l !== INPUT_TEXT_RULE && l !== TASK_NAME_RULE && l !== ULW_CONTEXT_RULE && l !== `  ${SUMMARY_RULE.slice(2)}` && !REWORDED_RULE_START.test(l)).join("\n").replace("as soon as you have read your task and set the goal", "as soon as the brief is read and the goal set").replace(/^[^]*$/, frozenGhWording);
 
 test("a legacy lane's footer is byte for byte the footer before the lane skill, for every variant and option", () => {
   const options: [string?, string[]?, string?, RepoFacts[]?, { here?: boolean; machines: string[] }?][] = [
@@ -87,6 +87,18 @@ test("a legacy footer holds the remote-effect rule once unless the lane is web m
     expect(count, name).toBe(l.webManual ? 0 : 1);
   }
   expect(laneSkillText()).toContain(remoteEffectRule("<dori>"));
+});
+
+test("only a lane opened with ulw gets the context rule, once, in either footer kind", () => {
+  for (const conversation of [undefined, "c" as const]) {
+    for (const [name, l] of variants) {
+      for (const mode of [undefined, "ulw" as const, "mass-ulw" as const]) {
+        const count = footer({ ...l, conversation, mode }).split(ULW_CONTEXT_RULE).length - 1;
+        expect(count, `${name} ${conversation} ${mode}`).toBe(l.webManual || mode === "mass-ulw" ? 0 : 1);
+      }
+    }
+  }
+  expect(laneSkillText()).not.toContain(ULW_CONTEXT_RULE);
 });
 
 test("the input-text rule is in the lane skill and in every footer", () => {

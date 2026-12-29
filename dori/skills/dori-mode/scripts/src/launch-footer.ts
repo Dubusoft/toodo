@@ -152,6 +152,15 @@ const browserLine = ({ here, machines }: BrowserSupport): string => {
 const inlineSkill = (cli: string): string => laneSkillText().replaceAll("<dori>", cli).replace(/^#/gm, "###").replace(/\n$/, "");
 
 /**
+ * The context-budget rule of a lane opened with `ulw`; a `mass-ulw` lane gets none, because its workflow nodes already
+ * do the wide reading.
+ */
+export const ULW_CONTEXT_RULE = "- Context: everything you read stays in this session, so keep wide reading out of it. This rule overrides ultrawork's instructions to over-collect context, to read every source yourself and to run all QA yourself. Before you open any code, run one search that lists only file names for the names the task gives, and count the files you would have to read to understand and make the change: callers, the other side of an API or a process, tests and docs count, also when the task names the function to change. More than three files, or files of more than one part of the repository (such as the server and Dori), means a survey: hand it over before you open them. When you are unsure of the count, or you did start yourself and need a fourth file, hand the rest over then. Hand over the internals of an outside tool (its source, bundles, logs or session records) and long QA (repeated runs, or long output to read through) the same way. Use a subagent (`task` tool, `category: \"unspecified-low\"`, `run_in_background: true`), one per separate question and two at most at a time. Give it the questions to answer, and ask for the conclusion with `file:line` for every claim in at most 60 lines, with no pasted source or raw output. While it runs, do not read the same files; when nothing else is left, end your turn and its result wakes you. Then read yourself only what you will change or must judge: the line ranges the summary names, by offset and limit, never a whole large file or the survey's sources again. Cut long command output down to the lines you need. Start no subagent for a small change: when at most three files of one part hold all you must read and change (the code, its test and its doc), do the work, its reading and its checks yourself.";
+
+/** ULW_CONTEXT_RULE for a lane that opened with `ulw`; a web-manual lane opens on no keywords. */
+const contextLines = (lane: Lane): string[] => lane.webManual || lane.mode === "mass-ulw" ? [] : [ULW_CONTEXT_RULE];
+
+/**
  * The footer of a conversation lane (`Lane.conversation` "c"): first where the lane skill is (`skillOnRunner`: the lane's
  * runner writes it and puts its path in place of LANE_SKILL_PATH) or the skill itself, then this lane's values, the
  * owner's language and rules, the repo facts and what its own `Done =` line or web-manual start asks.
@@ -170,6 +179,7 @@ const conversationFooter = (lane: Lane, ownerLanguage: string | undefined, laneR
     ...(worktreeRoot ? [worktreeLine(worktreeRoot.replace(/\/+$/, ""), lane.key)] : []),
     sandboxLine(lane),
     browserLine(browser),
+    ...contextLines(lane),
     ...(lane.grants?.length ? [grantLine(lane.grants)] : []),
     ...(lane.fileRun?.requiredReport ? ["- This lane declares deliverable: report. Write at least one regular report file in DORI_LANE_OUT before claiming done."] : []),
     ...(lane.machine ? [`- Runs on machine ${lane.machine} under its runner.`] : []),
@@ -203,6 +213,7 @@ export const footer = (lane: Lane, ownerLanguage?: string, laneRules?: readonly 
   ...(worktreeRoot ? [worktreeLine(worktreeRoot.replace(/\/+$/, ""), lane.key)] : []),
   sandboxLine(lane),
   browserLine(browser),
+  ...contextLines(lane),
   ...(lane.grants?.length ? [grantLine(lane.grants)] : []),
   ...(lane.fileRun?.requiredReport ? ["- This lane declares deliverable: report. Write at least one regular report file in DORI_LANE_OUT before claiming done."] : []),
   ...(lane.machine

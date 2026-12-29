@@ -595,7 +595,7 @@ export const launchLane = async (deps: FlowDeps, input: LaunchInput, existing?: 
     ...(existing ?? {}), key: input.key, title: input.title, thread: input.thread ?? "none",
     brief: launchBrief(deps.config.stateDir, input), done: input.done, openedAt: existing?.openedAt ?? iso(deps.clock), ...(input.machine ? { machine: input.machine } : {}),
     ...(sandbox ? { sandbox: true as const } : {}), ...(input.grants?.length ? { grants: input.grants } : {}),
-    ...(conversation ? { conversation } : {}),
+    ...(conversation ? { conversation } : {}), mode, ...(webManual ? { webManual: true as const } : {}),
   };
   const rendered = input.kind === "task" ? { text: input.briefText, policy: input.policy } : undefined;
   let prepared = await prepareLeadLaneBrief(deps, briefLane, undefined, Boolean(existing), rendered);

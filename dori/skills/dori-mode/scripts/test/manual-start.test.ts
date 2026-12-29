@@ -11,6 +11,7 @@ import { openLaneMessages } from "../src/lane-messages.ts";
 import { endLane, sweepManualLanes } from "../src/lane-end.ts";
 import { answerLane } from "../src/lane-answer.ts";
 import { sendToLane } from "../src/lane-send.ts";
+import { ULW_CONTEXT_RULE } from "../src/launch-footer.ts";
 import { discardManualLane, manualLaneKey, type ManualStartDeps, startManualLane, workspaceLaneKey } from "../src/manual-start.ts";
 import { attachOwnerFile, ownerFileName } from "../src/owner-file.ts";
 import { SqliteOperations } from "../src/operations.ts";
@@ -46,6 +47,7 @@ test("a manual start launches one sandboxed lane with no keywords or session, re
   expect(more).toEqual([]);
   expect(start).toMatchObject({ key, sandbox: true, keywords: "", done: "", webManual: true });
   expect(start?.session).toBeUndefined();
+  expect(start?.briefText).not.toContain(ULW_CONTEXT_RULE);
   const lane = await h.deps.registry.read(key);
   expect(lane).toMatchObject({ webManual: true, manualRequest: REQUEST, task: 42, done: "", pane: `w-${key}:p1` });
   expect(readFileSync(lane!.brief, "utf8")).toContain("Toodo task #42");
