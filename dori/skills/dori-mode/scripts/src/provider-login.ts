@@ -7,7 +7,11 @@
 // types the key; every answer reaches omo and nothing else. The supervisor runs it on its own host (machine-admin.ts)
 // and a runner on its host (runner/tool-jobs.ts). Each provider's accounts come from `omo auth check`, which
 // prints no credential without `--credentials`; a sign-in can name one of them to sign in again or add one more beside
-// them, and `account_remove` removes one.
+// them, and `account_remove` removes one. omo names no email for a ChatGPT account, so that alone is read from the
+// account's token on this host (`chatGptEmails`).
+import { homedir } from "node:os";
+import { join } from "node:path";
+
 import type { Runner } from "./run.ts";
 
 /** How omo signs a provider in (src/lib/machines.ts ProviderAuthType). */
@@ -485,12 +489,50 @@ export const parseAuthCheck = (out: string): { readonly authType: string | null;
   return { authType: str(parsed.authType), signedIn };
 };
 
+const CHATGPT = "chatgpt-subscription";
+const EMAIL = /^[^\s@]+@[^\s@]+$/;
+
+/** The email in the profile claim of a ChatGPT access token; null when it has none or cannot be read. */
+const tokenEmail = (token: unknown): string | null => {
+  if (typeof token !== "string") return null;
+  let claims: unknown;
+  try { claims = JSON.parse(Buffer.from(token.split(".")[1] ?? "", "base64url").toString("utf8")); } catch { return null; }
+  const profile = isObj(claims) ? claims["https://api.openai.com/profile"] : undefined;
+  const email = isObj(profile) ? str(profile.email) : null;
+  return email !== null && EMAIL.test(email) ? email : null;
+};
+
+/**
+ * The email of each ChatGPT account in omo's `auth.json` under `agentDir`, by omo's name for it; empty when unreadable.
+ * Nothing else of a token leaves this function. omo keeps a lone account without a list, and calls it `default`.
+ */
+const chatGptEmails = async (agentDir: string): Promise<ReadonlyMap<string, string>> => {
+  let auth: unknown;
+  try { auth = await Bun.file(join(agentDir, "auth.json")).json(); } catch { return new Map(); }
+  const stored = isObj(auth) ? auth[CHATGPT] : undefined;
+  if (!isObj(stored)) return new Map();
+  const accounts: unknown[] = Array.isArray(stored.accounts) ? stored.accounts : [{ name: "default", access: stored.access }];
+  return new Map(accounts.flatMap((a): [string, string][] => {
+    const email = isObj(a) ? tokenEmail(a.access) : null;
+    return isObj(a) && typeof a.name === "string" && email !== null ? [[a.name, email]] : [];
+  }));
+};
+
+/** `signedIn` with the emails omo left out of ChatGPT accounts; an account set by the environment is not in omo's store. */
+const withChatGptEmails = async (signedIn: readonly SignedInAccount[], agentDir: string): Promise<readonly SignedInAccount[]> => {
+  if (!signedIn.some((a) => a.email === null && !a.environment)) return signedIn;
+  const emails = await chatGptEmails(agentDir);
+  return signedIn.map((a) => a.environment ? a : { ...a, email: a.email ?? emails.get(a.name) ?? null });
+};
+
 /**
  * The providers omo on this host signs in, as `get_auth_providers` lists them, each signed-in one with its
  * accounts from `omo auth check` and whether one more can be added; null when omo cannot be asked (not installed, or no
- * answer).
+ * answer). `agentDir` is where omo keeps its sign-ins.
  */
-export const readProviderAccounts = async (run: Runner): Promise<ProviderAccount[] | null> => {
+export const readProviderAccounts = async (
+  run: Runner, agentDir = process.env.OMO_CODING_AGENT_DIR || join(homedir(), ".omo", "agent"),
+): Promise<ProviderAccount[] | null> => {
   const listed = await run(["omo", "--mode", "rpc"], {
     stdin: `${JSON.stringify({ id: "providers", type: "get_auth_providers" })}\n`, timeoutMs: PROVIDER_LIST_TIMEOUT_MS,
   }).catch(() => undefined);
@@ -500,7 +542,8 @@ export const readProviderAccounts = async (run: Runner): Promise<ProviderAccount
   const checks = new Map(await Promise.all(ids.map(async (id) => {
     const r = await run(["omo", "auth", "check", "--provider", id, "--json", "--no-refresh"], { timeoutMs: AUTH_CHECK_TIMEOUT_MS })
       .catch(() => undefined);
-    return [id, r === undefined ? undefined : parseAuthCheck(r.out)] as const;
+    const check = r === undefined ? undefined : parseAuthCheck(r.out);
+    return [id, check && id === CHATGPT ? { ...check, signedIn: await withChatGptEmails(check.signedIn, agentDir) } : check] as const;
   })));
   return rows.map((row) => {
     const check = row.configured ? checks.get(row.id) : undefined;
