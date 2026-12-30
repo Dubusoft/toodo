@@ -1,9 +1,10 @@
 // Copies the Markdown and plain text files attached to tasks into documents, whose text can be searched. The
 // attachments stay. A copy is recognized by its source, `attachment:<id>`, so a later run, also one after a crash,
-// goes on with the rest.
+// goes on with the rest. Also tells which attachments a task's documents already hold.
 
 import { join } from "node:path";
 import { maskCredentials } from "../../../src/lib/credentials.ts";
+import { type ChatAttachmentId, chatAttachmentId, chatAuthorAsStr } from "../domain/chat.ts";
 import { taskId, workspaceId } from "../domain/model.ts";
 import type { TaskId, WorkspaceId } from "../domain/model.ts";
 import { trim } from "../domain/rust.ts";
@@ -46,6 +47,15 @@ export function isTextAttachment(name: string, contentType: string): boolean {
   return !name.includes(".") && (type === "text/markdown" || type === "text/plain");
 }
 
+/** `bytes` as UTF-8 text without a byte order mark, or `null` when they are something else. */
+function utf8(bytes: Uint8Array): string | null {
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  } catch {
+    return null;
+  }
+}
+
 /** The text of the file at `path`, or why it cannot be a document. */
 async function readText(path: string): Promise<{ readonly text: string } | { readonly skip: SkipReason }> {
   let bytes: Uint8Array;
@@ -56,13 +66,8 @@ async function readText(path: string): Promise<{ readonly text: string } | { rea
   } catch {
     return { skip: "unreadable file" };
   }
-  let text: string;
-  try {
-    text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
-  } catch {
-    return { skip: "not UTF-8 text" };
-  }
-  if (text.includes("\0")) return { skip: "not UTF-8 text" };
+  const text = utf8(bytes);
+  if (text === null || text.includes("\0")) return { skip: "not UTF-8 text" };
   if (trim(text) === "") return { skip: "empty" };
   return maskCredentials(text) === text ? { text } : { skip: "credential" };
 }
@@ -87,6 +92,30 @@ function store(storage: Storage, row: AttachmentRow, text: string): SkipReason |
       default: throw error;
     }
   }
+}
+
+/**
+ * The files in `dir` that the agent attached to task `task` and that a document of the task has under the same name
+ * with the same text, such as a lane's report, which Dori sends as both. A person's file is never one of them, nor a
+ * file whose bytes cannot be read.
+ */
+export async function attachmentsStoredAsDocuments(
+  { db }: Storage,
+  dir: string,
+  task: TaskId,
+): Promise<ReadonlySet<ChatAttachmentId>> {
+  // Only a file of the document's size, give or take the byte order mark a document is stored without, is read.
+  const pairs = db.query<{ readonly id: number; readonly file_key: string; readonly body: string }, [TaskId, string]>(`
+    SELECT a.id, a.file_key, d.body
+    FROM chat_attachments a JOIN task_documents d ON d.task_id = a.task_id AND d.name = a.name
+    WHERE a.task_id = ?1 AND a.uploader = ?2 AND a.size - length(CAST(d.body AS BLOB)) IN (0, 3)`)
+    .all(task, chatAuthorAsStr("agent"));
+  const stored = new Set<ChatAttachmentId>();
+  await Promise.all(pairs.map(async ({ id, file_key, body }) => {
+    const bytes = await Bun.file(join(dir, file_key)).bytes().catch(() => null);
+    if (bytes !== null && utf8(bytes) === body) stored.add(chatAttachmentId(id));
+  }));
+  return stored;
 }
 
 /**

@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { loadMarkdown } from "@/components/task-common";
 import { TaskDocuments } from "@/components/task-details/documents";
 import { commands, type CommandError, type Task, type TaskDocument, type TaskDocumentPart } from "@/lib/bindings";
@@ -53,10 +53,10 @@ function renderDocuments() {
 }
 
 /** Opens the report from the task's documents. */
-async function openReport() {
+async function openReport(name = "report.md") {
   const list = await screen.findByRole("list", { name: "Documents of #4" });
-  fireEvent.click(within(list).getByRole("button", { name: /^report\.md/ }));
-  return screen.findByRole("dialog", { name: "report.md" });
+  fireEvent.click(within(list).getByRole("button", { name: new RegExp(`^${name}`) }));
+  return screen.findByRole("dialog", { name });
 }
 
 beforeAll(async () => {
@@ -118,6 +118,36 @@ describe("TaskDocuments", () => {
       [11, 0, null],
       [11, 30, null],
     ]);
+  });
+
+  it.each([
+    ["report.md", "report.md"],
+    ["Findings", "Findings.md"],
+  ])("downloads all of %s as %s once it is read to its end", async (name, saved) => {
+    const files: File[] = [];
+    // jsdom has no object URLs.
+    URL.createObjectURL = (file) => `blob:${files.push(file as File)}`;
+    onTestFinished(() => void Reflect.deleteProperty(URL, "createObjectURL"));
+    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    onTestFinished(() => click.mockRestore());
+    let finish: (part: ReturnType<typeof ok<TaskDocumentPart>>) => void = () => {};
+    mocked.listTaskDocuments.mockResolvedValue(ok([report({ name })]));
+    mocked.getTaskDocument
+      .mockResolvedValueOnce(ok(part("The first line\nThe sec", 30)))
+      .mockReturnValueOnce(new Promise((resolve) => (finish = resolve)));
+    renderDocuments();
+
+    const viewer = await openReport(name);
+    await within(viewer).findByText("The first line");
+    const button = within(viewer).getByRole("button", { name: `Download ${name}` });
+    fireEvent.click(button);
+    expect(files).toEqual([]);
+
+    finish(ok(part("ond line\n", null)));
+    await within(viewer).findByText(/The second line/);
+    fireEvent.click(button);
+    expect(files.map((file) => [file.name, file.type])).toEqual([[saved, "text/markdown"]]);
+    expect(await files[0]!.text()).toBe("The first line\nThe second line\n");
   });
 
   it("reads a document again from its start when it was replaced while it was read", async () => {

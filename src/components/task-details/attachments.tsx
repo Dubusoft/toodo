@@ -53,7 +53,7 @@ function open(file: ChatAttachment) {
 /**
  * The files attached to the task, such as the outputs of the work on it: a Markdown file opens in
  * the app's viewer, any other in a new tab or as a download, and people attach more or remove one
- * here.
+ * here. A report that is also one of the task's documents is listed with those only.
  */
 export function TaskAttachments({ task }: { task: Task }) {
   const m = useMessages();
@@ -65,7 +65,7 @@ export function TaskAttachments({ task }: { task: Task }) {
   const [viewing, setViewing] = useState<ChatAttachment | null>(null);
   // The file whose remove button takes the focus back once its confirm closes without removing.
   const [refocus, setRefocus] = useState<ChatAttachmentId | null>(null);
-  const list = files.data ?? [];
+  const list = (files.data ?? []).filter((file) => file.storedAsDocument !== true);
   const failure = files.error ?? attach.error ?? remove.error;
   // Shown once its files are known, rather than first as an empty section.
   if (files.isPending) return null;

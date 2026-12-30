@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { documentId } from "../domain/model.ts";
 import type { Task } from "../domain/model.ts";
-import { copySummary, copyTextAttachments, isTextAttachment } from "./attachment-documents.ts";
+import { attachmentsStoredAsDocuments, copySummary, copyTextAttachments, isTextAttachment } from "./attachment-documents.ts";
 import { attachToTask, createChatAttachment, taskAttachments } from "./chat-attachments.ts";
 import { memoryStorage, newTask, workspace } from "./storage-fixtures.ts";
 import type { Storage } from "./storage.ts";
@@ -17,13 +17,13 @@ function fixture() {
   const task = storage.createTask(newTask(workspace(storage), "Compare caches"));
   let files = 0;
   /** Attaches a file to `to`, without its bytes when `content` is null. */
-  const attach = (content: string | Uint8Array | null, name = "report.md", to: Task = task) => {
+  const attach = (content: string | Uint8Array | null, name = "report.md", to: Task = task, uploader: "agent" | "user" = "agent") => {
     const fileKey = `file-${(files += 1)}`;
     if (content !== null) writeFileSync(join(dir, fileKey), content);
     const { id } = createChatAttachment(
-      storage.db, { fileKey, uploader: "agent", name, contentType: "text/markdown", size: content?.length ?? 1 }, 50,
+      storage.db, { fileKey, uploader, name, contentType: "text/markdown", size: content === null ? 1 : Buffer.byteLength(content) }, 50,
     );
-    attachToTask(storage.db, to.id, "agent", [id]);
+    attachToTask(storage.db, to.id, uploader, [id]);
     return id;
   };
   return { storage, dir, task, attach };
@@ -63,6 +63,25 @@ test("Attachments of one name each become a document, and stay", async () => {
   ]);
   expect(taskAttachments(storage.db, task.id)).toEqual(attachments);
   expect(readdirSync(dir)).toEqual(files);
+});
+
+test("Only the agent's files whose name and text a document of the task has are stored as documents", async () => {
+  const { storage, dir, task, attach } = fixture();
+  storage.putDocument(task.id, { name: "report.md", source: "lane:cache", body: "Ergebnis: größer" });
+  const other = storage.createTask(newTask(workspace(storage, "Other"), "Measure caches"));
+  const report = attach("Ergebnis: größer");
+  const marked = attach("\ufeffErgebnis: größer");
+  attach("Ergebnis: kürzer");
+  attach("Ergebnis: größer", "notes.md");
+  attach("Ergebnis: größer", "report.md", task, "user");
+  attach(null);
+  attach("Ergebnis: größer", "report.md", other);
+
+  expect([...await attachmentsStoredAsDocuments(storage, dir, task.id)].sort()).toEqual([report, marked]);
+  expect((await attachmentsStoredAsDocuments(storage, dir, other.id)).size).toBe(0);
+
+  storage.putDocument(task.id, { name: "report.md", source: "lane:cache", body: "Ergebnis: kleine" });
+  expect((await attachmentsStoredAsDocuments(storage, dir, task.id)).size).toBe(0);
 });
 
 test("A second run copies nothing, also after a document changed or its task was archived", async () => {

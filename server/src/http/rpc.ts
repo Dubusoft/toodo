@@ -223,9 +223,12 @@ const ENTRIES: readonly Entry[] = [
   def("listTaskDocuments", ["taskId:int"], (s, task) => taskDocuments.listTaskDocuments(s.reader, task)),
   def("getTaskDocument", ["id:int", "offset:int?", "limit:int?"], (s, id, offset, limit) =>
     taskDocuments.getTaskDocument(s.reader, id, offset, limit)),
-  def("listTaskAttachments", ["taskId:int"], (s, task) => taskAttachments.listTaskAttachments(s.reader, task)),
-  def("attachToTask", ["taskId:int", "attachments:ints"], (s, task, ids) =>
-    taskAttachments.attachToTask(s.storage, "user", task, ids)),
+  def("listTaskAttachments", ["taskId:int"], (s, task) =>
+    taskAttachments.listTaskAttachments(s.reader, s.attachmentDir, task)),
+  def("attachToTask", ["taskId:int", "attachments:ints"], (s, task, ids) => {
+    taskAttachments.attachToTask(s.storage, "user", task, ids);
+    return taskAttachments.listTaskAttachments(s.reader, s.attachmentDir, task);
+  }),
   def("removeTaskAttachment", ["taskId:int", "attachmentId:int"], (s, task, id) => {
     removeAttachmentFiles(s, [taskAttachments.removeTaskAttachment(s.storage, task, id)]);
     return null;

@@ -95,6 +95,22 @@ export function ViewerFailure({ message, onRetry }: { message: string; onRetry: 
   );
 }
 
+/** The button of a viewer's header that downloads the text it shows, named `name`. */
+export function ViewerDownload({ name, isDisabled, onClick }: { name: string; isDisabled?: boolean; onClick: () => void }) {
+  const { m } = useI18n();
+  return (
+    <IconButton
+      variant="ghost"
+      size="sm"
+      className="max-md:min-h-11 max-md:min-w-11"
+      label={m.chat.downloadFile(name)}
+      icon={<Download />}
+      isDisabled={isDisabled}
+      onClick={onClick}
+    />
+  );
+}
+
 /** A Markdown attachment rendered in a dialog, with a download of the file. */
 export function MarkdownAttachmentViewer({ file, onClose }: { file: ChatAttachment; onClose: () => void }) {
   const { m } = useI18n();
@@ -103,16 +119,7 @@ export function MarkdownAttachmentViewer({ file, onClose }: { file: ChatAttachme
     <MarkdownViewer
       title={file.name}
       subtitle={formatSize(file.size)}
-      actions={
-        <IconButton
-          variant="ghost"
-          size="sm"
-          className="max-md:min-h-11 max-md:min-w-11"
-          label={m.chat.downloadFile(file.name)}
-          icon={<Download />}
-          onClick={() => downloadLogged(file)}
-        />
-      }
+      actions={<ViewerDownload name={file.name} onClick={() => downloadLogged(file)} />}
       onClose={onClose}
     >
       {text.isPending ? (
