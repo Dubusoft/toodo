@@ -9,8 +9,9 @@ for (const key of Object.keys(process.env)) {
   if (key.startsWith("HC_") || key.startsWith("DORI_")) delete process.env[key];
 }
 // The agent session running the tests is no lead: without this, dori send and dori launch would hold every test to
-// that session's skill read check (SKILL_UNREAD).
+// that session's skill read check (SKILL_UNREAD), and dori send to the tasks it read (SEND_TASK_UNREAD).
 delete process.env.PI_SESSION_ID;
+delete process.env.PI_SESSION_FILE;
 
 // Fake-clock tests keep their durable state in memory: each store save fsyncs a file and its
 // directory, and on a busy disk those stalls alone can use up a test's 5 s deadline.
