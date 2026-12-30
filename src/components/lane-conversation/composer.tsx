@@ -1,22 +1,19 @@
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { Plus, SendHorizontal, SquareTerminal } from "lucide-react";
+import { useEffect, useMemo, useRef, useSyncExternalStore } from "react";
+import { SendHorizontal, SquareTerminal } from "lucide-react";
 import { ChatComposerInput, type ChatComposerInputHandle } from "@astryxdesign/core/Chat";
 import { Button, IconButton } from "@/components/button";
 import { hasTouchKeyboard, namedPaste, useTriggerMenuAboveComposer } from "@/components/chat/composer";
 import { laneCommandTrigger, mayNameCommand } from "@/components/lane-conversation/commands";
+import { AttachButton, LaneFilesNote, useLaneFiles, withPath } from "@/components/lane-conversation/lane-files";
 import { laneDirTrigger } from "@/components/lane-conversation/mention";
 import { QuestionCard } from "@/components/lane-conversation/question-card";
 import { type LaneSends } from "@/components/lane-conversation/sends";
-import { Progress } from "@/components/progress";
-import { errorMessage, LocalizedError } from "@/lib/error-messages";
 import { useMessages } from "@/lib/i18n";
-import { LANE_FILE_MAX_BYTES, LANE_SEND_TEXT_MAX } from "@/lib/lane-conversation";
-import { shrinkImage } from "@/lib/shrink-image";
+import { LANE_SEND_TEXT_MAX } from "@/lib/lane-conversation";
 import { toneText } from "@/lib/status-styles";
 import type { SupervisorLaneQuestion } from "@/lib/supervisor-status";
 import { cn } from "@/lib/utils";
 import { reachability, subscribeReachability } from "@/web/connection";
-import { sendLaneFile } from "@/web/lane-conversation";
 
 /**
  * The composer under lane `laneKey`'s conversation sends to the open lane, or, under a closed lane's (`closed`), to the
@@ -72,42 +69,24 @@ export function Composer({
   const text = draft.trim();
   const tooLong = text.length > LANE_SEND_TEXT_MAX;
   const ready = text !== "" && !tooLong && reach !== "unreachable" && reach !== "retrying";
-  const [refused, setRefused] = useState<{ name: string; error: Error } | null>(null);
+  // Files are added while the owner types on, so a path joins the text as it is by then.
+  const latest = useRef(draft);
+  latest.current = draft;
+  const { attach, adding, refused, clear } = useLaneFiles(laneKey, (path) => {
+    latest.current = withPath(latest.current, path);
+    onDraftChange(latest.current);
+  });
   const send = () => {
     if (!ready) return;
     onSend(text);
     onDraftChange("");
-    setRefused(null);
+    clear();
   };
   const input = useRef<ChatComposerInputHandle>(null);
   const focuses = lane.focusComposer === true;
   useEffect(() => {
     if (focuses) input.current?.focus();
   }, [focuses]);
-  const picker = useRef<HTMLInputElement>(null);
-  const [adding, setAdding] = useState(0);
-  // Files are added while the owner types on, so a path joins the text as it is by then.
-  const latest = useRef({ draft, onDraftChange });
-  latest.current = { draft, onDraftChange };
-  const attach = async (files: readonly File[]) => {
-    setRefused(null);
-    setAdding((count) => count + files.length);
-    for (const file of files) {
-      try {
-        const small = await shrinkImage(file, LANE_FILE_MAX_BYTES);
-        if (small === null) throw new LocalizedError((c) => c.details.lane.conversation.attachTooLarge(LANE_FILE_MAX_BYTES / 1024));
-        const path = await sendLaneFile(laneKey, small);
-        const written = latest.current.draft.trimEnd();
-        const next = `${written}${written === "" ? "" : "\n"}${path}\n`;
-        latest.current.draft = next;
-        latest.current.onDraftChange(next);
-      } catch (error) {
-        setRefused({ name: file.name, error: error instanceof Error ? error : new Error(String(error)) });
-      } finally {
-        setAdding((count) => count - 1);
-      }
-    }
-  };
   const takesFiles = lane.direct === true;
 
   if (question !== undefined) {
@@ -149,30 +128,7 @@ export function Composer({
         ref={box}
         className="relative flex items-end gap-1 rounded-2xl border border-input bg-background p-1 focus-within:border-ring"
       >
-        {takesFiles && (
-          <>
-            <input
-              ref={picker}
-              type="file"
-              multiple
-              hidden
-              aria-label={t.attach}
-              onChange={(event) => {
-                void attach([...(event.currentTarget.files ?? [])]);
-                event.currentTarget.value = "";
-              }}
-            />
-            <IconButton
-              variant="ghost"
-              size="sm"
-              className="shrink-0 pointer-coarse:min-h-11 pointer-coarse:min-w-11"
-              label={t.attach}
-              icon={<Plus />}
-              changesData
-              onClick={() => picker.current?.click()}
-            />
-          </>
-        )}
+        {takesFiles && <AttachButton onFiles={(files) => void attach(files)} />}
         <ChatComposerInput
           handleRef={input}
           onFiles={
@@ -221,16 +177,7 @@ export function Composer({
           onClick={send}
         />
       </div>
-      {adding > 0 && (
-        <div className="px-1 pt-1">
-          <Progress>{t.attaching}</Progress>
-        </div>
-      )}
-      {refused !== null && (
-        <p role="alert" className="px-1 pt-1 text-xs break-words-keep wrap-anywhere text-destructive">
-          {t.attachFailed(refused.name, errorMessage(refused.error, m))}
-        </p>
-      )}
+      <LaneFilesNote adding={adding} refused={refused} />
       {tooLong ? (
         <p role="status" className="px-1 pt-1 text-xs break-words-keep text-destructive">
           {t.tooLong(text.length, LANE_SEND_TEXT_MAX)}

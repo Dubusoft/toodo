@@ -178,9 +178,7 @@ export function sendLaneMessage(key: string, text: string, clientId: string): Pr
   );
 }
 
-/**
- * Puts `file` on the machine of lane `key`, one without a task, and gives its path there. A refusal throws with why.
- */
+/** Puts `file` on the machine of lane `key` and gives its path there. A refusal throws with why. */
 export async function sendLaneFile(key: string, file: File): Promise<string> {
   const reply = await laneRequest(
     laneFilesPath(key, file.name),

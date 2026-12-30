@@ -24,7 +24,7 @@ import { type DecisionContext, openedLine, openLaneDecision, type OpenResult } f
 import { routeFormSubmission } from "../src/decision-inbound.ts";
 import { decisionDeliveryTick } from "../src/decision-delivery.ts";
 import {
-  LANE_QUESTION_TOOL_DOC, parseDecisionText, serializeDecisionText, serializeQuestionsText, serializeRequestText, toolQuestionItems,
+  LANE_QUESTION_TOOL_DOC, parseDecisionText, serializeDecisionText, serializeQuestionsText, toolQuestionItems,
 } from "../src/runner/decision-text.ts";
 import { ackLaneMessage, openLaneMessages, queueLaneMessage, SqliteLaneMessages } from "../src/lane-messages.ts";
 import { OwnerQuestions, questionServer } from "../src/owner-questions.ts";
@@ -447,7 +447,7 @@ test("footer: every lane is told to use dori report and never a pane; a remote l
   const dir = stateDir();
   const on = await launchLocal(dir);
   expect(on.lane.reportVia).toBe("cli");
-  expect(on.brief).toContain('dori report cli-lane <milestone|progress|request|blocked> --text "<what, with links>"');
+  expect(on.brief).toContain('dori report cli-lane <milestone|progress|blocked> --text "<what, with links>"');
   expect(on.brief).toContain('When done: dori report cli-lane done --text "<one line>" --evidence "<PR link and head SHA, closed issue, version>"');
   expect(on.brief).not.toContain("w:lead");
   expect(on.brief).not.toContain("[REPORT] cli-lane |");
@@ -457,7 +457,7 @@ test("footer: every lane is told to use dori report and never a pane; a remote l
   expect(on.brief).toContain("`dori secret run <op>`");
   // A lane registered by an older dori (no reportVia) is told the same: no footer types into the lead's pane (D4).
   const old = footer({ ...on.lane, key: "old-lane", reportVia: undefined });
-  expect(old).toContain('dori report old-lane <milestone|progress|request|blocked> --text "<what, with links>"');
+  expect(old).toContain('dori report old-lane <milestone|progress|blocked> --text "<what, with links>"');
   expect(old).not.toContain("[REPORT] old-lane |");
   // A remote lane reports through its runner's own dori.
   const remote = footer({ ...on.lane, machine: "m1", reportVia: undefined });
@@ -580,7 +580,6 @@ test("a question tool call with several questions opens one decision with an ite
   expect(w.decisions()[0]).toMatchObject({
     question: "질문 3개에 답해 주세요", options: [], recommend: 0, doc: LANE_QUESTION_TOOL_DOC, blocking: true, sourceRef: row.id,
   });
-  expect(w.decisions()[0]?.form?.path).toBeUndefined();
   expect(w.decisions()[0]?.form?.items).toEqual([1, 2, 3].map((i) => ({
     id: `Q${i}`, question: `Question ${i}?`, options: ["Keep", "Replace"], recommend: null, allowText: true,
     // The question tool's own fixed texts are not shown to the owner.
@@ -698,41 +697,21 @@ test("routing: a tool DECISION v2 question and a QUESTIONS v1 call each still op
   expect(w.posts).toHaveLength(2);
 });
 
-test("routing: a nonblocking input request opens no owner decision and reaches the lead as a digest event", async () => {
-  const dir = stateDir();
-  const deps = depsFor(newWorld(), fakeClock(T0), dir);
-  await deps.registry.write(lane(dir));
-  const store = new SqliteLaneReports(storePath(dir));
-  const text = serializeRequestText({ need: "check the upload on a real phone", reason: "the simulator has no camera", waiting: "merging the PR", blocking: false });
-  const row = store.append({ lane: "local-lane", generation: 0, kind: "question", text, at: T0 });
-  const asked: string[] = [];
+test("routing: a REQUEST v1 or INTERVIEW v1 text from an older runner is an ordinary question report", async () => {
+  const w = await questionWorld();
+  const texts = [
+    "REQUEST v1\nNEED: the publish code\nWHY: publish later\nWAITING: the build\nSEND: thread\nMODE: nonblocking",
+    "INTERVIEW v1\nDOC: plan.md",
+  ];
+  const report = { lane: w.target.key, generation: 0, kind: "question", at: w.clock.now() } as const;
+  const rows = texts.map((text) => w.store.append({ ...report, text }));
   const journal: [string, string][] = [];
-  const opener = async (_lane: Lane, report: { readonly id: string }): Promise<OpenResult | undefined> => { asked.push(report.id); return undefined; };
-  expect(await routeReports(deps, store, (id, line) => { journal.push([id, line]); }, "/home/test", opener)).toEqual([`LANE_REPORT_ROUTED ${row.id} question journal`]);
-  expect(asked).toEqual([]);
-  expect(journal).toHaveLength(1);
-  expect(journal[0]?.[0]).toBe(`lane-request:${row.id}`);
-  expect(journal[0]?.[1]).toStartWith("LANE_REQUEST_NONBLOCKING local-lane check the upload on a real phone");
-  expect(eventClass(journal[0]?.[1] ?? "", DEFAULT_EVENT_POLICY)).toBe("lead-digest");
-});
-
-test("routing: an older runner's secret request opens no owner decision and reaches the lead as LANE_REQUEST_NOT_POSTED", async () => {
-  const dir = stateDir();
-  const deps = depsFor(newWorld(), fakeClock(T0), dir);
-  await deps.registry.write(lane(dir));
-  const store = new SqliteLaneReports(storePath(dir));
-  for (const blocking of [true, false]) {
-    const text = serializeRequestText({ need: "the publish code", reason: "publish later", waiting: "the build", blocking })
-      .replace("SEND: thread", "SEND: secret NPM_TOKEN");
-    store.append({ lane: "local-lane", generation: 0, kind: "question", text, at: T0 });
-  }
-  const asked: string[] = [];
-  const journal: [string, string][] = [];
-  const opener = async (_lane: Lane, report: { readonly id: string }): Promise<OpenResult | undefined> => { asked.push(report.id); return undefined; };
-  await routeReports(deps, store, (id, line) => { journal.push([id, line]); }, "/home/test", opener);
-  expect(asked).toEqual([]);
-  expect(journal.map(([id]) => id)).toEqual(store.list().map((row) => `lane-request-not-posted:${row.id}`));
-  for (const [, line] of journal) expect(line).toStartWith("LANE_REQUEST_NOT_POSTED local-lane secret NPM_TOKEN: not posted to the owner;");
+  const routed = await w.pass((id, line) => { journal.push([id, line]); });
+  expect(routed).toEqual(rows.map((r) => `LANE_REPORT_ROUTED ${r.id} question journal`));
+  expect(w.posts).toEqual([]);
+  expect(w.decisions()).toEqual([]);
+  expect(journal).toHaveLength(2);
+  for (const [, line] of journal) expect(line).toStartWith(`LANE_REPORT ${w.target.key} question `);
 });
 
 test("routing: a free-text question the opener declines is journaled as a LANE_REPORT question as before", async () => {

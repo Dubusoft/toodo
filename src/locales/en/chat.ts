@@ -66,6 +66,9 @@ export const chat = {
     ownAnswer: "Write your own",
     ownAnswerHint: "Writing an answer clears the option chosen above.",
     ownAnswerShown: (text: string) => `“${text}”`,
+    /** Under the field of a one-time value such as a login code, and what a closed form shows in its place. */
+    oneTimeHint: "Used once and not kept: it is erased when this form closes. Do not enter a password or an API key.",
+    oneTimeErased: "One-time value, not kept",
     previous: "Previous",
     next: "Next",
     saving: "Saving...",

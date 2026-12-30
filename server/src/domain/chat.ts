@@ -81,6 +81,9 @@ export type ChatFormItem = {
   readonly optionDescriptions?: readonly (string | null)[];
   readonly recommend: number | null;
   readonly allowText: boolean;
+  /** The text answer is a one-time value, such as a login code: it is in no draft or message body, and its
+   * submission holds it only until the form closes. Only on an item without options; absent when it is not. */
+  readonly oneTime?: boolean;
 };
 
 /** Questions the agent asks together on its message, answered in one dialog. */
@@ -169,8 +172,23 @@ export function checkFormAnswers(
   return { answers: form.items.flatMap((item) => byItem.get(item.id) ?? []) };
 }
 
+/** `answers` to `form` without those that give a one-time value, as a draft keeps them. */
+export function withoutOneTimeAnswers(form: ChatForm, answers: readonly ChatFormAnswer[]): ChatFormAnswer[] {
+  return answers.filter((answer) => !isOneTime(form, answer));
+}
+
+/** `answers` to `form` with the text of each one-time value emptied, as a closed form keeps them. */
+export function eraseOneTimeAnswers(form: ChatForm, answers: readonly ChatFormAnswer[]): ChatFormAnswer[] {
+  return answers.map((answer) => (isOneTime(form, answer) ? { ...answer, text: "" } : answer));
+}
+
+function isOneTime(form: ChatForm, answer: ChatFormAnswer): boolean {
+  return form.items.some((item) => item.id === answer.item && item.oneTime === true);
+}
+
 /** The body of a person's message that submits `answers` to `form`, in the form's order: one line per item,
- * `Q1 → 2. <option>` for a choice or `Q3 → "<text>"` for text, so it reads in any language. Items are named
+ * `Q1 → 2. <option>` for a choice, `Q3 → "<text>"` for text, or `Q4 → ***` for a one-time value, so it reads in any
+ * language. Items are named
  * Q1, Q2 by their place in the form, as the form dialog names them; the item ids stay in the answers. A `note` on
  * the whole submission follows on a last line, `Note → "<note>"`. */
 export function formSummary(form: ChatForm, answers: readonly ChatFormAnswer[], note: string | null): string {
@@ -178,7 +196,11 @@ export function formSummary(form: ChatForm, answers: readonly ChatFormAnswer[], 
     const position = form.items.findIndex((candidate) => candidate.id === answer.item);
     const item = form.items[position];
     const given =
-      answer.choice !== null ? `${answer.choice}. ${item?.options[answer.choice - 1] ?? ""}` : `"${answer.text}"`;
+      answer.choice !== null
+        ? `${answer.choice}. ${item?.options[answer.choice - 1] ?? ""}`
+        : item?.oneTime
+          ? "***"
+          : `"${answer.text}"`;
     return `Q${position + 1} → ${given}`;
   });
   if (note !== null) lines.push(`Note → "${note}"`);

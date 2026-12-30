@@ -22,22 +22,14 @@ import {
   ChatSystemMessage,
 } from "@astryxdesign/core/Chat";
 import { Spinner } from "@astryxdesign/core/Spinner";
-import { TextArea } from "@astryxdesign/core/TextArea";
 import { breakAtHyphens } from "@/components/break-at-hyphens";
 import { Button } from "@/components/button";
 import { earlierPrefetchMargin, LoadFailed, ShowTask, useLoadEarlier } from "@/components/chat/conversation";
-import {
-  decisionOf,
-  DECISION_TEXT_MAX,
-  ownWordsOf,
-  OwnWordsNote,
-  REQUEST_TAG,
-  requestOf,
-  useOwnWords,
-} from "@/components/chat/decision-panel";
+import { decisionOf, ownWordsOf, requestOf } from "@/components/chat/decision-panel";
 import { ConversationMessage } from "@/components/chat/messages";
 import { Composer, type OpenLane } from "@/components/lane-conversation/composer";
 import { isCopyOf, OpenLaneButton, type Sent, SentMessage, useLaneSends } from "@/components/lane-conversation/sends";
+import { FormFilesLane } from "@/components/lane-conversation/lane-files";
 import { LaneTodos } from "@/components/lane-conversation/todos";
 import { NEAR_END_PX, ToolCall, toolHeader, toolStatus } from "@/components/lane-conversation/tool-call";
 import { LaneSessionStatusLine } from "@/components/lane-session-status";
@@ -130,13 +122,6 @@ function mergeEntries(shown: readonly ShownEntry[], next: readonly ShownEntry[])
     ...leading,
   ];
 }
-
-/**
- * Whether the task's thread still waits on request `request` (`d17`): its awaiting question, which Dori writes as the
- * request's head and the question (decision-toodo.ts, `toodoWaitLine`), starts with that request's head.
- */
-const awaitsRequest = (thread: ChatThread | undefined, request: string) =>
-  thread?.awaitingQuestion?.startsWith(`[${REQUEST_TAG} ${request}]`) === true;
 
 /** A decision or request card of the task's thread and the owner's answers to it, oldest first. */
 type Interaction = { readonly card: ThreadMessage; readonly answers: readonly ThreadMessage[] };
@@ -486,60 +471,6 @@ function ThinkingLine({
 }
 
 /**
- * Under a lane's request card the thread still waits on, a field for the owner's answer to request `request` (`d17`)
- * in their own words, and a button that posts it to the task's thread (`place`, `useOwnWords`). Nothing is posted while
- * the text is empty or too long, which it says, or while a post is under way. The field empties once the answer is
- * posted, which the thread then lists as the card's pair; an answer that did not go stays in it, with why under it.
- */
-function RequestAnswer({ request, place }: { request: string; place: ChatPlace }) {
-  const t = useMessages().details.lane.conversation;
-  const [own, setOwn] = useState("");
-  const answer = useOwnWords(request, place);
-  const text = own.trim();
-  const tooLong = text.length > DECISION_TEXT_MAX;
-  // A ghost bubble the message column wide lines the field up with the card above it, as the tool calls are.
-  return (
-    <ChatMessage sender="assistant">
-      <ChatMessageBubble variant="ghost" width="100%">
-        <form
-          className="flex flex-col gap-1"
-          onSubmit={(event) => {
-            event.preventDefault();
-            if (text === "" || tooLong || answer.sending) return;
-            answer.post(text, () => setOwn(""));
-          }}
-        >
-          <div className="flex items-end gap-2">
-            <TextArea
-              size="sm"
-              label={t.decisionAnswer(request)}
-              isLabelHidden
-              placeholder={t.ownAnswerPlaceholder}
-              rows={2}
-              containerClassName="min-w-0 flex-1"
-              controlClassName="max-md:min-h-11"
-              value={own}
-              onChange={setOwn}
-              isDisabled={answer.sending}
-            />
-            <Button
-              type="submit"
-              size="sm"
-              variant="primary"
-              className="shrink-0 max-md:min-h-11"
-              label={t.answer}
-              isLoading={answer.sending}
-              isDisabled={text === "" || tooLong}
-            />
-          </div>
-          <OwnWordsNote text={text} error={answer.error} />
-        </form>
-      </ChatMessageBubble>
-    </ChatMessage>
-  );
-}
-
-/**
  * Lane `laneKey`'s conversation, and a composer to message the lane (`Composer`): the owner's messages as bubbles on
  * the right, its agent's text as Markdown across the column without a bubble, and each tool call its agent
  * made as one compact, muted row with the call's one line (`title`) when the runner sent one, as the terminal shows
@@ -603,8 +534,8 @@ function RequestAnswer({ request, place }: { request: string; place: ChatPlace }
  * answer in the muted bubble of the owner's messages. Cards take answers in place, a decision one in the owner's own
  * words too while it takes answers: while the lane is open or, in a closed lane, while its task's thread is still open
  * (a follow-up card Dori opens after the done claim waits there for the owner). A closed lane's decisions otherwise
- * show their options read only. While the lane is open, a request the thread waits on takes the owner's words under its
- * card (`RequestAnswer`). A task number in a card's text opens that task (`ShowTask`), as in the chat. What it shows,
+ * show their options read only, and a request card, which Dori no longer posts, its text and answers.
+ * A task number in a card's text opens that task (`ShowTask`), as in the chat. What it shows,
  * with the offset of the entries before it, is kept in the query client, so that it survives leaving the tab: a read
  * the runner held may have answered a newer window with no such offset, which alone would not tell it.
  * The entries before those of the lane's session are the ones of the session it had open before, and so on: a line says
@@ -1021,13 +952,10 @@ export function LaneConversation(
   const renderRow = (row: Item) => {
     if (row.kind === "message") {
       const { card, answers } = row.interaction;
-      const request = requestOf(card);
-      // A request card takes words while the lane is open and the thread waits on that request; a decision card takes
-      // its answers itself (`DecisionPanel`), while the lane is open or, in a closed lane, its task's thread still is.
-      const waiting = lane !== null && request !== null && awaitsRequest(thread, request) ? request : null;
-      // The field follows the card's answers, so that it never comes between a question and its answer.
+      // A decision card takes its answers itself (`DecisionPanel`), while the lane is open or, in a closed lane, its
+      // task's thread still is.
       return (
-        <Fragment key={`message:${card.id}`}>
+        <FormFilesLane.Provider key={`message:${card.id}`} value={lane === null ? null : laneKey}>
           {[card, ...answers].map((message) => (
             <ConversationMessage
               key={message.id}
@@ -1040,8 +968,7 @@ export function LaneConversation(
               onShowTask={showTask ?? undefined}
             />
           ))}
-          {waiting !== null && place !== null && <RequestAnswer request={waiting} place={place} />}
-        </Fragment>
+        </FormFilesLane.Provider>
       );
     }
     const { entry, index } = row;

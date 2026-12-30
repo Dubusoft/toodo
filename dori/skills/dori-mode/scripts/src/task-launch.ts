@@ -56,7 +56,7 @@ export const taskLaunch = async (deps: TaskLaunchDeps, request: TaskLaunchReques
       if (task.autopilot && deps.config.autopilot.executor) throw new LaunchError(`LAUNCH_TASK_AUTOPILOT ${key}: task #${id} is marked for autopilot and the supervisor's executor launches it (autopilot.executor); let the executor run it, unmark autopilot in Toodo, or launch with --force to start it yourself`);
     }
     const open = pendingBlockingDecisions(readDecisions(deps.config.stateDir).decisions, { task: id });
-    if (open.length) throw new LaunchError(`LAUNCH_TASK_DECISION_OPEN ${key}: task #${id} has blocking owner decision ${open.map((d) => d.id).join(", ")} still waiting on the owner; launch again once it is answered or closed (dori decision list shows it; the lead closes it with dori decision close <id> --text TEXT)`);
+    if (open.length) throw new LaunchError(`LAUNCH_TASK_DECISION_OPEN ${key}: task #${id} has blocking owner decision ${open.map((d) => d.id).join(", ")} still waiting on the owner; launch again once the owner answered or closed its form`);
     const [tasks, workspaceRepository] = await Promise.all([
       reader.tasksByIds(task.dependsOn), reader.workspaceRepository(task.workspaceId),
     ]);

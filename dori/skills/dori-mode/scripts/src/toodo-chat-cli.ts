@@ -71,7 +71,7 @@ export const ackOwnerMessages = async (
  *                                                        A text or file that holds a secret is refused (SEND_REFUSED)
  *   ack REF ID [REF ID ...]                              read receipts on the owner's messages, and the typing dots on
  *                                                        at each REF; until a send at REF (or handled) answers them,
- *                                                        launch and decision open are refused
+ *                                                        launch is refused
  *   handled REF ID (--reply ID | --task ID)              the owner's message handled by Dori's reply or a task
  *   typing REF [--off]                                   the typing dots at REF, where the reply goes
  * REF is `toodo:channel/<id>`, `toodo:thread/<id>` or `toodo` (the default room), as INBOUND lines name it.

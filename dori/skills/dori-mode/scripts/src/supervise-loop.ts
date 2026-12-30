@@ -544,11 +544,11 @@ const ownerNotices = (p: NoticeParts): (() => Promise<void>) => {
         decisionsReconciled = true;
       });
     }
-    // Every round: direct answers' acks close their decisions, the owner's status line follows each answer, and an
-    // answer whose lane session went away is handed to the lead once.
+    // Every round: direct answers' acks close their decisions, and an answer whose lane session went away is handed to
+    // the lead once and closes its decision too.
     await isolate("DECISION_DELIVERY_ERROR", () => decisionDeliveryTick({ ...decisions, enqueue: (id, line) => supervisor.enqueue(id, line), log: (line) => { console.error(line); } },
       laneMessages(), async () => (await deps.registry.list()).filter((lane) => statusOf(lane) !== "closed")));
-    // A close text its lane did not take is tried again before the tick raises DECISION_RELAY_FAILED for it.
+    // A dismissal its lane did not take is tried again before the tick raises DECISION_RELAY_FAILED for it.
     await isolate("DECISION_RELAY_RETRY_ERROR", async () => {
       for (const d of await retryDecisionRelays(deps)) { const line = relayLine(d); if (line) console.error(line); }
     });
@@ -896,7 +896,7 @@ export const supervise = async (
         asking: async () => (await deps.registry.open()).filter((lane) => lane.asking).map((lane) => lane.key),
         formQuestions: () => readDecisions(deps.config.stateDir).decisions.flatMap((decision) =>
           // A question that timed out is no longer on its lane's screen: a prompt there now is another one.
-          decision.source === "lane" && decision.kind !== "request" && decision.state !== "closed" && decision.lane !== undefined
+          decision.source === "lane" && decision.state !== "closed" && decision.lane !== undefined
             && decision.timedOutInLane === undefined
             && decision.doc === LANE_QUESTION_TOOL_DOC ? [decision.lane] : []),
       })),

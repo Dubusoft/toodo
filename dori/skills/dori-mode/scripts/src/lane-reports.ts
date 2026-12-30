@@ -8,7 +8,7 @@ import type { EventMeta } from "./supervise-journal.ts";
 import { REPORT_KINDS, type ReportKind } from "./runner/report-kinds.ts";
 import { LaneFileError } from "./lane-file-contract.ts";
 import { type OpenResult, openedLine } from "./owner-decisions.ts";
-import { LANE_QUESTION_TOOL_DOC, parseDecisionText, parseRequestText, retiredSecretRequestName } from "./runner/decision-text.ts";
+import { LANE_QUESTION_TOOL_DOC, parseDecisionText } from "./runner/decision-text.ts";
 import { type LaneReport, type LaneReportStore, laneGeneration, reportOrder, type ReportRoute, UNFENCED_GENERATION } from "./lane-report-store.ts";
 import { oneLine } from "./line-text.ts";
 import { type LaneStatusKind, recordLaneMilestone, setPublicStatus } from "./lane-toodo.ts";
@@ -209,12 +209,12 @@ const targetedReport = async (
  * event it became (eventId), the done claim's `done-claim:<key>:<claim version>` included. A routed milestone also becomes a
  * progress note on the lane's Toodo task when the task can show it (owner-post.ts checkNote).
  * With `openDecision`, a question of an open lane is first offered to it: a question with choices opens (or finds, the
- * row id being its sourceRef) one owner decision thread and becomes an `OWNER_DECISION_OPENED` event (digest, for a question and a request alike) under
+ * row id being its sourceRef) one owner decision thread and becomes an `OWNER_DECISION_OPENED` event (digest) under
  * `owner-decision-opened:<decision id>` (route `decision`); a free-text question (undefined) is journaled as above, and
  * a throw is a failed routing pass like any other. Each question row opens its own decision on the pass that routes it:
  * one question tool call is one row (a call with several questions travels as one QUESTIONS v1 row), so one call is one
  * owner form, never merged with another call's questions. A question in DECISION v1/v2 text whose doc is not
- * LANE_QUESTION_TOOL_DOC (an older runner or lane CLI's `dori report <key> question`) is never offered to the opener: it
+ * LANE_QUESTION_TOOL_DOC (one an older runner or lane CLI sent) is never offered to the opener: it
  * becomes urgent `LANE_QUESTION_NOT_POSTED <key> <question>: ...` under `lane-question-not-posted:<row id>` (route
  * `journal`), naming the runner upgrade and the lane's own question tool as the next step.
  * A row whose routing throws is logged and left pending (retried next pass); the rest are still routed. After
@@ -252,33 +252,19 @@ export const routeReports = async (
         } finally { messages?.close(); }
         continue;
       }
-      // A nonblocking input request (the lane goes ahead without it) is news for the lead, never an owner thread.
-      const request = !late && report.kind === "question" ? parseRequestText(report.text) : undefined;
-      const deferred = request && !request.blocking ? request : undefined;
-      // A DECISION text not from the lane's question tool came from an older runner or lane CLI (the removed
-      // `dori report <key> question`): it is not posted to the owner, the lane asks again with its question tool.
-      const decision = !late && !request && report.kind === "question" ? parseDecisionText(report.text) : undefined;
+      // A DECISION text not from the lane's question tool came from an older runner or lane CLI: it is not posted to
+      // the owner, the lane asks again with its question tool.
+      const decision = !late && report.kind === "question" ? parseDecisionText(report.text) : undefined;
       const legacy = decision && decision.doc !== LANE_QUESTION_TOOL_DOC ? decision : undefined;
-      // A secret request from an older runner (`SEND: secret <NAME>`): no owner request asks for a secret, so only
-      // the lead hears it.
-      const secretAsked = !late && !request && report.kind === "question" ? retiredSecretRequestName(report.text) : undefined;
-      const opened = !late && !deferred && !legacy && !secretAsked && report.kind === "question" && openDecision ? await openDecision(lane, report) : undefined;
+      const opened = !late && !legacy && report.kind === "question" && openDecision ? await openDecision(lane, report) : undefined;
       if (late || !lane) {
         eventId = `lane-report-late:${report.id}`;
         const line = reportLine(report, saveReportBody(deps.config.stateDir, report), "LANE_REPORT_LATE");
         await enqueue(eventId, stale ? `${line} (from a replaced session)` : line, lane ? laneMeta(lane) : { lane: report.lane });
         route = "late";
-      } else if (deferred) {
-        eventId = `lane-request:${report.id}`;
-        await enqueue(eventId, `LANE_REQUEST_NONBLOCKING ${lane.key} ${summary(deferred.need)} (why: ${summary(deferred.reason)}; going ahead: ${summary(deferred.waiting)}${deferred.file ? `; file ${deferred.file}` : ""}): not posted to the owner; ask the owner yourself in a plain chat message with dori send only when it is really needed`, laneMeta(lane));
-        route = "journal";
       } else if (legacy) {
         eventId = `lane-question-not-posted:${report.id}`;
-        await enqueue(eventId, `LANE_QUESTION_NOT_POSTED ${lane.key} ${summary(legacy.question)}: not posted to the owner; it came from a dori older than the question tool path (dori report question). Next: update the runner of machine ${lane.runner ?? "local"} with dori runner upgrade, then tell the lane with dori lane send ${lane.key} to ask again with ask_user_question; if that lane cannot use the question tool, ask the owner yourself in a plain chat message with dori send and record the open question in memory or the registry`, laneMeta(lane));
-        route = "journal";
-      } else if (secretAsked) {
-        eventId = `lane-request-not-posted:${report.id}`;
-        await enqueue(eventId, `LANE_REQUEST_NOT_POSTED ${lane.key} secret ${secretAsked}: not posted to the owner; it came from a dori older than the removal of secret requests, and no secret is ever requested from the owner. Next: update the runner of machine ${lane.runner ?? "local"} with dori runner upgrade; if the owner already stored ${secretAsked} (dori secret names), tell the lane with dori lane send ${lane.key} to use it through dori secret exec, else tell the owner it is missing so he stores it himself in Toodo Settings > Dori > Details > Work secret keys`, laneMeta(lane));
+        await enqueue(eventId, `LANE_QUESTION_NOT_POSTED ${lane.key} ${summary(legacy.question)}: not posted to the owner; it came from a dori older than the question tool path. Next: update the runner of machine ${lane.runner ?? "local"} with dori runner upgrade, then tell the lane with dori lane send ${lane.key} to ask again with ask_user_question; if that lane cannot use the question tool, ask the owner yourself in a plain chat message with dori send and record the open question in memory or the registry`, laneMeta(lane));
         route = "journal";
       } else if (opened) {
         eventId = `owner-decision-opened:${opened.decision.id}`;

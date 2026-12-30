@@ -2017,6 +2017,11 @@
               },
               "type": "array"
             },
+            "one_time": {
+              "default": false,
+              "description": "true asks for a one-time value such as a login code, never a password or key: only on an item with no options. The value is in no draft or message text, and the submission holds it only until the form closes.",
+              "type": "boolean"
+            },
             "option_descriptions": {
               "default": null,
               "description": "A description shown under each option: one entry per option, in the order of `options`, each up to 8000 characters or null for an option without one. Omit it when no option has a description.",

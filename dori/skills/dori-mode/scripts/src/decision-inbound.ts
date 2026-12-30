@@ -1,15 +1,16 @@
 import type { LaneMessage, LaneMessageStore } from "./lane-messages.ts";
 import { queueDecisionAnswer, type QueueOutcome, recordAnswerRevision } from "./decision-delivery.ts";
-import { answersIn, type AnswerRevision, DECISION_TEXT_MAX, type DecisionAnswerValue, type DecisionsFile, decisionTargetOf, directAnswer, hasAnswer, type OwnerDecision, patchOne, readDecisions, sameTarget, type TargetLane, updateDecisions } from "./decision-store.ts";
-import { answeredLine, choiceLabel, CLOSE_TEXT_STDIN, interviewRecordingText, ownWordsLabel, textAnswerLabel } from "./owner-decisions.ts";
+import { answersIn, type AnswerRevision, DECISION_TEXT_MAX, type DecisionAnswerValue, decisionTargetOf, directAnswer, hasAnswer, type OwnerDecision, patchOne, readDecisions, sameTarget, type TargetLane, updateDecisions } from "./decision-store.ts";
+import { answeredLine, choiceLabel, ownWordsLabel } from "./owner-decisions.ts";
 import { decisionAnswerPlace } from "./decision-toodo.ts";
 import { formAnswerFits, type FormAnswer } from "./runner/interview-form.ts";
 
 /*
  * Routing an owner message to exactly one side (references/messaging.md, "Decision answers straight to the lane"):
- * `direct` when it is a qualifying answer to an open question or request of a lane (a request takes only the named
- * written form `d<ID>: <text>`), recorded as an answer revision and queued as lane message decision-d<ID>-r<n>;
- * `lead` for everything else, which then reaches the lead as INBOUND exactly as before. A message keeps the side it got
+ * `direct` when it is a qualifying answer to an open question of a lane, recorded as an answer revision and queued as
+ * lane message decision-d<ID>-r<n>; `lead` for everything else, which then reaches the lead as INBOUND. A qualifying
+ * answer that no lane session can take is recorded as one the lead holds (holdAnswer), and its decision closes; any
+ * other text leaves the question open. A message keeps the side it got
  * first: an edit or delete of a direct answer revises or withdraws it, an edit or delete of any other message goes to
  * the lead.
  */
@@ -60,7 +61,7 @@ export const parseAnswerForm = (m: Pick<RoutedMessage, "content" | "attachments"
 
 const waiting = (d: OwnerDecision): boolean => d.state === "open" || d.state === "answered";
 
-/** Bundles and document interviews require a complete submission; ordinary questions also take replies. */
+/** A question tool form without a single choice needs a complete submission; ordinary questions also take replies. */
 const takesReply = (d: OwnerDecision): boolean => !d.form || d.options.length > 0;
 
 /**
@@ -80,9 +81,8 @@ const answeredDecision = (decisions: readonly OwnerDecision[], channel: string, 
 };
 
 /**
- * Whether `d` may take a direct answer now: a lane's own question or request (not the lead's), with a recorded target
- * whose lane is still open on the same runner and session, and no answer the lead already holds. A choice on a request
- * is refused when it is recorded (recordAnswerRevision), so it goes to the lead.
+ * Whether `d` may take a direct answer now: a lane's own question, with a recorded target whose lane is still open on
+ * the same runner and session, and no answer the lead already holds.
  */
 export const delegated = (d: OwnerDecision, lanes: readonly TargetLane[]): boolean => {
   if (d.source !== "lane" || !d.target || d.answers?.length) return false;
@@ -102,7 +102,7 @@ const directOf = (stateDir: string, channel: string, message: string): { readonl
 };
 
 const choiceText = (d: OwnerDecision, r: AnswerRevision): string =>
-  r.form ? "form" : r.text ? textAnswerLabel(d, r.text) : r.choice === undefined ? "withdrawn" : choiceLabel(d, r.choice);
+  r.form ? "form" : r.text ? ownWordsLabel(r.text) : r.choice === undefined ? "withdrawn" : choiceLabel(d, r.choice);
 
 /** Queues the newest revision's lane message and tells the lead: digest, or urgent when the lane may have had an older one. */
 const deliver = async (routing: DirectRouting, d: OwnerDecision, r: AnswerRevision): Promise<void> => {
@@ -147,9 +147,12 @@ const answer = async (routing: DirectRouting, channel: string, m: RoutedMessage)
   const form = parseAnswerForm(m);
   if (!form) return "lead";
   const d = answeredDecision(decisions, channel, form);
-  if (!d || !delegated(d, await routing.lanes())) return "lead";
+  if (!d) return "lead";
   const value = "text" in form ? { text: form.text } : { choice: form.choice };
-  return (await revise(routing, d, channel, m, value)) === "refused" ? "lead" : "direct";
+  if (delegated(d, await routing.lanes())) return (await revise(routing, d, channel, m, value)) === "refused" ? "lead" : "direct";
+  const item = d.form?.items[0];
+  if (item && formAnswerFits({ item: item.id, ...value }, item)) await holdAnswer(routing, d, channel, m.id, value);
+  return "lead";
 };
 
 /**
@@ -186,8 +189,12 @@ export const routeFormSubmission = async (
   if (!waiting(d)) return { side: "direct", notice: `${d.id}은 이미 닫힌 질문입니다.` };
   const { answers } = submission;
   if (!answers.length) {
-    // Only a lane's own question is the lane's to settle; the lead reads a dismissal of any other form.
-    if (!delegated(d, await routing.lanes())) return { side: "lead" };
+    // Only a lane's own question is the lane's to settle; the lead reads a dismissal of any other form. A review limit
+    // the owner closed without choosing holds its pull request, its last option.
+    if (!delegated(d, await routing.lanes())) {
+      if (d.reviewCap) await holdAnswer(routing, d, channel, message.id, { choice: d.options.length, submitted: true });
+      return { side: "lead" };
+    }
     const at = routing.now();
     patchOne(routing.stateDir, d.id, (x) => (x.state === "closed" || x.dismissed ? undefined : { ...x, dismissed: { channel, message: message.id, at } }));
     routing.log(`DECISION_DISMISSED ${d.id} lane=${d.lane ?? "-"} from ${channel}/${message.id}`);
@@ -200,72 +207,36 @@ export const routeFormSubmission = async (
     const a = byId.get(i.id);
     return !a || !formAnswerFits(a, i);
   })) return { side: "lead" };
-  // A document interview still needs its item ids for --answer, even when only one item remains.
   const single = d.options.length && items.length === 1 ? answers[0] : undefined;
   const note = submission.note ? { note: submission.note } : {};
   const value: DecisionAnswerValue = !single ? { form: answers, ...note }
     : single.choice === undefined ? { text: single.text, submitted: true, ...note } : { choice: single.choice, submitted: true, ...note };
   if (d.source === "lane" && delegated(d, await routing.lanes())
     && (await revise(routing, d, channel, message, value)) !== "refused") return { side: "direct" };
-  const held = recordAnswer(routing.stateDir, (file) => file.decisions.find((x) => x.id === d.id), channel, message.id, routing.now(), value);
-  if (held?.added) {
-    const event = held.first ? answeredEventId(d.id) : `decision-form:${d.id}:${message.id}`;
-    const line = held.first ? answeredLine(held.decision)
-      : single ? `DECISION_ANSWER_CORRECTED ${d.lane ?? "-"} ${d.id} ${single.choice === undefined ? ownWordsLabel(single.text) : choiceLabel(d, single.choice)} via form: `
-        + `the owner changed the answer the lead holds; settle it with dori decision close ${d.id}${single.choice === undefined ? "" : ` --choice ${single.choice}`} ${CLOSE_TEXT_STDIN}`
-      : `DECISION_ANSWER_CORRECTED ${d.lane ?? "-"} ${d.id} form: the owner changed the answer the lead holds.\n${interviewRecordingText(d, answers, "lead")}`;
-    await routing.emit(event, line);
-  }
+  await holdAnswer(routing, d, channel, message.id, value);
   return { side: "lead" };
 };
 
-/** What an owner message in a decision thread says about its target. */
-type AnswerHint = { readonly content?: string };
-
 /**
- * The decision an owner message in thread `channel` answers. With one waiting decision there, that one; with several (a
- * shared thread), the only one its text names by id (`d136`); never
- * the newest by guess, so a message that names none answers none and the lead reads it and picks.
+ * Records owner message `channel`/`message` as an answer to `d` that the lead holds, since no lane session takes it:
+ * the decision moves to `answered`, which the next decision round closes (decisionDeliveryTick), and the lead hears of it
+ * once per message, as OWNER_DECISION_ANSWERED or, for a later answer before that close, DECISION_ANSWER_CORRECTED.
  */
-const answerTarget = (decisions: readonly OwnerDecision[], channel: string, hint: AnswerHint): OwnerDecision | undefined => {
-  const waiting = decisions.filter((d) => takesReply(d) && answersIn(d, channel) && (d.state === "open" || d.state === "answered"));
-  if (waiting.length <= 1) return waiting[0];
-  const ids = new Set(Array.from(hint.content?.matchAll(/(?<![A-Za-z0-9])d(\d{1,9})(?![0-9])/gi) ?? [], (m) => `d${Number(m[1])}`));
-  const named = waiting.filter((d) => ids.has(d.id));
-  return named.length === 1 ? named[0] : undefined;
-};
-
-export const answeredEventId = (id: string): string => `owner-decision-answered:${id}`;
-
-/**
- * Records an owner message in decision thread `channel` on the decision it answers (answerTarget): each message id once,
- * on one decision only (a replay or a decision posted later must not take an answer
- * an earlier one already holds). The first answer moves the decision to `answered` and returns `first: true` with the
- * event id to raise. A closed decision records nothing. Undefined when `channel` is no decision's thread, or when a shared
- * thread's message names no one decision.
- */
-export const recordOwnerAnswer = (stateDir: string, channel: string, message: string, at: number, hint: AnswerHint = {}) => {
-  return recordAnswer(stateDir, (file) => answerTarget(file.decisions, channel, hint), channel, message, at);
-};
-
-
-/** The decision already holding owner message `channel`/`message` as an answer, or covering it with its close. */
-const heldBy = (decisions: readonly OwnerDecision[], channel: string, message: string): OwnerDecision | undefined =>
-  decisions.find((d) => d.answers?.some((a) => a.channel === channel && a.message === message) || d.coveredAnswers?.includes(`${channel}/${message}`));
-
-const recordAnswer = (
-  stateDir: string, pick: (file: DecisionsFile) => OwnerDecision | undefined, channel: string, message: string, at: number, value?: DecisionAnswerValue,
-): { readonly decision: OwnerDecision; readonly first: boolean; readonly added: boolean } | undefined =>
-  updateDecisions(stateDir, (file): { file?: DecisionsFile; result: { decision: OwnerDecision; first: boolean; added: boolean } | undefined } => {
-    const held = heldBy(file.decisions, channel, message);
-    if (held) return { result: { decision: held, first: false, added: false } };
-    const d = pick(file);
-    if (!d) return { result: undefined };
-    if (!waiting(d)) return { result: { decision: d, first: false, added: false } };
-    const first = d.answeredAt === undefined;
+const holdAnswer = async (
+  routing: DirectRouting, d: OwnerDecision, channel: string, message: string, value: DecisionAnswerValue,
+): Promise<void> => {
+  const at = routing.now();
+  const answerEvent = `owner-decision-answered:${d.id}`;
+  const held = updateDecisions<OwnerDecision | undefined>(routing.stateDir, (file) => {
+    const x = file.decisions.find((y) => y.id === d.id);
+    if (!x || !waiting(x) || x.answers?.some((a) => a.channel === channel && a.message === message)) return { result: undefined };
     const next: OwnerDecision = {
-      ...d, answers: [...(d.answers ?? []), { channel, message, at, ...value }],
-      ...(first ? { state: "answered" as const, answeredAt: at, answerEvent: answeredEventId(d.id) } : {}),
+      ...x, state: "answered", answeredAt: x.answeredAt ?? at, answerEvent, answers: [...(x.answers ?? []), { channel, message, at, ...value }],
     };
-    return { file: { ...file, decisions: file.decisions.map((x) => (x.id === d.id ? next : x)) }, result: { decision: next, first, added: true } };
+    return { file: { ...file, decisions: file.decisions.map((y) => (y.id === d.id ? next : y)) }, result: next };
   });
+  if (!held) return;
+  const line = answeredLine(held);
+  await (held.answers?.length === 1 ? routing.emit(answerEvent, line)
+    : routing.emit(`decision-form:${d.id}:${message}`, line.replace("OWNER_DECISION_ANSWERED", "DECISION_ANSWER_CORRECTED")));
+};

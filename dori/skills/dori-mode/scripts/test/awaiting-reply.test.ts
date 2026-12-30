@@ -12,8 +12,6 @@ const cli = async (home: string, args: string[]) => {
   return { out, err, code };
 };
 
-const DECISION = ["decision", "open", "--question", "Which plan?", "--option", "A", "--option", "B", "--recommend", "1", "--reason", "cheaper", "--waiting", "the rollout"];
-
 test("an acked message awaits a reply until a send at its ref or a handled id clears it", () => {
   const state = withState();
   try {
@@ -52,16 +50,11 @@ test("dori launch refuses with LAUNCH_OWNER_UNANSWERED until the acked message i
   } finally { state.done(); }
 });
 
-test("dori decision open is refused for the lead with DECISION_REFUSED, whether or not an acked message waits", async () => {
+test("dori decision is no command: any subcommand prints what an unknown command prints", async () => {
   const state = withState();
   try {
-    recordAwaitingReply(state.dir, [{ ref: "toodo:channel/1", id: 7 }], 100);
-    const waiting = await cli(state.dir, [...DECISION, "--kind", "product"]);
-    expect(waiting.code).toBe(2);
-    expect(waiting.err).toContain("DECISION_REFUSED the lead no longer opens owner questions or forms");
-    clearAwaitingReply(state.dir, undefined, [7]);
-    const answered = await cli(state.dir, [...DECISION, "--kind", "product"]);
-    expect(answered.code).toBe(2);
-    expect(answered.err).toContain("DECISION_REFUSED the lead no longer opens owner questions or forms");
+    const unknown = await cli(state.dir, ["frobnicate", "open"]);
+    expect(unknown.code).toBe(1);
+    for (const sub of ["open", "interview", "close", "list"]) expect(await cli(state.dir, ["decision", sub]), sub).toEqual(unknown);
   } finally { state.done(); }
 });

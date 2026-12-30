@@ -50,8 +50,8 @@ test("the lane skill holds the private reporting contract and none of the public
 /** The footer's login, report-kind, git sign-in and Toodo read rules, turned back into the frozen footer's wording. */
 const frozenGhWording = (text: string): string => text
   .replace(/^[^]*$/, (all) => all.replace("ask the owner with ask_user_question to check the Chrome sign-in", `send \`${/`(\S+) heavy <label>/.exec(all)?.[1]} report <key> question\` asking the owner to check the Chrome sign-in`))
-  .replace("<milestone|progress|request|blocked>", "<milestone|progress|question|request|blocked>")
-  .replace("; request (owner input, see the owner-input rule above)", "; question (with --option choices, see the owner-decision rule above), request (owner input, see the owner-input rule above)")
+  .replace("<milestone|progress|blocked>", "<milestone|progress|question|request|blocked>")
+  .replace("; blocked wakes the lead. It is also how", "; question (with --option choices, see the owner-decision rule above), request (owner input, see the owner-input rule above) and blocked wake the lead. blocked is also how")
   .replace(/- Git and GitHub: [^\n]*? Use every secret only through/, "- Only GH_TOKEN and GITHUB_TOKEN are in the lane environment. Use every other secret only through")
   .replace("transcript. Production deploys", "transcript. GitHub access uses GH_TOKEN directly: gh and git push https://... read it. Production deploys")
   .replace(/, and `(\S+) toodo search <query>` that workspace's tasks\.[^\n]*? (?=Progress and results)/, ", `$1 toodo search <query>` that workspace's tasks and `$1 toodo guidelines` its rules and memories. ")

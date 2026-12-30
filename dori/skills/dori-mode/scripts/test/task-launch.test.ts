@@ -129,7 +129,8 @@ const seed = (d: OwnerDecision) => updateDecisions(state.dir, () => ({ file: { n
 test("a task with a pending blocking owner decision is refused with its next step, and launches once the decision closes", async () => {
   const t = task(5);
   seed(decision({}));
-  await expect(taskLaunch(deps([t]), { key: "work-5", task: 5 })).rejects.toThrow("LAUNCH_TASK_DECISION_OPEN work-5: task #5 has blocking owner decision d1 still waiting on the owner; launch again once it is answered or closed (dori decision list shows it; the lead closes it with dori decision close <id> --text TEXT)");
+  await expect(taskLaunch(deps([t]), { key: "work-5", task: 5 })).rejects.toThrow("LAUNCH_TASK_DECISION_OPEN work-5: "
+    + "task #5 has blocking owner decision d1 still waiting on the owner; launch again once the owner answered or closed its form");
   seed(decision({ blocking: false }));
   expect((await taskLaunch(deps([t]), { key: "work-5", task: 5 })).launch.task).toBe(5);
   seed(decision({ id: "d2", task: 6 }));

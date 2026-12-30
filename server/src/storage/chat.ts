@@ -27,7 +27,9 @@ import {
   chatThreadId,
   checkFormAnswers,
   checkFormNote,
+  eraseOneTimeAnswers,
   formSummary,
+  withoutOneTimeAnswers,
 } from "../domain/chat.ts";
 import type { TaskId } from "../domain/model.ts";
 import { attach } from "./chat-attachments.ts";
@@ -384,7 +386,8 @@ function fitNote(id: ChatMessageId, note: string | null): string | null {
 
 /**
  * Saves `answers` (any of the form's items, one answer each) as the draft of the form on the agent's message
- * `id`, replacing the earlier draft, while the form takes answers. Returns the agent's message.
+ * `id`, replacing the earlier draft, while the form takes answers; one-time values are left out. Returns the agent's
+ * message.
  */
 export function saveChatFormDraft(
   db: Database,
@@ -394,7 +397,8 @@ export function saveChatFormDraft(
 ): ChatMessage {
   return db.transaction(() => {
     const offered = openForm(db, id);
-    const draft = fitAnswers(id, offered.form.form, answers, false);
+    const { form } = offered.form;
+    const draft = withoutOneTimeAnswers(form, fitAnswers(id, form, answers, false));
     db.run("UPDATE chat_forms SET draft = ?2, draft_at = ?3 WHERE message_id = ?1", [id, JSON.stringify(draft), at]);
     return storedMessage(db, id);
   })();
@@ -442,8 +446,8 @@ export interface SubmittedForm {
 /**
  * Records a person's answers to every item of the form on the agent's message, as a person's message in the
  * same place whose body sums them up (`formSummary`), so the agent receives it like any other message; the
- * answers become the form's draft too. The form takes a new submission, which replaces the earlier one,
- * until the agent closes the message's actions; submitting the current answers with the same note again returns
+ * answers but one-time values become the form's draft too. The form takes a new submission, which replaces the earlier
+ * one, until the agent closes the message's actions; submitting the current answers with the same note again returns
  * their message, while another note makes a new submission. `submission.clientId` names the submission, so
  * sending it again returns the stored one.
  */
@@ -461,7 +465,8 @@ export function submitChatForm(db: Database, submission: FormSubmission, at: num
       }
       const body = formSummary(offered.form.form, answers, note);
       answerId = recordFormResponse(db, offered, { body, answers, note, clientId: submission.clientId }, at);
-      db.run("UPDATE chat_forms SET draft = ?2, draft_at = ?3 WHERE message_id = ?1", [submission.message, stored, at]);
+      const draft = JSON.stringify(withoutOneTimeAnswers(offered.form.form, answers));
+      db.run("UPDATE chat_forms SET draft = ?2, draft_at = ?3 WHERE message_id = ?1", [submission.message, draft, at]);
     }
     return storedFormResponse(db, answerId, submission.clientId);
   })();
@@ -551,7 +556,8 @@ export function closeChatActions(
   })();
 }
 
-/** Closes the actions of the agent's message `id`, still open, at `at`, recording what the agent `decided`. */
+/** Closes the actions of the agent's message `id`, still open, at `at`, recording what the agent `decided`, and erases
+ * the one-time values submitted on its form. */
 function closeActions(db: Database, id: ChatMessageId, at: number, decided: ChatDecided | null): void {
   db.run("UPDATE chat_messages SET actions_closed_at = ?2, decided_key = ?3, decided_note = ?4 WHERE id = ?1", [
     id,
@@ -559,6 +565,17 @@ function closeActions(db: Database, id: ChatMessageId, at: number, decided: Chat
     decided?.key ?? null,
     decided?.note ?? null,
   ]);
+  const form = storedMessage(db, id).form?.form;
+  if (!form?.items.some((item) => item.oneTime)) return;
+  const submissions = db
+    .query<{ answer_id: number; answers: string }, [number]>(
+      "SELECT answer_id, answers FROM chat_form_answers WHERE message_id = ?1",
+    )
+    .all(id);
+  for (const { answer_id, answers } of submissions) {
+    const erased = eraseOneTimeAnswers(form, JSON.parse(answers) as ChatFormAnswer[]);
+    db.run("UPDATE chat_form_answers SET answers = ?2 WHERE answer_id = ?1", [answer_id, JSON.stringify(erased)]);
+  }
 }
 
 /** `decided` as stored on the agent's message `offered`, refused unless its key is one of the message's actions

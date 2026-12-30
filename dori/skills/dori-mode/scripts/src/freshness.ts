@@ -43,7 +43,7 @@ const lastRowAt = (reports: LaneReportStore): Map<string, number> => {
  * idleEscalateMin, then again after twice the previous wait each time, until it reports or replies, which starts over.
  * Every read goes through the lane's runner: `view` (the supervisor round's cached reads), else `deps.ops`.
  * A lane whose machine is not `admitted` (its runner has no admitted connection) is skipped, and so is a lane waiting on
- * its own blocking question or request (decision-store.ts laneOwnerWait): it parked its goal and ended its turn, and the
+ * its own blocking question (decision-store.ts laneOwnerWait): it parked its goal and ended its turn, and the
  * answer wakes it. Once that wait ends its silence counts from the close (or the direct answer), not from the question.
  * One lane's failure is a `warn` act and never stops the others.
  */

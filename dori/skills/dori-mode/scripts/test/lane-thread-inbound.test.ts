@@ -224,7 +224,7 @@ test("a waiting decision keeps free text with the lead before a lane can take it
   expect(await w.route()).toBe("lead");
   expect(await w.route()).toBe("lead");
   expect(w.store.list()).toEqual([]);
-  expect([...w.emitted.keys()]).toEqual(["owner-decision-answered:d1"]);
+  expect([...w.emitted.keys()]).toEqual([]);
   expect(w.replies).toEqual([]);
 });
 

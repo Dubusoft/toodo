@@ -73,8 +73,8 @@ function withoutOptionsList(body: string, actions: ChatMessage["actions"]): stri
 }
 
 /**
- * Dori's head of a request card, as it writes it (decision-toodo.ts, `tag` and `toodoCardText`): `[<tag> d17]`, where
- * the tag is the Korean word for request (\uC694\uCCAD), with the request's id as for a decision.
+ * The head of a request card, which Dori no longer posts: `[<tag> d17]`, where the tag is the Korean word for request
+ * (\uC694\uCCAD), with the request's id as for a decision. Past ones still show in the chat.
  */
 export const REQUEST_TAG = "\uC694\uCCAD";
 const REQUEST_HEAD = new RegExp(`^\\[${REQUEST_TAG} d(\\d{1,9})\\]`);
@@ -102,13 +102,13 @@ export function ownWordsOf(message: ChatMessage): { readonly decision: string; r
 }
 
 /**
- * Posts the owner's answer in their own words to Dori's decision or request `decision` (`d17`) to `place`, as the
+ * Posts the owner's answer in their own words to Dori's decision `decision` (`d17`) to `place`, as the
  * message Dori takes for that answer: `d17: <text>` (`ownWordsOf`). `post` takes the text trimmed, and calls
  * `onPosted` once the chat was read again, as the chat reads it after a send, so that the answer shows by then. Posted
  * again unchanged, an answer goes under the same client id, so the chat stores it once should the first try have
  * reached the server.
  */
-export function useOwnWords(decision: string, place: ChatPlace) {
+function useOwnWords(decision: string, place: ChatPlace) {
   const queryClient = useQueryClient();
   // The body last sent and its client id, which sending that body again reuses.
   const sent = useRef<{ readonly body: string; readonly clientId: string } | null>(null);
@@ -134,7 +134,7 @@ export function useOwnWords(decision: string, place: ChatPlace) {
  * Under a field for the owner's own words, `text` as it would be posted: that it is longer than DECISION_TEXT_MAX
  * characters, which holds it back, else why the last post failed (`error`).
  */
-export function OwnWordsNote({ text, error }: { text: string; error: Error | null }) {
+function OwnWordsNote({ text, error }: { text: string; error: Error | null }) {
   const m = useMessages();
   const t = m.details.lane.conversation;
   if (text.length > DECISION_TEXT_MAX) {

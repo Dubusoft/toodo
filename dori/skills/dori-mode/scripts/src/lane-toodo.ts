@@ -8,7 +8,6 @@ import type { FlowDeps } from "./done-flow.ts";
 import { isRecord } from "./guards.ts";
 import { installedLaneFile, installedLaneFiles, LANE_SUMMARY_NAME, laneOutputDir, validateLaneOutput } from "./lane-files.ts";
 import type { LaneFile } from "./runner/protocol.ts";
-import { interviewRestNotes } from "./runner/decision-doc.ts";
 import { TOODO_FILES_MAX, toodoChat, toodoErrorText, toodoRef } from "./messenger/toodo-chat.ts";
 import { type ClaimedPull, claimVersion, type Lane, type LaneStatus, statusOf } from "./registry.ts";
 import { type ToodoClient, type ToodoFile, ToodoMcp, ToodoWriter, toAttachment } from "./toodo-client.ts";
@@ -137,20 +136,17 @@ export const resumeWaitingLaneTasks = async (
 };
 
 /**
- * Records a routed milestone report as a kind "progress" note on the lane's Toodo task (idempotent by exact text). A
- * decision interview's summary (runner/decision-doc.ts) also records a kind "decision" note for each item the owner's
- * "나머지는 추천대로" closed without a card of its own. Skipped for a lane with no task or an empty text. A Toodo failure is
- * logged as one TOODO_TASK_NOTE_FAILED line, never thrown.
+ * Records a routed milestone report as a kind "progress" note on the lane's Toodo task (idempotent by exact text).
+ * Skipped for a lane with no task or an empty text. A Toodo failure is logged as one TOODO_TASK_NOTE_FAILED line, never
+ * thrown.
  */
 export const recordLaneMilestone = async (deps: Pick<FlowDeps, "tunables" | "laneTaskWriter">, lane: Lane, text: string): Promise<void> => {
   if (lane.task === undefined || !text.trim()) return;
   const writer = deps.laneTaskWriter ?? new ToodoWriter(deps.tunables.toodoWriter);
-  for (const [note, kind] of [[text, "progress"] as const, ...interviewRestNotes(text).map((n) => [n, "decision"] as const)]) {
-    try {
-      await writer.addProgressNote(lane.task, note, kind);
-    } catch (e) {
-      console.error(`TOODO_TASK_NOTE_FAILED ${lane.key} milestone${kind === "decision" ? " interview decision" : ""}: ${toodoErrorText(e)}`);
-    }
+  try {
+    await writer.addProgressNote(lane.task, text, "progress");
+  } catch (e) {
+    console.error(`TOODO_TASK_NOTE_FAILED ${lane.key} milestone: ${toodoErrorText(e)}`);
   }
 };
 

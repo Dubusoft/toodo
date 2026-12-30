@@ -925,7 +925,10 @@ the same place, one line per item as its body and `formOf: { messageId, answers 
 answer `{ item, choice, text }`; the agent's message shows it in `form.submitted`. Both
 commands announce `chat-changed`. A later submission with other answers is a new message
 that replaces it, until the agent calls `close_chat_actions` on the message, which closes
-the form as it closes actions. A person may also close the form without answering
+the form as it closes actions. An item without options may set `one_time`: it asks for a
+one-time value such as a login code, never a password or key. That answer is left out of the
+draft, reads `***` in the message's body, and stays in the submission's `answers` only until
+the form closes, when its `text` becomes empty. A person may also close the form without answering
 (`dismiss_chat_form`): that reaches the agent as a person's message whose `formOf` has no
 answers, and it closes the form's actions at once.
 While the form takes answers, the agent may set a notice on it with `set_form_notice`
@@ -1362,8 +1365,9 @@ Settings > Account & devices shows them under GitHub, with the button that insta
   `{ "label", "blocked" }`. `blocked` is `null` or `{ "code", "detail" }`, the code `disconnected`, `no-repository`,
   `no-worktree-root`, or `no-room`. It starts nothing.
 - `POST /api/supervisor/lanes/{key}/files?name=<file name>`: puts a file of at most 256 KB, sent as the body, on the
-  machine of an open lane without a task and answers `{ "ok": true, "path" }`, its path there, which the app writes into
-  the message. The app makes larger images smaller first. A read-only device is refused.
+  machine of an open lane and answers `{ "ok": true, "path" }`, its path there, which the app writes into the message to
+  a lane without a task, or into the answer to a lane's question that has no options. A lane started for a task that its
+  owner drives in the web terminal takes none. The app makes larger images smaller first. A read-only device is refused.
 - `POST /api/tasks/{id}/manual-start`, `POST /api/lanes/{key}/end`, and `/api/lanes/{key}/terminal`
   (`server/src/http/lane-terminal.ts`): lanes' web terminals. Start in the web app opens a lane whose agent waits for
   the owner (web-manual, `wm-<task>-<hex10>`), in its own worktree of the workspace's repository when the workspace

@@ -172,6 +172,9 @@ test("the mirror exposes only sanitized questions omo waits on, until timeout, a
         options: [{ label: "East", description: "Near\npassword=4321" }, { label: "password=5678", description: " " }] },
       { question: "a".repeat(9000), options: Array.from({ length: 10 }, () => ({ label: "b".repeat(9000), description: "d".repeat(9000) })) },
       { question: "Notes?" }, null, { question: " " },
+      // The one-time header marks a question only when it has no options.
+      { header: "one-time", question: "Login code?" },
+      { header: "one-time", question: "Which?", options: [{ label: "A" }, { label: "B" }] },
     ] },
   };
   emit({ ...start, sessionId: "other" });
@@ -196,6 +199,8 @@ test("the mirror exposes only sanitized questions omo waits on, until timeout, a
     { question: "a".repeat(DECISION_QUESTION_MAX), options: Array(9).fill("b".repeat(DECISION_OPTION_MAX)),
       optionDescriptions: Array(9).fill("d".repeat(DECISION_OPTION_DESCRIPTION_MAX)), truncated: true },
     { question: "Notes?", options: [], truncated: false },
+    { question: "Login code?", options: [], oneTime: true, truncated: false },
+    { question: "[one-time] Which?", options: ["A", "B"], truncated: false },
   ]);
   emit({ type: "tool_execution_end", toolCallId: "one", result: { timedOut: true } });
   expect([...calls.keys()]).toEqual(["two"]);

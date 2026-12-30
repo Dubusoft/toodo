@@ -6,10 +6,10 @@ import { errText } from "./line-text.ts";
 import { takesOwnerInput } from "./registry.ts";
 
 /*
- * A file the owner attaches in the conversation of a lane opened in a workspace without a task (the supervisor Worker's
- * `lane-file`). Such a lane has no task thread and no lead to hand a file on, so the file goes straight to the lane's
- * attachment directory through its runner, as `dori attach` puts the lead's there, and the app writes the path it has
- * on the lane's machine into the owner's message.
+ * A file the owner attaches in a lane's conversation (the supervisor Worker's `lane-file`): to a message to a lane opened
+ * in a workspace without a task, or to the answer to a lane's question. The file goes straight to the lane's attachment
+ * directory through its runner, as `dori attach` puts the lead's there, and the app writes the path it has on the lane's
+ * machine into the message or the answer. A lane its owner drives in its terminal alone takes none.
  */
 
 /** `name` as one file name every runner's file system takes, its extension kept. */
@@ -24,12 +24,13 @@ export const ownerFileName = (name: string): string => {
 export const attachOwnerFile = async (deps: Pick<FlowDeps, "registry" | "ops">, request: LaneFileRequest): Promise<LaneFileReply> => {
   const lane = (await deps.registry.open()).find((l) => l.key === request.laneKey);
   if (!lane) return { ok: false, code: "not-found", error: `No open lane ${request.laneKey}` };
-  if (!takesOwnerInput(lane)) return { ok: false, code: "unsupported", error: `lane ${lane.key} takes no files in its conversation` };
+  const owner = takesOwnerInput(lane);
+  if (lane.webManual && !owner) return { ok: false, code: "unsupported", error: `lane ${lane.key} takes no files in its conversation` };
   const data = Buffer.from(request.base64, "base64");
   const path = ownerFileName(request.name);
   const file = { path, bytes: data.length, sha256: hash(data), base64: data.toString("base64") };
   try {
-    const { dir } = await deps.ops.attach(lane, { directories: [], files: [file] }, { owner: true });
+    const { dir } = await deps.ops.attach(lane, { directories: [], files: [file] }, owner ? { owner } : {});
     // The runner's own separator: a Windows runner answers a backslash path.
     return { ok: true, path: `${dir}${/^[A-Za-z]:\\/.test(dir) ? "\\" : "/"}${path}` };
   } catch (e) {
