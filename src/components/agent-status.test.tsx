@@ -155,6 +155,7 @@ describe("agentLanes", () => {
         lane("claimed", { status: "done-claimed", report: report(50) }),
         lane("paused", { status: "paused", report: report(10) }),
         lane("reported-blocked", { report: report(200, "blocked") }),
+        lane("needs-sign-in", { modelStop: "login", report: report(250) }),
         lane("not-done", { status: "not-done", report: report(20) }),
         lane("asking", { task: 9, report: report(1) }),
         lane("closed", { status: "closed", report: report(5) }),
@@ -165,6 +166,7 @@ describe("agentLanes", () => {
 
     expect(lanes.open.map(({ lane, standing }) => [lane.key, standing])).toEqual([
       ["asking", "answer"],
+      ["needs-sign-in", "blocked"],
       ["reported-blocked", "blocked"],
       ["not-done", "blocked"],
       ["paused", "blocked"],

@@ -11,7 +11,7 @@ import { DecisionFlag, decisionFill } from "@/components/chat/place-list";
 import { Collapse, CollapseChevron } from "@/components/collapse";
 import { useCursorTooltip } from "@/components/cursor-tooltip";
 import { MoreMenu } from "@/components/more-menu";
-import { laneStatus, LaneStatusBadge, laneTones } from "@/components/lane-status";
+import { laneRuns, laneStatus, LaneStatusBadge, laneTones } from "@/components/lane-status";
 import { MachineStateIcon, onServerHost, useMachineName } from "@/components/machine-state";
 import { STALE_AFTER_MS, useNow } from "@/components/supervisor-status-panel";
 import { TypingDots } from "@/components/typing-dots";
@@ -104,7 +104,7 @@ export function machineTree(
 
 /** How many of `lanes` are working. */
 const workingCount = (lanes: readonly SupervisorLane[]): number =>
-  lanes.filter((lane) => laneStatus(lane) === "working").length;
+  lanes.filter(laneRuns).length;
 
 /** What the app is showing: a lane's live screen, or a task's details (which a lane with that task opens). */
 export type Viewing = { readonly lane: string } | { readonly task: TaskId };
@@ -215,11 +215,12 @@ export const laneLine = (lane: Pick<SupervisorLane, "progress" | "report">, t: L
  * does not simply work while that report is a plain progress report, whose line says it is working and so contradicts
  * its chip. That lane (`answer`: it waits on the owner's answer; or paused, objected to as not done, or claimed as
  * done) shows the prompt it waits on, else that it waits on the owner's answer; the line Dori writes for a paused or
- * claimed lane; and what the chip of any other lane means. The sidebar and the Agents card share it, so a lane reads
- * the same in both.
+ * claimed lane; and what the chip of any other lane means. A lane a failed model call stopped always says so. The
+ * sidebar and the Agents card share it, so a lane reads the same in both.
  */
 export const openLaneLine = (lane: SupervisorLane, answer: boolean, m: Messages): string | null => {
   const status = laneStatus(lane);
+  if (!answer && status === "working" && lane.modelStop !== undefined) return m.app.machines.modelStopHint[lane.modelStop];
   if (lane.report?.kind !== "progress" || (!answer && status === "working")) {
     return laneLine(lane, m.app.machines.laneReport);
   }
@@ -269,7 +270,7 @@ function LaneItem({ lane, taskTitle, viewed, needsAnswer, onShowLane }: {
 }) {
   const m = useMessages();
   const t = m.app.machines;
-  const working = laneStatus(lane) === "working";
+  const working = laneRuns(lane);
   const activity = working && !needsAnswer && lane.report?.kind !== "blocked" ? lane.activity : undefined;
   // A lane is named by its task, one opened in a workspace without a task as such; the lane key, also in the tooltip,
   // names any other.

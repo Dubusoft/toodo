@@ -7,7 +7,7 @@ import { DecisionFlag, decisionFill } from "@/components/chat/place-list";
 import { OpenLaneButton, OpenLaneNote } from "@/components/open-lane";
 import { useDoriConnected } from "@/components/dori-config-panel";
 import { ErrorBoundary } from "@/components/error-boundary";
-import { laneStatus, LaneStatusBadge } from "@/components/lane-status";
+import { laneRuns, laneStatus, LaneStatusBadge } from "@/components/lane-status";
 import { LaneView, laneWorkflow, LoneLane } from "@/components/lane-view";
 import { MachineStateIcon, useMachineName } from "@/components/machine-state";
 import { activityLine, laneLine, openLaneLine } from "@/components/machine-tree";
@@ -55,7 +55,7 @@ function finished(lane: SupervisorLane): boolean {
 function standingOf(lane: SupervisorLane, awaiting: (lane: SupervisorLane) => boolean): LaneStanding {
   const status = laneStatus(lane);
   if (awaiting(lane)) return "answer";
-  if (status === "paused" || status === "not-done" || lane.report?.kind === "blocked") return "blocked";
+  if (status === "paused" || status === "not-done" || (status === "working" && !laneRuns(lane)) || lane.report?.kind === "blocked") return "blocked";
   if (status === "done-claimed") return "claimed";
   return "working";
 }
@@ -176,7 +176,7 @@ function LaneCard({
         <DecisionFlag />
         {t.needsAnswer}
       </span>
-    ) : standing === "blocked" && laneStatus(lane) === "working" ? (
+    ) : standing === "blocked" && laneRuns(lane) ? (
       <Badge data-lane-standing="blocked" variant={toneBadges.danger} label={t.blocked} />
     ) : (
       <LaneStatusBadge lane={lane} />

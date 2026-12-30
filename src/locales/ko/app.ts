@@ -341,6 +341,16 @@ export const app: Partial<Messages["app"]> = {
       "not-done": "미완료",
       closed: "닫힘",
     },
+    modelStop: {
+      login: "로그인 필요",
+      limit: "사용량 한도",
+      other: "모델 오류",
+    },
+    modelStopHint: {
+      login: "AI 로그인이 끝났습니다. 설정 > Dori에서 다시 로그인하면 이어집니다.",
+      limit: "AI 계정의 사용량 한도에 걸려 레인이 멈췄습니다.",
+      other: "마지막 AI 모델 호출이 실패해 레인이 멈췄습니다.",
+    },
     laneStatusHint: {
       working: "레인이 작업을 진행하고 있습니다.",
       paused: "레인이 일시정지되어 다시 시작할 때까지 진행하지 않습니다.",
