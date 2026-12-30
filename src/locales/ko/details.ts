@@ -319,6 +319,9 @@ export const details: Partial<Messages["details"]> = {
       openLane: (key) => `${key} 열기`,
       continues: "이전 레인:",
       continuedIn: "이어서 일하는 레인:",
+      answerDone: "답변이 끝났습니다. 여기에 이어서 써도 됩니다.",
+      closesAt: (time) => `이 레인은 ${time}쯤 닫힙니다.`,
+      closesSoon: "이 레인은 곧 닫힙니다.",
       notContinued: {
         "no-session": () => "보내지 못했습니다: 이 레인에는 이어받을 대화가 남아 있지 않습니다. 채팅에서 Dori에게 새 작업을 맡겨 주세요.",
         manual: () => "보내지 못했습니다: 직접 연 레인은 이어받을 수 없습니다. 새 레인을 열거나 태스크를 다시 시작하거나 채팅에서 Dori에게 맡겨 주세요.",

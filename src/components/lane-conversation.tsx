@@ -53,6 +53,7 @@ import {
 } from "@/lib/lane-conversation";
 import { laneTodos, type LaneTodoPhase } from "@/lib/lane-todos";
 import { chatMessages, useChat } from "@/lib/queries";
+import { formatMessageTime } from "@/lib/timeline";
 import { cn } from "@/lib/utils";
 import { readLaneConversation } from "@/web/lane-conversation";
 
@@ -518,7 +519,8 @@ function ThinkingLine({
  * not shown as it was sent, wherever they sit (`isCopyOf`), and sending one reads the conversation again at once. The
  * composer's text, `draft`, is kept by the caller (`onDraftChange`), so that it outlives the tab; `asking`, `question`,
  * `takeover`, and `onShowTerminal` are the composer's (`Composer`).
- * Over the entries, buttons open the lane this one continues and the lane that continues it (`LaneLinksLine`).
+ * Over the entries, buttons open the lane this one continues and the lane that continues it (`LaneLinksLine`), and over
+ * the composer an open lane that waits for the next message says when it closes (`LaneWaits`).
  * A closed lane's conversation (`closed`) shows as the lane left it: it is read with no version to follow, and once a
  * read gave the conversation it is not read again, except every `LANE_CONTINUE_POLL_MS` while a new lane starts for it
  * or its result is still to come (`resultPending`).
@@ -1157,6 +1159,7 @@ export function LaneConversation(
           onRetry={() => void (chat.isFetchNextPageError ? loadEarlier() : chat.refetch())}
         />
       )}
+      {lane !== null && links?.closesAt !== undefined && <LaneWaits closesAt={links.closesAt} />}
       {lane !== null ? (
         <Composer laneKey={laneKey} lane={lane} refusedAsking={refusedAsking} onSend={send} />
       ) : direct ? null : (
@@ -1181,6 +1184,18 @@ export function LaneConversation(
 /** Whether the closed lane's conversation in `reply` still changes: a lane that continues it starts, or its result comes. */
 const settling = (reply: LaneConversationReply | undefined): boolean =>
   reply?.links?.continuedIn?.state === "starting" || reply?.links?.resultPending === true;
+
+/** Over the composer of a lane that answered and stays open for the owner's next message: when it closes. */
+function LaneWaits({ closesAt }: { closesAt: number }) {
+  const { locale, m } = useI18n();
+  const t = m.details.lane.conversation;
+  const until = closesAt * 1000 > Date.now() ? t.closesAt(formatMessageTime(closesAt, locale)) : t.closesSoon;
+  return (
+    <p role="status" className="shrink-0 border-t px-3 py-1.5 text-xs text-muted-foreground break-words-keep">
+      {t.answerDone} {until}
+    </p>
+  );
+}
 
 /** Over a conversation: the lane this one continues and the lane that continues it, each a button that opens it. */
 function LaneLinksLine({ links, task }: { links: LaneLinks; task: TaskId | null }) {
