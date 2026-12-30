@@ -122,6 +122,8 @@ export type StatusLane = {
   readonly workspace?: number;
   /** The owner took the lane over in its web terminal (Lane.ownerTakeover): no automatic input reaches it. Absent otherwise. */
   readonly takeover?: true;
+  /** The lane is paused, but its running turn has not stopped (Lane.stillWorking). Absent otherwise. */
+  readonly stillWorking?: true;
   /** Why a failed model call stopped the lane (Lane.modelStop): it is open but does not work. Absent otherwise. */
   readonly modelStop?: ModelStop["cause"];
   /**
@@ -432,6 +434,7 @@ export const collectStatus = async (d: StatusDeps): Promise<Status> => {
     ...(l.webManual ? { webManual: true as const } : {}),
     ...(l.workspace !== undefined ? { workspace: l.workspace } : {}),
     ...(l.ownerTakeover ? { takeover: true as const } : {}),
+    ...(l.stillWorking ? { stillWorking: true as const } : {}),
     ...(l.asking ? { asking: true as const } : {}),
     ...(l.modelStop ? { modelStop: l.modelStop.cause } : {}),
     ...(awaitsOwner(l) ? { closesAt: closesAt(d, l)! } : {}),
@@ -577,6 +580,7 @@ const laneLine = (s: Status, lane: StatusLane, status: LaneStatus): string => [
   ...(lane.pr !== undefined ? [`pr=${lane.repo ?? ""}#${lane.pr}`] : []),
   ...(lane.recovery ? [`recovery=${lane.recovery}`] : []),
   ...(lane.modelStop ? [`model-stop=${lane.modelStop}`] : []),
+  ...(lane.stillWorking ? ["still-working"] : []),
   ...(lane.asking ? ["asking"] : []),
   ...(lane.takeover ? ["owner-takeover"] : []),
 ].join(" ");

@@ -401,6 +401,69 @@ test("a paused lane whose turn Escape cannot stop is escalated on the first tick
   expect(statusOf((await stored()) as Lane)).toBe("paused");
 });
 
+const ignoreEscape = () => { world.onEscapeStatus = undefined; world.pauseResult = { goal: "confirmed", stopped: false }; };
+const obeyEscape = () => { world.onEscapeStatus = "idle"; world.pauseResult = { goal: "confirmed", stopped: true }; };
+
+test("a lane whose turn outlives its pause is still working until a later sweep stops it, and is never resumed", async () => {
+  ignoreEscape();
+  paneStatus("working");
+  await deps(T0).registry.write(working);
+  expect((await pauseLane(deps(T0 + MIN), working, "owner said wait")).code).toBe(3);
+  for (const at of [2, 3]) {
+    await tick(T0 + at * MIN);
+    expect(await stored()).toMatchObject({ status: "paused", stillWorking: true });
+  }
+  expect(escapes()).toHaveLength(3);
+  // A status that cannot be read does not prove that the turn stopped.
+  const d = deps(T0 + 4 * MIN);
+  await freshnessTick(d, { ...passthroughView(d.ops), status: async () => ({ status: "", error: "no answer" }) });
+  expect((await stored())?.stillWorking).toBe(true);
+
+  obeyEscape();
+  await tick(T0 + 5 * MIN);
+  expect(statusOf((await stored()) as Lane)).toBe("paused");
+  expect(await stored()).not.toHaveProperty("stillWorking");
+  expect(goalOps()).not.toContain("resume");
+});
+
+test("a lane whose turn ends by itself after a failed stop is no longer still working", async () => {
+  ignoreEscape();
+  paneStatus("working");
+  await deps(T0).registry.write(working);
+  await pauseLane(deps(T0 + MIN), working, "owner said wait");
+  paneStatus("idle");
+  await tick(T0 + 2 * MIN);
+  expect(statusOf((await stored()) as Lane)).toBe("paused");
+  expect(await stored()).not.toHaveProperty("stillWorking");
+});
+
+test("the sweep finishes the owner's pause of a web-manual lane, then leaves the lane to its owner", async () => {
+  ignoreEscape();
+  paneStatus("working");
+  const manual: Lane = { ...working, webManual: true };
+  await deps(T0).registry.write(manual);
+  await pauseLane(deps(T0 + MIN), manual, "paused in the app", "owner");
+  expect(await tick(T0 + 2 * MIN)).toEqual([]);
+  expect(escapes()).toHaveLength(2);
+  obeyEscape();
+  expect(await tick(T0 + 3 * MIN)).toEqual([]);
+  expect(await stored()).not.toHaveProperty("stillWorking");
+  paneStatus("working");
+  await tick(T0 + 4 * MIN);
+  expect(escapes()).toHaveLength(3);
+});
+
+test("a lane the owner took over is only watched until its turn stops", async () => {
+  paneStatus("working");
+  await deps(T0).registry.write({ ...working, status: "paused", stillWorking: true, ownerTakeover: { at: T0 } } as unknown as Lane);
+  await tick(T0 + MIN);
+  expect(escapes()).toEqual([]);
+  expect((await stored())?.stillWorking).toBe(true);
+  paneStatus("idle");
+  await tick(T0 + 2 * MIN);
+  expect(await stored()).not.toHaveProperty("stillWorking");
+});
+
 test("pause is unverified (exit 3) when Escape does not stop the running turn; the paused goal keeps the lane paused", async () => {
   world.onEscapeStatus = undefined;
   world.pauseResult = { goal: "confirmed", stopped: false };

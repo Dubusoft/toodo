@@ -57,7 +57,8 @@ export const freshnessTick = async (deps: FlowDeps, view?: SweepView, reports?: 
   for (const lane of open) {
     try {
       // A web-manual lane waits for its owner, and so does one the owner took over: never escalated or interrupted. A released takeover's silence counts from the release (registry.ts takeoverReleased).
-      if (!(await admitted(lane.machine)) || ownerDriven(lane)) continue;
+      // Its pause is still finished while the turn it was to stop runs on (`stillWorking`).
+      if (!(await admitted(lane.machine)) || (ownerDriven(lane) && !lane.stillWorking)) continue;
       if (statusOf(lane) === "paused") {
         const checked = view ? await checkPausedLane(deps, lane, view) : await checkPausedLane(deps, lane);
         if (checked && checked.lane.lastFreshnessNote !== "working-while-paused") {

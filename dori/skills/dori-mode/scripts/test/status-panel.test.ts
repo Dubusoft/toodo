@@ -594,6 +594,24 @@ test("unwatched passes push changes to the asking set immediately, but not chang
     .toEqual([[], ["ap-1-1"], ["ap-2-1"], ["ap-1-1", "ap-2-1"], undefined, []]);
 });
 
+test("a paused lane that works on past its pause, and then stops, is pushed on the next pass", async () => {
+  let stillWorking: string[] = [];
+  const server = core(() => 0);
+  const pass = statusPanelPass(deps({
+    fetch: server.fetch, stillWorking: async () => stillWorking,
+    status: async () => ({ ...status, otherLanes: [
+      { key: "ap-3-1", ageMin: 1, status: "paused", ...(stillWorking.length ? { stillWorking: true as const } : {}) },
+    ] }),
+  }));
+  for (const keys of [[], ["ap-3-1"], ["ap-3-1"], []]) {
+    stillWorking = keys;
+    await pass();
+  }
+  expect(server.calls.map((call) => call.body?.lanes.find((lane) => lane.key === "ap-3-1")?.stillWorking))
+    .toEqual([undefined, true, undefined, undefined]);
+  expect(server.calls.map((call) => call.method)).toEqual(["PUT", "PUT", "GET", "PUT"]);
+});
+
 test("a runner that joins or leaves is pushed on the next pass, ahead of the schedule", async () => {
   let now = AT;
   let machines = ["local"];

@@ -923,6 +923,25 @@ describe("LaneView end of any open lane", () => {
     expect(screen.queryByRole("button", { name: "End lane" })).toBeNull();
   });
 
+  it("shows a paused lane as still working until its turn stopped", async () => {
+    const lane = serveStart();
+    const paused = (stillWorking?: true) => {
+      const shown = snapshot();
+      return { ...shown, lanes: shown.lanes.map((each) => (each.key === "ap-7-1" ? { ...each, status: "paused" as const, stillWorking } : each)) };
+    };
+    lane.publish(paused(true));
+    render(
+      <ul>
+        <LiveLane laneKey="ap-7-1" />
+      </ul>,
+    );
+    expect(await screen.findByText(en.app.machines.laneStillWorks)).toBeInTheDocument();
+    expect(screen.queryByText(en.app.machines.laneStatus.paused)).toBeNull();
+    act(() => lane.publish(paused()));
+    expect(await screen.findByText(en.app.machines.laneStatus.paused)).toBeInTheDocument();
+    expect(screen.queryByText(en.app.machines.laneStillWorks)).toBeNull();
+  });
+
   it("offers no end of a closed lane", async () => {
     serveStart().publish(snapshot());
     render(

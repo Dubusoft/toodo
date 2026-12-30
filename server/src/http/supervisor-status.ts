@@ -173,6 +173,7 @@ const isLane = (value: unknown): boolean =>
   (value.recordedTasks === undefined ||
     (Array.isArray(value.recordedTasks) && value.recordedTasks.every(Number.isSafeInteger))) &&
   (value.takeover === undefined || value.takeover === true) &&
+  (value.stillWorking === undefined || value.stillWorking === true) &&
   (value.omoSession === undefined || (isText(value.omoSession) && value.omoSession !== "")) &&
   isDag(value.dag) &&
   isScreen(value.screen);
