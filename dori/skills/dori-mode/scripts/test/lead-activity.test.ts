@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import type { ChatActivity } from "../../../../../src/lib/api.ts";
+import type { AwaitingReply } from "../src/inbox.ts";
 import { activityStep, laneLineText, leadActivityPass, toolDoing } from "../src/lead-activity.ts";
 
 test("shell activity follows the first Dori subcommand, not a later command or the summary", () => {
@@ -63,18 +64,26 @@ const fixture = () => {
   const requests: { url: string; init: RequestInit }[] = [];
   const state = {
     now: 0, id: "lead", available: true, status: 204, version: 0,
-    activity: undefined as ChatActivity | undefined,
+    activity: undefined as ChatActivity | undefined, awaiting: [] as AwaitingReply[], typingFails: false,
+    background: 0, monitors: 0,
   };
+  const typed: [ref: string, on: boolean, at: number][] = [];
   const pass = leadActivityPass({
     endpoint: { url: "http://localhost///", tokenFile }, signal: controller.signal,
     session: async () => state.id || undefined, now: () => state.now, log: (line) => logs.push(line),
+    awaiting: () => state.awaiting,
+    typing: async (ref, on) => {
+      if (state.typingFails) throw new Error("unavailable");
+      typed.push([ref, on, state.now]);
+    },
     watch: {
       close: () => {},
       wait: async (_id, after, ms) => {
         if (!state.available) return undefined;
         if (after === state.version) state.now += ms ?? 0;
         return { version: state.version, activity: state.activity, failed: new Set<string>(), progress: new Map(),
-          live: "not for chat" };
+          live: "not for chat",
+          status: { monitors: { count: state.monitors, names: [] }, background: { count: state.background, names: [] } } };
       },
     },
     fetch: async (url, init) => {
@@ -89,8 +98,75 @@ const fixture = () => {
     await pass();
   };
   const bodies = () => requests.map(({ init }) => JSON.parse(String(init.body)));
-  return { pass, change, state, requests, bodies, logs, controller };
+  return { pass, change, state, requests, bodies, logs, controller, typed };
 };
+
+const busy: ChatActivity = { doing: "working", step: null };
+const owed = (id: number, ref: string, session = "lead"): AwaitingReply => ({ id: `toodo-chat:${id}`, ref, at: 0, session });
+
+test("the typing dots are renewed where the working lead owes an answer, and stop there once it does not", async () => {
+  const { change, pass, state, typed } = fixture();
+  const [room, thread] = ["toodo:channel/1", "toodo:thread/3"];
+  state.awaiting = [owed(10, room), owed(11, room), owed(12, thread)];
+  await change(busy);
+  expect(typed.splice(0)).toEqual([[room, true, 0], [thread, true, 0]]);
+  // Past the server's 30 seconds, each pass holding until the next pane check.
+  while (state.now < 60_000) await pass();
+  const renewed = typed.splice(0).filter(([ref]) => ref === room).map(([, , at]) => at);
+  expect(renewed.at(-1)).toBeGreaterThanOrEqual(50_000);
+  expect(Math.max(...renewed.map((at, i) => at - (renewed[i - 1] ?? 0)))).toBeLessThan(30_000);
+  // The thread's answer is out; the room still waits.
+  state.awaiting = [owed(10, room)];
+  await pass();
+  expect(typed.filter(([ref]) => ref === thread).map(([, on]) => on)).toEqual([false]);
+  expect(typed.filter(([ref, on]) => ref === room && !on)).toEqual([]);
+});
+
+test("a lead that waits between turns on work it started keeps the typing dots, one that only has a monitor does not", async () => {
+  const { change, pass, state, typed } = fixture();
+  state.awaiting = [owed(10, "toodo:channel/1")];
+  state.background = 1;
+  await change();
+  while (state.now < 40_000) await pass();
+  expect(typed.length).toBeGreaterThanOrEqual(3);
+  expect(typed.every(([, on]) => on)).toBe(true);
+  const renewed = typed.length;
+  [state.background, state.monitors] = [0, 1];
+  while (state.now < 80_000) await pass();
+  expect(typed).toHaveLength(renewed);
+});
+
+test("an idle, lost or replaced lead renews no typing dots", async () => {
+  const { change, pass, state, typed } = fixture();
+  const room = "toodo:channel/1";
+  state.awaiting = [owed(10, room)];
+  await change(busy);
+  expect(typed.splice(0)).toEqual([[room, true, 0]]);
+  await change();
+  while (state.now < 60_000) await pass();
+  state.available = false;
+  await pass();
+  expect(typed).toEqual([]);
+  // A new session works on something else: the message the last one acked is not its own.
+  state.available = true;
+  state.id = "replacement";
+  state.now += 10_000;
+  await change(busy);
+  expect(typed.map(([ref, on]) => [ref, on])).toEqual([[room, false]]);
+});
+
+test("typing dots that could not be set are tried again, logged once, and hold back no activity", async () => {
+  const { change, pass, state, typed, bodies, logs } = fixture();
+  state.awaiting = [owed(10, "toodo:channel/1")];
+  state.typingFails = true;
+  await change(busy);
+  await pass();
+  expect(bodies()).toEqual([{ activity: busy }]);
+  expect(logs).toEqual(["LEAD_TYPING_FAILED unavailable"]);
+  state.typingFails = false;
+  await pass();
+  expect(typed.map(([ref, on]) => [ref, on])).toEqual([["toodo:channel/1", true]]);
+});
 
 test("only changed activity crosses loopback, with a refresh during silence and one clear on idle", async () => {
   const { change, pass, state, requests, bodies } = fixture();
@@ -128,7 +204,6 @@ test("a changed text alone is pushed, and the same text is not pushed again", as
 
 test("loss of the observer or lead clears activity, and shutdown stops pushes", async () => {
   const { change, pass, state, bodies, controller } = fixture();
-  const busy: ChatActivity = { doing: "working", step: null };
   await change(busy);
   state.available = false;
   await pass();

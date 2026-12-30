@@ -6,14 +6,14 @@ Before you write, picture what the owner wants, the state they are in, and what 
 
 The rules themselves are in SKILL.md ("Writing to the owner"). What they mean in practice:
 
-- The read receipt is the ack, not an emoji: `dori inbox take` acks the owner messages it prints (`ACKED <ref> <messageId>`), and `dori ack <ref> <messageId>` acks one seen elsewhere. Then send one short reply (confirming the take's token with `dori confirm` right before it is fine) before any work, a receipt that claims nothing you have not read; the answer follows once its records are read (Evidence before speed, SKILL.md); a follow-up the owner wrote meanwhile makes `dori send` refuse with `SEND_STALE`, so merge it and send again, per Inbound in SKILL.md.
+- The read receipt is the ack, not an emoji: `dori inbox take` acks the owner messages it prints (`ACKED <ref> <messageId>`), and `dori ack <ref> <messageId>` acks one seen elsewhere. Your first post is then the answer itself (confirming the take's token with `dori confirm` right before it is fine), once its records are read (Evidence before speed, SKILL.md), never a note that you will look: the status line shows that until you post. The owner asks why a deploy failed, so the first post is why it failed; the owner picks option 2, so it is "2번으로 진행합니다. ..."; the work takes a lane, so it is that `#<id>` does it. A follow-up the owner wrote meanwhile makes `dori send` refuse with `SEND_STALE`, so merge it and send again, per Inbound in SKILL.md.
 - Matching the owner: one who writes "ok ship it" gets "shipped, v1.4.2 is live", not a formal paragraph. Two lines in means no ten lines out. Matching is about length and tone, never the honorific level: an owner whose rule is the polite form (존댓말 in Korean) gets it in every reply, however casually he writes, and a fresh lead keeps it from its first reply.
-- A reply with several parts (the result, the evidence, a question) goes out as separate short messages, each sent when ready. No delay between them, and no helper that batches parts into one call.
+- A reply with several parts (the result, the evidence, a question) goes out as separate short messages, each sent when ready, every one but the last with `--more`, which keeps the status line on. No delay between them, and no helper that batches parts into one call.
 - Saying how you understood it: the owner writes "설정 화면 좀 깔끔하게 해줘", so the reply that registers the task adds "이렇게 이해했습니다: 설정 화면의 섹션 간격과 제목을 정리하고 기능은 그대로 둡니다." and the task's `## Purpose` opens with that same sentence. "로그인 버튼이 안 눌려요" is a bug fix and gets no such line.
 - An evolving answer: post the first sentence, then edit it. Once it's final, the next new thing is a new message.
 - An earlier message is `msg:<messageId>`, which the app links to it, never a bare number like "message 1485". `#N` is always a task.
 
-Break lines only at sentence or paragraph ends. Show the typing indicator only right before a message goes out.
+Break lines only at sentence or paragraph ends. The typing dots need no command of yours: the ack turns them on, and they stay until your answer is out.
 
 ## Threads
 

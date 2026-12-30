@@ -607,7 +607,7 @@ export class LeadLifecycle {
       "Supervised mode: do not start inbound pollers or sweeps.",
       "Never run a foreground wait, watch, sleep or polling loop (a CI or PR watch, sleep): register every follow-up with dori wait and end the turn, so owner messages reach you.",
     ];
-    const replyFirst = "Owner messages come first: dori inbox take acknowledges them in the Toodo chat; read the two files above before your first reply, then reply with dori send: the answer when it is a status, else a short receipt that states nothing about work you have not read. Then read the task records and answer from them; a well-founded answer matters more than a fast one.";
+    const answerFirst = "Owner messages come first: dori inbox take acknowledges them in the Toodo chat, and its status line shows the owner that you work until you post. Read the two files above and the task records the answer rests on, then post the answer itself with dori send, never a note that you will check; a well-founded answer matters more than a fast one.";
     const voice = "Follow the owner's instructions in human.md from your first reply on, and keep its speech rules, such as the honorific level, in every message: matching the owner's tone never lowers the honorific level (no casual speech when the polite form is the rule; with no rule recorded, use the polite form).";
     const persist = "Before ending every turn: record a promise to the owner as a Toodo task (create_task, with a due date when promised by a date), each question awaiting the owner (what was asked, its chat ref, what waits on it) and each decision the owner put off in memory or the registry, so a fresh lead continues when the owner's answer arrives as an INBOUND message. Ask the owner in a plain dori send chat message, never with a question tool or form; persist other needed state to memory or the registry too.";
     const language = leadLanguageInstruction(this.deps.config.ownerLanguage);
@@ -615,7 +615,7 @@ export class LeadLifecycle {
       ...head,
       take,
       carried,
-      replyFirst,
+      answerFirst,
       voice,
       ...(language ? [language] : []),
       ...(restart.reason ? [`The previous lead stopped: ${restart.reason}. dori inbox take prints every event delivered to it that it did not take; check the registry before acting on them.`] : []),

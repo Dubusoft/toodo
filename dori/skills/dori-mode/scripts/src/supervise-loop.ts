@@ -18,6 +18,7 @@ import { type FlowDeps } from "./done-flow.ts";
 import { scrubForThread } from "./freshness.ts";
 import { sharedQuotaLookup, sharedQuotaPeek } from "./quota-cache.ts";
 import { diskGuardPath, sampleHost } from "./host-guard.ts";
+import { readAwaitingReply } from "./inbox.ts";
 import { statusOf } from "./registry.ts";
 import { doriRepoOf, noteDevMerge } from "./auto-update.ts";
 
@@ -871,7 +872,8 @@ export const supervise = async (
       // The observer holds each pass for a change. Space retries even when there is no terminal to watch.
       task("lead-activity", 1_000, leadActivityPass({
         endpoint: deps.tunables.toodoWriter, now: deps.clock.now, session: () => supervisor.leadSessionId(),
-        watch: leadWatch, signal: halted,
+        watch: leadWatch, signal: halted, awaiting: () => readAwaitingReply(stateDir),
+        typing: (ref, on) => chat().typing(parseToodoRef(ref), on),
       })),
       task(STATUS_PANEL_TASK, STATUS_PANEL_PASS_MS, statusPanelPass({
         endpoint: deps.tunables.toodoWriter, now: deps.clock.now, timeZone: deps.config.displayTimeZone, language: () => deps.config.ownerLanguage,
