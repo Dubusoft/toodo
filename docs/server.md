@@ -1422,7 +1422,9 @@ Settings > Account & devices shows them under GitHub, with the button that insta
   signed in and from where (`configured`, `source`, `envName`), its accounts read with
   `omo auth check` without credentials (their count `accounts`, and `signedIn`: each one's `name`,
   `displayName`, `email`, subscription (`plan`), `state` (`ready`, `needs-sign-in`, `limited`)
-  and whether an `environment` variable sets it; a runner older than that list only counts them,
+  and whether an `environment` variable sets it; omo gives no `email` for a ChatGPT account, so
+  it is read on that machine from the account's stored token, of which nothing else is sent, and
+  is `null` when it cannot be read; a runner older than that list only counts them,
   and the panel then shows the count), the accounts omo says must sign in again (`needsSignIn`:
   a sign-in that expired and could not be refreshed, or one the provider rejected), whether one
   more account can be added (`canAdd`; absent while its accounts are not known and from a runner

@@ -1,6 +1,10 @@
 import { expect, test } from "bun:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
-import { accountToReuse, newAccountName, parseAuthCheck, parseAuthProviders, routeChoice, signInBlock } from "../src/provider-login.ts";
+import { accountToReuse, newAccountName, parseAuthCheck, parseAuthProviders, readProviderAccounts, routeChoice, signInBlock } from "../src/provider-login.ts";
+import type { Runner } from "../src/run.ts";
 
 test("takes the sign-in routes that work without a browser on the host, as omo 5.1 offers them, and leaves other choices to the owner", () => {
   // ChatGPT: the legacy sign-in (Continue with ChatGPT needs an OmO device), then the browser login with its paste field.
@@ -64,6 +68,47 @@ test("reads each account from omo auth check, with nothing omo prints beside the
     { ...ready, name: "default", email: "ana@example.com", plan: "max" }, { ...ready, name: "env", environment: true },
   ] });
   expect(parseAuthCheck("error: unknown provider")).toBeUndefined();
+});
+
+/** What `readProviderAccounts` finds when omo names `accounts` without emails and keeps `auth` as its `auth.json`. */
+const listedWith = async (provider: string, accounts: readonly object[], auth: string) => {
+  const agentDir = mkdtempSync(join(tmpdir(), "provider-login-"));
+  try {
+    writeFileSync(join(agentDir, "auth.json"), auth);
+    const run: Runner = async (argv) => ({
+      code: 0, err: "", out: JSON.stringify(argv[1] === "auth"
+        ? { status: "ready", provider, authType: "oauth", accounts }
+        : { id: "providers", type: "response", success: true, data: { providers: [{ id: provider, authType: "oauth", status: { configured: true } }] } }),
+    });
+    return await readProviderAccounts(run, agentDir);
+  } finally { rmSync(agentDir, { recursive: true, force: true }); }
+};
+const token = (claims: object) => `head.${Buffer.from(JSON.stringify(claims)).toString("base64url")}.signature`;
+const tokenOf = (email: unknown) => token({ "https://api.openai.com/profile": { email } });
+const emailsOf = (rows: Awaited<ReturnType<typeof listedWith>>) => rows?.[0]?.signedIn?.map((a) => [a.name, a.email]);
+
+test("fills in each ChatGPT account's email from its own stored token, and nothing else of the token", async () => {
+  const [ana, ben] = [tokenOf("ana@example.com"), tokenOf("ben@example.com")];
+  const rows = await listedWith("chatgpt-subscription", [{ name: "default" }, { name: "login-2" }, { name: "env", source: "env" }], JSON.stringify({
+    "chatgpt-subscription": { access: ana, accounts: [{ name: "login-2", access: ben, refresh: "r-2" }, { name: "default", access: ana }, { name: "env", access: ana }] },
+  }));
+  expect(emailsOf(rows)).toEqual([["default", "ana@example.com"], ["login-2", "ben@example.com"], ["env", null]]);
+  for (const secret of [ana, ben, "r-2", "signature"]) expect(JSON.stringify(rows)).not.toContain(secret);
+  // omo keeps a lone account without a list of accounts.
+  expect(emailsOf(await listedWith("chatgpt-subscription", [{ name: "default" }], JSON.stringify({ "chatgpt-subscription": { access: ana } }))))
+    .toEqual([["default", "ana@example.com"]]);
+});
+
+test("keeps a ChatGPT account whose email cannot be read by name, and leaves other providers to omo", async () => {
+  const names = ["none", "opaque", "garbled", "odd", "gone"];
+  const stored = [{ name: "none", access: token({}) }, { name: "opaque", access: "opaque" }, { name: "garbled", access: "a.%%.b" }, { name: "odd", access: tokenOf("not an email") }];
+  const unread = names.map((name) => [name, null]);
+  const accounts = names.map((name) => ({ name }));
+  for (const auth of [JSON.stringify({ "chatgpt-subscription": { accounts: stored } }), "{", "null"]) {
+    expect(emailsOf(await listedWith("chatgpt-subscription", accounts, auth))).toEqual(unread);
+  }
+  const claude = JSON.stringify({ "anthropic-subscription": { accounts: [{ name: "default", access: tokenOf("ana@example.com") }] } });
+  expect(emailsOf(await listedWith("anthropic-subscription", [{ name: "default" }], claude))).toEqual([["default", null]]);
 });
 
 test("tells an account that must sign in again from one omo passes over for a while", () => {
