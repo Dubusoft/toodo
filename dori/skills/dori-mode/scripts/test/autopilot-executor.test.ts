@@ -21,7 +21,7 @@ import { ToodoClient, type ToodoFetch, type ToodoTaskRecord, ToodoUnreadable } f
 import { HUB_FILE, RunnerHub } from "../src/runner/hub.ts";
 import { PROTO } from "../src/runner/protocol.ts";
 import { RUNNER_JOURNAL_RETENTION_MS } from "../src/runner/serve.ts";
-import { depsFor, fakeClock, newWorld, storePath, taskInput } from "./fakes.ts";
+import { depsFor, fakeClock, newWorld, storePath, taskInput, writeJournal } from "./fakes.ts";
 
 const T0 = Date.parse("2026-01-01T12:00:00.000Z");
 const KEY = "ap-12-1";
@@ -189,7 +189,7 @@ test("a launch's brief ends with what its prerequisite recorded, and neither the
   await runExecutor(plain.fresh(), [12]);
   const { contract, brief } = JSON.parse(row("execute").data!);
   store.close();
-  rmSync(storePath(dir), { force: true });
+  writeJournal(dir, { events: [] });
   store = freshStore();
   const h = harness(task({ dependsOn: [11] }));
   h.dependencies([dependency]);
