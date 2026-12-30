@@ -20,8 +20,7 @@ afterEach(() => {
 
 let exports = 0;
 
-function staged(fill: (other: Database) => void) {
-  const other = openMemoryDatabase();
+function staged(fill: (other: Database) => void, other = openMemoryDatabase()) {
   fill(other);
   exports += 1;
   const file = join(dir, `other-${exports}.sqlite3`);
@@ -148,7 +147,7 @@ test("documents move along with their task, get new ids, and can be searched", (
   ]);
 });
 
-test("a backup that holds guidelines adds its workspaces and tasks and no guideline", () => {
+test("a version 94 backup that holds guidelines adds its workspaces and tasks", () => {
   const server = openMemoryDatabase();
 
   const summary = importBackup(
@@ -159,7 +158,7 @@ test("a backup that holds guidelines adds its workspaces and tasks and no guidel
         `INSERT INTO workspace_guidelines (workspace_id, kind, body, created_at, updated_at) VALUES
            (NULL, 'rule', 'Global rule', 3, 3), (1, 'memory', 'App memory', 4, 5)`,
       );
-    }),
+    }, openMemoryDatabase(94)),
   );
 
   expect(summary).toEqual({ workspaces: 1, tasks: 2, taskIdOffset: 0 });
@@ -170,7 +169,6 @@ test("a backup that holds guidelines adds its workspaces and tasks and no guidel
     [1, "Add storage"],
     [2, "Add sync"],
   ]);
-  expect(count(server, "SELECT count(*) FROM workspace_guidelines")).toBe(0);
 });
 
 test("into an empty database tasks keep their numbers", () => {

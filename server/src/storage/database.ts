@@ -598,6 +598,8 @@ export const MIGRATIONS: readonly string[] = [
     SELECT * FROM task_search_source;`,
   // 94: when the owner asked, with Resume, that autopilot run a paused task again; null once its status moves.
   `ALTER TABLE tasks ADD COLUMN resume_requested_at INTEGER;`,
+  // 95: the guidelines go, those of workspaces and the global ones; nothing reads or writes them.
+  "DROP TABLE workspace_guidelines",
 ];
 
 /** The schema version this server reads and writes. */

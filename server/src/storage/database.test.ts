@@ -372,9 +372,11 @@ describe("schema creation and migrations", () => {
     );
     old.close();
 
-    const db = openWriter(path);
+    const db = new Database(path, { strict: true });
     try {
-      expect(schemaVersion(db)).toBe(SCHEMA_VERSION);
+      migrate(db, MIGRATIONS.slice(0, 9));
+      db.run("PRAGMA foreign_keys = ON");
+      expect(schemaVersion(db)).toBe(65);
       expect(db.query("SELECT id, workspace_id, kind, body, created_at, updated_at FROM workspace_guidelines ORDER BY id").all()).toEqual([
         { id: 3, workspace_id: 1, kind: "rule", body: "Write English", created_at: 10, updated_at: 20 },
         { id: 7, workspace_id: 2, kind: "memory", body: "CI is slow", created_at: 30, updated_at: 40 },
@@ -396,18 +398,6 @@ describe("schema creation and migrations", () => {
       expect(integrityCheck(db)).toEqual(["ok"]);
     } finally {
       db.close();
-    }
-  });
-
-  test("a new database has guidelines without a workspace", () => {
-    createNewDatabase(path, 0);
-    const { writer, close } = openConnections(path);
-    try {
-      expect(guidelineTable(writer)).toEqual(GUIDELINE_TABLE);
-      writer.run("INSERT INTO workspace_guidelines (workspace_id, kind, body, created_at, updated_at) VALUES (NULL, 'memory', 'Global', 0, 0)");
-      expect(writer.query("SELECT workspace_id FROM workspace_guidelines").all()).toEqual([{ workspace_id: null }]);
-    } finally {
-      close();
     }
   });
 
@@ -573,9 +563,10 @@ describe("schema creation and migrations", () => {
     old.run("INSERT INTO workspace_guidelines (id, workspace_id, kind, body, created_at, updated_at) VALUES (1, NULL, 'memory', 'CI is slow', 0, 0)");
     old.close();
 
-    const db = openWriter(path);
+    const db = new Database(path, { strict: true });
     try {
-      expect(schemaVersion(db)).toBe(SCHEMA_VERSION);
+      migrate(db, MIGRATIONS.slice(0, 24));
+      expect(schemaVersion(db)).toBe(80);
       expect(db.query("SELECT id, effect FROM workspace_guidelines").all()).toEqual([{ id: 1, effect: "unrated" }]);
       db.run("UPDATE workspace_guidelines SET effect = 'no_effect' WHERE id = 1");
       expect(() => db.run("UPDATE workspace_guidelines SET effect = 'pending' WHERE id = 1")).toThrow("CHECK constraint failed");
@@ -791,6 +782,31 @@ describe("schema creation and migrations", () => {
       expect(fields()).toMatchObject([{ criteria: "", refs: "" }]);
       db.run("DELETE FROM tasks WHERE id = 4");
       expect(fields()).toEqual([]);
+      expect(integrityCheck(db)).toEqual(["ok"]);
+    } finally {
+      db.close();
+    }
+  });
+
+  test("version 95 drops the guidelines of a version 94 database and keeps its workspaces and tasks", () => {
+    const old = new Database(path, { create: true, strict: true });
+    initializeSchema(old, 0, MIGRATIONS.slice(0, 38));
+    expect(schemaVersion(old)).toBe(94);
+    old.run(`INSERT INTO workspaces (id, name) VALUES (1, 'toodo'), (2, 'site');
+      INSERT INTO tasks (id, workspace_id, type, title, status) VALUES
+        (1, 1, 'feat', 'Cache reads', 'planned'), (2, 2, 'fix', 'Fix the header', 'in_progress');
+      INSERT INTO workspace_guidelines (workspace_id, kind, body, created_at, updated_at) VALUES
+        (1, 'rule', 'Write English', 1, 2), (NULL, 'memory', 'CI is slow', 3, 4)`);
+    const kept = (db: Database) =>
+      ["workspaces", "tasks"].map((table) => db.query(`SELECT * FROM ${table} ORDER BY id`).all());
+    const before = kept(old);
+    old.close();
+
+    const db = openWriter(path);
+    try {
+      expect(schemaVersion(db)).toBe(SCHEMA_VERSION);
+      expect(db.query("SELECT name FROM sqlite_master WHERE name LIKE '%guideline%'").all()).toEqual([]);
+      expect(kept(db)).toEqual(before);
       expect(integrityCheck(db)).toEqual(["ok"]);
     } finally {
       db.close();

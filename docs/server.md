@@ -396,15 +396,13 @@ toodo-server import FILE
 
 adds the data of another Toodo database, such as a Windows desktop app's (see
 [migrate-desktop-data.md](migrate-desktop-data.md)), to the data in `TOODO_DATA_DIR`, then
-exits. It imports workspaces, tasks (with dependencies, status history, commit records,
-notes, related links, criteria, and pull request snapshots) in one
+exits. It imports workspaces, tasks (with dependencies, status history, notes, related
+links, criteria, labels, refs, and documents) in one
 transaction, after writing a pre-restore backup into `<data>/backups/`. Devices, push
 subscriptions, connected OAuth apps, settings, saved reviews, review summaries, and chat messages
 are not imported. Records of the removed execution backend (herdr workspaces, runs, machine
-settings) are not imported either. The import also leaves out the rows of the unused
-`workspace_guidelines` table, while a full backup and restore keeps them. The file is checked and
-migrated to the latest schema in memory first; a newer schema than the server's is refused, as is a file whose
-live tasks have dependencies that loop, and the file itself is never modified.
+settings) are not imported either. The file is checked and migrated to the latest schema in
+memory first; a newer schema than the server's is refused, as is a file whose live tasks have dependencies that loop, and the file itself is never modified.
 
 Imported IDs go after every ID the server has used: task #N becomes #(N + offset), and the
 command prints the offset. Into an empty server, tasks keep their numbers. Stop the
@@ -1310,8 +1308,6 @@ Settings > Account & devices shows them under GitHub, with the button that insta
   `unknownCommand` and malformed arguments `400` with code `invalidArguments`. A command
   that panics is `500` with code `commandPanicked`; the panic text goes only to the
   server log.
-  `list_guidelines` and `list_effective_guidelines` answer an empty list, for older Dori and app versions that
-  still call them.
 - `GET /api/events`: server-sent events `tasks-changed`, `workspaces-changed`,
   `task-status-changed`, `task-ready`, `chat-changed`,
   `chat-typing`, `app-language-changed`, and `review-summary-changed`
