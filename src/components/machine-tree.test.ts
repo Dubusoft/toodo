@@ -116,17 +116,16 @@ describe("laneLine", () => {
     expect(laneLine({ progress: null, report: { kind: "progress", text: "Working", at: 1 } }, ko)).toBe("작업 중");
   });
 
-  it("shows a result by its post's stage, and an open pull request by its checks", () => {
-    const result = (state: { stage: string; checks?: string }) => ({ progress: null, report: { kind: "result", text: "x", at: 1, state } });
-    expect(laneLine(result({ stage: "pr-open", checks: "passed" }), en)).toBe("The fix passed its checks.");
-    expect(laneLine(result({ stage: "pr-open", checks: "passed" }), ko)).toBe("수정안이 자동 검사를 통과했습니다.");
+  it("shows a result by how the lane ended", () => {
+    const result = (state: { stage: string }) => ({ progress: null, report: { kind: "result", text: "x", at: 1, state } });
+    expect(laneLine(result({ stage: "report" }), en)).toBe("The investigation is finished.");
     expect(laneLine(result({ stage: "merged" }), ko)).toBe("병합했습니다.");
   });
 
-  it("falls back to the report's own text for a kind, stage, or checks it does not know", () => {
+  it("falls back to the report's own text for a kind or stage it does not know", () => {
     expect(laneLine({ progress: "porting", report: { kind: "question", text: "asked the lead", at: 1 } }, en)).toBe("asked the lead");
     expect(laneLine({ progress: null, report: { kind: "result", text: "Merged.", at: 1 } }, ko)).toBe("Merged.");
-    const later = { kind: "result", text: "Checks were skipped.", at: 1, state: { stage: "pr-open", checks: "skipped" } };
+    const later = { kind: "result", text: "Checks were skipped.", at: 1, state: { stage: "pr-open" } };
     expect(laneLine({ progress: null, report: later }, ko)).toBe("Checks were skipped.");
     expect(laneLine({ progress: null, report: { ...later, state: { stage: "toString" } } }, ko)).toBe("Checks were skipped.");
   });

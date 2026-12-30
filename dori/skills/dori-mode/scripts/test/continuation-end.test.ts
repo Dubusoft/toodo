@@ -3,14 +3,13 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 import type { LaneConversationEntry } from "../../../../../src/lib/lane-conversation.ts";
-import { autoReportPoster } from "../src/auto-report.ts";
 import { conversationPosts } from "../src/conversation-posts.ts";
-import { claimDone, type FlowDeps, resultPending, settleContinuations, watchTick } from "../src/done-flow.ts";
+import { claimDone, type FlowDeps, postLateResults, resultPending, watchTick } from "../src/done-flow.ts";
 import { withRecordedTexts } from "../src/lane-continue.ts";
 import { laneOutputDir } from "../src/lane-files.ts";
-import { publishPersonPost } from "../src/lane-state.ts";
-import { appendOwnerPost } from "../src/lane-toodo.ts";
+import { postInConversation } from "../src/lane-toodo.ts";
 import { type Lane, statusOf } from "../src/registry.ts";
+import { stalledClaim } from "../src/stalled-claim.ts";
 import { Supervisor } from "../src/supervise.ts";
 import { taskFinisher, type TaskFinisherDeps } from "../src/task-finish.ts";
 import { depsFor, fakeClock, fakePull, newWorld, readJournal, withState } from "./fakes.ts";
@@ -49,7 +48,7 @@ const setup = async (patch: Partial<Lane> = {}) => {
         return { entries: said.entries, more: false, state: null };
       },
     },
-    finishTask: taskFinisher({ writer, append: (posted, post, anchor) => appendOwnerPost(base, posted, post, anchor) }),
+    finishTask: taskFinisher({ writer, showOutcome: async () => {}, postInConversation: (posted, post, anchor) => { postInConversation(base, posted, post, anchor); } }),
   };
   const lane: Lane = {
     key: KEY, title: "Export", thread: "none", brief: "/brief.md", done: `pr acme/app lane/${KEY}`, openedAt: new Date(T0).toISOString(),
@@ -60,12 +59,12 @@ const setup = async (patch: Partial<Lane> = {}) => {
   cleanups.unshift(() => { supervisor.close(); });
   let n = 0;
   const emit = async (line: string, id?: string, meta?: Parameters<Supervisor["enqueue"]>[2]) => { supervisor.enqueue(id ?? `event-${++n}`, line, meta); };
-  /** The supervisor's watch sweep and report check, once a minute for `minutes`. */
-  const run = async (minutes: number, admitted = true, sweep = deps) => {
+  /** The supervisor's watch sweep and journal tick, once a minute for `minutes`. */
+  const run = async (minutes: number, sweep = deps) => {
     for (let i = 0; i < minutes; i++) {
-      await watchTick(sweep, emit, true, async () => admitted);
-      await settleContinuations(sweep, emit, async () => admitted);
-      await supervisor.reportTick();
+      await watchTick(sweep, emit, true, async () => true);
+      await postLateResults(sweep, emit);
+      await supervisor.journalTick();
       clock.at += MIN;
     }
   };
@@ -76,9 +75,8 @@ const setup = async (patch: Partial<Lane> = {}) => {
     return file;
   };
   const kinds = () => (readJournal(state.dir).events as { line: string }[]).map(({ line }) => line.split(" ", 1)[0]);
-  const owed = () => (readJournal(state.dir).outcomes as { reportedAt?: number }[] | undefined ?? []).filter((o) => o.reportedAt === undefined).length;
   const status = async () => statusOf((await deps.registry.read(KEY))!);
-  return { state, world, clock, deps, lane, said, taskCalls, supervisor, emit, run, leave, kinds, owed, status };
+  return { state, world, clock, deps, lane, said, taskCalls, supervisor, emit, run, leave, kinds, status };
 };
 
 for (const [name, file, repo] of [["its report", "report.md", true], ["its report, with no repository", "report.md", false], ["not-adopted.md", "not-adopted.md", true]] as const) {
@@ -92,12 +90,11 @@ for (const [name, file, repo] of [["its report", "report.md", true], ["its repor
     expect(await h.status()).toBe("closed");
     await h.run(180);
     expect(h.kinds()).toEqual([]);
-    expect(h.owed()).toBe(0);
     expect(h.taskCalls).toEqual([]);
   });
 }
 
-test("an answer that is not in the conversation reaches the lead once and leaves no report owed", async () => {
+test("an answer that is not in the conversation reaches the lead once", async () => {
   const forked = [{ ...entry(0, "assistant", ANSWER), at: T0 - MIN }, ...conversation(PREAMBLE)];
   for (const entries of [conversation(), conversation(PREAMBLE), forked, new Error("the runner is not connected")]) {
     const h = await setup();
@@ -107,7 +104,6 @@ test("an answer that is not in the conversation reaches the lead once and leaves
     await h.run(180);
     expect(await h.status()).toBe("closed");
     expect(h.kinds()).toEqual(["LANE_ANSWER_MISSING"]);
-    expect(h.owed()).toBe(0);
   }
 });
 
@@ -118,17 +114,15 @@ const merge = async (h: Awaited<ReturnType<typeof setup>>) => {
     status: "done-claimed", claim: { at: new Date(T0).toISOString(), evidence: "PR", pulls: [{ repo: "acme/app", number: 7, sha: "abc1234567890" }] },
   }));
 };
-const report = { subject: "The export no longer times out", title: false, links: [], owner: null, next: null };
 
-test("a continuing lane that merged its pull request shows the result once in its conversation and owes no report", async () => {
+test("a continuing lane that merged its pull request shows the result once in its conversation", async () => {
   const h = await setup();
   await merge(h);
   await h.run(180);
   expect(await h.status()).toBe("closed");
   expect(h.kinds()).toEqual(["LANE_DONE_CLAIMED", "LANE_CLOSED", "MERGE_FACT"]);
-  expect(h.owed()).toBe(0);
   const lane = (await h.deps.registry.read(KEY))!;
-  expect(await publishPersonPost(h.deps, lane, report)).toMatchObject({ kind: "duplicate" });
+  expect(conversationPosts(h.state.dir, KEY)).toHaveLength(1);
   const shown = withRecordedTexts(h.state.dir, lane, { entries: conversation(ANSWER), more: false, state: null }).entries;
   expect(shown.slice(0, -1)).toEqual(conversation(ANSWER));
   expect(shown.at(-1)).toMatchObject({ kind: "assistant", text: expect.stringContaining("https://github.com/acme/app/pull/7") });
@@ -141,71 +135,64 @@ test("a continuing lane whose close waits for the merge never wakes the lead, an
   } as const;
   for (const base of ["dev", "release"]) {
     const h = await setup();
-    const deps: FlowDeps = { ...h.deps, autoReport: autoReportPoster(h.deps) };
+    const deps: FlowDeps = { ...h.deps, stalledClaim: stalledClaim(h.deps) };
     await merge(h);
     const merged = { ...h.world.prList![0]!, baseRefName: base, statusCheckRollup: [green] };
     h.world.prList = [{ ...merged, state: "OPEN", mergeCommit: null }];
-    await h.run(10, true, deps);
+    await h.run(10, deps);
     expect(await h.status()).toBe(base === "dev" ? "done-claimed" : "closed");
-    expect(h.kinds()[0]).toBe(base === "dev" ? "LANE_DONE_AUTO_REPORTED" : "LANE_DONE_CLAIMED");
+    expect(h.kinds()[0]).toBe(base === "dev" ? "LANE_DONE_VERIFIED" : "LANE_DONE_CLAIMED");
     expect(conversationPosts(h.state.dir, KEY)).toEqual([]);
     h.world.prList = [merged];
-    await h.run(180, true, deps);
+    await h.run(180, deps);
     expect(await h.status()).toBe("closed");
-    if (base === "dev") expect(h.kinds()).toEqual(["LANE_DONE_AUTO_REPORTED", "LANE_CLOSED", "MERGE_FACT"]);
-    expect(h.owed()).toBe(0);
+    if (base === "dev") expect(h.kinds()).toEqual(["LANE_DONE_VERIFIED", "LANE_CLOSED", "MERGE_FACT"]);
     expect(conversationPosts(h.state.dir, KEY)).toHaveLength(1);
   }
 });
 
-test("a merge owed since before an update is reported once in the conversation, by the lead or the watch sweep", async () => {
-  for (const reports of [true, false]) {
-    const h = await setup();
-    await merge(h);
-    const closedAt = new Date(h.clock.now()).toISOString();
-    await h.deps.registry.patch(KEY, () => ({ status: "closed", closedAt }));
-    await h.emit(`LANE_CLOSED ${KEY} closed seen-claim toodo=no-task`);
-    await h.supervisor.reportTick();
-    expect(h.owed()).toBe(1);
-    const lane = (await h.deps.registry.read(KEY))!;
-    expect(resultPending(h.state.dir, lane, h.clock.now())).toBe(true);
-    if (reports) expect(await publishPersonPost(h.deps, lane, report)).toMatchObject({ kind: "posted", stage: "merged", receipt: "written" });
-    await h.run(180);
-    expect(h.kinds()).toEqual(["LANE_CLOSED"]);
-    expect(h.owed()).toBe(0);
-    expect(conversationPosts(h.state.dir, KEY)).toHaveLength(1);
-    expect(resultPending(h.state.dir, lane, Date.parse(closedAt))).toBe(false);
-  }
+test("a merge result the conversation did not take reaches the lead once, and is awaited in the app until then", async () => {
+  const h = await setup();
+  await merge(h);
+  mkdirSync(join(h.state.dir, "conversation-posts", `${KEY}.json`), { recursive: true });
+  await h.run(180);
+  expect(await h.status()).toBe("closed");
+  expect(h.kinds()).toEqual(["LANE_DONE_CLAIMED", "LANE_CLOSED", "MERGE_FACT", "LANE_RESULT_NOT_POSTED"]);
 });
 
-test("a lane of its own task that closed on its report is still owed a report", async () => {
+test("the app waits for a merged result for a while after the close, and no longer once it is posted", async () => {
+  const h = await setup();
+  await merge(h);
+  const closedAt = h.clock.now();
+  await h.deps.registry.patch(KEY, () => ({ status: "closed", closedAt: new Date(closedAt).toISOString() }));
+  const lane = (await h.deps.registry.read(KEY))!;
+  expect(resultPending(h.state.dir, lane, closedAt)).toBe(true);
+  expect(resultPending(h.state.dir, lane, closedAt + 5 * MIN)).toBe(false);
+  postInConversation(h.deps, lane, { subject: "Export", stage: "merged", links: [] }, "merge-1");
+  expect(resultPending(h.state.dir, lane, closedAt)).toBe(false);
+});
+
+test("a lane of its own task that closed is told to the lead at its close and never again", async () => {
   const h = await setup({ continues: undefined, parentTask: undefined, task: 7 });
   h.leave("report.md");
   await claimDone(h.deps, h.lane, "report written");
-  await h.run(30);
+  await h.run(10);
   expect(await h.status()).toBe("closed");
-  expect(h.kinds()).toEqual(expect.arrayContaining(["LANE_DONE_CLAIMED", "LANE_CLOSED", "UNREPORTED"]));
-  expect(h.owed()).toBe(1);
+  const told = h.kinds();
+  expect(told).toEqual(expect.arrayContaining(["LANE_DONE_CLAIMED", "LANE_CLOSED"]));
+  await h.run(180);
+  expect(h.kinds()).toEqual(told);
 });
 
-test("a report owed since before an update is settled once the lane's machine is back, or after a day without it", async () => {
-  for (const back of [true, false]) {
-    const h = await setup();
-    const report = h.leave("report.md");
-    const at = new Date(h.clock.now()).toISOString();
-    await h.deps.registry.patch(KEY, () => ({ status: "closed", closedAt: at, receipt: { reported: { report } } }));
-    await h.emit(`LANE_DONE_CLAIMED ${KEY} - answered`);
-    await h.emit(`LANE_CLOSED ${KEY} closed seen-claim toodo=no-task`);
-    await h.run(10, false);
-    expect(h.owed()).toBe(1);
-    const reminded = h.kinds().filter((kind) => kind === "UNREPORTED").length;
-    expect(reminded).toBeGreaterThan(0);
-    if (!back) h.clock.at += 24 * 60 * MIN;
-    await h.run(1, back);
-    const settled = h.kinds();
-    await h.run(180, back);
-    expect(h.owed()).toBe(0);
-    expect(h.kinds()).toEqual(settled);
-    expect(settled).not.toContain("LANE_ANSWER_MISSING");
+test("the follow-up work a closed lane suggested reaches the lead once, with its text", async () => {
+  for (const patch of [{}, { continues: undefined, parentTask: undefined, task: 7 }]) {
+    const h = await setup(patch);
+    h.leave("report.md");
+    h.leave("summary.md", "follow-up: Cache the fonts | They block the first paint\nfollow-up: Measure the mobile page | Phones load it slower\n");
+    await merge(h);
+    await h.run(180);
+    expect(await h.status()).toBe("closed");
+    const lines = (readJournal(h.state.dir).events as { line: string }[]).map(({ line }) => line).filter((line) => line.startsWith("LANE_FOLLOW_UPS "));
+    expect(lines).toEqual([expect.stringContaining(` ${patch.task ? "#7 " : ""}1. Cache the fonts (They block the first paint) 2. Measure the mobile page (Phones load it slower): ask the owner`)]);
   }
 });

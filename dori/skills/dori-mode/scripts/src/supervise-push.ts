@@ -2,12 +2,11 @@ import { randomUUID } from "node:crypto";
 
 import { eventClass, eventKind } from "./event-policy.ts";
 import { completeLines, parseLogLine } from "./inbox.ts";
-import type { OutcomeTracking } from "./lane-outcomes.ts";
 import { dueDecisions, markDecisionsPushed } from "./decision-obligations.ts";
 import { type InputState, inputState as boxState, paneRow, type Pane, PASTE_PLACEHOLDER, readScreen, sendVerified, squash } from "./panes.ts";
 import { sessionRuntime } from "./runtime/index.ts";
 import { omoSendKey, type OmoSendResult, omoThreadSend } from "./runner/omo-send.ts";
-import { type Event, type InboxPush, type Journal, type JournalCore, type LaneOutcome, type Obligation, TransientSuperviseError } from "./supervise-journal.ts";
+import { type Event, type InboxPush, type Journal, type JournalCore, type Obligation, TransientSuperviseError } from "./supervise-journal.ts";
 import { fromOwner, type LeadLifecycle, PAUSED } from "./supervise-lead-lifecycle.ts";
 
 /**
@@ -15,9 +14,9 @@ import { fromOwner, type LeadLifecycle, PAUSED } from "./supervise-lead-lifecycl
  * not yet taken by the lead (`dori inbox take` receipts) get one short
  * `[dori]` pointer, sent to the lead's omo session over omo thread RPC and typed into the lead pane only when RPC
  * surely did not deliver it (no omo session, or an omo error; a timed-out send may have arrived and is not typed). Untaken past push.ackSec it is pushed again, later with backoff; an idle lead
- * that keeps ignoring it is cold-restarted after push.escalateMin, within the restart cap. A finished lane not reported
- * to the owner (`dori reported`) past reportTimeoutMin and a decision event not resolved (`dori resolved`) past
- * resolveTimeoutMin, count like an untaken urgent event, taken or not. Event bodies are never typed: the lead reads them with `dori inbox take`.
+ * that keeps ignoring it is cold-restarted after push.escalateMin, within the restart cap. A decision event not
+ * resolved (`dori resolved`) past resolveTimeoutMin counts like an untaken urgent event, taken or not. Event bodies are
+ * never typed: the lead reads them with `dori inbox take`.
  */
 
 export const POINTER_PREFIX = "[dori] supervisor:";
@@ -69,7 +68,7 @@ export class PushDelivery {
   /** Since when a working lead has had events due at this take cursor (in memory: a supervisor restart only delays it). */
   private working?: { readonly offset: number; readonly since: number };
 
-  constructor(private readonly core: JournalCore, private readonly lead: LeadLifecycle, private readonly outcomes: OutcomeTracking) {}
+  constructor(private readonly core: JournalCore, private readonly lead: LeadLifecycle) {}
 
   private get journal(): Journal { return this.core.journal; }
   private set journal(journal: Journal) { this.core.journal = journal; }
@@ -129,24 +128,17 @@ export class PushDelivery {
     for (const event of this.journal.events) if (want.has(event.id) && event.at !== undefined) at.set(event.id, event.at);
     const push = inbox.push;
     const ageOf = (id: string): number => at.get(id) ?? push?.first ?? now;
-    // A report receipt also covers its already-journaled reminders: they must not keep pushing a settled report.
-    const reported = new Set(this.journal.outcomes?.filter((outcome) => outcome.reportedAt !== undefined).map((outcome) => outcome.lane));
-    const untaken = past.filter((event) => !this.core.store.tombstoned(event.id) && !reported.has(/^UNREPORTED (\S+)/.exec(event.line)?.[1] ?? ""));
+    const untaken = past.filter((event) => !this.core.store.tombstoned(event.id));
     const policy = tunables.eventPolicy;
     const urgent = untaken.filter((event) => eventClass(event.line, policy) === "lead-urgent");
     const overdue = untaken.filter((event) => eventClass(event.line, policy) !== "lead-urgent" &&
       now - ageOf(event.id) >= tunables.digestMaxDelayMin * 60_000 && !/^\S*_WARN\b/.test(event.line));
-    // A finished lane the owner was not told about keeps the lead pushed until dori reported; its UNREPORTED line,
-    // when still untaken, already stands for it in the pointer.
-    const due = this.outcomes.due(now);
-    const listed = new Set(untaken.flatMap((event) => /^UNREPORTED (\S+)/.exec(event.line)?.[1] ?? []));
-    const owed = due.filter((outcome) => !listed.has(outcome.lane));
-    // Likewise an open decision keeps it pushed until dori resolved; its own event or an UNRESOLVED line, when still
-    // untaken, already stands for it.
+    // An open decision keeps the lead pushed until dori resolved; its own event or an UNRESOLVED line, when still
+    // untaken, already stands for it in the pointer.
     const decisions = dueDecisions(this.core, now);
     const named = new Set(untaken.flatMap((event) => [event.id, /^UNRESOLVED (\S+)/.exec(event.line)?.[1] ?? event.id]));
     const open = decisions.filter((item) => !named.has(item.id));
-    if (!urgent.length && !overdue.length && !due.length && !decisions.length) return false;
+    if (!urgent.length && !overdue.length && !decisions.length) return false;
     const pane = await readPane();
     if (!pane) throw new TransientSuperviseError(`lead pane ${config.leadPane} does not exist`);
     if (!pane.agent) return false;
@@ -155,7 +147,7 @@ export class PushDelivery {
     const batch = push?.batch ?? randomUUID().slice(0, 8);
     // A lead whose model calls fail is restarted, or not, by restartOnModelFailure alone.
     if (idle && push && !inbox.modelFailure) {
-      const reason = this.escalation(urgent, push.first, now, ageOf, due, decisions);
+      const reason = this.escalation(urgent, push.first, now, ageOf, decisions);
       if (reason) {
         if (!this.lead.capRefuses("push ladder")) {
           console.log(`LEAD_PUSH_ESCALATE ${config.leadPane} ${reason}`);
@@ -178,15 +170,15 @@ export class PushDelivery {
       if (this.working?.offset !== inbox.takenOffset) this.working = { offset: inbox.takenOffset, since: now };
       if (now - this.working.since < delivery.push.ackSec * 1000) return false;
     }
-    // A noise-only batch (overdue digest events, nothing urgent or owed) keeps the one pointer it got at this take cursor
-    // and lead session (a take or a new session clears the push): it is never typed again, idle or working.
-    if (push && push.attempts > 0 && !urgent.length && !due.length && !decisions.length) {
+    // A noise-only batch (overdue digest events, nothing urgent or open) keeps the one pointer it got at this take
+    // cursor and lead session (a take or a new session clears the push): it is never typed again, idle or working.
+    if (push && push.attempts > 0 && !urgent.length && !decisions.length) {
       this.once("noise", `LEAD_PUSH_NOISE_HELD ${batch} ${untaken.length} digest event(s): one pointer already sent, not re-pushing`);
       return false;
     }
     if (push && now - push.at < this.interval(push.attempts) && !(inbox.takenOffset >= push.upto && urgent.length)) return false;
     if (push && push.attempts > delivery.push.retries && !push.untakenLogged) {
-      console.log(`LEAD_PUSH_UNTAKEN ${batch} ${untaken.length + owed.length + open.length} event(s) after ${push.attempts} pushes`);
+      console.log(`LEAD_PUSH_UNTAKEN ${batch} ${untaken.length + open.length} event(s) after ${push.attempts} pushes`);
       this.savePush({ ...push, untakenLogged: true });
     }
     // A stale lead gets an owner message in place (coldReason). When its session wrote nothing since the first push for
@@ -203,19 +195,17 @@ export class PushDelivery {
     const first = push?.first ?? now;
     const attempts = push?.attempts ?? 0;
     const upto = this.core.logSize();
-    this.outcomes.markPushed(due.map((outcome) => outcome.lane), now);
     markDecisionsPushed(this.core, decisions.map((item) => item.id), now);
     const screen = await readScreen(run, config.leadPane);
     const input = inputState(screen);
-    const total = untaken.length + owed.length + open.length;
-    const pressing = urgent.length || owed.length || open.length;
+    const total = untaken.length + open.length;
+    const pressing = urgent.length > 0 || open.length > 0;
     const kinds = pressing
-      ? [...urgent.map((event) => eventKind(event.line, policy)), ...owed.map(() => "UNREPORTED"), ...open.map(() => "UNRESOLVED")]
+      ? [...urgent.map((event) => eventKind(event.line, policy)), ...open.map(() => "UNRESOLVED")]
       : overdue.map((event) => eventKind(event.line, policy));
     // The lanes the pointed-at events concern, so the lead knows whose results to read before it takes them.
-    const lanes = [...(pressing ? urgent : overdue).flatMap((event) => event.meta?.lane ?? /^UNREPORTED (\S+)/.exec(event.line)?.[1] ?? []),
-      ...owed.map((outcome) => outcome.lane)];
-    const pointer = pointerText(total, urgent.length > 0 || owed.length > 0 || open.length > 0, kinds, delivery.push.maxChars, lanes);
+    const lanes = (pressing ? urgent : overdue).flatMap((event) => event.meta?.lane ?? []);
+    const pointer = pointerText(total, pressing, kinds, delivery.push.maxChars, lanes);
     const next: InboxPush = { at: now, upto, attempts: attempts + 1, batch, first, ...(this.journal.inbox?.push?.untakenLogged ? { untakenLogged: true as const } : {}) };
     if (input === "ours") {
       // Our own pointer still sits unsubmitted: one Enter submits it, nothing is typed again.
@@ -233,7 +223,6 @@ export class PushDelivery {
     if (rpc.kind === "delivered") {
       console.log(`LEAD_PUSH ${batch} ${total} ${kinds.join(",")} rpc ${rpc.delivery}${rpc.deduplicated ? " deduplicated" : ""} attempt=${next.attempts}`);
       if (idle && !woke) this.core.wakes.recordKinds(this.lead.warmSession, kinds);
-      await this.outcomes.tick(this.core.deps.registry, async () => "working");
       return false;
     }
     if (rpc.reason.startsWith("omo thread send timed out")) {
@@ -253,8 +242,6 @@ export class PushDelivery {
     console.log(`LEAD_PUSH ${batch} ${total} ${kinds.join(",")} ${sent} attempt=${next.attempts}`);
     if (sent === "delivered") {
       if (idle && !woke) this.core.wakes.recordKinds(this.lead.warmSession, kinds);
-      // sendVerified already observed the post-handoff transition to working; do not poll the pane again.
-      await this.outcomes.tick(this.core.deps.registry, async () => "working");
       return false;
     }
     await clock.sleep(delivery.push.pasteCheckMs);
@@ -283,11 +270,11 @@ export class PushDelivery {
   /**
    * With the tail monitor on, reading the log needs no take. Without it, any untaken urgent event counts,
    * clocked from the latest of its enqueue time, the lead's start and the first push attempt (N1): a new lead is never
-   * escalated before it got a pointer and escalateMin passed. So does a due unreported lane outcome, clocked from the
-   * latest of its due time, the lead's start and the first pointer that carried it; and a due open decision, alike.
+   * escalated before it got a pointer and escalateMin passed. So does a due open decision, clocked from the latest of
+   * its due time, the lead's start and the first pointer that carried it.
    */
   private escalation(
-    urgent: readonly Untaken[], first: number, now: number, ageOf: (id: string) => number, owed: readonly LaneOutcome[], decisions: readonly Obligation[],
+    urgent: readonly Untaken[], first: number, now: number, ageOf: (id: string) => number, decisions: readonly Obligation[],
   ): string | undefined {
     const { delivery } = this.core.deps.tunables;
     const limit = delivery.push.escalateMin * 60_000;
@@ -295,17 +282,12 @@ export class PushDelivery {
     if (delivery.tailMonitor) return undefined;
     const start = (id: string): number => Math.max(ageOf(id), this.journal.inbox?.sessionSince ?? 0, first);
     const stale = urgent.filter((event) => now - start(event.id) >= limit);
-    const window = this.core.deps.tunables.reportTimeoutMin * 60_000;
-    const owedSince = (outcome: LaneOutcome): number =>
-      Math.max(outcome.since + window, this.journal.inbox?.sessionSince ?? 0, outcome.pushedAt ?? Infinity);
-    const late = owed.filter((outcome) => now - owedSince(outcome) >= limit);
     const resolveWindow = this.core.deps.tunables.resolveTimeoutMin * 60_000;
     const openSince = (item: Obligation): number =>
       Math.max(item.since + resolveWindow, this.journal.inbox?.sessionSince ?? 0, item.pushedAt ?? Infinity);
     const undecided = decisions.filter((item) => now - openSince(item) >= limit);
     const reasons = [
       ...(stale.length ? [`${stale.length} urgent event(s) untaken for ${minutes(Math.min(...stale.map((event) => start(event.id))))} min`] : []),
-      ...(late.length ? [`${late.length} finished lane(s) not reported to the owner for ${minutes(Math.min(...late.map(owedSince)))} min`] : []),
       ...(undecided.length ? [`${undecided.length} decision(s) not resolved for ${minutes(Math.min(...undecided.map(openSince)))} min`] : []),
     ];
     return reasons.length ? reasons.join(", ") : undefined;

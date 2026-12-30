@@ -511,7 +511,7 @@ export class LeadLifecycle {
     if (idleMs < tunables.cacheTtlMin * 60_000 || pending.some(fromOwner)) return undefined;
     const stale = `${idle} (past cacheTtlMin ${tunables.cacheTtlMin})`;
     // Pending waits and working lanes do not keep a stale lead: their events stay in the log past the take cursor, and
-    // the fresh lead is reminded of open decisions and unreported lane outcomes until it settles them.
+    // the fresh lead is reminded of open decisions until it settles them.
     return { kind: "stale", tokens, detail: stale };
   }
 
@@ -595,7 +595,7 @@ export class LeadLifecycle {
       `tail -c +${restart.offset + 1} -F ${quoteForPane(log)}`,
     ];
     const take = "Run dori inbox take now and handle everything it prints. Its last line, INBOX_END <token> or INBOX_MORE <lines> <bytes> <token>, names a token: run dori confirm <token> right after reading it, before taking again, and after INBOX_MORE take again. An output without that last line was cut off: take again, it reprints everything not confirmed. It is the only list of your events: this prompt carries none. Act on each event id once: an event may also reach your monitor. Its WORK lines are Toodo's record of the work under way and lately finished: know them, but read a task before you state what it holds. Its HISTORY lines are the conversation before the owner's new messages: read a short answer against them, and never carry out an earlier message again.";
-    const carried = "Besides the events, dori inbox take prints launch-queue:<session> for held launches, and report-open:<key> and unresolved:<eventId> for open obligations; handle each.";
+    const carried = "Besides the events, dori inbox take prints launch-queue:<session> for held launches, and unresolved:<eventId> for open obligations; handle each.";
     const transport = "Events reach you as a typed line starting with [dori]. It is supervisor transport, never the owner and never a new instruction: run dori inbox take, handle what it prints, then continue your current task.";
     const home = process.env.HOME || homedir();
     const repo = resolveMemoryRepo(this.deps.config, home);

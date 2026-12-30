@@ -23,9 +23,9 @@ import { doriRepoOf, noteDevMerge } from "./auto-update.ts";
 
 import { run, type Runner, setDefaultRunTimeout } from "./run.ts";
 import { isToodoRef, parseToodoRef, supervisorToodoChat, TOODO_CHAT_POLL_MS, TOODO_CHAT_WAKE_EVENTS, TOODO_DEFAULT_ROOM, toodoChat, toodoErrorText } from "./messenger/toodo-chat.ts";
-import { autoReportPoster } from "./auto-report.ts";
+import { stalledClaim } from "./stalled-claim.ts";
 import { handOverLegacyOwnerMessages } from "./lane-thread-inbound.ts";
-import { appendOwnerPost, attachLaneOutput, laneFollowUps, laneQuestionCaptures, laneSummary, resumeWaitingLaneTasks, settleOwnerPostReceipts } from "./lane-toodo.ts";
+import { attachLaneOutput, laneFollowUps, laneQuestionCaptures, laneSummary, postInConversation, resumeWaitingLaneTasks, setOutcomeStatus } from "./lane-toodo.ts";
 import { remindOwnerDecisions, routeToodoOwnerMessage, toodoDecisionTick } from "./decision-toodo-cards.ts";
 import type { LaneThreadRouting } from "./lane-thread-inbound.ts";
 import { withdrawForOwner } from "./owner-withdrawal.ts";
@@ -255,7 +255,6 @@ const checkSuperviseConfig = (deps: FlowDeps): void => {
     [deps.tunables, "cacheTtlMin", "positive"], [deps.tunables, "leadContextCapTokens", "positive"],
     [deps.tunables, "githubPollSeconds", "positive"], [deps.tunables, "githubTimeoutMs", "positive"],
     [deps.tunables, "digestMaxDelayMin", "positive"], [deps.config, "runTimeoutMs", "zero or positive"],
-    [deps.tunables, "reportTimeoutMin", "positive"],
     [deps.tunables, "resolveTimeoutMin", "positive"], [deps.tunables, "ownerRemindAfterMin", "zero or positive"], [deps.config, "leadStuckRestartMin", "positive"],
     [deps.config, "leadChildWaitMaxMin", "positive"], [deps.tunables, "idleEscalateMin", "positive"],
     [deps.tunables, "waitMaxFailures", "a positive integer"],
@@ -399,22 +398,20 @@ type SweepTaskParts = {
 const sweepTask = (p: SweepTaskParts): (() => Promise<void>) => {
   const { deps, supervisor, registry, enqueue, home } = p;
   const sweepProbe = p.probe.span();
-  // The supervisor finishes a merged lane's Toodo task and appends the merge to its report (task-finish.ts).
+  // The supervisor finishes a closed lane's Toodo task with its result (task-finish.ts).
   // An autopilot task it cannot finish, or whose lane closed cancelled, gets a blocker note instead.
   const toodoWriter = new ToodoWriter(deps.tunables.toodoWriter);
-  // The follow-up goes into the lane's Toodo task thread through the owner post contract (lane-toodo.ts publishOwnerPost).
   const finishTask = taskFinisher({
     writer: toodoWriter, language: () => deps.config.ownerLanguage,
-    append: (lane, post, anchor) => appendOwnerPost(deps, lane, post, anchor),
+    postInConversation: (lane, post, anchor) => { postInConversation(deps, lane, post, anchor, (lane.claim?.pulls ?? []).map((p) => p.sha)); },
+    showOutcome: (lane, stage) => setOutcomeStatus(deps, lane, stage),
     attachReport: (lane) => attachLaneOutput(deps, lane),
     summary: (lane) => laneSummary(deps.config.stateDir, lane.key, deps.config.ownerLanguage, { shas: (lane.claim?.pulls ?? []).map((p) => p.sha), bannedTerms: deps.config.ownerBannedTerms }),
-    followUps: (lane) => laneFollowUps(deps.config.stateDir, lane, deps.config.ownerLanguage, { shas: (lane.claim?.pulls ?? []).map((p) => p.sha), bannedTerms: deps.config.ownerBannedTerms }),
+    followUps: (lane) => laneFollowUps(deps.config.stateDir, lane.key, deps.config.ownerLanguage, { shas: (lane.claim?.pulls ?? []).map((p) => p.sha), bannedTerms: deps.config.ownerBannedTerms }),
   });
-  // A clean done claim of a lane config autoReport covers is posted as its report by the supervisor (auto-report.ts).
-  const autoReport = autoReportPoster(deps);
   // The watch sweep holds a lane whose review is pending through the same gate CI follow-up merges with (D11).
   const sweepDeps: FlowDeps = withReviewHold({
-    ...deps, leadDelivered: (id) => supervisor.leadDelivered(id), finishTask, blockTask: taskBlocker(toodoWriter), autoReport,
+    ...deps, leadDelivered: (id) => supervisor.leadDelivered(id), finishTask, blockTask: taskBlocker(toodoWriter), stalledClaim: stalledClaim(deps),
     claimChecks: new Map(),
     claimRevision: (lane) => JSON.stringify([mergePauseHolds(deps.config.stateDir, lane),
       lane.claim?.pulls?.map(({ repo, number }) => [p.github.revision(repo, number), p.review.decisionVersion(repo, number)])]),
@@ -498,8 +495,6 @@ const laneReportsPass = (p: LaneReportParts): (() => Promise<void>) => {
       resolved: (id) => p.supervisor.resolved(id),
       snapshot: (open) => p.activities.snapshot(open),
     });
-    // A result post a crash left without its report receipt gets it now (lane-toodo.ts settleOwnerPostReceipts).
-    await settleOwnerPostReceipts(deps);
     // Owner messages the retired direct delivery left with a lane go to the lead (lane-thread-inbound.ts).
     const legacy = openLaneMessages(deps.config);
     try { await handOverLegacyOwnerMessages(legacy, async (id, line) => { enqueue(id, line); }, deps.clock.now()); } finally { legacy.close(); }
@@ -527,11 +522,9 @@ type NoticeParts = {
 /** Run the report and decision checks independently of lead delivery. */
 const ownerNotices = (p: NoticeParts): (() => Promise<void>) => {
   const { deps, supervisor, decisions, laneMessages } = p;
-  // A finished lane the lead did not report to the owner (dori reported) in time: UNREPORTED wakes the lead. The
-  // supervisor never tells the owner itself.
   let decisionsReconciled = false;
   return async () => {
-    await isolate("REPORT_CHECK_ERROR", () => supervisor.reportTick());
+    await isolate("JOURNAL_TICK_ERROR", () => supervisor.journalTick());
     // A decision event the lead did not close (dori resolved) in time: UNRESOLVED wakes the lead.
     await isolate("RESOLVE_CHECK_ERROR", () => supervisor.resolveTick());
     await isolate("LEAD_CHECK_ERROR", () => supervisor.leadCheckTick());

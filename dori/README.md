@@ -60,7 +60,7 @@ From nothing to your first finished job:
 2. **Install hc**, then run the one-line install above.
 3. **Check the install** with `dori doctor`. It prints OK, WARN or FAIL for each part, with the exact fix for anything that failed.
 4. **Switch it on.** Start your coding agent in the `dori-lead` pane and say "Dori mode". The Dori asks what to call itself, greets you on the Toodo chat, and offers onboarding.
-5. **Give it a job.** Write to it on the Toodo chat, for example "fix the typo in the README of acme/app and open a PR". It opens a lane in hc, posts progress in the task's thread, and closes the lane once the PR is merged.
+5. **Give it a job.** Write to it on the Toodo chat, for example "fix the typo in the README of acme/app and open a PR". It opens a lane in hc, shows its progress in the app, and closes the lane once the PR is merged, with the result on the task.
 
 The full setup reference, including monitors and autostart, is in [`references/setup.md`](skills/dori-mode/references/setup.md).
 

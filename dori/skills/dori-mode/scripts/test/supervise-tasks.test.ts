@@ -101,12 +101,12 @@ const setup = (stalled: SupervisorTask, before?: (home: string) => void) => {
   const flush = Supervisor.prototype.flush;
   spyOn(Supervisor.prototype, "flush").mockImplementation(function (this: Supervisor) { return stalled === "delivery" ? hang(undefined) : flush.call(this); });
   // Hold the notices task at its report check.
-  let reportTicks = 0;
-  const reportTick = Supervisor.prototype.reportTick;
-  spyOn(Supervisor.prototype, "reportTick").mockImplementation(async function (this: Supervisor) {
+  let journalTicks = 0;
+  const journalTick = Supervisor.prototype.journalTick;
+  spyOn(Supervisor.prototype, "journalTick").mockImplementation(async function (this: Supervisor) {
     if (stalled === "notices") return hang(undefined);
-    await reportTick.call(this);
-    reportTicks++;
+    await journalTick.call(this);
+    journalTicks++;
     changed();
   });
   // Each reports pass reads the pending lane reports once.
@@ -160,7 +160,7 @@ const setup = (stalled: SupervisorTask, before?: (home: string) => void) => {
     // The inbound pass ends with the gateway heartbeat.
     inbound: () => existsSync(gatewayStatusPath(state.dir)),
     delivery: () => existsSync(log) && readFileSync(log, "utf8").includes(REPORT),
-    notices: () => reportTicks > 0,
+    notices: () => journalTicks > 0,
     sweeps: () => done.sweeps > 0,
     polling: () => done.pulls > 0,
     reports: () => reportPasses > 0,

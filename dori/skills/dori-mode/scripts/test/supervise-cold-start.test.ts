@@ -430,7 +430,7 @@ test("a cold start delivers only untaken events and carries held launches until 
   expect(taken(f)).toEqual(["INBOX_EMPTY"]);
   expect(takeCarriedReminders(f.state.dir).map((line) => line.split("\t")[0])).toEqual([`launch-queue:${session}`]);
   dequeueLaunch(f.state.dir, "held-lane");
-  await supervisor.reportTick();
+  await supervisor.journalTick();
   expect(takeCarriedReminders(f.state.dir)).toEqual([]);
 });
 

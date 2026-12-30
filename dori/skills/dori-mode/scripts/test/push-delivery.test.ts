@@ -8,8 +8,6 @@ import { Supervisor } from "../src/supervise.ts";
 import { inputState, OWNER_POINTER_TAIL, pointerText, POINTER_TAIL } from "../src/supervise-push.ts";
 import { sessionDirFor } from "../src/session-id.ts";
 import { take, takeOutput } from "../src/inbox.ts";
-import { resolveEventPolicy } from "../src/event-policy.ts";
-import { recordReported, takeReminders } from "../src/lane-outcomes.ts";
 import { readWakes } from "../src/store.ts";
 import { depsFor, fakeClock, leadTake, newWorld, readJournal, withState, writeJournal } from "./fakes.ts";
 import { BUILT_IN } from "../src/tunables.ts";
@@ -142,7 +140,7 @@ test("an urgent event for an idle lead gets exactly one [dori] pointer and one E
   expect(lines.some((line) => /^LEAD_PUSH \w+ 1 WAIT_DONE delivered attempt=1$/.test(line))).toBe(true);
 });
 
-test("a lone LANE_CLOSED (default policy, no INBOUND, no UNREPORTED) is logged and pushed to an idle lead at once, not after digestMaxDelayMin", async () => {
+test("a lone LANE_CLOSED (default policy, no INBOUND) is logged and pushed to an idle lead at once, not after digestMaxDelayMin", async () => {
   const f = fixture({ delivery: delivery() });
   f.onEnter("working");
   const supervisor = new Supervisor(f.deps);
@@ -153,29 +151,6 @@ test("a lone LANE_CLOSED (default policy, no INBOUND, no UNREPORTED) is logged a
   expect(f.texts()[0]).toStartWith("[dori] supervisor: 1 new event (urgent: LANE_CLOSED).");
   expect(f.enters()).toBe(1);
   expect(lines.some((line) => /^LEAD_PUSH \w+ 1 LANE_CLOSED delivered attempt=1$/.test(line))).toBe(true);
-});
-
-test("a taken outcome still ends its reporting turn and pushes UNREPORTED before the timeout", async () => {
-  const f = fixture({ delivery: delivery() });
-  f.onEnter("working");
-  const supervisor = new Supervisor(f.deps);
-  supervisor.enqueue("closed:alpha", "LANE_CLOSED alpha x");
-  await flush(supervisor);
-  expect(readJournal(f.state.dir).outcomes[0].deliveredAt).toBe(f.clock.now());
-  // Working before the take is not the reporting turn yet.
-  expect(readJournal(f.state.dir).outcomes[0].deliveredWorking).toBeUndefined();
-  leadTake(f.state.dir, { maxBytes: 16_384, now: f.clock.now() });
-  f.clock.at += 1_000;
-  await flush(supervisor);
-  expect(readJournal(f.state.dir).outcomes[0].deliveredWorking).toBe(true);
-  f.pane.agent_status = "idle";
-  f.clock.at += 2_000;
-  await flush(supervisor);
-  const reminders = readJournal(f.state.dir).events.filter((event: { line: string }) => event.line.startsWith("UNREPORTED "));
-  expect(reminders).toHaveLength(1);
-  expect(reminders[0].id).toBe(`unreported:alpha:${f.clock.now() - 3_000}:1`);
-  expect(f.texts()).toHaveLength(2);
-  expect(f.texts()[1]).toStartWith("[dori] supervisor: 1 new event (urgent: UNREPORTED; lanes: alpha).");
 });
 
 test("an untaken event is pushed again after ackSec though nothing is pending, and a take receipt past it stops the pushes", async () => {
@@ -356,41 +331,20 @@ test("a new lead is not escalated before escalateMin after its start, and gets a
   expect(f.launches()).toHaveLength(2);
 });
 
-test("a finished lane taken but not reported keeps an idle lead pushed and escalates it like an untaken urgent event; dori reported ends it", async () => {
-  const f = fixture({ cacheTtlMin: 60, delivery: delivery({ tailMonitor: false }), eventPolicy: resolveEventPolicy({ kinds: { LANE_CLOSED: "lead-urgent" } }) });
+test("a finished lane the lead took is never pushed again and never restarts the lead", async () => {
+  const f = fixture({ cacheTtlMin: 60, delivery: delivery({ tailMonitor: false }) });
   const supervisor = new Supervisor(f.deps);
   supervisor.enqueue("lane-closed:alpha", "LANE_CLOSED alpha merged");
   await flush(supervisor);
   expect(f.texts()).toHaveLength(1);
   expect(leadTake(f.state.dir, { maxBytes: 16_384, now: f.clock.now() })).toEqual(["lane-closed:alpha\tLANE_CLOSED alpha merged"]);
-  await flush(supervisor);
+  for (let i = 0; i < 36; i++) {
+    f.clock.at += 5 * 60_000;
+    await supervisor.journalTick();
+    await flush(supervisor);
+  }
   expect(f.texts()).toHaveLength(1);
-  // Taken, yet past reportTimeoutMin it is pushed again with nothing untaken in the log.
-  f.clock.at += 5 * 60_000;
-  await flush(supervisor);
-  expect(f.texts()).toHaveLength(2);
-  expect(f.texts()[1]).toStartWith("[dori] supervisor: 1 new event (urgent: UNREPORTED; lanes: alpha).");
-  // The supervisor now journals the timeout reminder during flush; take it so the ladder below tests the report debt.
-  expect(leadTake(f.state.dir, { maxBytes: 16_384, now: f.clock.now() })?.[0]).toStartWith(`unreported:alpha:${f.clock.now() - 5 * 60_000}:1\tUNREPORTED alpha `);
-  for (let i = 0; i < 8 && !f.launches().length; i++) {
-    f.clock.at += 60_000;
-    await flush(supervisor);
-  }
-  expect(f.launches()).toHaveLength(1);
-  const prompt = f.prompt() ?? "";
-  expect(prompt).toContain("it did not take pushed events (1 finished lane(s) not reported to the owner for 5 min)");
-  // The prompt carries no obligation line: the new lead's take prints it as a reminder.
-  expect(prompt).not.toContain("UNREPORTED alpha");
-  expect(takeReminders(f.state.dir)).toEqual([expect.stringMatching(/^report-open:alpha\tREPORT_OPEN alpha since /)]);
-  recordReported(f.state.dir, "alpha", f.clock.now());
-  await supervisor.reportTick();
-  const pushed = f.texts().length;
-  for (let i = 0; i < 12; i++) {
-    f.clock.at += 60_000;
-    await flush(supervisor);
-  }
-  expect(f.texts()).toHaveLength(pushed);
-  expect(f.launches()).toHaveLength(1);
+  expect(f.launches()).toEqual([]);
 });
 
 test("with the tail monitor on, untaken events re-push without restarting the lead", async () => {
@@ -656,7 +610,7 @@ test("a take restarts a working lead's ackSec wait: a newer event is not typed a
   expect(f.texts()).toHaveLength(2);
 });
 
-test("the pointer names the lanes its events concern (meta.lane, UNREPORTED), cut to fit maxChars", async () => {
+test("the pointer names the lanes its events concern (meta.lane), cut to fit maxChars", async () => {
   const f = fixture({ delivery: delivery() });
   f.onEnter("working");
   const supervisor = new Supervisor(f.deps);

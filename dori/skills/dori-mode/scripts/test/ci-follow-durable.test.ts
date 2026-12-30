@@ -5,7 +5,7 @@ import type { FlowDeps } from "../src/done-flow.ts";
 import type { OpenPull } from "../src/github-events.ts";
 import type { GitHubPull } from "../src/github-types.ts";
 import { laneOps } from "../src/lane-ops.ts";
-import { REPORTED_KEEP_MS } from "../src/lane-outcomes.ts";
+import { OUTCOME_KEEP_MS } from "../src/lane-outcomes.ts";
 import { ackLaneMessage, openLaneMessages, queueLaneMessage } from "../src/lane-messages.ts";
 import { openOperations, plan, settleOperation } from "../src/operations.ts";
 import type { Lane } from "../src/registry.ts";
@@ -513,7 +513,7 @@ const interruptedMerge = async (closed: boolean, age: number) => {
 };
 
 test("an interrupted merge of a lane closed for as long as reports are kept is settled without a word", async () => {
-  const t = await interruptedMerge(true, REPORTED_KEEP_MS);
+  const t = await interruptedMerge(true, OUTCOME_KEEP_MS);
   const restarted = t.boot();
   await restarted.tick([], t.emit, [openPull]);
   expect(restarted.ops.get(`demo-lane/merge/${TARGET}`)?.state).toBe("verified");
@@ -523,8 +523,8 @@ test("an interrupted merge of a lane closed for as long as reports are kept is s
 });
 
 for (const [when, closed, age] of [
-  ["a lane closed just within the time reports are kept", true, REPORTED_KEEP_MS - 1],
-  ["a lane still open three weeks later", false, 3 * REPORTED_KEEP_MS],
+  ["a lane closed just within the time finish records are kept", true, OUTCOME_KEEP_MS - 1],
+  ["a lane still open three weeks later", false, 3 * OUTCOME_KEEP_MS],
 ] as const) {
   test(`an interrupted merge of ${when} is announced like any merge`, async () => {
     const normal = await mergeSetup(false);

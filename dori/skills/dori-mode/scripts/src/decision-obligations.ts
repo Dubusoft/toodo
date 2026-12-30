@@ -9,7 +9,7 @@ import type { Event, Journal, JournalCore, Obligation } from "./supervise-journa
 /**
  * Decision obligations (architect review 3.1 A1): a lead-urgent event that asks the lead to decide something (a lane's
  * question or blocked report, a done claim that did not hold, a wait that ended, a dead pane) stays open until the lead
- * runs `dori resolved <eventId>`, enforced like lane outcome reports (lane-outcomes.ts). A live event whose line matches
+ * runs `dori resolved <eventId>`. A live event whose line matches
  * `resolveKinds` (eventPolicy kind syntax) opens one obligation keyed by its event id, in the journal's `pending`. The
  * receipt is an immutable file the supervisor consumes; one that arrives before its event still closes it. Open past
  * resolveTimeoutMin, it comes back as urgent `UNRESOLVED <eventId> <line>`, re-sent with backoff, and keeps a pushed
@@ -58,7 +58,7 @@ export const isDecision = (line: string, kinds: readonly string[]): boolean => e
 export const opensObligation = (line: string, tunables: { readonly resolveKinds: readonly string[]; readonly eventPolicy: EventPolicy }): boolean =>
   isDecision(line, tunables.resolveKinds) && forLead(eventClass(line, tunables.eventPolicy));
 
-/** `dori resolved <eventId>`'s receipt: written like `dori reported`'s (tmp, fsync, rename, both directories fsynced). */
+/** `dori resolved <eventId>`'s receipt (tmp, fsync, rename, both directories fsynced). */
 export const recordResolved = (stateDir: string, id: string, at: number, note?: string): string => {
   if (!EVENT_ID.test(id)) throw new ResolvedError("usage: dori resolved <eventId> [<eventId> ...] [--note TEXT] (an event id)");
   return publishReceipt(stateDir, RESOLVED_DIR, at, { id, at, ...(note ? { note } : {}) });
@@ -90,7 +90,7 @@ const windowMs = (core: JournalCore): number => core.deps.tunables.resolveTimeou
 export const dueDecisions = (core: JournalCore, now: number): Obligation[] =>
   unresolved(core.journal).filter((item) => item.line !== undefined && now - item.since >= windowMs(core));
 
-/** The first pointer that carried an obligation starts its escalation clock (as for lane outcomes). */
+/** The first pointer that carried an obligation starts its escalation clock. */
 export const markDecisionsPushed = (core: JournalCore, ids: readonly string[], now: number): void => {
   const want = new Set(ids);
   if (!(core.journal.pending ?? []).some((item) => want.has(item.id) && item.pushedAt === undefined)) return;

@@ -34,7 +34,7 @@ const excerpt = (text: string, max: number): string => {
   return flat.length > max ? `${flat.slice(0, max).replace(/[\uD800-\uDBFF]$/, "")}…` : flat;
 };
 
-/** A conclusion without the title Dori's result posts put on a line of its own before it. */
+/** A conclusion without the title and outcome Dori's completion notes put on a line of its own before it. */
 const conclusionText = (t: ToodoTask): string => {
   const text = (t.completionNote ?? "").trim();
   const [first = "", ...rest] = text.split("\n");

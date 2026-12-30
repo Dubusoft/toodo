@@ -59,7 +59,7 @@ bash -c "$(curl -fsSL https://raw.githubusercontent.com/Dubusoft/toodo/main/dori
 2. **hc를 설치**하고 위의 한 줄 설치를 실행합니다.
 3. **설치 확인**: `dori doctor`가 항목마다 OK, WARN, FAIL을 보여 주고, 실패한 항목에는 정확한 해결 방법을 알려 줍니다.
 4. **켜기**: `dori-lead` 패인에서 코딩 에이전트를 열고 "Dori mode"라고 말합니다. Dori가 자기 이름을 묻고, Toodo 채팅으로 인사한 뒤 온보딩을 제안합니다.
-5. **일 맡기기**: Toodo 채팅에 예를 들어 "acme/app README 오타 고치고 PR 올려 줘"라고 씁니다. hc에 레인을 열고, 태스크 스레드에 진행 상황을 올리고, PR이 머지되면 레인을 닫습니다.
+5. **일 맡기기**: Toodo 채팅에 예를 들어 "acme/app README 오타 고치고 PR 올려 줘"라고 씁니다. hc에 레인을 열고, 앱에 진행 상황을 보여 주고, PR이 머지되면 결과를 태스크에 남기고 레인을 닫습니다.
 
 모니터와 자동 시작까지 포함한 전체 설정 안내는 [`references/setup.md`](skills/dori-mode/references/setup.md)에 있습니다.
 

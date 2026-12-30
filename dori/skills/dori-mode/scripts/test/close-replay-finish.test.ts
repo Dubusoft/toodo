@@ -73,7 +73,7 @@ test("a pause during the last criterion check prevents the merge from completing
       record.status = "planned";
       return checked;
     };
-    const finish = taskFinisher({ writer, append: async () => ({ appended: false, why: "no report message" }) });
+    const finish = taskFinisher({ writer, showOutcome: async () => {}, postInConversation: () => {} });
     const lane: Lane = { key: NEXT, task: TASK, title: NEXT, openedAt: new Date(T0).toISOString(), thread: "none", brief: "/brief.md", done: "merged acme/app#1" };
     const result = await finish(lane, TASK, { merges: [{ repo: "acme/app", number: 1, url: PR, sha: "abc123", base: "dev" }] });
     expect(calls).toContain("check_criterion");
@@ -98,7 +98,7 @@ const checkClose = async (kind: Kind, interruption: Interruption) => {
     const tokenFile = join(state.dir, "mcp-token");
     writeFileSync(tokenFile, "local-test-token\n");
     const { record, calls, writer } = taskFixture(tokenFile);
-    const finishTask = taskFinisher({ writer, append: async () => ({ appended: false, why: "no report message" }) });
+    const finishTask = taskFinisher({ writer, showOutcome: async () => {}, postInConversation: () => {} });
     const blockTask = taskBlocker(writer);
     const out: string[] = [];
     const err: string[] = [];

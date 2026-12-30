@@ -38,19 +38,10 @@ export type Claim = {
    * lane's unverified claim. The owner's summary lines come from the lane's summary.md (lane-toodo.ts laneSummary).
    */
   readonly text?: string;
-  /**
-   * The message id of the supervisor's auto report of this claim: the claim was reported to the owner without the lead.
-   */
-  readonly autoReported?: string;
-  /**
-   * Config autoReport `final` (done-flow.ts): `owed` while the supervisor owes this claim's one result post (the merged
-   * follow-up at the close, task-finish.ts), so no report obligation comes due and `dori reported` is refused for it;
-   * `released` once it no longer does (the lane closed, or the claim-time post was made as the fallback or failed), so
-   * the claim's report obligation runs as for any other claim.
-   */
-  readonly finalReport?: "owed" | "released";
+  /** The supervisor found the claim clean and settles it without the lead (done-watch.ts settledAlone). */
+  readonly verified?: true;
 };
-/** Which claim a lane holds: its id, else its time (an older claim), null with none. A report receipt answers one version. */
+/** Which claim a lane holds: its id, else its time (an older claim), null with none. */
 export const claimVersion = (claim: Pick<Claim, "at" | "id"> | undefined): string | null => claim?.id ?? claim?.at ?? null;
 
 /** Whether the owner's message withdrew the lane's last claim and the lane has not claimed done again since. */
@@ -193,21 +184,16 @@ export type Lane = {
   readonly conversation?: "c";
   /**
    * What the owner sees as the lane's state, in one place: its task thread's status line and the status panel both read
-   * it (lane-toodo.ts). `kind` is the report kind that set it, or `result` for a published result post; `version` only
-   * grows (the status line's version); `claimAt` is the claim a result post answered (null: none).
+   * it (lane-toodo.ts). `kind` is the report kind that set it, or `result` for how the lane ended; `version` only
+   * grows (the status line's version); `claimAt` is the claim a result answered (null: none).
    */
   readonly publicStatus?: {
     readonly text: string; readonly kind: string; readonly at: number; readonly version: number; readonly claimAt?: string | null;
     /** The event that set a blocked status, so resolving an earlier blocker cannot clear it. */
     readonly blockedEventId?: string;
-    /** For a `result` status: the stage and checks of the post that set it, so a reader can word it in its language. */
-    readonly state?: { readonly stage: string; readonly checks?: string };
+    /** For a `result` status: the stage of the outcome that set it, so a reader can word it in its language. */
+    readonly state?: { readonly stage: string };
   };
-  /**
-   * A post the lead wrote offered follow-up work or declined it (`--follow-up none`): that is settled, so no later post
-   * of the supervisor's offers what the lane's summary.md suggests (lane-toodo.ts laneFollowUps).
-   */
-  readonly followUpsSettled?: true;
   /** Launched behind `laneSandbox.command` (every local `dori launch` that the sandbox fits, or `--sandbox`); recovery relaunches it the same way. */
   readonly sandbox?: true;
   /** The runner-config `grants` names the lane was launched with (`--grant`); recovery relaunches it with the same ones. */

@@ -59,7 +59,7 @@ bash -c "$(curl -fsSL https://raw.githubusercontent.com/Dubusoft/toodo/main/dori
 2. **hc をインストール**し、上のワンライナーでインストールします。
 3. **インストールを確認**: `dori doctor` が項目ごとに OK、WARN、FAIL を表示し、失敗した項目には正確な直し方を出します。
 4. **オンにする**: `dori-lead` ペインでコーディングエージェントを開き、「Dori mode」と言います。Dori は自分の名前を尋ね、Toodo チャットであいさつし、オンボーディングを提案します。
-5. **仕事を頼む**: Toodo チャットに、たとえば「acme/app の README のタイポを直して PR を出して」と書きます。hc にレーンを開き、タスクのスレッドに進捗を投稿し、PR がマージされたらレーンを閉じます。
+5. **仕事を頼む**: Toodo チャットに、たとえば「acme/app の README のタイポを直して PR を出して」と書きます。hc にレーンを開き、アプリに進捗を表示し、PR がマージされたら結果をタスクに残してレーンを閉じます。
 
 モニターと自動起動を含む設定の全体は [`references/setup.md`](skills/dori-mode/references/setup.md) にあります。
 

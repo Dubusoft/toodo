@@ -23,7 +23,7 @@ import { attachLaneDag } from "./lane-toodo.ts";
 import type { FlowDeps, Emit } from "./done-flow.ts";
 import { GitHubAuthError } from "./github-types.ts";
 import { eventText, unpushedIn } from "./done-claim.ts";
-import { releaseClosedFinalReport, pushClaimClose, finishSupervisorClose } from "./done-finish.ts";
+import { pushClaimClose, finishSupervisorClose } from "./done-finish.ts";
 import { beginClosing, claimHold } from "./owner-withdrawal.ts";
 import { requestSessionRecord } from "./session-record-store.ts";
 
@@ -244,8 +244,6 @@ export const closeLane = async (deps: FlowDeps, lane: Lane, note: string, opts: 
       if (store.get(id)?.state === "planned") settleOperation(store, now, id, "failed", result.lines.at(-1) ?? "refused");
       return result;
     });
-    // A close with no task follow-up, such as the lead's cancellation, makes no merged post.
-    if (closed.closed && !finishing) await releaseClosedFinalReport(deps, lane.key);
     return await blockFailedAttempt(deps, lane, closed);
   } finally { opened(); release(); }
 };

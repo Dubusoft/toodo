@@ -374,9 +374,9 @@ function DoriEntryRow({ entry, models }: { entry: DoriConfigEntry; models: Model
 
 /**
  * The keys the panel leaves out: the language and the time zone, which the account menu and General show in plain
- * words, and who reports a finished task, whose default is enough for the owner; config.json still sets it.
+ * words.
  */
-const DORI_KEYS_LEFT_OUT: readonly string[] = [DORI_LANGUAGE_KEY, DORI_TIME_ZONE_KEY, "autoReport"];
+const DORI_KEYS_LEFT_OUT: readonly string[] = [DORI_LANGUAGE_KEY, DORI_TIME_ZONE_KEY];
 
 /** The headed groups of the panel, each with its keys in the order shown. A key no group names goes last in the last one. */
 const GROUPS = {

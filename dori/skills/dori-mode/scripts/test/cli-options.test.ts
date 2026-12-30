@@ -10,7 +10,7 @@ function parse(command: string, args: string[]): Record<string, unknown> {
   return parseArgs({ args, allowPositionals: true, strict: false, options: commandOptions(found) }).values;
 }
 
-test("close reads --reason as a list even though send declares it as a string", () => {
+test("close reads --reason as a list", () => {
   expect(parse("close", ["k", "--cancelled", "--reason", "x"]).reason).toEqual(["x"]);
 });
 
@@ -18,10 +18,6 @@ test("object-done reads --reason as a list", () => {
   expect(parse("object-done", ["k", "--reason", "x"]).reason).toEqual(["x"]);
 });
 
-test("launch reads --title as a string even though message declares it as a boolean", () => {
+test("launch reads --title as a string whatever another command declares", () => {
   expect(parse("launch", ["--title", "T"]).title).toBe("T");
-});
-
-test("send reads --reason as a string", () => {
-  expect(parse("send", ["k", "--reason", "x"]).reason).toBe("x");
 });

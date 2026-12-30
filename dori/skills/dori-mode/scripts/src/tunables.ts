@@ -57,8 +57,6 @@ export type Tunables = {
   readonly mergeStallMin: number;
   /** Digest events wait for an urgent one, but never longer than this. */
   readonly digestMaxDelayMin: number;
-  /** Minutes after a lane claimed done or finished (LANE_DONE_CLAIMED, LANE_CLOSED, CI_MERGED) for the lead to tell the owner and run dori reported before UNREPORTED. */
-  readonly reportTimeoutMin: number;
   /** Event kinds (eventPolicy syntax) that open a decision obligation, closed by dori resolved <eventId> (decision-obligations.ts). */
   readonly resolveKinds: readonly string[];
   /** Minutes after a decision event for the lead to run dori resolved <eventId> before UNRESOLVED. */
@@ -122,7 +120,6 @@ export const builtInTunables = (home = homedir(), data = resolveToodoHome(home).
   mergeWaitMaxMin: 60,
   mergeStallMin: 15,
   digestMaxDelayMin: 60,
-  reportTimeoutMin: 5,
   resolveKinds: DEFAULT_RESOLVE_KINDS,
   resolveTimeoutMin: 15,
   ownerRemindAfterMin: 1440,

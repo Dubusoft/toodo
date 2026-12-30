@@ -485,8 +485,8 @@ export const prerequisitePlans = (stateDir: string, prerequisites: readonly Tood
     return path === undefined ? [] : [[t.id, path] as const];
   }));
 /**
- * The three summary lines a lane writes in DORI_LANE_OUT for the owner (`what:`, `how:`, `result:`), shown in every
- * result post about it once they pass the owner post checks (lane-toodo.ts laneSummary).
+ * The three summary lines a lane writes in DORI_LANE_OUT for the owner (`what:`, `how:`, `result:`), shown in
+ * its outcome once they pass the owner post checks (lane-toodo.ts laneSummary).
  */
 export const LANE_SUMMARY_NAME = "summary.md";
 const unsafeDestination = (key: string, path: string): LaneFileError => new LaneFileError("LANE_REPORT_DESTINATION_UNSAFE", key,

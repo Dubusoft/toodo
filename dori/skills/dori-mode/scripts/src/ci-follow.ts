@@ -12,7 +12,7 @@ export { queueSteering } from "./lane-steering.ts";
 import { machineRunner } from "./lane-ops.ts";
 import { COMMAND_RETENTION_MS } from "./runner/durability.ts";
 import { runnerWorktreeRoot } from "./runner/hub.ts";
-import { REPORTED_KEEP_MS } from "./lane-outcomes.ts";
+import { OUTCOME_KEEP_MS } from "./lane-outcomes.ts";
 import {
   type LaneMessage, type LaneMessageStore, OPEN_MESSAGE_STATES, openLaneMessages, queueLaneMessage, updateLaneMessage,
 } from "./lane-messages.ts";
@@ -696,8 +696,8 @@ export class CiFollowUp {
    * open PRs. Merged at the row's own head is the supervisor's merge and the row is verified; at another head someone
    * else merged it, and the row goes back to planned. A failed read is tried again on the next pass. The supervisor's
    * merge is reported as one (reportMerge) unless verifyMerges already told the lead of it, or its lane is closed and
-   * the merge was attempted REPORTED_KEEP_MS or longer ago: within that time a late CI_MERGED joins the lane's report
-   * record; past it, it would open a new obligation for a lane reported long ago.
+   * the merge was attempted OUTCOME_KEEP_MS or longer ago: within that time a late CI_MERGED joins the lane's finish
+   * record; past it, it would open a new one and wake the lead for a lane that ended long ago.
    */
   private async settleMerges(merged: readonly MergedPull[], emit: CiEmit): Promise<void> {
     const deps = this.deps;
@@ -714,7 +714,7 @@ export class CiFollowUp {
         const view = await viewPull(deps, pull, false);
         const own = view.state === "MERGED" && view.headRefOid === head;
         await reconcile(this.ops, deps.clock.now, row, async () => (own ? "done" : "not-done"));
-        const stale = statusOf(lane) === "closed" && deps.clock.now() - row.updatedAt >= REPORTED_KEEP_MS;
+        const stale = statusOf(lane) === "closed" && deps.clock.now() - row.updatedAt >= OUTCOME_KEEP_MS;
         if (!own || stale || (told && FINAL_STATES.has(told.state))) continue;
         const { lane: claimant } = await this.claimant(lane, pull);
         await this.reportMerge(lane, claimant, pull, view.mergeCommit?.oid ?? "unknown", emit);

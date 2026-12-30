@@ -39,12 +39,11 @@ export const machineClose = (lane: Lane): boolean => lane.autoClose === "machine
  * seen-claim; it closes sooner once its PR merged, or, with no PR, once every Done
  * signal reads back live (none a `pr` signal) or its not-adopted.md or report.md is confirmed (done-watch.ts
  * noPrConfirmed). Every other claim is the supervisor's alone and has no window: a machine-closed lane, a policy that makes
- * the claim digest, and a claim the supervisor auto-reported or owns the final report of (`claim.autoReported`,
- * `claim.finalReport`; its close counts as seen) are settled on the pass that hands them over (live re-check, then
- * close, LANE_NOT_DONE, or a wait for the merge).
+ * the claim digest, and a claim the supervisor verified (`claim.verified`; its close counts as seen) are settled on the
+ * pass that hands them over (live re-check, then close, LANE_NOT_DONE, or a wait for the merge).
  */
 export const claimWaitsForLead = (deps: FlowDeps, lane: Lane, claim?: Claim): boolean =>
-  !machineClose(lane) && !claim?.autoReported && !claim?.finalReport && eventClass(`LANE_DONE_CLAIMED ${lane.key}`, deps.tunables.eventPolicy) === "lead-urgent";
+  !machineClose(lane) && !claim?.verified && eventClass(`LANE_DONE_CLAIMED ${lane.key}`, deps.tunables.eventPolicy) === "lead-urgent";
 
 /** The journal id of a claim's announcement: stable, so a repeated announcement after a crash is the same event. */
 export const claimEventId = (key: string, claim: Pick<Claim, "at" | "id">): string => `done-claim:${key}:${claimVersion(claim)}`;
@@ -195,7 +194,7 @@ const announceClaim = async (
   // `dori lane status` inside the lane answers from what its runner was told (D16).
   await deps.ops.notify(lane, { status: "done-claimed", claim: { at, evidence } });
   if (!lane.pane) return;
-  // Sent before the supervisor knows whether it reports the claim itself, so a lead-woken claim names both outcomes.
+  // Sent before the supervisor knows whether it settles the claim itself, so a lead-woken claim names both outcomes.
   const when = claimWaitsForLead(deps, lane)
     ? `as soon as its Done signals read back live when the supervisor settles this claim itself, or as soon as, with no PR, every Done signal reads back live and none is a pr signal, or its report.md or not-adopted.md is confirmed, else ${deps.tunables.closeAfterMin} minutes after the lead receives it,`
     : "as soon as its Done signals read back live";
@@ -287,7 +286,7 @@ const announceObjection = async (deps: FlowDeps, lane: Lane, objection: Objectio
  * By the lane: it reported again after the claim (lane-reports.ts routeReports). A lane told
  * to stay idle after its claim that reports progress is back at work (the scope changed, the claim was premature), so
  * the claim must not close the lane when its window ends. The claim is recorded as objected to, as objectDone does, so
- * the watcher never settles it, its report obligation is dropped (lane-outcomes.ts) and its task is back in progress;
+ * the watcher never settles it, its finish record is dropped (lane-outcomes.ts) and its task is back in progress;
  * the lane is not steered, as it withdrew the claim itself. Returns the urgent LANE_NOT_DONE line for the lead, or
  * undefined when `claim` is no longer the lane's pending claim (settled, closed, objected to or claimed again).
  * A `lane` already not done for this very reason is a withdrawal saved by a supervisor killed before finishing it:

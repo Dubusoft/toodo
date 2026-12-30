@@ -55,7 +55,7 @@ test("a delivered event body leaves after 7 days for a tombstone that dedupes it
   supervisor.enqueue("report:b", "LANE_REPORT beta question");
   // When 7 days pass and the loop runs retention.
   f.clock.at += RETENTION.eventBodyMs + HOUR;
-  await supervisor.reportTick();
+  await supervisor.journalTick();
   // Then only the delivered, unneeded body is gone, leaving its tombstone; its delivery row goes with it.
   const store = f.db();
   const ids = store.read(false).events.map((event) => event.id);
@@ -74,7 +74,7 @@ test("a delivered event body leaves after 7 days for a tombstone that dedupes it
   expect(f.logIds().filter((id) => id === "report:a")).toHaveLength(1);
   // And once its tombstone expires at day 90, the same id is a new event again.
   f.clock.at += RETENTION.tombstoneMs;
-  await after.reportTick();
+  await after.journalTick();
   after.enqueue("report:a", "LANE_REPORT alpha again");
   expect(f.db().read(false).events.map((event) => event.line)).toContain("LANE_REPORT alpha again");
 });

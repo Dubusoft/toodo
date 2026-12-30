@@ -63,7 +63,7 @@ test("a seen-claim close with no task left to finish is digest; one whose task i
   }
   for (const line of [
     "LANE_CLOSED alpha closed toodo=no-task https://x", "LANE_CLOSED alpha closed seen-claim toodo=failed https://x",
-    "LANE_CLOSED alpha closed seen-claim toodo=unmerged", "LANE_CLOSED alpha closed seen-claim toodo=append-failed", "LANE_AUTO_CLOSED alpha closed toodo=no-task",
+    "LANE_CLOSED alpha closed seen-claim toodo=unmerged", "LANE_AUTO_CLOSED alpha closed toodo=no-task",
   ]) expect([line, eventClass(line)]).toEqual([line, "lead-urgent"]);
 });
 
@@ -127,7 +127,7 @@ test("LANE_REPORT_LATE follows LANE_REPORT: question, blocked and done are urgen
   for (const kind of ["question", "blocked", "done"]) expect(eventClass(`LANE_REPORT_LATE gone-lane ${kind} text`)).toBe("lead-urgent");
   for (const kind of ["progress", "milestone", "other"]) expect(eventClass(`LANE_REPORT_LATE gone-lane ${kind} text`)).toBe("lead-digest");
   expect(eventKind("LANE_REPORT_LATE gone-lane question q")).toBe("LANE_REPORT_LATE * question");
-  // An open decision's reminder wakes the lead like UNREPORTED and UNHANDLED do.
+  // An open decision's reminder wakes the lead.
   expect(eventClass("UNRESOLVED wait:1 WAIT_DONE alpha ci green")).toBe("lead-urgent");
 });
 

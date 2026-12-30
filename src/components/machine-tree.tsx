@@ -194,27 +194,21 @@ const textOf = (texts: Readonly<Record<string, string>>, key: string | undefined
 
 /**
  * The line a lane shows under its name, in the app's language `t`: its latest report as the status line Dori sets for
- * it (by its kind, or for a result by its post's stage, and for an open pull request by its checks), else the report's
- * own text, as Dori wrote it, for a kind or stage this app does not know; else its last progress line.
+ * it (by its kind, or for a result by how the lane ended), else the report's own text, as Dori wrote it, for a kind or
+ * stage this app does not know; else its last progress line.
  */
 export const laneLine = (lane: Pick<SupervisorLane, "progress" | "report">, t: LaneReportMessages): string | null => {
   const report = lane.report;
   if (report === undefined) return lane.progress;
   const stage = report.kind === "result" ? report.state?.stage : undefined;
-  const local =
-    stage === undefined
-      ? textOf(t.kinds, report.kind)
-      : stage === "pr-open"
-        ? textOf(t.checks, report.state?.checks ?? "pending")
-        : textOf(t.stages, stage);
-  return local ?? report.text;
+  return (stage === undefined ? textOf(t.kinds, report.kind) : textOf(t.stages, stage)) ?? report.text;
 };
 
 /**
  * The line an open lane shows in the app's language `m`: its latest report's line (`laneLine`), except for a lane that
  * does not simply work while that report is a plain progress report, whose line says it is working and so contradicts
  * its chip. That lane (`answer`: it waits on the owner's answer; or paused, objected to as not done, or claimed as
- * done) shows the prompt it waits on, else that it waits on the owner's answer; the line Dori writes for a paused or
+ * done) shows the prompt it waits on, else that it waits on the owner's answer; the app's line for a paused or
  * claimed lane; and what the chip of any other lane means. A lane a failed model call stopped always says so. The
  * sidebar and the Agents card share it, so a lane reads the same in both.
  */

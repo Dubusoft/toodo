@@ -38,45 +38,24 @@ export type Restart = {
   readonly force?: true;
 };
 /**
- * One report obligation per claimed or finished lane (lane-outcomes.ts): opened by its first LANE_DONE_CLAIMED,
- * LANE_CLOSED or CI_MERGED, joined by later ones, closed by `dori reported <key>`. `since` is the first outcome's enqueue
- * time.
+ * One finish record per claimed or finished lane (lane-outcomes.ts): opened by its first claim, LANE_CLOSED or
+ * CI_MERGED and joined by later ones. `since` is the first event's enqueue time, `last` the latest one's (absent in a
+ * record of an older dori).
  */
 export type LaneOutcome = {
   readonly lane: string;
   readonly since: number;
-  /** The first outcome line, cut; reminders and the cold handoff carry it. Absent when reported before any outcome. */
-  readonly line?: string;
+  readonly last?: number;
   readonly events?: readonly string[];
-  readonly reportedAt?: number;
-  /** The claim (its `at`) the report answered, when its receipt named one: another claim opens the obligation again. */
-  readonly reportedClaim?: string;
-  readonly note?: string;
-  /** When an outcome first reached the lead's delivery log (after a cold restart, only once confirmed). */
-  readonly deliveredAt?: number;
-  /**
-   * The lead-events.log size when the outcome was delivered. The turn-end trigger waits until the take cursor
-   * (inbox.takenOffset) reaches it: a turn that ends before the lead took the outcome is not its reporting turn.
-   */
-  readonly deliveredUpto?: number;
-  /** A working pane observation made after delivery and after the take (deliveredUpto); idle/done can now end that turn. */
-  readonly deliveredWorking?: true;
-  /** UNREPORTED events enqueued so far, and when the last one was. */
-  readonly reminders?: number;
-  readonly remindedAt?: number;
-  /** The first push pointer that carried it: its push escalation clock starts there at the earliest. */
-  readonly pushedAt?: number;
-  /** Opened by a done claim and no LANE_CLOSED/CI_MERGED joined yet: a rejected claim drops the row. */
+  /** Opened by a done claim and no LANE_CLOSED/CI_MERGED joined yet: a rejected claim drops the record. */
   readonly claim?: true;
-  /** A done claim joined the row (kept when a real outcome joins it, unlike `claim`). */
+  /** A done claim joined the record (kept when a real outcome joins it, unlike `claim`). */
   readonly claimed?: true;
-  /** A claim whose one result post the supervisor still owes (autoReport `final`): no reminder while its lane's claim reads owed (lane-outcomes.ts). */
-  readonly final?: true;
   /** The PR heads its CI_MERGED events named. */
   readonly heads?: readonly string[];
-  /** An event of the row woke the lead (urgent, not quiet): later finish events with nothing new stay quiet (lane-outcomes.ts). */
+  /** An event of the record woke the lead (urgent, not quiet): later finish events with nothing new stay quiet. */
   readonly woke?: true;
-  /** Events that joined with nothing new for the lead: they wake no one (lane-outcomes.ts). */
+  /** Events that joined with nothing new for the lead: they wake no one. */
   readonly quiet?: readonly string[];
 };
 /**
@@ -105,7 +84,7 @@ export type Journal = {
   readonly inbox?: Inbox;
   /** Forced restarts of the last hour: the restart cap (delivery.restartMaxPerHour). */
   readonly forcedRestarts?: readonly ForcedRestart[];
-  /** Finished lanes and whether the lead has reported them to the owner (lane-outcomes.ts). */
+  /** The finish records of claimed and finished lanes (lane-outcomes.ts). */
   readonly outcomes?: readonly LaneOutcome[];
   /** Decision events and whether the lead has resolved them (decision-obligations.ts). */
   readonly pending?: readonly Obligation[];
@@ -154,7 +133,7 @@ export class TransientSuperviseError extends SuperviseError {}
 /** The window of the restart cap (delivery.restartMaxPerHour). */
 const RESTART_CAP_WINDOW_MS = 60 * 60_000;
 
-/** How often retention runs (from reportTick, once per loop pass at most). */
+/** How often retention runs (from journalTick, once per loop pass at most). */
 const RETAIN_EVERY_MS = 60 * 60_000;
 
 /** The bytes of `path` from `from` to `to`. */

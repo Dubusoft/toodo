@@ -5,7 +5,7 @@ import { Database } from "bun:sqlite";
 
 import { defaultConfig, deliveryConfigError, loadConfig } from "../src/config.ts";
 import {
-  checklistLine, confirmTake, EVENT_LOG, InboxError, pausedLaneNotices, readCursorFile, recordSeen, staleOwnerMessages, take, takeCursor, takeOutput, takesDir, writeCursorFile,
+  confirmTake, EVENT_LOG, InboxError, pausedLaneNotices, readCursorFile, recordSeen, staleOwnerMessages, take, takeCursor, takeOutput, takesDir, writeCursorFile,
 } from "../src/inbox.ts";
 import { SQLITE_FILE, SqliteStore } from "../src/store.ts";
 import { Supervisor } from "../src/supervise.ts";
@@ -115,7 +115,7 @@ test("the supervisor consumes take receipts in every mode: cursor file first, th
   expect(readCursorFile(s.dir)).toBe(0);
   const taken = take(s.dir, { maxBytes: 16_384, now: NOW });
   confirmTake(s.dir, taken.token ?? "");
-  await supervisor.reportTick();
+  await supervisor.journalTick();
   expect(readCursorFile(s.dir)).toBe(taken.offset);
   expect(receipts(s.dir)).toEqual([]);
 });
@@ -192,11 +192,6 @@ test("when no line has meta the take output is byte-identical to the ungrouped f
   expect(takeOutput(take(dir, { maxBytes: 16_384, now: NOW, peek: true })).join("\n")).toBe("a\tWAIT_DONE one\nb\tWAIT_DONE two\nc\tx");
 });
 
-test("checklistLine: owner chat plus an outcome event puts one checklist line first, deduping lane keys", () => {
-  expect(checklistLine(["e1\tINBOUND toodo 1 hi", "e2\tLANE_DONE_CLAIMED alpha ok", "e3\tINBOUND toodo 1 again", "e4\tLANE_CLOSED alpha", "e5\tCI_MERGED pr=1 lane=beta"]))
-    .toBe("checklist:e1\tCHECKLIST this batch owes: reply to 2 owner message(s); report lane alpha, beta (dori reported <key> --text SUBJECT --owner ... --next ...)");
-});
-
 const owner = (ref: string, id: number): { line: string } => ({ line: `INBOUND ${ref} ${id} owner go on` });
 
 test("pausedLaneNotices: owner chat in a paused lane's thread gets one notice naming dori resume, once per lane", () => {
@@ -214,22 +209,6 @@ test("pausedLaneNotices: working, closed and other-thread lanes and channel chat
   ];
   expect(pausedLaneNotices([owner("toodo:thread/4", 1)], lanes)).toEqual([]);
   expect(pausedLaneNotices([owner("toodo:channel/1", 2), { line: "LANE_CLOSED alpha" }], lanes)).toEqual([]);
-});
-
-test("checklistLine: owner-only and outcome-only batches get none", () => {
-  expect(checklistLine(["e1\tINBOUND toodo 1 hi", "e2\tWAIT_DONE x"])).toBeUndefined();
-  expect(checklistLine(["e1\tLANE_CLOSED alpha", "report-open:beta\tREPORT_OPEN beta since now: run it"])).toBeUndefined();
-  expect(checklistLine([])).toBeUndefined();
-});
-
-test("checklistLine: a REPORT_OPEN listing plus owner chat names its lane in the checklist", () => {
-  expect(checklistLine(["e9\tINBOUND toodo 2 yo", "report-open:delta\tREPORT_OPEN delta since 2026: run dori reported delta --text SUBJECT --owner TEXT|none --next TEXT|none"]))
-    .toBe("checklist:e9\tCHECKLIST this batch owes: reply to 1 owner message(s); report lane delta (dori reported <key> --text SUBJECT --owner ... --next ...)");
-});
-
-test("checklistLine: an UNREPORTED warning plus owner chat gives the checklist", () => {
-  expect(checklistLine(["e9\tINBOUND toodo 2 yo", "unreported:gamma:1:1\tUNREPORTED gamma claimed done 5 min ago and the owner has not been told: run dori reported gamma --text SUBJECT --owner TEXT|none --next TEXT|none"]))
-    .toBe("checklist:e9\tCHECKLIST this batch owes: reply to 1 owner message(s); report lane gamma (dori reported <key> --text SUBJECT --owner ... --next ...)");
 });
 
 test("take prints owner messages first, before lane groups and ## other, without changing the receipt order", () => {
@@ -252,7 +231,7 @@ test("take prints owner messages first, before lane groups and ## other, without
   expect(result.events.map((e) => e.id)).toEqual(["a", "n", "toodo:chat:2", "toodo:chat:3"]);
 });
 
-test("take marks the lines that open a decision, and the checklist counts only the owner chat and lane outcomes", () => {
+test("take marks the lines that open a decision", () => {
   const dir = state();
   log(dir, metaLine("a", "LANE_DONE_CLAIMED alpha ok", { lane: "alpha" })
     + line("wait:ci", "WAIT_FAILED ci red")
@@ -267,9 +246,6 @@ test("take marks the lines that open a decision, and the checklist counts only t
     "wait:ci\t[resolve] WAIT_FAILED ci red",
     `INBOX_END ${result.token}`,
   ]);
-  expect(checklistLine(result.events.map((e) => `${e.id}\t${e.line}`))).toBe(
-    "checklist:a\tCHECKLIST this batch owes: reply to 1 owner message(s); report lane alpha (dori reported <key> --text SUBJECT --owner ... --next ...)",
-  );
 });
 
 test("without any meta, owner lines still lead the ungrouped output", () => {

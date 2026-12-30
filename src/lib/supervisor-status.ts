@@ -161,7 +161,7 @@ export type SupervisorLane = {
      * `pr-open`, the checks of its pull requests (`pending`, `passed`, `failed`), so the app can show the line in its
      * own language. Strings, so a stage a newer Dori adds still arrives; absent from an older supervisor.
      */
-    readonly state?: { readonly stage: string; readonly checks?: string };
+    readonly state?: { readonly stage: string };
   };
   /** The lane's pull request as an `https` link, when it has one; absent from an older supervisor. */
   readonly prUrl?: string;

@@ -11,14 +11,11 @@ import type { LaneFile } from "./runner/protocol.ts";
 import { TOODO_FILES_MAX, toodoChat, toodoErrorText, toodoRef } from "./messenger/toodo-chat.ts";
 import { type ClaimedPull, claimVersion, type Lane, type LaneStatus, statusOf } from "./registry.ts";
 import { type ToodoClient, type ToodoFile, ToodoMcp, ToodoWriter, toAttachment } from "./toodo-client.ts";
-import { recordReported } from "./lane-outcomes.ts";
 import {
-  banmalEndings, type CheckContext, checkOwnerPost, type FollowUp, isResultStage, type OwnerPost, parseLaneFollowUps, parseLaneSummary, type PostState, type PostSummary, postStatusText, type Problem,
-  problemText, renderOwnerPost, type StatusKind,
+  banmalEndings, type CheckContext, checkOwnerPost, type FollowUp, type OwnerPost, parseLaneFollowUps, parseLaneSummary, type PostSummary, type Problem,
+  problemText, renderOwnerPost, type Stage, type StatusKind, stageText,
 } from "./owner-post.ts";
-import { addConversationPost, postsInConversation } from "./conversation-posts.ts";
-import { digestOf, type OwnerPostRecord, readOwnerPost, unreceipted, writeOwnerPost } from "./owner-post-store.ts";
-import type { AppendOutcome } from "./task-finish.ts";
+import { addConversationPost } from "./conversation-posts.ts";
 
 /*
  * A lane on the Toodo chat: every lane works on one task, and its output goes to that task's thread. Toodo failures never
@@ -153,14 +150,14 @@ export const recordLaneMilestone = async (deps: Pick<FlowDeps, "tunables" | "lan
 /** The report kinds of a lane whose status line is a fixed text (owner-post.ts kindStatusText). */
 export type LaneStatusKind = StatusKind;
 
-/** Lane states in which a result post's status stands against later report rows of the same claim. */
+/** Lane states in which an outcome's status stands against later report rows of the same claim. */
 const SETTLING: ReadonlySet<string> = new Set(["done-claimed", "verified-done", "closed"]);
 
 /**
  * Sets lane `lane`'s public status (registry `publicStatus`) to `text` and writes it as its task thread's status line,
  * with the lane key as source and a version that only grows (max of the last + 1 and now). A report row's status
- * (`kind` its report kind) never replaces a result post's status while the lane is settling the same claim. A result
- * status keeps `state`, the stage and checks of its post, for readers that word it in their own language. Returns
+ * (`kind` its report kind) never replaces an outcome's status while the lane is settling the same claim. A result
+ * status keeps `state`, the stage of the outcome, for readers that word it in their own language. Returns
  * false when nothing was set. The status line is written only on a server that advertises it; its failure throws.
  */
 export const setPublicStatus = async (
@@ -174,7 +171,7 @@ export const setPublicStatus = async (
   const stored = await deps.registry.update(lane.key, (current) => {
     if (!current) return undefined;
     const held = current.publicStatus;
-    // A result post, another blocker or a pause can land between the activity snapshot and this lock.
+    // An outcome, another blocker or a pause can land between the activity snapshot and this lock.
     if (typeof source !== "string" && source.resumeVersion !== undefined &&
       (statusOf(current) !== "working" || held?.kind !== "blocked" || held.version !== source.resumeVersion)) return undefined;
     if (kind !== "result" && held?.kind === "result" && SETTLING.has(statusOf(current)) && (held.claimAt ?? null) === claimVersion(current.claim)) return undefined;
@@ -197,34 +194,15 @@ export class OwnerPostRefused extends Error {
   constructor(readonly problems: readonly Problem[], message: string) { super(message); }
 }
 
-/** What became of a post's report receipt: written now, written by an earlier run, none for its stage, or none because the claim changed. */
-export type ReceiptStatus = "written" | "already-written" | "not-applicable" | "superseded";
-
-/** How a publication ended: posted (or the server replayed the same post) with its stage and receipt, a duplicate of a fact already posted, or not posted because the server cannot dedupe a supervisor post. */
-export type Published =
-  | { readonly kind: "posted"; readonly message: string; readonly target: string; readonly replayed: boolean; readonly stage: PostState["stage"]; readonly receipt: ReceiptStatus }
-  | { readonly kind: "duplicate"; readonly existing?: number }
-  | { readonly kind: "unkeyed" };
-
-type PublishOptions = {
-  /** What makes this fact one fact (claim time, merge commits, ...): part of its effect key. */
-  readonly anchor: string;
-  /** Review files attached to the post (uploaded once, kept for retries). */
-  readonly files?: readonly ToodoFile[];
-  /** `required`: a server without effect keys gets nothing (the supervisor's own posts); `preferred`: post unkeyed (a person's one command). */
-  readonly keyed: "required" | "preferred";
-  /** The commits the post's lane names, refused in its text. */
-  readonly shas?: readonly string[];
-  /** The receipt's note. */
-  readonly note?: string;
-};
-
-const KEY_MAX = 200;
-
-/** The effect key of one public fact: its thread, lane, state and anchor (a long one ends in a hash). */
-export const ownerPostKey = (thread: number, lane: string, state: PostState, anchor: string): string => {
-  const key = `owner-post:${thread}:${lane}:${state.stage}:${state.checks ?? "-"}:${state.task}:${anchor}`;
-  return key.length <= KEY_MAX ? key : `${key.slice(0, KEY_MAX - 33)}:${digestOf(key).slice(0, 32)}`;
+/**
+ * Shows `stage`, how lane `lane` ended, as its public status for the claim it answered. The status is a view of what
+ * the task records, so a failure is logged and never thrown.
+ */
+export const setOutcomeStatus = async (deps: Pick<FlowDeps, "config" | "tunables" | "registry" | "clock">, lane: Lane, stage: Stage): Promise<void> => {
+  try {
+    const fresh = (await deps.registry.read(lane.key)) ?? lane;
+    await setPublicStatus(deps, fresh, stageText(stage, deps.config.ownerLanguage), "result", claimVersion(fresh.claim), { stage });
+  } catch (e) { console.error(`TOODO_STATUS_LINE_FAILED ${lane.key}: ${toodoErrorText(e)}`); }
 };
 
 /**
@@ -250,126 +228,23 @@ const upload = async (chat: ReturnType<typeof toodoChat>, lane: Lane, files: rea
 };
 
 /**
- * Writes the report receipt of a posted result once, only for the claim it answered: a lane whose claim changed since
- * gets none (`superseded`, logged), so the later claim stays owed. The record is saved either way.
+ * Posts `post` about `lane`, which continues a closed lane and has no task, in its conversation (conversation-posts.ts)
+ * in the owner's language. `anchor` names the fact (a claim, its merge commits): a fact is posted once. Throws
+ * OwnerPostRefused, with nothing posted, when the post fails checkOwnerPost.
  */
-const settleReceipt = async (deps: Pick<FlowDeps, "config" | "registry" | "clock">, record: OwnerPostRecord, note?: string): Promise<ReceiptStatus> => {
-  const posted = record.posted;
-  if (!posted?.result) return "not-applicable";
-  if (posted.receipt !== false) return posted.receipt === true ? "already-written" : "superseded";
-  const lane = await deps.registry.read(record.lane);
-  const current = claimVersion(lane?.claim);
-  let receipt: true | "superseded" = true;
-  if (current === posted.claimAt) {
-    recordReported(deps.config.stateDir, record.lane, deps.clock.now(), note, { message: `toodo:${posted.id}`, target: posted.target }, posted.claimAt ?? undefined);
-  } else {
-    receipt = "superseded";
-    console.error(`OWNER_POST_RECEIPT_SUPERSEDED ${record.lane} toodo:${posted.id}: posted for an earlier claim; the current claim is still unreported`);
-  }
-  writeOwnerPost(deps.config.stateDir, { ...record, posted: { ...posted, receipt } });
-  return receipt === true ? "written" : receipt;
-};
-
-/** Writes the receipts of every result post whose receipt a crash left unwritten (the supervisor's pass). */
-export const settleOwnerPostReceipts = async (deps: Pick<FlowDeps, "config" | "registry" | "clock">): Promise<void> => {
-  for (const record of unreceipted(deps.config.stateDir)) {
-    try { await settleReceipt(deps, record, "receipt recovered by the supervisor"); } catch (e) {
-      console.error(`OWNER_POST_RECEIPT_FAILED ${record.lane}: ${toodoErrorText(e)}`);
-    }
-  }
-};
-
-/**
- * The one way a result or state post about lane `lane` reaches the owner: `post` is checked (owner-post.ts
- * checkOwnerPost; refused with OwnerPostRefused, nothing posted), rendered in the owner's language, and posted into the
- * lane's task thread under the effect key of its fact, so a retry never posts it twice and another text for the same
- * fact is a duplicate, never a second post. A result post writes its report receipt (lane-outcomes.ts) for the claim it
- * answered. Every post sets the lane's public status to its state. A lane that continues a closed one has no task: its
- * post goes to its conversation instead (conversation-posts.ts), without files or a public status.
- */
-export const publishOwnerPost = async (
-  deps: Pick<FlowDeps, "config" | "tunables" | "registry" | "clock">, lane: Lane, post: OwnerPost, opts: PublishOptions,
-): Promise<Published> => {
-  if (lane.task === undefined && !postsInConversation(lane)) throw new OwnerPostRefused([], `lane ${lane.key} has no Toodo task: its posts go to its task thread`);
-  const problems = checkOwnerPost(post, { laneKeys: [lane.key], shas: opts.shas ?? [], bannedTerms: deps.config.ownerBannedTerms });
+export const postInConversation = (deps: Pick<FlowDeps, "config" | "clock">, lane: Lane, post: OwnerPost, anchor: string, shas: readonly string[] = []): void => {
+  const problems = checkOwnerPost(post, { laneKeys: [lane.key], shas, bannedTerms: deps.config.ownerBannedTerms });
   if (problems.length) throw new OwnerPostRefused(problems, problemText(problems));
-  const body = renderOwnerPost(post, deps.config.ownerLanguage);
-  const informal = banmalEndings(body);
+  const text = renderOwnerPost(post, deps.config.ownerLanguage);
+  const informal = banmalEndings(text);
   if (informal.length) console.error(`OWNER_POST_TONE_WARNING ${lane.key} ${informal.join(", ")}: end these sentences in polite speech (…요 or …니다); posted anyway`);
-  const fresh = (await deps.registry.read(lane.key)) ?? lane;
-  // A claimed-stage post and its effect key describe the claim read when deriving the stage.
-  const claimAt = claimVersion(post.state.stage === "claimed" ? lane.claim : fresh.claim);
-  const result = isResultStage(post.state.stage);
-  if (lane.task === undefined) {
-    const { stateDir } = deps.config;
-    const at = deps.clock.now();
-    const message = `conversation:${lane.key}`;
-    const standing = addConversationPost(stateDir, lane.key, { fact: `${post.state.stage}:${opts.anchor}`, text: body, at });
-    // Also for a fact posted before: a crash may have left it without its receipt.
-    if (result) recordReported(stateDir, lane.key, at, opts.note, { message, target: message }, claimAt ?? undefined);
-    if (standing.text !== body) return { kind: "duplicate" };
-    return { kind: "posted", message, target: message, replayed: standing.at !== at, stage: post.state.stage, receipt: result ? "written" : "not-applicable" };
-  }
-  const chat = toodoChat(deps.tunables.toodoWriter);
-  const thread = await chat.taskThread(lane.task, lane.title);
-  const target = toodoRef(thread);
-  const posted = (message: string, destination: string, replayed: boolean, receipt: ReceiptStatus): Published =>
-    ({ kind: "posted", message, target: destination, replayed, stage: post.state.stage, receipt });
-  const status = async (): Promise<void> => {
-    const state = { stage: post.state.stage, ...(post.state.checks ? { checks: post.state.checks } : {}) };
-    try { await setPublicStatus(deps, fresh, postStatusText(post.state, deps.config.ownerLanguage), "result", claimAt, state); } catch (e) {
-      console.error(`TOODO_STATUS_LINE_FAILED ${lane.key}: ${toodoErrorText(e)}`);
-    }
-  };
-  if (!(await chat.capabilities()).effectKey) {
-    if (opts.keyed === "required") return { kind: "unkeyed" };
-    const sent = await chat.reply(thread, body, [], await upload(chat, lane, opts.files ?? []));
-    if (result) recordReported(deps.config.stateDir, lane.key, deps.clock.now(), opts.note, { message: `toodo:${sent.id}`, target }, claimAt ?? undefined);
-    await status();
-    return posted(`toodo:${sent.id}`, target, false, result ? "written" : "not-applicable");
-  }
-  const key = ownerPostKey(thread.id, lane.key, post.state, opts.anchor);
-  const stateDir = deps.config.stateDir;
-  const digest = digestOf(body);
-  let record = readOwnerPost(stateDir, key, lane.key);
-  const send = async (pending: NonNullable<OwnerPostRecord["pending"]>): Promise<Published> => {
-    try {
-      const sent = await chat.reply(thread, pending.body, [], pending.attachments, [], false, undefined, key);
-      record = { ...record, pending: undefined, posted: { id: sent.id, digest: pending.digest, target, result, claimAt, receipt: false } };
-      writeOwnerPost(stateDir, record);
-      const receipt = await settleReceipt(deps, record, opts.note);
-      return posted(`toodo:${sent.id}`, target, sent.replayed === true, receipt);
-    } catch (e) {
-      const existing = conflictingPost(e);
-      if (existing === undefined) throw e;
-      record = { ...record, pending: undefined, rejected: [...record.rejected, pending.digest], existing };
-      writeOwnerPost(stateDir, record);
-      return { kind: "duplicate", existing };
-    }
-  };
-  if (record.posted) {
-    if (record.posted.digest !== digest) return { kind: "duplicate", existing: record.posted.id };
-    const receipt = await settleReceipt(deps, record, opts.note);
-    return posted(`toodo:${record.posted.id}`, record.posted.target, true, receipt);
-  }
-  if (record.rejected.includes(digest)) return { kind: "duplicate", ...(record.existing !== undefined ? { existing: record.existing } : {}) };
-  if (record.pending && record.pending.digest !== digest) {
-    // The earlier writer's text goes first: this fact's post is the one its key reserved.
-    const first = await send(record.pending);
-    if (first.kind === "posted") return { kind: "duplicate", existing: Number(first.message.slice("toodo:".length)) };
-  }
-  const pending = record.pending?.digest === digest ? record.pending : { digest, body, attachments: await upload(chat, lane, opts.files ?? []) };
-  record = { ...record, pending };
-  writeOwnerPost(stateDir, record);
-  const published = await send(pending);
-  if (published.kind === "posted") await status();
-  return published;
+  addConversationPost(deps.config.stateDir, lane.key, { fact: `${post.stage}:${anchor}`, text, at: deps.clock.now() });
 };
 
-/** A review file the owner looks at in the task thread: an image (GIFs included) or a video, by its extension's MIME type. */
+/** A review file the owner looks at on the task: an image (GIFs included) or a video, by its extension's MIME type. */
 const isReviewMedia = (contentType: string): boolean => contentType.startsWith("image/") || contentType.startsWith("video/");
 
-/** The reports a lane writes at the top of DORI_LANE_OUT, whose text its report post carries. */
+/** The reports a lane writes at the top of DORI_LANE_OUT, which its task keeps as documents. */
 const REPORT_FILES = new Set(["report.md", "not-adopted.md"]);
 export const isReportFile = (path: string): boolean => REPORT_FILES.has(basename(path));
 
@@ -388,14 +263,6 @@ const outputFiles = (stateDir: string, key: string, keep: (path: string, content
       && statSync(join(dir, installed)).isFile())
     .map(({ path, installed }) => ({ name: basename(path), data: new Uint8Array(readFileSync(join(dir, installed))), contentType: Bun.file(join(dir, installed)).type }));
 };
-
-/**
- * The review files of lane `key`'s output: its images, GIFs and videos, which the task thread shows as attachments.
- * Nothing else is attached or named there: report.md and not-adopted.md are the report's text already, and any other
- * file (a secret, data, a hand-off for the lead) stays in the lane's research directory.
- */
-export const laneOutputFiles = (stateDir: string, key: string): ToodoFile[] =>
-  outputFiles(stateDir, key, (_, contentType) => isReviewMedia(contentType));
 
 /** The captures of a lane's question: the uploaded files' ids, and whether some capture could not be attached. */
 export type LaneCaptures = { readonly attachments: readonly number[]; readonly missed: boolean };
@@ -509,15 +376,12 @@ const readLaneSummaryText = (stateDir: string, key: string, skipped: string): st
 };
 
 /**
- * The follow-up work `lane` suggested in its summary.md (owner-post.ts parseLaneFollowUps), checked like laneSummary; none
- * once a post of the lead's settled them (Lane.followUpsSettled), so nothing is offered to the owner twice.
+ * The follow-up work `lane` suggested in its summary.md (owner-post.ts parseLaneFollowUps), checked like laneSummary.
  * A missing file gives none silently; an unreadable file, and each line dropped, logs LANE_FOLLOW_UPS_SKIPPED. Never throws.
  */
 export const laneFollowUps = (
-  stateDir: string, lane: Pick<Lane, "key" | "followUpsSettled">, language: string | undefined, ctx: CheckContext = {},
+  stateDir: string, key: string, language: string | undefined, ctx: CheckContext = {},
 ): FollowUp[] => {
-  if (lane.followUpsSettled) return [];
-  const { key } = lane;
   const text = readLaneSummaryText(stateDir, key, "LANE_FOLLOW_UPS_SKIPPED");
   if (text === undefined) return [];
   const { followUps, dropped } = parseLaneFollowUps(text, language, { ...ctx, laneKeys: [key, ...(ctx.laneKeys ?? [])] });
@@ -527,8 +391,8 @@ export const laneFollowUps = (
 
 /**
  * The outputs of lane `key` its task keeps, which open from the task in the app: the review files as attachments and
- * the report itself (report.md, not-adopted.md) as a document. Every other file stays in the lane's research directory,
- * as for the thread.
+ * the report itself (report.md, not-adopted.md) as a document. Every other file (a secret, data, a hand-off for the
+ * lead) stays in the lane's research directory.
  */
 export const laneTaskFiles = (stateDir: string, key: string): ToodoFile[] =>
   outputFiles(stateDir, key, (path, contentType) => REPORT_FILES.has(path) || isReviewMedia(contentType));
@@ -577,7 +441,7 @@ const taskAttachments = (read: unknown) =>
 export type ReportPlace = "document" | "attachment";
 
 /** How `lane`'s task keeps its report (report.md), read back from toodo; undefined when it has none. */
-export const taskReportPlace = async (deps: Pick<FlowDeps, "tunables">, lane: Lane): Promise<ReportPlace | undefined> => {
+const taskReportPlace = async (deps: Pick<FlowDeps, "tunables">, lane: Lane): Promise<ReportPlace | undefined> => {
   if (lane.task === undefined) return undefined;
   const read = await new ToodoMcp(deps.tunables.toodoWriter).call("get_task", { id: lane.task });
   if (runDocuments(read, lane).some((d) => d.name === "report.md")) return "document";
@@ -663,20 +527,5 @@ export const attachLaneDag = async (deps: Pick<FlowDeps, "tunables" | "ops">, la
     await attachTaskFiles(deps, lane.task, lane, [file]);
   } catch (e) {
     console.error(`TOODO_LANE_DAG_ATTACH_FAILED ${lane.key}: ${toodoErrorText(e)}`);
-  }
-};
-
-/**
- * The supervisor's follow-up of lane `lane`'s outcome (task-finish.ts TaskFinisherDeps.append): `post` published as the
- * fact `anchor` names, only on a server that dedupes it. A duplicate of a fact already posted is not posted again.
- */
-export const appendOwnerPost = async (
-  deps: Pick<FlowDeps, "config" | "tunables" | "registry" | "clock">, lane: Lane, post: OwnerPost, anchor: string,
-): Promise<AppendOutcome> => {
-  const published = await publishOwnerPost(deps, lane, post, { anchor, keyed: "required", note: "follow-up posted by the supervisor" });
-  switch (published.kind) {
-    case "posted": return { appended: true, message: published.message };
-    case "duplicate": return { appended: false, why: `this fact is already posted${published.existing !== undefined ? ` (toodo:${published.existing})` : ""}` };
-    case "unkeyed": return { appended: false, why: "the Toodo server cannot dedupe posts (no effect_key)" };
   }
 };

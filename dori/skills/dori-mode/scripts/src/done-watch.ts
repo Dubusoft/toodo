@@ -9,14 +9,13 @@ import { plan, settleOperation } from "./operations.ts";
 import { type Check, parseSignal } from "./signals.ts";
 import { readLane, withOperations } from "./flow-io.ts";
 import { cleanupPending, closedWorktreeSweep, type PendingCleanup } from "./closed-cleanup.ts";
-import { laneAttempt } from "./autopilot.ts";
-import { FINAL_REPORT_MARK, OUTCOME_LINE_MAX, reportRule } from "./lane-outcomes.ts";
-import { openAsks } from "./auto-report.ts";
+import { publishedDecisions } from "./decision-obligations.ts";
+import { openOwnerDecisions } from "./owner-decisions.ts";
 import { latestChecks, type RollupCheck } from "./check-rollup.ts";
 import type { FlowDeps, Emit } from "./done-flow.ts";
 import { EVENT_TEXT_MAX, eventText, machineClose, claimWaitsForLead, claimEventId, blockingWait, objectDone, unpushedIn } from "./done-claim.ts";
 import { closedEvent, CLOSE_ACTION, closeId, closeLane, noPrClose, resumeOperations, laneMeta, settleSkipped } from "./done-close.ts";
-import { releaseFinalReport, pushClaimClose, finishClosedTask, finishSupervisorClose, laneMerges, mergeConfirmed } from "./done-finish.ts";
+import { showStalledClaim, pushClaimClose, finishClosedTask, finishSupervisorClose, laneMerges, mergeConfirmed } from "./done-finish.ts";
 import { heldUntil } from "./continuation-end.ts";
 import { postsInConversation } from "./conversation-posts.ts";
 import { precheckSlots } from "./launch-admission.ts";
@@ -124,55 +123,39 @@ const preverifyClaim = async (deps: FlowDeps, lane: Lane): Promise<{ readonly sn
 };
 
 /**
- * Whether the supervisor reports a claim to the owner itself (auto-report.ts) instead of waking the lead: config
- * `autoReport` covers the lane (`all` or `final`, or `autopilot` and an autopilot launch attempt names it; never a
- * review lane), the preverify snapshot is clean, the claim bound a PR (a claim without one is the lead's to report),
- * and the lane has no objection on record and nothing open for the lead (openAsks). Anything else stays an urgent
- * LANE_DONE_CLAIMED. The owner's next message to a lane that continues a closed one found nothing wrong with it, so it
- * is no objection here.
+ * What is open on lane `lane` for the lead, as the supervisor last published it: a blocking owner decision (question or
+ * request) not closed yet, and an unresolved decision event naming the lane (its question or blocker, an earlier
+ * LANE_NOT_DONE, an answered decision). Each one is a reason the claim goes to the lead.
  */
-const autoReportable = async (deps: FlowDeps, lane: Lane, claim: Claim, clean: boolean): Promise<boolean> => {
-  const scope = deps.config.autoReport;
-  const objected = lane.objection && !(lane.continues !== undefined && lane.objection.by === "owner");
-  if (scope === "off" || lane.review || !clean || objected || !claim.pulls?.length) return false;
-  if (scope === "autopilot" && !(await withOperations(deps, async (store) => laneAttempt(store, lane.key) !== undefined))) return false;
-  return !openAsks(deps.config.stateDir, lane.key).length;
-};
+const openAsks = (stateDir: string, lane: string): string[] => [
+  ...openOwnerDecisions(stateDir).filter((d) => d.lane === lane && d.blocking).map((d) => `blocking owner decision ${d.id} is ${d.state}`),
+  ...publishedDecisions(stateDir).filter((item) => item.line?.split(" ")[1] === lane).map((item) => `unresolved event ${item.id}`),
+];
 
 /**
- * The auto report of a fresh claim: its message id once posted (kept on the claim right away, so a pass repeated after
- * a crash never posts it twice), the urgent LANE_AUTO_REPORT_FAILED line when the post failed (the claim then wakes the
- * lead as before), or undefined when the claim is not one the supervisor reports or its post published nothing.
- * Under `final` nothing is posted now (`{ final: true }`): the supervisor's merged follow-up at the close (task-finish.ts) is the
- * claim's one result post, so it needs a task finisher and a place to post: a Toodo task, or the conversation of a lane
- * that continues a closed one. Without them the claim is posted as under `all`. A lane that continues a closed one is
- * reported only while its close waits for the merge (boundMergeWait); any other claim of it keeps the lead's window.
+ * Whether the supervisor settles a claim itself instead of waking the lead: it can finish the lane (it has a task
+ * finisher, and the lane has a Toodo task or continues a closed one, never a review lane), the preverify snapshot is
+ * clean, the claim bound a PR (a claim without one is the lead's to check), and the lane has no objection on record and
+ * nothing open for the lead (openAsks). Anything else is an urgent LANE_DONE_CLAIMED. The owner's next message to a
+ * lane that continues a closed one found nothing wrong with it, so it is no objection here, and such a lane is settled
+ * alone only while its close waits for the merge (boundMergeWait); any other claim of it keeps the lead's window.
  */
-const autoReportClaim = async (
-  deps: FlowDeps, lane: Lane, claim: Claim, clean: boolean,
-): Promise<{ readonly message: string } | { readonly failed: string } | { readonly final: true } | undefined> => {
-  if (claim.autoReported) return { message: claim.autoReported };
-  if (claim.finalReport === "owed") return { final: true };
-  if (!deps.autoReport || !(await autoReportable(deps, lane, claim, clean))) return undefined;
-  if (postsInConversation(lane) && !(await boundMergeWait(deps, lane, deps.clock.now())).waiting) return undefined;
-  if (deps.config.autoReport === "final" && deps.finishTask && (lane.task !== undefined || postsInConversation(lane))) return { final: true };
-  let message: string | undefined;
-  try {
-    message = await deps.autoReport(lane, claim);
-  } catch (e) {
-    return { failed: `LANE_AUTO_REPORT_FAILED ${lane.key} ${eventText((e instanceof Error ? e.message : String(e)).replace(/\s+/g, " "), 200)}: the claim was not reported to the owner; ${reportRule(lane.key)}` };
-  }
-  if (message === undefined) return undefined;
-  const version = claimVersion(claim);
-  await deps.registry.patch(lane.key, (current) => (claimVersion(current.claim) === version ? { claim: { ...current.claim!, autoReported: message } } : undefined));
-  return { message };
+const settledAlone = async (deps: FlowDeps, lane: Lane, claim: Claim, clean: boolean): Promise<boolean> => {
+  if (claim.verified) return true;
+  const objected = lane.objection && !(lane.continues !== undefined && lane.objection.by === "owner");
+  if (!deps.finishTask || lane.review || !clean || objected || !claim.pulls?.length || openAsks(deps.config.stateDir, lane.key).length) return false;
+  if (postsInConversation(lane)) return (await boundMergeWait(deps, lane, deps.clock.now())).waiting;
+  return lane.task !== undefined;
 };
 
-/** A claim's announcement: its evidence shortened so the snapshot after it stays inside one outcome line. */
+/** The longest claim announcement that carries a snapshot. */
+const CLAIM_LINE_MAX = 300;
+
+/** A claim's announcement: its evidence shortened so the snapshot after it stays inside CLAIM_LINE_MAX. */
 const claimLine = (kind: string, lane: Lane, evidence: string, snapshot?: string): string => {
   const head = `${kind} ${lane.key} ${lane.pane ?? "-"}`;
   if (!snapshot) return `${head} ${eventText(evidence)}`;
-  const room = Math.max(40, Math.min(EVENT_TEXT_MAX, OUTCOME_LINE_MAX - head.length - snapshot.length - 5));
+  const room = Math.max(40, Math.min(EVENT_TEXT_MAX, CLAIM_LINE_MAX - head.length - snapshot.length - 5));
   return `${head} ${eventText(evidence, room)} | ${snapshot}`;
 };
 
@@ -416,17 +399,10 @@ const watchLane = async (deps: FlowDeps, listed: Lane, push: Emit, yielding = fa
     // announced, and its close tells the lead only of a missing answer (continuation-end.ts).
     const silent = lane.continues !== undefined && (await noPrConfirmed(deps, lane)) !== undefined;
     const event = machine || silent ? undefined : claimEventId(lane.key, claim);
-    // A clean claim the supervisor reported to the owner itself reaches the lead as digest; a failed post is said first,
-    // and the claim then wakes the lead as before.
-    const auto = pre ? await autoReportClaim(deps, lane, claim, pre.clean) : undefined;
-    if (auto && "failed" in auto) await push(auto.failed, `auto-report-failed:${lane.key}:${claim.at}`, laneMeta(lane));
-    const reported = auto && "message" in auto ? auto.message : undefined;
-    // Under autoReport `final` the claim is the supervisor's too, posted once its PR merges: `report=final` says so.
-    const final = auto !== undefined && "final" in auto;
-    const kind = machine ? "LANE_AUTO_CLAIMED" : reported || final ? "LANE_DONE_AUTO_REPORTED" : "LANE_DONE_CLAIMED";
-    const marker = reported ? ` report=${reported}` : final ? ` report=${FINAL_REPORT_MARK}` : "";
-    if (!silent) await push(claimLine(kind, lane, claim.evidence, pre && `${pre.snapshot}${marker}`), event, laneMeta(lane));
-    const announced = { emitted: true, ...(event ? { event } : {}), ...(reported ? { autoReported: reported } : {}), ...(final ? { finalReport: "owed" as const } : {}) };
+    const verified = pre !== undefined && (await settledAlone(deps, lane, claim, pre.clean));
+    const kind = machine ? "LANE_AUTO_CLAIMED" : verified ? "LANE_DONE_VERIFIED" : "LANE_DONE_CLAIMED";
+    if (!silent) await push(claimLine(kind, lane, claim.evidence, pre?.snapshot), event, laneMeta(lane));
+    const announced = { emitted: true, ...(event ? { event } : {}), ...(verified ? { verified: true as const } : {}) };
     claim = { ...claim, ...announced };
     lane = { ...lane, claim };
     const version = claimVersion(claim);
@@ -443,7 +419,7 @@ const watchLane = async (deps: FlowDeps, listed: Lane, push: Emit, yielding = fa
   const version = checks && deps.claimRevision ? JSON.stringify([
     claimVersion(claim), deps.claimRevision(lane), inWindow, holding,
     start !== undefined && now - start >= deps.tunables.mergeWaitMaxMin * 60_000,
-    claim.finalReport === "owed" && now - Date.parse(claim.at) >= deps.tunables.mergeStallMin * 60_000,
+    claim.verified && now - Date.parse(claim.at) >= deps.tunables.mergeStallMin * 60_000,
     blockingWait(deps, lane),
   ]) : undefined;
   if (version && checks?.get(lane.key) === version) return;
@@ -459,7 +435,7 @@ const watchLane = async (deps: FlowDeps, listed: Lane, push: Emit, yielding = fa
   }
   // D11: a pending review holds the lane open (no close, objection or worktree cleanup) until every bound PR is merged.
   if (deps.reviewHold && (await deps.reviewHold(lane)) && "why" in (await laneMerges(deps, lane))) {
-    await releaseFinalReport(deps, push, lane, claim, "a pending review holds its merge");
+    await showStalledClaim(deps, push, lane, claim);
     return remember();
   }
   const settled = await settle(deps, lane, evidence, start ?? deps.clock.now(), holding);
@@ -471,10 +447,7 @@ const watchLane = async (deps: FlowDeps, listed: Lane, push: Emit, yielding = fa
     return remember();
   }
   if (settled === undefined) {
-    const stallMin = deps.tunables.mergeStallMin;
-    if (claim.finalReport === "owed" && deps.clock.now() - Date.parse(claim.at) >= stallMin * 60_000) {
-      await releaseFinalReport(deps, push, lane, claim, `its PR has not merged within ${stallMin} min of the claim (mergeStallMin)`);
-    }
+    if (deps.clock.now() - Date.parse(claim.at) >= deps.tunables.mergeStallMin * 60_000) await showStalledClaim(deps, push, lane, claim);
     return remember();
   }
   checks?.delete(lane.key);

@@ -244,7 +244,7 @@ describe("AgentStatus", () => {
     const handlers = show(
       {
         snapshot: snapshot([
-          lane("ap-7-1", { task: 7, machine: "mac-mini", progress: "old line", report: { kind: "result", text: "수정안이 자동 검사를 통과했습니다.", at: Date.now() - 120_000, state: { stage: "pr-open", checks: "passed" } } }),
+          lane("ap-7-1", { task: 7, machine: "mac-mini", progress: "old line", report: { kind: "milestone", text: "진행 단계 갱신", at: Date.now() - 120_000 } }),
           lane("ap-8-1", { task: 8, progress: "Reading the code" }),
           lane("solo", { status: "paused" }),
         ]),
@@ -261,7 +261,7 @@ describe("AgentStatus", () => {
     expect(working).toHaveTextContent("#7 Add the agents page");
     expect(working).toHaveTextContent("toodo · Studio");
     expect(within(working).getByRole("img", { name: "Offline" })).toBeInTheDocument();
-    expect(working).toHaveTextContent("The fix passed its checks.");
+    expect(working).toHaveTextContent("Progress updated");
     expect(working).not.toHaveTextContent("old line");
     expect(working.querySelector("time")).not.toBeNull();
     expect(solo).toHaveTextContent("solo");
