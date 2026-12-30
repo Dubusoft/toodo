@@ -32,22 +32,45 @@ export const toolDoing = (name: string, args: unknown): ChatActivityDoing | unde
   return "working";
 };
 
+/**
+ * The dori CLI's subcommands. One after a lowercase `dori` makes a command; the word alone, in either case, is the
+ * agent's name.
+ */
+const DORI_COMMAND = new RegExp(`\\bdori\\s+(?:${[
+  "ack", "adopt", "attach", "autopilot", "can-launch", "claim-done", "close", "confirm", "dead-panes", "decision",
+  "doctor", "emit", "event", "freshness", "guard", "handled", "heavy", "help", "hold", "host", "inbox", "lane",
+  "launch", "lead-restart", "memory", "merge", "object-done", "ops", "pause", "placement", "pr", "quota", "recover",
+  "report", "repos", "resolved", "resume", "review", "runner", "schedule", "secret", "send", "setup", "source",
+  "status", "summary", "supervise", "sync", "toodo", "transcribe", "typing", "update", "wait", "watch",
+].join("|")})(?![\\w-])`);
+
+/** A file's bare name, with no directory before it and no line number or call after it. */
+const FILE_NAME = new RegExp("(?<![\\p{L}\\p{N}_.@~/\\\\-])[\\p{L}\\p{N}_-]+(?:\\.[\\p{L}\\p{N}_-]+)*\\."
+  + "(?:mdx?|txt|[cm]?[jt]sx?|jsonl?|jsonc|css|html?|svg|png|jpe?g|gif|webp|pdf|csv|ya?ml|toml|xml|sql|py|rs|go|swift|kt"
+  + "|java|sh|log|lock)(?![\\w(:/\\\\-]|\\.\\w)", "giu");
+
+/** The text the filters below judge: a file's bare name tells no more than a word does, so it counts as one. */
+const withoutFileNames = (text: string): string => text.replace(FILE_NAME, "file");
+
 /** Reject technical text before shortening it, even when the telltale part would fall outside the visible step. */
 export const activityStep = (content: string, max = 80): string | null => {
   const text = content.trim().replace(/\s+/g, " ");
-  if (!text || /[`/\\$<>{}]|--|[\p{L}\p{N}][_.:][\p{L}\p{N}]|\bdori\b/iu.test(text)) return null;
+  if (!text || DORI_COMMAND.test(text)
+    || /[`/\\$<>{}]|--|[\p{L}\p{N}][_.:][\p{L}\p{N}]/u.test(withoutFileNames(text))) return null;
   const chars = Array.from(text);
   return chars.length <= max ? text : `${chars.slice(0, max - 1).join("")}…`;
 };
 
 /**
- * Lane lines can come from free prose. Drop the whole line for credentials, shell syntax or bare commands. A parenthesis
+ * Lane lines can come from free prose. Drop the whole line for credentials, shell syntax or commands. A program's name
+ * counts as a command only with an ASCII word or flag after it (`git push`); alone it names the program. A parenthesis
  * opening right after a name reads as a call; one after a space is prose, such as an aside, and stays.
  */
 export const laneLineText = (line: string): string | undefined => {
-  const command = /\b(?:git|gh|bunx?|npm|npx|pnpm|yarn|cargo|curl|wget|sudo|bash|zsh|sh|ssh|node|python3?|docker|omo)\b/i;
+  const command = /\b(?:git|gh|bunx?|npm|npx|pnpm|yarn|cargo|curl|wget|sudo|bash|zsh|sh|ssh|node|python3?|docker|omo)\s+[\w-]/i;
   const shell = /(?:^|\s)(?:ls|cd|pwd|rm|cat|echo|grep|rg|mkdir|chmod|cp|mv|touch|make|ps|kill|export|env)(?:\s|$)/;
-  if (command.test(line) || shell.test(line) || /[|&;=[\]_\p{Cc}]|\w\(|(?:^|\s)[.-]\w/u.test(line)) return undefined;
+  const prose = withoutFileNames(line);
+  if (command.test(prose) || shell.test(prose) || /[|&;=[\]_\p{Cc}]|\w\(|(?:^|\s)[.-]\w/u.test(prose)) return undefined;
   const text = activityStep(line, LANE_ACTIVITY_TEXT_MAX);
   return text && !secretKind(line) ? text : undefined;
 };
