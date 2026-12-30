@@ -63,8 +63,9 @@ A runner advertising `lane-activity-v1` in `hello.features` sends `lane.activity
 Every two seconds it samples each owned working lane's conversation watch and sends only changed lines
 (also the current line on reconnect). `doing` is the chat activity kind, `at` the observation time in epoch
 milliseconds. `text` is the newest non-empty assistant line or a descriptive tool title, never thinking content
-or command arguments. `step` is the active to-do. Both are checked for technical text and secrets before being
-shortened to 160 characters. The last item survives turn end. The supervisor keeps only the current owner's
+or command arguments. A title shows from the moment it is whole while the model still writes the call's other
+arguments, and goes when the call ends. `step` is the active to-do. Both are checked for technical text and secrets
+before being shortened to 160 characters. The last reply line survives turn end. The supervisor keeps only the current owner's
 line in memory, dropping it when the lane leaves working status.
 
 Runner events are defined for `lane.started`, `lane.state`, `lane.report`, `lane.asking`, `lane.progress`,

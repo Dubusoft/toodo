@@ -294,6 +294,59 @@ const keepCall = <T>(calls: Map<string, T>, call: string, value: T): void => {
   }
 };
 
+/**
+ * A tool call while the model writes its arguments, read from the raw JSON as it comes. A provider can hold each value
+ * back until it is whole, so the title may come long before the argument after it even begins. A title counts only once
+ * its closing quote came: one cut off could hide the path or secret it goes on with.
+ */
+class ComposedCall {
+  title?: string;
+  doing?: ChatActivityDoing;
+  private json = "";
+  private depth = 0;
+  /** Whether what comes next is an argument's value rather than its name. */
+  private value = false;
+  private quoted = false;
+  private escaped = false;
+
+  constructor(readonly id: string, private readonly name: string) {
+    this.doing = toolDoing(name, {});
+  }
+
+  /** Returns whether the title changed with `delta`, the arguments' next piece. */
+  write(delta: string): boolean {
+    let whole = 0;
+    for (const [index, char] of delta.split("").entries()) {
+      if (this.escaped) this.escaped = false;
+      else if (this.quoted && char === "\\") this.escaped = true;
+      else if (char === '"') {
+        this.quoted = !this.quoted;
+        if (!this.quoted && this.value && this.depth === 1) whole = this.json.length + index + 1;
+      } else if (this.quoted) continue;
+      else if (char === "{" || char === "[") this.depth++;
+      else if (char === "}" || char === "]") this.depth--;
+      else if (char === ":" || char === ",") this.value = char === ":";
+    }
+    this.json += delta;
+    if (!whole) return false;
+    try {
+      return this.take(JSON.parse(`${this.json.slice(0, whole)}}`));
+    } catch {
+      // A model can write broken JSON; omo refuses that call itself.
+      return false;
+    }
+  }
+
+  /** Reads the title from the arguments that are whole and returns whether it changed. */
+  take(args: unknown): boolean {
+    const title = isRecord(args) ? titleOf(args) : undefined;
+    if (title === undefined || title === this.title) return false;
+    this.title = title;
+    this.doing = toolDoing(this.name, args);
+    return true;
+  }
+}
+
 /** One observer per session. A reconnect has no replay, so invalidate the old version and discard partial text. */
 class Session {
   private socket?: Socket;
@@ -336,6 +389,13 @@ class Session {
    * the chat's activity names, so the lead's activity can show it under its own label.
    */
   private latest?: SupervisorLaneActivity & { readonly doing: ChatActivityDoing };
+  /** The call `latest` tells of, undefined when it tells of anything else: its words go when the call ends. */
+  private latestCall?: string;
+  /**
+   * The tool calls of the message being written, by content index, until the message ends: omo runs them only after
+   * that.
+   */
+  private readonly composing = new Map<unknown, ComposedCall>();
   /**
    * When the newest agent boundary was seen (an agent's start or end, or the connection's loss): only an item seen since
    * belongs to the current turn. An observer that joined mid-turn saw none, so any item it saw counts.
@@ -345,7 +405,7 @@ class Session {
   private line = "";
   private pendingLine?: string;
   private pinned = false;
-  private readonly running = new Map<string, ChatActivityDoing>();
+  private readonly running = new Map<string, { readonly doing: ChatActivityDoing; readonly text?: string }>();
   /**
    * Question calls seen starting, by call id, until a status read confirms omo waits on them (`questions`): omo checks
    * the call's arguments only after it starts, so a call it refuses must never reach the owner.
@@ -482,6 +542,9 @@ class Session {
     this.laneStep = undefined;
     this.line = "";
     this.running.clear();
+    this.composing.clear();
+    // A lost connection ends no call, so only an agent boundary takes back what the newest call says.
+    if (agentEnded && this.latestCall !== undefined) this.show("working");
     this.resets++;
     for (const calls of [this.asked, this.questions]) {
       for (const [call, questions] of calls) {
@@ -525,6 +588,48 @@ class Session {
     return this.socket && { items: this.ended, results: new Map(this.results), version: this.endedVersion };
   }
 
+  /** Makes an item the newest one: `call` when it is a tool call, with its title in `text`. */
+  private show(doing: ChatActivityDoing, text?: string, call?: string): void {
+    this.latest = { doing, at: this.now(), ...(text ? { text } : {}) };
+    this.latestCall = call;
+  }
+
+  /**
+   * The newest item is a call that ended or will not run: the call still running tells what goes on, else nothing does
+   * until the next item.
+   */
+  private showRunning(): void {
+    const [id, call] = [...this.running].at(-1) ?? [];
+    this.show(call?.doing ?? "working", call?.text, id);
+  }
+
+  /**
+   * Takes in a tool call while its arguments are written, which can take far longer than running it. Until its title is
+   * whole, what the turn last said stays, such as the reply line that introduces the call; a finished call's title is
+   * gone by then. Returns whether anything changed.
+   */
+  private compose(event: Record<string, unknown>): boolean {
+    const index = event.contentIndex;
+    let call = this.composing.get(index);
+    if (event.type === "toolcall_start") {
+      const content = isRecord(event.partial) ? event.partial.content : undefined;
+      const block: unknown = Array.isArray(content) && typeof index === "number" ? content[index] : undefined;
+      const { id, name } = isRecord(block) ? block : { id: event.id, name: event.toolName };
+      if (typeof id !== "string" || typeof name !== "string") return false;
+      call = new ComposedCall(id, name);
+      this.composing.set(index, call);
+    } else if (!call) return false;
+    else if (event.type === "toolcall_end") {
+      if (!isRecord(event.toolCall) || !call.take(event.toolCall.arguments)) return false;
+    } else if (typeof event.delta !== "string" || !call.write(event.delta)) return false;
+    this.finishLine();
+    this.busy = true;
+    const text = call.title && laneLineText(call.title);
+    const said = this.latest?.text !== undefined && this.latest.at >= this.turnStart;
+    if (call.doing && (text || !said)) this.show(call.doing, text, call.id);
+    return true;
+  }
+
   /** The conversation's live text stops at its cap. Track the newest line separately, refusing an overlong
    * line rather than checking a fragment that might leave out a path or secret. */
   private reply(delta: string): void {
@@ -536,7 +641,7 @@ class Session {
       }
       if (!piece.trim()) continue;
       this.pendingLine = this.line;
-      this.latest = { doing: "writing", at: this.now() };
+      this.show("writing");
     }
   }
 
@@ -545,7 +650,8 @@ class Session {
     const line = this.pendingLine;
     this.pendingLine = undefined;
     if (!line || line.length > LANE_CONVERSATION_TEXT_MAX || this.latest?.doing !== "writing") return;
-    const text = laneLineText(line);
+    // The word after `dori` may still grow into a subcommand's name.
+    const text = /\bdori\s+[\w-]+$/.test(line) ? undefined : laneLineText(line);
     if (text) this.latest = { ...this.latest, text };
   }
 
@@ -811,8 +917,14 @@ class Session {
           this.busy = true;
           this.thinkingSince = now;
           this.thoughts.push(added.slice(0, LANE_CONVERSATION_TEXT_MAX));
-          this.latest = { doing: "thinking", at: now };
+          this.show("thinking");
         }
+        this.version++;
+        this.notify();
+        return;
+      }
+      if (isRecord(event) && typeof event.type === "string" && event.type.startsWith("toolcall_")) {
+        if (!this.compose(event)) return;
         this.version++;
         this.notify();
         return;
@@ -847,14 +959,18 @@ class Session {
       } else if (row.type === "message_end" || row.type === "turn_end") {
         if (row.type === "message_end" && isRecord(row.message)) {
           this.keep(row.message);
-          this.lastCall = callOutcome(row.message) ?? this.lastCall;
+          const outcome = callOutcome(row.message);
+          this.lastCall = outcome ?? this.lastCall;
           if (this.lastCall === "ok") this.modelStop = null;
           if (row.message.role === "assistant") {
             this.line = "";
-            this.reply(textOf(row.message.content));
+            // The calls follow the message's text, so the newest call stays the newest item, unless it will not run.
+            if (!this.composing.size) this.reply(textOf(row.message.content));
+            else if (outcome !== "ok" && this.latestCall !== undefined) this.showRunning();
           }
         }
         this.finishLine();
+        this.composing.clear();
         this.line = "";
         this.text = "";
         this.thinkingSince = undefined;
@@ -875,14 +991,15 @@ class Session {
         }
         const doing = toolDoing(row.toolName, row.args);
         if (doing) {
-          this.running.set(row.toolCallId, doing);
           const title = isRecord(row.args) ? titleOf(row.args) : undefined;
           const text = title && laneLineText(title);
-          this.latest = { doing, at: this.now(), ...(text ? { text } : {}) };
+          this.running.set(row.toolCallId, { doing, ...(text ? { text } : {}) });
+          this.show(doing, text, row.toolCallId);
         }
       } else if (row.type === "tool_execution_end" && typeof row.toolCallId === "string") {
         this.progress.delete(row.toolCallId);
         this.running.delete(row.toolCallId);
+        if (this.latestCall === row.toolCallId) this.showRunning();
         const result = itemOf({
           role: "toolResult", toolCallId: row.toolCallId, isError: row.isError,
           content: isRecord(row.result) ? row.result.content : undefined,
@@ -909,9 +1026,9 @@ class Session {
           const list = output.slice(Math.max(0, output.lastIndexOf("\nActive phase ")));
           const marked = list.matchAll(/^    - \[ \] (.+) \(in progress\)$/gm);
           const step = Array.from(marked).at(-1)?.[1] ?? "";
-          this.step = activityStep(step);
           this.laneStep = laneLineText(step);
-          if (this.laneStep && !this.latest) this.latest = { doing: "working", at: this.now() };
+          this.step = this.laneStep ? activityStep(this.laneStep) : null;
+          if (this.laneStep && !this.latest) this.show("working");
         }
       }
       const failed = failedCallOf(row);
@@ -947,10 +1064,11 @@ class Session {
           ? { thinking: (this.thought ?? 0) + Math.max(0, this.now() - this.thinkingSince) }
           : this.thought !== undefined ? { liveThought: this.thought } : {};
         const thinkingText = this.thoughtText();
-        const doing = [...this.running.values()].at(-1) ??
+        const doing = [...this.running.values()].at(-1)?.doing ??
+          [...this.composing.values()].findLast((call) => call.doing)?.doing ??
           (this.thinkingSince !== undefined ? "thinking" : this.text ? "writing" : "working");
-        // The current turn's newest item, in its own words, says what the lead does; its kind then labels it, so a
-        // finished tool's title never shows under another kind. A reply line being written is sanitized once here.
+        // The current turn's newest item, in its own words, says what the lead does, and its kind labels it. A reply
+        // line being written is sanitized once here.
         this.finishLine();
         const latest = this.latest;
         const said = latest?.text !== undefined && latest.at >= this.turnStart

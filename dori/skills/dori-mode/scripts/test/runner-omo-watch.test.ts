@@ -6,6 +6,7 @@ import { createServer, Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join, win32 } from "node:path";
 
+import type { ChatActivityDoing } from "../../../../../src/lib/api.ts";
 import { LANE_CONVERSATION_OUTPUT_MAX, LANE_CONVERSATION_TEXT_MAX } from "../../../../../src/lib/lane-conversation.ts";
 import type { Timers } from "../src/runner/call.ts";
 import { DECISION_OPTION_DESCRIPTION_MAX, DECISION_OPTION_MAX, DECISION_QUESTION_MAX } from "../src/runner/decision-text.ts";
@@ -842,7 +843,7 @@ test("the lane line follows the newest item and retains the last reply without e
   expect(await tool("eval", { summary: "Review the results", code: "private" }))
     .toEqual({ doing: "running", text: "Review the results", at: 42 });
   expect(await next(delta("First line\nChecking now.\n "))).toEqual({ doing: "writing", text: "Checking now.", at: 42 });
-  for (const line of ["Check /tmp/results", "git status", "Use `code`", "a.test", "Bearer abcdefghijk", "x".repeat(161) + " /dir"]) {
+  for (const line of ["Check /tmp/results", "git status", "Use `code`", "a.test", "Then dori sen", "Bearer abcdefghijk", "x".repeat(161) + " /dir"]) {
     expect(await reply(`Earlier\n${line}`)).toEqual({ doing: "writing", at: 42 });
   }
   expect((await reply("😀".repeat(161)))?.text).toBe("😀".repeat(159) + "…");
@@ -921,8 +922,11 @@ test("the lead's activity carries the current turn's newest item in its own word
   expect(await next({ type: "agent_start" })).toEqual({ doing: "working", step: null });
   const review = { doing: "running" as const, step: null, text: "Review the results" };
   expect(await next(start("a", "Review the results"))).toEqual(review);
-  // A finished tool's title keeps its own kind rather than the plain working the busy indicator falls back to.
-  expect(await next({ type: "tool_execution_end", toolCallId: "a", toolName: "eval" })).toEqual(review);
+  // A finished tool is not what the lead does now; one still running beside it is.
+  expect(await next(start("c", "Run the checks"))).toEqual({ ...review, text: "Run the checks" });
+  expect(await next({ type: "tool_execution_end", toolCallId: "c", toolName: "eval" })).toEqual(review);
+  expect(await next({ type: "tool_execution_end", toolCallId: "a", toolName: "eval" }))
+    .toEqual({ doing: "working", step: null });
   expect(await next(reply("First\nChecks passed."))).toEqual({ doing: "writing", step: null, text: "Checks passed." });
   // A title naming a path or command has no words to show: today's line stays.
   expect(await next(start("b", "Read /tmp/results"))).toEqual({ doing: "running", step: null });
@@ -931,6 +935,64 @@ test("the lead's activity carries the current turn's newest item in its own word
   // The previous turn's reply is not the new turn's newest item.
   expect(await next({ type: "agent_start" })).toEqual({ doing: "working", step: null });
   expect(t.watch.activity(id)?.text).toBe("All done.");
+});
+
+test("a call being written shows its title once whole, for the lead and the lane, and only while it is the work", async () => {
+  const t = await terminal({ now: () => 42 });
+  const initial = await t.watch.wait(id);
+  if (!initial) throw new Error("subscription failed");
+  const peer = await t.subscribed;
+  let version = initial.version;
+  const next = async (...rows: object[]) => {
+    const held = t.watch.wait(id, version);
+    send(peer, ...rows);
+    const snapshot = await held;
+    if (!snapshot) throw new Error("subscription lost");
+    version = snapshot.version;
+    return { lead: snapshot.activity, lane: t.watch.activity(id) };
+  };
+  const call = (args: object, toolCallId = "a", name = "eval") =>
+    ({ type: "toolCall", id: toolCallId, name, arguments: args });
+  const part = (type: string, event: object) =>
+    ({ type: "message_update", assistantMessageEvent: { type, contentIndex: 1, ...event } });
+  const begin = (toolCallId = "a", name = "eval") => part("toolcall_start", {
+    partial: { role: "assistant", content: [{ type: "text", text: "" }, call({}, toolCallId, name)] },
+  });
+  const write = (delta: string) => part("toolcall_delta", { delta });
+  const finish = (args: object) => part("toolcall_end", { toolCall: call(args) });
+  const ended = (stopReason: string) => ({ type: "message_end", message: { role: "assistant", stopReason, content: [] } });
+  const run = (type: string, args: object = {}) => ({ type, toolCallId: "a", toolName: "eval", args });
+  const shown = (doing: ChatActivityDoing, text?: string) => ({
+    lead: { doing, step: "Check results", ...(text ? { text } : {}) },
+    lane: { doing, step: "Check results", at: 42, ...(text ? { text } : {}) },
+  });
+  await next({ type: "agent_start" });
+  await next({ type: "tool_execution_end", toolCallId: "t", toolName: "todo", isError: false, result: { content: [
+    { type: "text", text: "Active phase 1/1 \"Check\" (0/1).\n  Check:\n    - [ ] Check results (in progress)" }] } });
+
+  // With no title yet the step says what goes on, and a title that is not whole wakes no reader.
+  expect(await next(begin())).toEqual(shown("running"));
+  const summary = 'Review the "last" results';
+  expect(await next(write('{"language": "js", "summ'), write('ary": "Review the \\"last\\'), write('" results"')))
+    .toEqual(shown("running", summary));
+  expect(version).toBe(initial.version + 4);
+  expect(await next(write(', "code": "{\\"summary\\": \\"private\\"}'), write('"}'), finish({ summary, code: "private" }),
+    ended("toolUse"))).toEqual(shown("running", summary));
+  expect(await next(run("tool_execution_start", { summary, code: "private" }))).toEqual(shown("running", summary));
+  expect(await next(run("tool_execution_end"))).toEqual(shown("working"));
+
+  // A title that goes on with a path shows none of its words.
+  await next(begin());
+  expect(await next(write('{"description": "Read private'), write('/results"'))).toEqual(shown("running"));
+  await next(ended("toolUse"));
+  await next(run("tool_execution_start"));
+  await next(run("tool_execution_end"));
+
+  // The reply line that introduces a call stays until the call has a title; a call cut off by an error never ran.
+  expect(await next(delta("Checking now."), begin())).toEqual(shown("writing", "Checking now."));
+  expect(await next(write('{"summary": "Run the checks", "code": "'))).toEqual(shown("running", "Run the checks"));
+  expect(await next(ended("error"))).toEqual(shown("working"));
+  expect(await next(begin("b", "read"))).toEqual(shown("reading"));
 });
 
 test("a refused binary handshake leaves the reader without a version", async () => {
