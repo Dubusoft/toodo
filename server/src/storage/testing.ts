@@ -3,7 +3,13 @@
 
 import { Database } from "bun:sqlite";
 
-import { createDatabase as createDatabaseAt, initializeSchema } from "./database.ts";
+import {
+  BASELINE_SCHEMA_VERSION,
+  createDatabase as createDatabaseAt,
+  initializeSchema,
+  MIGRATIONS,
+  SCHEMA_VERSION,
+} from "./database.ts";
 import type { ReviewSnapshot, ReviewSnapshotInfo } from "./reviews.ts";
 
 /** Creates a database file at `path` with no data of its own, as a new server would. */
@@ -11,10 +17,10 @@ export function createDatabase(path: string): void {
   createDatabaseAt(path, 0);
 }
 
-/** A private in-memory database with the current schema and foreign keys on. */
-export function openMemoryDatabase(): Database {
+/** A private in-memory database with the schema of `version`, the current one by default, and foreign keys on. */
+export function openMemoryDatabase(version = SCHEMA_VERSION): Database {
   const db = new Database(":memory:", { strict: true });
-  initializeSchema(db, 0);
+  initializeSchema(db, 0, MIGRATIONS.slice(0, version - BASELINE_SCHEMA_VERSION));
   db.run("PRAGMA foreign_keys = ON");
   return db;
 }

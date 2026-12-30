@@ -71,8 +71,6 @@ export const SKIPPED_TABLES: readonly string[] = [
   "review_summaries",
   // Adoptions only drive the ready announcements of the server that recorded them.
   "task_adoptions",
-  // Nothing reads or writes its rows.
-  "workspace_guidelines",
 ];
 
 /** Adds the workspaces and tasks of `staged` to `db` in one transaction. */
