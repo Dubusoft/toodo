@@ -130,6 +130,10 @@ export const childWork = (file: string): ChildWork | undefined => {
 /** Why an idle lead is cold-started for a delivery instead of taking it in place. */
 type ColdReason = { readonly kind: "context-cap" | "stale"; readonly detail: string; readonly tokens: number };
 
+/** Whether a lead event carries the owner's own words: a chat message, or an answer to a decision the lead holds. */
+export const fromOwner = (event: { readonly line: string }): boolean =>
+  /^(?:INBOUND|OWNER_DECISION_ANSWERED|DECISION_ANSWER_CORRECTED) /.test(event.line);
+
 /** omo's footer on a session paused by Esc ("Paused · N updates held · type to continue, /resume to resume"). */
 export const PAUSED = /\bPaused\b.*\/resume\b/;
 
@@ -491,19 +495,20 @@ export class LeadLifecycle {
   /** The session file the last coldReason() resolved: a warm wake is recorded against it. */
   warmSession = "";
 
-  /** Why the idle lead must be cold-started for a delivery now, or undefined when it is warm and takes it in place. */
-  async coldReason(cwd: string): Promise<ColdReason | undefined> {
-    const { tunables, clock } = this.deps;
+  /** Why the lead, idle at `at`, must be cold-started to take `pending`, or undefined when it takes them in place. */
+  async coldReason(cwd: string, pending: readonly { readonly line: string }[], at = this.deps.clock.now()): Promise<ColdReason | undefined> {
+    const { tunables } = this.deps;
     const { id, file } = await this.sessionFile(cwd);
     if (!id) throw new TransientSuperviseError("cannot resolve idle lead session; refusing an unproven cold restart");
     if (!file) throw new TransientSuperviseError(`cannot find lead session file for ${id}`);
     this.warmSession = file;
     const tokens = this.leadTokens(file);
-    const idleMs = clock.now() - statSync(file).mtimeMs;
+    const idleMs = at - statSync(file).mtimeMs;
     const idle = `idle ${Math.floor(idleMs / 60_000)} min`;
     // A lead at or above the context cap always restarts at this safe point (idle, its own children done), warm cache or not.
     if (tokens >= tunables.leadContextCapTokens) return { kind: "context-cap", tokens, detail: `context ${tokens} tokens at or above leadContextCapTokens ${tunables.leadContextCapTokens} (${idle}, cache ${idleMs < tunables.cacheTtlMin * 60_000 ? "warm" : "stale"})` };
-    if (idleMs < tunables.cacheTtlMin * 60_000) return undefined;
+    // The owner waits for an answer to what they wrote: the lead they were talking to gives it soonest, however long it idled.
+    if (idleMs < tunables.cacheTtlMin * 60_000 || pending.some(fromOwner)) return undefined;
     const stale = `${idle} (past cacheTtlMin ${tunables.cacheTtlMin})`;
     // Pending waits and working lanes do not keep a stale lead: their events stay in the log past the take cursor, and
     // the fresh lead is reminded of open decisions and unreported lane outcomes until it settles them.

@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { newestTurn, stallOf } from "../src/lead-stall.ts";
 import { sessionDirFor } from "../src/session-id.ts";
 import { Supervisor } from "../src/supervise.ts";
-import { fixture, launchedSessions, lifecycle, quiet } from "./supervise-fixture.ts";
+import { fixture, launchedSessions, lifecycle, quiet, restartStarts } from "./supervise-fixture.ts";
 
 const MIN = 60_000;
 const LIMIT = 15;
@@ -67,6 +67,18 @@ test("an idle lead whose session takes pushes but starts no turn is restarted", 
   ownerWrites();
   await pass(LIMIT + 1);
   expect(launchedSessions(f)).toHaveLength(1);
+});
+
+test("a lead that hung while it idled past cacheTtlMin restarts once it hears none of the pushes for an owner message", async () => {
+  const { f, write, pass, ownerWrites } = setup("idle");
+  write(stop(f.clock.at));
+  f.clock.at += 60 * MIN;
+  ownerWrites();
+  await pass(1);
+  expect(restartStarts(f)).toEqual([]);
+  const lines = await pass(3);
+  expect(restartStarts(f)).toHaveLength(1);
+  expect(lines.filter((line) => line.startsWith("LEAD_RESTART_TRIGGER "))).toEqual([expect.stringContaining("LEAD_RESTART_TRIGGER stale idle ")]);
 });
 
 test("a stuck lead is restarted once until a turn finishes, however long the next lead stays stuck", async () => {
