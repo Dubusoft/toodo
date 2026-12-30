@@ -22,10 +22,10 @@ import type { ToodoCapabilities } from "./toodo-client.ts";
 export { eventText, claimEventId, claimBindings, claimDone, withdrawClaim, objectDone, unpushedWork } from "./done-claim.ts";
 export { closedEvent, CLOSE_ACTION, closeRunning, closeLane, cancelledReason, resumeOperations, laneMeta } from "./done-close.ts";
 export type { CloseOptions } from "./done-close.ts";
-export { readClaimedPulls, watchTick } from "./done-watch.ts";
+export { endWait, readClaimedPulls, watchTick } from "./done-watch.ts";
 export type { ClaimedPullRead } from "./done-watch.ts";
 export { finishSupervisorClose, laneMerges, closedLaneRead, finishClosedTask, mergeConfirmed, finishedReason } from "./done-finish.ts";
-export { endContinuation, resultPending, settleContinuations } from "./continuation-end.ts";
+export { endContinuation, heldUntil, resultPending, settleContinuations } from "./continuation-end.ts";
 
 export type FlowDeps = {
   /** Hears of each lane that ended (lane-end.ts); the supervisor worker tells the core, which pauses the lane's task. */

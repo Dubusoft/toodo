@@ -15,9 +15,8 @@ import { loadConfig } from "./config.ts";
 import { MachineAdmin } from "./machine-admin.ts";
 import { LaneOpsError } from "./lane-ops.ts";
 import { answerLane } from "./lane-answer.ts";
-import { resultPending } from "./done-flow.ts";
-import { laneLinks, sendReply, sendToClosedLane, withRecordedTexts } from "./lane-continue.ts";
-import { sendToLane } from "./lane-send.ts";
+import { heldUntil, resultPending } from "./done-flow.ts";
+import { laneLinks, sendOwnerText, withRecordedTexts } from "./lane-continue.ts";
 import { isLaneDirPath, type LaneLinks } from "../../../../../src/lib/lane-conversation.ts";
 import { errText } from "./line-text.ts";
 import { endLane } from "./lane-end.ts";
@@ -90,7 +89,11 @@ const handleLaneRequest = async (message: LaneHostToWorker): Promise<void> => {
         const all = allSessions ? { ...(visit === undefined ? {} : { visit }) } : undefined;
         const read = await deps.ops.conversation(lane, after, before, outputOnDemand, undefined, undefined, all);
         const conversation = withRecordedTexts(stateDir, lane, read, before !== undefined);
-        post({ type, id, reply: { ok: true, conversation, ...links } });
+        // Read again after the conversation, whose read may have waited until the lane claimed done or was written to.
+        const now = await deps.registry.read(laneKey);
+        const until = now ? heldUntil(deps, now) : undefined;
+        const open = links.links && until !== undefined ? { links: { ...links.links, closesAt: Math.floor(until / 1000) } } : links;
+        post({ type, id, reply: { ok: true, conversation, ...open } });
       } catch (e) {
         const error = errText(e);
         // A read that timed out: the runner's own `omo thread read timed out after` (omo-read.ts), or the supervisor's
@@ -160,11 +163,9 @@ const handleLaneRequest = async (message: LaneHostToWorker): Promise<void> => {
       // id of the text keeps a retry from typing it twice.
       const { laneKey, text, clientId } = message.request;
       try {
-        const lane = (await deps.registry.open()).find((l) => l.key === laneKey);
-        const closed = lane ? undefined : await deps.registry.read(laneKey);
-        if (closed) { post({ type, id, reply: await sendToClosedLane(deps, closed, text, clientId) }); return; }
+        const lane = (await deps.registry.open()).find((l) => l.key === laneKey) ?? await deps.registry.read(laneKey);
         if (!lane) { post({ type, id, reply: { ok: false, code: "not-found", error: `No lane ${laneKey}` } }); return; }
-        post({ type, id, reply: sendReply(await sendToLane(deps, lane, text, "owner", clientId)) });
+        post({ type, id, reply: await sendOwnerText(deps, lane, text, clientId) });
       } catch (e) {
         post({ type, id, reply: { ok: false, code: "unavailable", error: errText(e) } });
       }

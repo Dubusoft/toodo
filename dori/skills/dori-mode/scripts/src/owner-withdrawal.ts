@@ -101,12 +101,30 @@ export const holdClaim = (registry: FlowDeps["registry"], key: string): (() => v
   return () => { keys.delete(key); };
 };
 
-/** Whether the lane's agent is in a turn. A pane list its runner cannot give says nothing: it holds nothing back. */
-const agentWorking = async (deps: Pick<FlowDeps, "ops">, lane: Lane): Promise<boolean> => {
+const closing = new WeakMap<FlowDeps["registry"], Map<string, PromiseWithResolvers<void>>>();
+
+/**
+ * Marks lane `key` as closing, from right before a close looks for owner messages the last time (done-close.ts) until
+ * the returned function runs. A text sent meanwhile waits for the close (closingNow) instead of reaching an agent that
+ * is about to stop. Kept in memory: the supervisor both closes lanes and sends the owner's texts.
+ */
+export const beginClosing = (registry: FlowDeps["registry"], key: string): (() => void) => {
+  const keys = closing.get(registry) ?? new Map<string, PromiseWithResolvers<void>>();
+  const over = Promise.withResolvers<void>();
+  closing.set(registry, keys.set(key, over));
+  return () => { keys.delete(key); over.resolve(); };
+};
+
+/** Settles once lane `key`'s running close is over, closed or not; undefined while none runs. */
+export const closingNow = (registry: FlowDeps["registry"], key: string): Promise<void> | undefined => closing.get(registry)?.get(key)?.promise;
+
+/** The lane's agent as its machine's pane list has it; undefined when its runner cannot give the list. */
+export const agentPane = async (deps: Pick<FlowDeps, "ops">, lane: Lane): Promise<"working" | "idle" | "gone" | undefined> => {
   try {
-    return (await deps.ops.panes(lane.machine)).some((p) => p.pane_id === lane.pane && p.agent_status === "working");
+    const pane = (await deps.ops.panes(lane.machine)).find((p) => p.pane_id === lane.pane);
+    return !pane ? "gone" : pane.agent_status === "working" ? "working" : "idle";
   } catch (e) {
-    if (e instanceof LaneOpsError) return false;
+    if (e instanceof LaneOpsError) return undefined;
     throw e;
   }
 };
@@ -119,7 +137,7 @@ const agentWorking = async (deps: Pick<FlowDeps, "ops">, lane: Lane): Promise<bo
  * and the messages are read last, with nothing awaited after them, so the caller acts on the newest state.
  */
 export const claimHold = async (deps: FlowDeps, lane: Lane): Promise<"moved" | "owner ending the lane" | "owner message waiting" | "lane working" | undefined> => {
-  const working = await agentWorking(deps, lane);
+  const working = await agentPane(deps, lane) === "working";
   const fresh = await deps.registry.read(lane.key);
   if (!standsClaimed(fresh) || claimVersion(fresh.claim) !== claimVersion(lane.claim)) return "moved";
   if (ending.get(deps.registry)?.has(lane.key)) return "owner ending the lane";

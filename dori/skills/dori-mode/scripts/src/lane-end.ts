@@ -1,6 +1,6 @@
 import type { LaneEndCause, LaneEndReply } from "../../../../../src/lib/api.ts";
 import { mergeLaneKey } from "./ci-follow.ts";
-import { closeLane, type FlowDeps, readClaimedPulls } from "./done-flow.ts";
+import { closeLane, endWait, type FlowDeps, readClaimedPulls } from "./done-flow.ts";
 import { withOperations } from "./flow-io.ts";
 import { webTerminalGone } from "./lane-ops.ts";
 import { errLine } from "./line-text.ts";
@@ -14,7 +14,8 @@ import { LANE_KEY, type Lane, statusOf } from "./registry.ts";
  * web-manual lane ends once its agent exited. The lane closes keeping its worktree, branch and output directory, and
  * its open pull requests stay as they are. The core then pauses the lane's task (FlowDeps.laneEnded). A lane whose
  * claimed pull requests are merged already has nothing left to give up: it closes the way the supervisor closes a merged
- * lane, whose next sweep finishes the task.
+ * lane, whose next sweep finishes the task. A lane that answered and only waits for its owner's next message
+ * (continuation-end.ts heldUntil) closes as done too, and its worktree is cleaned up as after any done close.
  */
 
 const endings = new WeakMap<FlowDeps["registry"], Map<string, Promise<LaneEndReply>>>();
@@ -38,6 +39,19 @@ const endLocked = async (deps: FlowDeps, laneKey: string, cause: LaneEndCause): 
   if (!listed || statusOf(listed) === "closed") return { outcome: "ended" };
   const unlock = listed.webManual ? manualLock(deps, listed) : () => {};
   if (!unlock) return unconfirmed(`Another manual lane operation for ${manualSubject(listed)} is still running`);
+  if (cause === "owner") {
+    try {
+      // Before the claim is held below: this close is the claim's own.
+      if (await endWait(deps, listed)) {
+        deps.laneEnded?.({ laneKey, task: null }, cause);
+        unlock();
+        return { outcome: "ended" };
+      }
+    } catch (e) {
+      unlock();
+      return unconfirmed(errLine(e));
+    }
+  }
   const releaseClaim = holdClaim(deps.registry, laneKey);
   try {
     const lane = await deps.registry.read(laneKey);

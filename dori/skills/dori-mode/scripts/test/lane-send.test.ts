@@ -4,7 +4,7 @@ import { ATTEMPT_IN_FLIGHT_MS, deliverLaneMessages, queueSteering } from "../src
 import type { FlowDeps } from "../src/done-flow.ts";
 import { openLaneMessages } from "../src/lane-messages.ts";
 import type { SendOptions } from "../src/lane-ops.ts";
-import { closedLaneCommand, sendToLane } from "../src/lane-send.ts";
+import { closedLaneText, sendToLane } from "../src/lane-send.ts";
 import { openOperations } from "../src/operations.ts";
 import type { Lane } from "../src/registry.ts";
 import { sendMessageId } from "../src/runner/omo-send.ts";
@@ -138,7 +138,7 @@ test("a command that still runs is asked about when its text is sent again, neve
   };
   const owner = () => sendToLane({ ...deps, ops }, lane, "/compact", "owner", "text-4");
   expect(await owner()).toMatchObject({ ok: true, command: { outcome: "running" } });
-  expect(closedLaneCommand(deps, lane.key, "text-4")).toMatchObject({ outcome: "ran" });
+  expect(closedLaneText(deps, lane.key, "text-4")).toMatchObject({ command: { outcome: "ran" } });
   expect(await owner()).toMatchObject({ ok: true, command: { outcome: "running" } });
   for (let i = 0; i < 2; i += 1) expect(await owner()).toMatchObject({ ok: true, command: { outcome: "ran", output: "Compacted." } });
   expect(sent).toHaveLength(1);

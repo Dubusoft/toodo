@@ -24,6 +24,7 @@ import {
 } from "@/lib/lane-conversation";
 import { listenForLaneScreen, settleLaneScreenRequest } from "@/lib/lane-screen";
 import type { SupervisorLaneQuestion } from "@/lib/supervisor-status";
+import { formatMessageTime } from "@/lib/timeline";
 import { en } from "@/locales/en";
 
 const t = en.details.lane.conversation;
@@ -2253,6 +2254,22 @@ describe("LaneConversation", () => {
     stop();
     settleLaneScreenRequest("ap-7-1-c1");
     expect(opened).toEqual(["ap-7-1-c1", "ap-7-1-c1", "ap-7-1-c1"]);
+  });
+
+  it("says of an open lane that waits for the next message when it closes, and stops once the lane is back at work", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const closesAt = Math.floor(Date.now() / 1000) + 30 * 60;
+    serve(
+      { ...windowOf(brief), links: { continues: "ap-6-9", closesAt } },
+      { ...windowOf(brief), links: { continues: "ap-6-9", closesAt: closesAt - 60 * 60 } },
+      { ...windowOf(brief), links: { continues: "ap-6-9" } },
+    );
+    renderConversation({ working: false });
+    expect(await screen.findByText(`${t.answerDone} ${t.closesAt(formatMessageTime(closesAt))}`)).toBeVisible();
+    await act(() => vi.advanceTimersByTimeAsync(LANE_CONVERSATION_IDLE_POLL_MS));
+    expect(await screen.findByText(`${t.answerDone} ${t.closesSoon}`)).toBeVisible();
+    await act(() => vi.advanceTimersByTimeAsync(LANE_CONVERSATION_IDLE_POLL_MS));
+    await waitFor(() => expect(screen.queryByText(t.answerDone, { exact: false })).toBeNull());
   });
 
   it("reads a lane that just closed again until its result shows in its conversation", async () => {

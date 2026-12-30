@@ -1,10 +1,10 @@
-import type { LaneCommandRun } from "../../../../../src/lib/lane-conversation.ts";
+import type { LaneCommandRun, LaneSendReply } from "../../../../../src/lib/lane-conversation.ts";
 import { deliverLaneMessage, queueSteering } from "./ci-follow.ts";
 import type { FlowDeps } from "./done-flow.ts";
 import { openLaneMessages, updateLaneMessage } from "./lane-messages.ts";
 import { openOperations, operationId } from "./operations.ts";
-import { ownerTextSubject, withdrawIfReplied } from "./owner-withdrawal.ts";
-import type { Lane } from "./registry.ts";
+import { closingNow, ownerTextSubject, withdrawIfReplied } from "./owner-withdrawal.ts";
+import { type Lane, statusOf } from "./registry.ts";
 import { sendMessageId } from "./runner/omo-send.ts";
 
 /*
@@ -26,8 +26,9 @@ import { sendMessageId } from "./runner/omo-send.ts";
 
 /**
  * The send's outcome as one line for the lead, plus what a caller that does not read lines needs: how far a sent
- * text got (`delivery`), and why a refused one was refused (`refusal`: the owner took the lane over, or it shows a
- * question prompt).
+ * text got (`delivery`), and why a refused one was refused (`refusal`: the owner took the lane over, it shows a
+ * question prompt, or, for the owner's text only, it is closed, closes right now or has no terminal any more: nothing
+ * was typed, and the text goes to the lane that continues it, lane-continue.ts sendOwnerText).
  */
 export type LaneSendResult = {
   readonly ok: boolean;
@@ -35,7 +36,7 @@ export type LaneSendResult = {
   readonly delivery?: "delivered" | "unconfirmed";
   /** The owner's text ran as a command of the lane's omo: what became of it. */
   readonly command?: LaneCommandRun;
-  readonly refusal?: "takeover" | "asking";
+  readonly refusal?: "takeover" | "asking" | "closing" | "gone";
 };
 
 /** Who wrote the text: the lead (`dori lane send`) or the owner (the web app's lane panel). */
@@ -50,17 +51,37 @@ export const laneSendText = (text: string): string => {
   return body.startsWith("[LEAD]") ? body : `[LEAD] ${body}`;
 };
 
+/** Why a send failed though the lane may have taken the text: its runner heard nothing back from omo in time. */
+const UNANSWERED = /\btimed out\b/;
+
+/** Why a send failed on a lane whose runner has no terminal for it any more: nothing was typed. */
+const LANE_GONE = /\bRUNNER_LANE_(?:UNKNOWN|ABSENT)\b|^lane has no pane$/;
+
 /**
- * What became of the text the app sent open lane `key` as `clientId`, if it ran as a command there, now that the lane
- * is closed: a command that still ran can no longer say.
+ * What became of the text the app sent lane `key` as `clientId` while it was open, now that the lane is closed: taken,
+ * possibly taken (`unconfirmed`), or undefined when the lane never got it and it may go to another lane. A command that
+ * still ran can no longer say how it ended.
  */
-export const closedLaneCommand = (deps: Pick<FlowDeps, "config">, key: string, clientId: string): LaneCommandRun | undefined => {
+export const closedLaneText = (
+  deps: Pick<FlowDeps, "config" | "operations">, key: string, clientId: string,
+): Extract<LaneSendReply, { readonly ok: true }> | undefined => {
   const messages = openLaneMessages(deps.config);
+  const ops = deps.operations ?? openOperations(deps.config);
   try {
-    const command = messages.get(laneSendId(key, clientId))?.command;
-    return command?.outcome === "running"
-      ? { outcome: "ran", output: "It is not known how the command ended: the lane closed while it ran." } : command;
-  } finally { messages.close(); }
+    const sent = messages.get(laneSendId(key, clientId));
+    if (!sent) return undefined;
+    if (sent.command) {
+      const command: LaneCommandRun = sent.command.outcome === "running"
+        ? { outcome: "ran", output: "It is not known how the command ended: the lane closed while it ran." } : sent.command;
+      return { ok: true, delivery: "delivered", command };
+    }
+    if (sent.state === "delivered" || sent.state === "acked") return { ok: true, delivery: sent.unconfirmed ? "unconfirmed" : "delivered" };
+    const attempt = ops.get(operationId({ lane: key, action: "lane-message", target: sent.id }))?.state;
+    return attempt === "attempted" || attempt === "ambiguous" || UNANSWERED.test(sent.blocked ?? "") ? { ok: true, delivery: "unconfirmed" } : undefined;
+  } finally {
+    if (!deps.operations) ops.close();
+    messages.close();
+  }
 };
 
 export const sendToLane = async (
@@ -90,6 +111,10 @@ export const sendToLane = async (
       return { ok: false, refusal: "takeover", line: `LANE_SEND_REFUSED ${lane.key} ${id}: the owner took over this lane in the web terminal; nothing was typed; send again after the owner releases it (dori status shows takeover)` };
     }
     const owner = from === "owner";
+    // Nothing is awaited from here until the text is queued, so a close either sees it or is seen here.
+    if (owner && (statusOf(current) === "closed" || closingNow(deps.registry, lane.key))) {
+      return { ok: false, refusal: "closing", line: `LANE_SEND_REFUSED ${lane.key} ${id}: the lane is closing; nothing was typed` };
+    }
     const typed = owner ? text.replace(/\r\n?/g, "\n").trim() : laneSendText(text);
     let queued = queueSteering(messages, now, lane, {
       // A later delivery pass must also know that the owner's words ask for no ack.
@@ -133,7 +158,7 @@ export const sendToLane = async (
     if (why.includes("RUNNER_LANE_ASKING")) {
       return { ok: false, refusal: "asking", line: `LANE_SEND_REFUSED ${lane.key} ${id}: ${why}; nothing was typed` };
     }
-    return { ok: false, line: `LANE_SEND_FAILED ${lane.key} ${id}: ${why}; nothing was typed` };
+    return { ok: false, ...(owner && LANE_GONE.test(why) ? { refusal: "gone" as const } : {}), line: `LANE_SEND_FAILED ${lane.key} ${id}: ${why}; nothing was typed` };
   } finally {
     if (!deps.operations) ops.close();
     messages.close();

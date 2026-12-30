@@ -42,6 +42,8 @@ export type Tunables = {
    */
   readonly idleEscalateMin: number;
   readonly closeAfterMin: number;
+  /** Minutes after its done claim that a lane that continues a closed one stays open for the owner's next message. */
+  readonly continueHoldMin: number;
   /**
    * Minutes after a claim's window starts that the claim keeps waiting for the supervisor's merge, when its only failing
    * Done signals are `merged` PRs it bound, or `pr` branches of PRs it bound, at their still-current head with no
@@ -116,6 +118,7 @@ export const builtInTunables = (home = homedir(), data = resolveToodoHome(home).
   sessionsDir: omoSessionsDir(home),
   idleEscalateMin: 30,
   closeAfterMin: 5,
+  continueHoldMin: 30,
   mergeWaitMaxMin: 60,
   mergeStallMin: 15,
   digestMaxDelayMin: 60,
