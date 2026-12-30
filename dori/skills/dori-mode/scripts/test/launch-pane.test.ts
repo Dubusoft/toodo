@@ -5,7 +5,7 @@ import { join } from "node:path";
 
 import { footer, footerDoneRules, laneCli, ULW_CONTEXT_RULE } from "../src/launch-footer.ts";
 import { LANE_SKILL_PATH } from "../src/lane-skill.ts";
-import { continuedSession, laneBriefPath, LaunchError, type LaunchInput, launchLane, parseLaneTask, type TaskLaunch, SandboxRefusal, STARTUP_POLL_MS, STARTUP_POLLS, startupLine, validateLaunch } from "../src/launch.ts";
+import { continuedSession, laneBriefPath, LaunchError, type LaunchInput, launchLane, parseLaneTask, ProfileRefusal, type TaskLaunch, SandboxRefusal, STARTUP_POLL_MS, STARTUP_POLLS, startupLine, validateLaunch } from "../src/launch.ts";
 import { defaultWorktreeBase } from "../src/launch-service.ts";
 import { LaneOpsError, laneOps, type StartInput } from "../src/lane-ops.ts";
 import type { Lane } from "../src/registry.ts";
@@ -326,13 +326,30 @@ test("a lane on a Windows runner runs without a sandbox and says so; a runner re
 test("a runner that refuses the sandboxed start is SANDBOX_UNAVAILABLE with the fix, and the reservation is released", async () => {
   const base = deps();
   // The policy refusals, and the async sandbox check's failure as the runner's lanes.ts reports it.
-  for (const detail of ["lane.start RUNNER_CMD_REJECTED agent-profile sandboxed", "lane.start RUNNER_CMD_REJECTED sandbox-required sandbox:false", "lane.start RUNNER_CMD_FAILED RUNNER_CMD_REJECTED sandbox-unavailable lane-sandbox: bwrap is not installed"]) {
+  for (const detail of ["lane.start RUNNER_CMD_REJECTED sandbox-required sandbox:false", "lane.start RUNNER_CMD_FAILED RUNNER_CMD_REJECTED sandbox-unavailable lane-sandbox: bwrap is not installed"]) {
     const refusing = { ...base.ops, start: async () => { throw new LaneOpsError("LANE_OP_FAILED", "m1", detail); } };
     const attempt = launchLane({ ...base, ops: refusing }, input({ machine: "m1", cwd: "/home/u/app" }));
     await expect(attempt).rejects.toMatchObject({ code: "SANDBOX_UNAVAILABLE" });
     await expect(attempt).rejects.toThrow(`SANDBOX_UNAVAILABLE pane-lane: machine m1 refused the sandboxed start (${detail}); install lane-sandbox on that runner (dori runner install), or opt the machine in with runners.m1.allowUnsandboxed`);
     expect(await base.registry.read("pane-lane")).toBeNull();
   }
+});
+
+test.each([
+  ["m1", { machine: "m1" }, "sandboxed", "dori runner setup --machine m1 --set 'agents={...}'"],
+  ["win", { machine: "win" }, "default", "dori runner setup --machine win --set 'agents={...}'"],
+  ["local", {}, "sandboxed", "dori runner setup --set 'agents={...}'"],
+] as const)("a start refused for a missing agent profile on %s names the profile and its setting, not the sandbox", async (label, where, profile, command) => {
+  const base = { ...deps(), runnerOs: (name: string) => (name === "win" ? "win32" : "linux") };
+  const ops = { ...base.ops, start: async () => { throw new LaneOpsError("LANE_OP_FAILED", label, "lane.start RUNNER_CMD_REJECTED agent-profile"); } };
+  const error = await launchLane({ ...base, ops }, input({ ...where, cwd: wt })).catch((e: unknown) => e);
+  expect(error).toBeInstanceOf(ProfileRefusal);
+  expect(error).not.toBeInstanceOf(SandboxRefusal);
+  const { message } = error as ProfileRefusal;
+  expect(message).toStartWith(`AGENT_PROFILE_MISSING pane-lane: runner ${label} has no agent profile "${profile}" (`);
+  expect(message).toContain(`add agents.${profile} to runner-config.json on runner ${label} (${command}`);
+  expect(message).not.toMatch(/lane-sandbox|allowUnsandboxed|runner install|"optional"/);
+  expect(await base.registry.read("pane-lane")).toBeNull();
 });
 
 test("a relaunch keeps the recorded choice: a sandboxed record is checked again, one recorded without a sandbox starts unsandboxed with a note", async () => {

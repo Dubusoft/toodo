@@ -10,7 +10,7 @@ import {
 } from "../src/autopilot-executor.ts";
 import { REPO_MISMATCH_FIX } from "../src/autopilot-plan.ts";
 import { AutopilotTick } from "../src/autopilot-tick.ts";
-import { type LaunchInput, launchBrief, SandboxRefusal } from "../src/launch.ts";
+import { type LaunchInput, launchBrief, ProfileRefusal, SandboxRefusal } from "../src/launch.ts";
 import type { PlacedLaunch } from "../src/launch-service.ts";
 import { SqliteOperations, type Observed, type Operation, type OperationStore, plan, settleOperation } from "../src/operations.ts";
 import type { Lane } from "../src/registry.ts";
@@ -936,6 +936,15 @@ test("a sandbox refusal proves no startup and records a blocker; uncertain start
   expect((await runExecutor(h.fresh(), [12]))[0]?.kind).toBe("failed");
   expect(h.calls.blocker).toBe(1);
   expect(ledgerRows(store)[0]?.state).toBe("failed");
+});
+
+test("a start refused for a missing agent profile fails the attempt at once and tells the lead once", async () => {
+  const h = harness(); h.failAdmission(new ProfileRefusal(KEY, "sandboxed", "runner m1 has no agent profile", "add agents.sandboxed"));
+  h.observe("unknown");
+  expect((await runExecutor(h.fresh(), [12]))[0]?.kind).toBe("failed");
+  for (let i = 1; i < 6; i++) await reconcileExecutions({ ...h.fresh(), now: () => T0 + i * START_RETRY_DELAY_MS });
+  expect([h.calls.admit, h.calls.blocker, h.calls.notify]).toEqual([1, 1, 1]);
+  expect([...h.notices.values()]).toEqual([expect.stringMatching(/^AUTOPILOT_EXECUTOR_FAILED #12 lane=ap-12-1 .*AGENT_PROFILE_MISSING/)]);
 });
 
 const sandboxTimeout = new SandboxRefusal("SANDBOX_UNAVAILABLE", KEY,

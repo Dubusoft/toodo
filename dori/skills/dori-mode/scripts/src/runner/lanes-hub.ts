@@ -22,7 +22,9 @@ import { installLaneReports, validateLaneOutput, checkLaneReportText } from "../
 import { snapshotRefusal } from "../lane-result.ts";
 import { invalidFiles, LaneFileError, checkLaneFilesBody } from "../lane-file-contract.ts";
 import { RunnerUnavailable } from "./call.ts";
-import { recoveryFields } from "../launch.ts";
+import { recoveryFields, type ProfileRefusal } from "../launch.ts";
+import { profileRecoveryNotice, runnerProfileRefusal } from "../launch-profile.ts";
+import { isAutopilotLane } from "../autopilot.ts";
 
 /**
  * The supervisor side of runner-owned lanes (design 4.4, 4.5, 5.7).
@@ -201,6 +203,13 @@ export const laneEventsAfter = (stateDir: string, afterRowid: number): Journaled
 
 type LaneEventFrame<T extends AnyRunnerEvent["type"]> = Extract<AnyRunnerEvent, { readonly type: T }>;
 
+/** Ends the recovery of a lane whose runner lacks its agent profile, as recover.ts does when it sees the refusal first. */
+const stopRecovery = async (deps: LaneHubDeps, lane: Lane, refusal: ProfileRefusal): Promise<void> => {
+  const { id, line } = profileRecoveryNotice(lane, refusal);
+  deps.emit(id, line);
+  await patch(deps, lane.key, { recoveryPending: true, recoveryExhausted: true });
+};
+
 const onCmdResult = async (deps: LaneHubDeps, label: string, frame: LaneEventFrame<"cmd.result">): Promise<void> => {
   // A refused or failed lane.start leaves a registered lane with no agent: the lead has to hear of it.
   const b = frame.body;
@@ -221,6 +230,9 @@ const onCmdResult = async (deps: LaneHubDeps, label: string, frame: LaneEventFra
     // A failed lane.recover leaves the lane recoveryPending with no agent the runner knows of.
     const lane = await deps.registry.read(recoverKey);
     if (!lane || lane.closedAt || lane.runner !== label) return;
+    const refusal = runnerProfileRefusal(lane, b.detail);
+    // A replayed result of an earlier attempt must not stop a lane recovered since.
+    if (refusal && b.cmdId === `recover:${recoverKey}:${lane.lastRecoveryAt}`) return stopRecovery(deps, lane, refusal);
     deps.emit(`runner-recover-failed:${label}:${frame.seq}`, `RUNNER_RECOVER_FAILED ${recoverKey} runner=${label} ${oneLine(b.detail)}; the lane was not recovered: fix the runner and let it reconnect, or dori close ${recoverKey} --cancelled --reason TEXT and launch again`);
     return;
   }
@@ -228,7 +240,11 @@ const onCmdResult = async (deps: LaneHubDeps, label: string, frame: LaneEventFra
   if (!key) return;
   const lane = await deps.registry.read(key);
   if (!lane || lane.closedAt || lane.runner !== label || (lane.pane && !retired)) return;
-  deps.emit(`runner-launch-failed:${label}:${frame.seq}`, `RUNNER_LAUNCH_FAILED ${key} runner=${label} ${oneLine(b.detail)}; the lane has no agent: fix the runner, dori close ${key} --cancelled --reason TEXT and launch again`);
+  const refusal = runnerProfileRefusal(lane, b.detail);
+  if (refusal && retired && lane.lastRecoveryAt !== undefined) return stopRecovery(deps, lane, refusal);
+  // The autopilot execution still waiting on this start reports the refusal itself, also after a crash.
+  if (refusal && isAutopilotLane(lane) && lane.launchReservation && !lane.launchUnconfirmed) return;
+  deps.emit(`runner-launch-failed:${label}:${frame.seq}`, `RUNNER_LAUNCH_FAILED ${key} runner=${label} ${oneLine(b.detail)}; the lane has no agent: ${refusal?.fix ?? "fix the runner"}, dori close ${key} --cancelled --reason TEXT and launch again`);
   return;
 };
 

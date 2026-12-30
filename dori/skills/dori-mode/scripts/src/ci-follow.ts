@@ -7,7 +7,7 @@ import type { FlowDeps } from "./done-flow.ts";
 import { githubTargets, MERGEABILITY_PAUSE_MS, MERGEABILITY_READS, type OpenPull, sameRepoHead } from "./github-events.ts";
 import { GitHubAuthError } from "./github-types.ts";
 import { diskGuardPath, sampleHost } from "./host-guard.ts";
-import { launchLane, SandboxRefusal } from "./launch.ts";
+import { launchLane, SandboxRefusal, StartRefusal } from "./launch.ts";
 export { queueSteering } from "./lane-steering.ts";
 import { machineRunner } from "./lane-ops.ts";
 import { COMMAND_RETENTION_MS } from "./runner/durability.ts";
@@ -1069,8 +1069,8 @@ export const launchMergeLane = async (deps: FlowDeps, request: MergeLaneRequest)
     logged(await postSkippedNotices(deps, notice, notes));
     return { ok: true, detail: startup };
   } catch (error) {
-    if (!(error instanceof SandboxRefusal)) throw error;
-    logged(await postSandboxNotice(deps, notice, error.message));
+    if (!(error instanceof StartRefusal)) throw error;
+    if (error instanceof SandboxRefusal) logged(await postSandboxNotice(deps, notice, error.message));
     return { ok: false, detail: error.message };
   }
 };

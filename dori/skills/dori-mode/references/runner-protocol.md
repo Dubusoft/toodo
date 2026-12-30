@@ -251,7 +251,7 @@ refused. `dori runner install` writes a starter file when the worker has none: `
 `agentCommand` (the profile every runner launch names) and `allowedRoots` is the worker's `$HOME` plus its temp
 directory (`/tmp` on Linux, `/private/tmp` on macOS). An existing file is never rewritten. A `lane.start` the runner
 refuses or fails leaves the lane without an agent and raises `RUNNER_LAUNCH_FAILED <key> runner=<label> <detail>`
-(urgent); the supervisor's own recovery never relaunches a runner-owned lane, which only its runner recovers
+(urgent; a missing agent profile is left to the autopilot execution that waits on the start, which reports it); the supervisor's own recovery never relaunches a runner-owned lane, which only its runner recovers
 (`lane.recover`).
 
 Edits apply without restarting the runner. It watches `runner-config.json` (the local runner also watches the
@@ -352,7 +352,8 @@ The former `defaultCwd` key is retired. A runner-config.json that still holds it
 and each load logs one `RUNNER_CONFIG_KEY_IGNORED defaultCwd: ...` line; `dori runner setup` removes it.
 
 A refusal is `RUNNER_CMD_REJECTED <rule>` with one of these rules: a schema rule from frame validation (such as
-`unknown-field` or `unknown-type`), `agent-profile`, `cwd-missing` (the path does not resolve), `cwd-outside-roots`
+`unknown-field` or `unknown-type`), `agent-profile` (`agents` lacks the profile: the launch fails with
+`AGENT_PROFILE_MISSING <key>: ...`, which names the profile and the `agents.<name>` key to add; it is no sandbox refusal), `cwd-missing` (the path does not resolve), `cwd-outside-roots`
 (compared by path segment after resolving symlinks on both sides, so `/data/repos-evil` is not under `/data/repos`),
 `sandbox-required`, `sandbox-unavailable` (the `sandboxCheck` failed; it arrives inside a `RUNNER_CMD_FAILED` detail), `command-not-argv` (a `job.run` command that is not an array of strings), `jobs-denied`,
 `grant-unknown` (a `grants` name the table lacks), `grant-unsandboxed` (grants on a start with `sandbox: false`), `grant-path` (a granted path refused at start, see [Path grants](#path-grants)) or `write-target` (a `lane.start` whose cwd or effective worktree root, both bound read-write for the lane, is or holds `/data`, `~/work`, `~/.toodo` or a legacy `~/.dori`, as written or resolved).

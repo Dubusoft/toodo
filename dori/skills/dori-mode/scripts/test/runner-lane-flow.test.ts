@@ -172,6 +172,18 @@ test("a lane.start the runner refused, read back from the hub journal, raises on
   expect(t.emitted).toHaveLength(1);
 });
 
+test("a missing agent profile is left to the autopilot execution waiting on the start, and reported once that wait is over", async () => {
+  const t = await setup();
+  const refused = t.event("cmd.result", { cmdId: "lane-start:ap-7-1:1", cmdSeq: 1, state: "failed", detail: "RUNNER_CMD_REJECTED agent-profile" });
+  const lane = { ...(await t.deps.registry.read("lane-a"))!, key: "ap-7-1", task: 7, sandbox: true as const, status: "paused" as const, launchReservation: "token" };
+  await t.deps.registry.write(lane);
+  await acceptLaneEvent(t.hub, "worker-a", refused);
+  expect(t.emitted).toEqual([]);
+  await t.deps.registry.patch("ap-7-1", { launchUnconfirmed: true });
+  await acceptLaneEvent(t.hub, "worker-a", refused);
+  expect(t.emitted.map(([, line]) => line)).toEqual([expect.stringMatching(/^RUNNER_LAUNCH_FAILED ap-7-1 .*add agents\.sandboxed to runner-config\.json on runner worker-a/)]);
+});
+
 test("one runner event stored twice (an evacuate import of an event that already arrived) is one row", async () => {
   const t = await setup();
   const frame = t.event("lane.report", { key: "lane-a", kind: "milestone", text: "half way" });

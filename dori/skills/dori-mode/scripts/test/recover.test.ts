@@ -376,6 +376,47 @@ test("does not interpret list failure as a missing pane", async () => {
   expect((await deps.registry.read("recover-lane"))?.recoveryAttempts).toBeUndefined();
 });
 
+test.each([
+  ["lane.recover", "RUNNER_CMD_FAILED RUNNER_LANE_PROFILE_UNKNOWN sandboxed"],
+  ["lane.start", "RUNNER_CMD_REJECTED agent-profile"],
+])("a %s refused for a missing agent profile stops the recovery with one notice, whoever sees the refusal first, until it is asked for by key", async (kind, detail) => {
+  for (const hubFirst of [true, false]) {
+    const { deps, world, lane, clock } = await fixture();
+    await deps.registry.write({ ...lane, runner: "local", sandbox: true });
+    const notices = new Map<string, string>();
+    const hub: LaneHubDeps = { stateDir: state.dir, registry: deps.registry, reports: () => undefined, now: clock.now,
+      emit: (id, line) => { notices.set(id, line); }, prepareRecovery: async () => ({ cmdId: "unused", notes: [] }), recover: () => undefined };
+    let answer = async (): Promise<void> => {};
+    let tries = 0;
+    const refuse = async (cmdId: string): Promise<never> => {
+      tries++;
+      answer = () => acceptLaneEvent(hub, "local", { v: 1, runner: "local", gen: 1, epoch: 1, seq: tries, type: "cmd.result", body: { cmdId, cmdSeq: tries, state: "failed", detail } }, tries);
+      if (hubFirst) await answer();
+      throw new LaneOpsError("LANE_OP_FAILED", "local", `${kind} ${detail}`);
+    };
+    const ops: LaneOps = { ...deps.ops,
+      recover: async (_lane, opts) => {
+        if (kind === "lane.recover") return refuse(opts!.cmdId!);
+        throw new LaneOpsError("LANE_OP_FAILED", "local", "RUNNER_LANE_UNKNOWN recover-lane");
+      },
+      start: async (input) => refuse(input.cmdId!),
+    };
+    const enqueue = async (line: string, id: string): Promise<void> => { notices.set(id, line); };
+    for (let sweep = 0; sweep < 5; sweep++) {
+      clock.at += STARTUP_GRACE_MS;
+      expect(await recoverLanes({ ...deps, ops }, undefined, enqueue)).toEqual([]);
+      if (!hubFirst && sweep === 0) await answer();
+    }
+    expect(tries).toBe(1);
+    expect([...notices.values()]).toEqual([expect.stringMatching(/^LANE_RECOVERY_ERROR recover-lane agent-profile-missing: AGENT_PROFILE_MISSING recover-lane: runner local has no agent profile "sandboxed" .*add agents\.sandboxed to runner-config\.json/)]);
+    expect(world.calls.filter((call) => call[0] === "notify")).toEqual([]);
+    clock.at += STARTUP_GRACE_MS;
+    expect((await recoverLanes(deps, lane.key))[0]).toStartWith("LANE_RECOVERED recover-lane");
+    await answer();
+    expect(((await deps.registry.read(lane.key)) as RecoveryLane).recoveryExhausted).toBeUndefined();
+  }
+});
+
 test("failed attempts exhaust the persisted recovery budget", async () => {
   const { deps, control, lane } = await fixture();
   control.fail = true;
