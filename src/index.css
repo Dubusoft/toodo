@@ -354,6 +354,10 @@ dialog.exit-confirm button {
   top: var(--viewer-top);
   height: calc(100dvh - var(--viewer-top));
 }
+.task-photo-viewer {
+  top: env(safe-area-inset-top);
+  height: calc(100dvh - env(safe-area-inset-top));
+}
 @media (width < 48rem) {
   .chat-photo-viewer {
     --viewer-top: calc(env(safe-area-inset-top) + 2.75rem);

@@ -5,7 +5,7 @@ import { Bot, X } from "lucide-react";
 import { Selector, type SelectorOptionData } from "@astryxdesign/core/Selector";
 import { Button, IconButton } from "@/components/button";
 import type { SheetNavigation } from "./navigation";
-import type { Task, TaskEvent } from "@/lib/bindings";
+import type { Task, TaskEvent, TaskId, TaskRelation, Timestamp } from "@/lib/bindings";
 import {
   useAddRelation,
   useMoveTask,
@@ -17,7 +17,7 @@ import {
 import { reachedMilestones } from "@/lib/timeline";
 import { When } from "@/components/when";
 import { formatEstimate } from "@/lib/plan";
-import { type TaskContext, DueDate, DetailField, LinkedTask, TaskLabels, useServerDown } from "@/components/task-common";
+import { type TaskContext, DueDate, DetailField, DetailFold, LinkedTask, TaskLabels, useServerDown } from "@/components/task-common";
 import { PullRequestLink } from "@/components/pull-request-link";
 import { openUrl } from "@/web/opener";
 import { useDoriConnected } from "@/components/dori-config-panel";
@@ -44,27 +44,30 @@ function isRunReason(event: TaskEvent): boolean {
   return event.reason !== null && runReason.test(event.reason);
 }
 
-/** The status changes of `task` that were recorded with a reason, oldest first. */
-function TaskReasons({ id, events }: { id: number; events: TaskEvent[] }) {
+/** One line of a task's history: a status change or milestone, when it was, and the reason given for it. */
+type HistoryEntry = { label: string; at: Timestamp; reason: string | null };
+
+/** Entries of a task's history, oldest first. */
+function HistoryList({ label, entries }: { label: string; entries: HistoryEntry[] }) {
   const { locale, m } = useI18n();
-  const reasons = events.filter((event) => event.reason !== null);
-  if (reasons.length === 0) {
-    return null;
-  }
   return (
-    // From md up the times, labels, and reasons line up in columns; on a phone each reason takes a line of its own.
+    // From md up the labels, times, and reasons line up in columns; on a phone each reason takes a line of its own.
     <ol
-      aria-label={m.details.fields.reasons(id)}
-      className="mt-1 flex flex-col gap-0.5 max-md:gap-2 md:grid md:grid-cols-[auto_auto_minmax(0,1fr)] md:gap-x-2"
+      aria-label={label}
+      className="flex flex-col gap-1 text-xs max-md:gap-2 md:grid md:grid-cols-[auto_auto_minmax(0,1fr)] md:gap-x-2"
     >
-      {reasons.map((event, index) => (
+      {entries.map((entry, index) => (
         <li
           key={index}
           className="flex min-w-0 items-baseline gap-2 max-md:flex-wrap max-md:gap-y-0 md:col-span-full md:grid md:grid-cols-subgrid"
         >
-          <When className="shrink-0 text-muted-foreground" at={event.at} />
-          <span className="shrink-0 font-medium">{eventLabel(event, m)}</span>
-          <span className="min-w-0 whitespace-pre-line break-words-keep max-md:basis-full">{breakAtHyphens(serverText(event.reason ?? "", m, locale))}</span>
+          <span className="shrink-0 font-medium">{entry.label}</span>
+          <When className="shrink-0 text-muted-foreground" at={entry.at} />
+          {entry.reason !== null && (
+            <span className="min-w-0 whitespace-pre-line break-words-keep max-md:basis-full">
+              {breakAtHyphens(serverText(entry.reason, m, locale))}
+            </span>
+          )}
         </li>
       ))}
     </ol>
@@ -122,7 +125,7 @@ function isLinkRef(value: string): boolean {
 }
 
 /** The references of a task that open in the browser, in the order they were added. */
-function TaskRefs({ task }: { task: Task }) {
+export function TaskRefs({ task }: { task: Task }) {
   const m = useMessages();
   const links = task.refs.filter(isLinkRef);
   if (links.length === 0) {
@@ -150,12 +153,13 @@ export function TaskTechnicalInfo({ task }: { task: Task }) {
     return null;
   }
   return (
-    <details aria-label={m.details.fields.technicalOf(task.id)} className="text-xs">
-      <summary className="cursor-pointer rounded-sm py-1 text-muted-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring max-md:min-h-11 max-md:py-3">
-        {m.details.fields.technical}
-      </summary>
+    <DetailFold
+      label={m.details.fields.technical}
+      name={m.details.fields.technicalOf(task.id)}
+      summary={m.details.fields.technicalCount(refs.length, runs.length)}
+    >
       {refs.length > 0 && (
-        <ul aria-label={m.details.fields.rawRefsOf(task.id)} className="mt-1 flex flex-col gap-0.5">
+        <ul aria-label={m.details.fields.rawRefsOf(task.id)} className="flex flex-col gap-0.5 text-xs">
           {refs.map((value) => (
             <li key={value} className="flex min-w-0">
               <TaskRef value={value} />
@@ -163,47 +167,54 @@ export function TaskTechnicalInfo({ task }: { task: Task }) {
           ))}
         </ul>
       )}
-      <TaskReasons id={task.id} events={runs} />
-    </details>
+      {runs.length > 0 && (
+        <HistoryList
+          label={m.details.fields.runsOf(task.id)}
+          entries={runs.map((event) => ({ label: eventLabel(event, m), at: event.at, reason: event.reason }))}
+        />
+      )}
+    </DetailFold>
   );
 }
 
-export function TaskTimeline({ task, detailed }: { task: Task; detailed: boolean }) {
+/**
+ * Every status change of `task` with its reason, oldest first, and the milestones an old record holds no change for. A
+ * reason another part of the details shows is left out: a run's (`TaskTechnicalInfo`), and the latest completion's
+ * while it is still the completion note.
+ */
+function historyOf(task: Task, m: Messages): HistoryEntry[] {
+  const completion = task.timeline.filter((event) => event.status === "done").at(-1);
+  const changes = task.timeline.map((event, index) => ({
+    // A task's history opens with its planning, which is no pause.
+    label: index === 0 && event.status === "planned" ? m.details.milestones.plannedAt : eventLabel(event, m),
+    at: event.at,
+    reason: isRunReason(event) || (event === completion && event.reason === task.completionNote) ? null : event.reason,
+  }));
+  const unrecorded = reachedMilestones(task.milestones, m)
+    .filter(({ label, at }) => !changes.some((change) => change.at === at && change.label === label))
+    .map((milestone) => ({ ...milestone, reason: null }));
+  return [...unrecorded, ...changes].sort((a, b) => a.at - b.at);
+}
+
+/** The history of a task, folded to its latest change and how many there are. */
+export function TaskTimeline({ task }: { task: Task }) {
   const m = useMessages();
-  const milestones = reachedMilestones(task.milestones, m);
-  if (milestones.length === 0) {
+  const entries = historyOf(task, m);
+  const latest = entries.at(-1);
+  if (latest === undefined) {
     return null;
   }
-  if (detailed) {
-    // The latest completion's reason, when it is still the completion note, shows in `CompletionNote` below instead.
-    const completion = task.timeline.filter((event) => event.status === "done").at(-1);
-    return (
-      <DetailField label={m.details.fields.timeline}>
-        <dl aria-label={m.details.fields.timelineOf(task.id)} className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5">
-          {milestones.map(({ label, at }) => (
-            <div key={label} className="contents">
-              <dt className="text-muted-foreground">{label}</dt>
-              <dd>
-                <When at={at} />
-              </dd>
-            </div>
-          ))}
-        </dl>
-        <TaskReasons
-          id={task.id}
-          events={task.timeline.filter(
-            (event) => !isRunReason(event) && !(event === completion && event.reason === task.completionNote),
-          )}
-        />
-      </DetailField>
-    );
-  }
   return (
-    <p aria-label={m.details.fields.timelineOf(task.id)} className="flex flex-wrap gap-x-2 text-xs text-muted-foreground">
-      {milestones.map(({ label, at }) => (
-        <When key={label} at={at} prefix={`${label} `} />
-      ))}
-    </p>
+    <DetailFold
+      label={m.details.fields.timeline}
+      summary={
+        <>
+          <When at={latest.at} prefix={`${latest.label} `} /> &middot; {m.details.fields.changes(entries.length)}
+        </>
+      }
+    >
+      <HistoryList label={m.details.fields.timelineOf(task.id)} entries={entries} />
+    </DetailFold>
   );
 }
 
@@ -217,6 +228,25 @@ function cappedOption(option: SelectorOptionData) {
       {option.label}
     </span>
   );
+}
+
+/** The known tasks linked to task `id`, from either end of the link. */
+function relatedTo(id: TaskId, relations: readonly TaskRelation[], context: TaskContext): TaskId[] {
+  return relations
+    .flatMap(({ taskId, relatedId }) => (taskId === id ? [relatedId] : relatedId === id ? [taskId] : []))
+    .filter((other) => context.byId.has(other));
+}
+
+/** How many tasks of each kind are linked to `task`, which sums up their fold. */
+export function LinkedCounts({ task, dependents, context }: { task: Task; dependents: number; context: TaskContext }) {
+  const m = useMessages();
+  const related = relatedTo(task.id, useTaskRelations().data ?? [], context).length;
+  const counts = [
+    [m.tasks.dependsOn, task.dependsOn.length] as const,
+    [m.tasks.blocks, dependents] as const,
+    [m.details.fields.related, related] as const,
+  ].flatMap(([kind, count]) => (count === 0 ? [] : [m.details.fields.linkedCount(kind, count)]));
+  return counts.length === 0 ? m.details.fields.noneLinked : counts.join(" \u00b7 ");
 }
 
 /**
@@ -239,9 +269,7 @@ export function RelatedTasks({
   const relations = useTaskRelations();
   const addRelation = useAddRelation();
   const removeRelation = useRemoveRelation();
-  const related = (relations.data ?? [])
-    .flatMap(({ taskId, relatedId }) => (taskId === task.id ? [relatedId] : relatedId === task.id ? [taskId] : []))
-    .filter((id) => context.byId.has(id));
+  const related = relatedTo(task.id, relations.data ?? [], context);
   const candidates = tasks.filter((other) => other.id !== task.id && !related.includes(other.id));
   const groups = [...new Set([task.workspaceId, ...candidates.map((other) => other.workspaceId)])]
     .map((workspaceId) => ({ workspaceId, tasks: candidates.filter((other) => other.workspaceId === workspaceId) }))
@@ -429,7 +457,6 @@ export function TaskPlan({ task }: { task: Task }) {
         </p>
       )}
       <TaskLabels task={task} />
-      <TaskRefs task={task} />
     </>
   );
 }

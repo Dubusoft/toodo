@@ -27,7 +27,6 @@ import { Button, IconButton } from "@/components/button";
 import {
   defaultAgent,
   grow,
-  inlineImages,
   Messages,
   OutgoingMessage,
   size,
@@ -37,6 +36,7 @@ import {
   useTypingReply,
   type Size,
 } from "@/components/chat/messages";
+import { inlineImages } from "@/components/chat/attachments";
 import { ReplyQuote } from "@/components/chat/reply-quote";
 import { storeDraft, storedDraft } from "@/components/chat/storage";
 import { DeleteMessageDialog } from "@/components/chat/dialogs";

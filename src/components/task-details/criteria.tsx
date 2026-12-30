@@ -1,4 +1,4 @@
-import { fill, useI18n, useMessages } from "@/lib/i18n";
+import { fill, useMessages } from "@/lib/i18n";
 import { useRef, useState, type FormEvent } from "react";
 import { Circle, CircleCheck, CircleX } from "lucide-react";
 import { Badge } from "@astryxdesign/core/Badge";
@@ -8,11 +8,10 @@ import { Button } from "@/components/button";
 import { DiscardConfirm, useDiscardGuard } from "@/components/discard-guard";
 import type { Criterion, CriterionState, Task } from "@/lib/bindings";
 import { useCheckCriterion } from "@/lib/queries";
-import { formatWhen } from "@/lib/timeline";
 import { When } from "@/components/when";
 import { toneText } from "@/lib/status-styles";
 import { cn } from "@/lib/utils";
-import { DetailField, useServerDown } from "@/components/task-common";
+import { DetailFold, DetailSection, useServerDown } from "@/components/task-common";
 import { takesTarget } from "@/components/criteria-editor";
 import { breakAtHyphens } from "@/components/break-at-hyphens";
 
@@ -40,32 +39,53 @@ function CriterionMarker({ state }: { state: CriterionState }) {
   );
 }
 
-/**
- * What has to hold for the task to be done, each criterion with its state. A list row keeps
- * every criterion to one line; the details sheet adds targets, evidence, and who checked.
- */
-export function TaskCriteria({ task, detailed }: { task: Task; detailed: boolean }) {
+/** Criteria of a task, each with its state, target, evidence, and who checked it. */
+function CriteriaList({ task, criteria }: { task: Task; criteria: Criterion[] }) {
   const m = useMessages();
-  const criteria = task.criteria;
-  if (criteria.length === 0) {
-    return null;
-  }
-  const list = (
-    <ul aria-label={m.details.criteria.ofTask(task.id)} className={cn("flex flex-col", detailed ? "gap-1.5 max-md:gap-3" : "gap-0.5")}>
+  return (
+    <ul aria-label={m.details.criteria.ofTask(task.id)} className="flex flex-col gap-1.5 max-md:gap-3">
       {criteria.map((criterion) => (
-        <CriterionItem key={criterion.id} task={task} criterion={criterion} detailed={detailed} />
+        <CriterionItem key={criterion.id} task={task} criterion={criterion} />
       ))}
     </ul>
   );
-  if (!detailed) {
-    return list;
-  }
-  const met = criteria.filter((criterion) => criterion.state === "met").length;
-  return <DetailField label={m.details.criteria.count(met, criteria.length)}>{list}</DetailField>;
 }
 
-function CriterionItem({ task, criterion, detailed }: { task: Task; criterion: Criterion; detailed: boolean }) {
-  const { locale, m } = useI18n();
+/**
+ * What has to hold for the task to be done. Of a finished task only the criteria that were not met show here, so none
+ * hides in a fold; the met ones are in `MetCriteria`.
+ */
+export function TaskCriteria({ task }: { task: Task }) {
+  const m = useMessages();
+  const { criteria } = task;
+  const met = criteria.filter((criterion) => criterion.state === "met").length;
+  const shown = task.status === "done" ? criteria.filter((criterion) => criterion.state !== "met") : criteria;
+  if (shown.length === 0) return null;
+  return (
+    <DetailSection label={m.details.criteria.count(met, criteria.length)}>
+      <CriteriaList task={task} criteria={shown} />
+    </DetailSection>
+  );
+}
+
+/** The criteria a finished task met, folded to how many they are. */
+export function MetCriteria({ task }: { task: Task }) {
+  const m = useMessages();
+  const met = task.criteria.filter((criterion) => criterion.state === "met");
+  if (met.length === 0) return null;
+  return (
+    <DetailFold
+      {...(met.length === task.criteria.length
+        ? { label: m.details.criteria.title, summary: m.details.criteria.allMet(met.length) }
+        : { label: m.details.criteria.metTitle, summary: m.details.criteria.metCount(met.length) })}
+    >
+      <CriteriaList task={task} criteria={met} />
+    </DetailFold>
+  );
+}
+
+function CriterionItem({ task, criterion }: { task: Task; criterion: Criterion }) {
+  const m = useMessages();
   const checkCriterion = useCheckCriterion();
   const serverDown = useServerDown();
   // The evidence form of a check that is not saved yet.
@@ -76,8 +96,6 @@ function CriterionItem({ task, criterion, detailed }: { task: Task; criterion: C
   const indent = checkable && criterion.state === "failed" ? "ml-13" : "ml-6.5";
   const box = useRef<HTMLInputElement>(null);
   const who = criterion.checkedBy === null ? null : m.details.checkedBy[criterion.checkedBy];
-  const when = criterion.checkedAt === null ? "" : ` ${formatWhen(criterion.checkedAt, undefined, locale, m)}`;
-  const checkedBy = who === null ? null : m.details.criteria.checkedBy.replace("{who}", who).replace("{when}", when);
   const target = takesTarget(criterion.kind) ? criterion.target : null;
 
   function cancel() {
@@ -109,11 +127,8 @@ function CriterionItem({ task, criterion, detailed }: { task: Task; criterion: C
   }
 
   return (
-    <li data-criterion-state={criterion.state} className="flex min-w-0 flex-col gap-0.5 text-xs">
-      <div
-        className={cn("flex min-w-0 gap-1.5", detailed ? "items-start" : "items-center")}
-        title={detailed ? undefined : [checkedBy, criterion.evidence, target].filter(Boolean).join("\n") || undefined}
-      >
+    <li data-criterion-state={criterion.state} className="flex min-w-0 flex-col gap-0.5">
+      <div className="flex min-w-0 items-start gap-1.5">
         {checkable ? (
           <>
             <CheckboxInput
@@ -134,25 +149,17 @@ function CriterionItem({ task, criterion, detailed }: { task: Task; criterion: C
           <CriterionMarker state={criterion.state} />
         )}
         <span
-          className={cn(
-            "min-w-0",
-            // Wrapped text starts level with the 20px box: its first line is centered on it.
-            detailed ? "break-words-keep md:py-0.5" : "truncate",
-            criterion.state === "failed" && toneText.danger,
-          )}
+          className={cn("min-w-0 break-words-keep", criterion.state === "failed" && toneText.danger)}
         >{breakAtHyphens(criterion.text)}</span>
         {criterion.kind !== "manual" && (
           <Badge className="shrink-0" label={m.details.criterionKind[criterion.kind]} />
         )}
-        {!detailed && criterion.evidence && (
-          <span className="min-w-0 flex-1 truncate text-muted-foreground">{criterion.evidence}</span>
-        )}
       </div>
-      {detailed && target && <code className={cn(indent, "break-all text-xs text-muted-foreground")}>{target}</code>}
-      {detailed && (criterion.evidence || checkedBy) && (
+      {target && <code className={cn(indent, "break-all text-xs text-muted-foreground")}>{target}</code>}
+      {(criterion.evidence || who !== null) && (
         <p className={cn(indent, "whitespace-pre-line break-words-keep text-xs text-muted-foreground")}>
           {criterion.evidence && breakAtHyphens(criterion.evidence)}
-          {criterion.evidence && checkedBy && " \u00b7 "}
+          {criterion.evidence && who !== null && " \u00b7 "}
           {who !== null && fill(m.details.criteria.checkedBy, {
             who,
             when: criterion.checkedAt === null ? null : <> <When className="whitespace-nowrap" at={criterion.checkedAt} /></>,

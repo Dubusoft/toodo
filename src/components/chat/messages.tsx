@@ -2,7 +2,6 @@ import { memo, Suspense, useEffect, useId, useMemo, useState, type ReactNode, ty
 import { CircleCheck, Download, Lock, MessageCircleQuestion, Paperclip } from "lucide-react";
 import { Avatar } from "@astryxdesign/core/Avatar";
 import { Carousel } from "@astryxdesign/core/Carousel";
-import { useLightbox } from "@astryxdesign/core/Lightbox";
 import { Thumbnail } from "@astryxdesign/core/Thumbnail";
 import {
   ChatMessage as Message,
@@ -14,7 +13,7 @@ import {
 import { breakAtHyphens } from "@/components/break-at-hyphens";
 import { Button, IconButton } from "@/components/button";
 import { isMarkdown, MarkdownAttachmentViewer } from "@/components/markdown-viewer";
-import { downloadLogged, formatSize } from "@/components/chat/attachments";
+import { downloadLogged, formatSize, isImage, usePhotoViewer } from "@/components/chat/attachments";
 import { DecisionPanel, decisionOf, requestOf } from "@/components/chat/decision-panel";
 import { FormContent } from "@/components/chat/form-dialog";
 import { activityLine } from "@/components/machine-tree";
@@ -37,7 +36,7 @@ import {
 } from "@/lib/bindings";
 import { discardChatMessage, retryChatMessage, samePlace, type OutboxMessage } from "@/lib/chat-outbox";
 import { randomId } from "@/lib/random-id";
-import { useChatAttachmentUrls, useChooseChatAction } from "@/lib/queries";
+import { useChooseChatAction } from "@/lib/queries";
 import { fill, useI18n, useMessages } from "@/lib/i18n";
 import { formatFull, formatMessageTime } from "@/lib/timeline";
 import { toneText } from "@/lib/status-styles";
@@ -133,13 +132,6 @@ export function OutgoingMessage({
   );
 }
 
-/** The images the server sends inline, which the chat shows in place. */
-export const inlineImages = ["image/png", "image/jpeg", "image/gif", "image/webp"];
-
-function isImage(attachment: ChatAttachment): boolean {
-  return inlineImages.includes(attachment.contentType);
-}
-
 /**
  * Whether a message with files was sent without text: the server then gives it the names of its
  * files as its body, which the photos and file chips already show.
@@ -162,59 +154,14 @@ const menuRow = "group/message [-webkit-touch-callout:none] [@media(hover:none)]
 const highlightable =
   "rounded-lg data-highlighted:bg-(--color-accent-muted) data-highlighted:ring-6 data-highlighted:ring-(color:--color-accent-muted) motion-safe:transition-[background-color,box-shadow] motion-safe:duration-(--duration-medium) motion-safe:ease-(--ease-standard)";
 
-/** Whether `touch` left the screen over `element`, rather than off it after a drag. */
-function liftedOn(element: Element, touch: { clientX: number; clientY: number } | undefined): boolean {
-  const box = element.getBoundingClientRect();
-  return (
-    touch !== undefined &&
-    touch.clientX >= box.left &&
-    touch.clientX <= box.right &&
-    touch.clientY >= box.top &&
-    touch.clientY <= box.bottom
-  );
-}
-
-/** What the viewer shows under a photo: its name and a download of the file. */
-function PhotoCaption({ photo }: { photo: ChatAttachment }) {
-  const m = useMessages();
-  return (
-    <span className="flex flex-wrap items-baseline gap-x-3">
-      <span className="min-w-0 break-all">{photo.name}</span>
-      <button
-        type="button"
-        className="underline underline-offset-2 pointer-coarse:-my-3 pointer-coarse:py-3"
-        onClick={() => downloadLogged(photo)}
-        // The viewer takes a finger's tap anywhere on it for its own and swallows the click the lift would bring, so a
-        // lift on the button that lost its click downloads here.
-        onTouchEnd={(event) => {
-          if (event.nativeEvent.defaultPrevented && liftedOn(event.currentTarget, event.changedTouches[0])) {
-            downloadLogged(photo);
-          }
-        }}
-      >
-        {m.chat.downloadPhoto(formatSize(photo.size))}
-      </button>
-    </span>
-  );
-}
-
 /**
  * A message's images in a row that scrolls sideways. Each opens in a viewer that pages through
  * the message's images.
  */
 function Photos({ photos }: { photos: readonly ChatAttachment[] }) {
   const m = useMessages();
-  const urls = useChatAttachmentUrls(photos.map((photo) => photo.id));
-  const viewer = useLightbox({
-    media: photos.map((photo, index) => ({
-      src: urls[index].data ?? "",
-      alt: photo.name,
-      caption: <PhotoCaption photo={photo} />,
-    })),
-    // It starts below the chat's header row and the screen's top inset, clear of their buttons (`src/index.css`).
-    // Its Close, Previous and Next are Astryx buttons of 32 px; under a finger each takes a 44 px target.
-    className: "chat-photo-viewer pointer-coarse:[&_.astryx-button]:min-h-11 pointer-coarse:[&_.astryx-button]:min-w-11",
-  });
+  // It starts below the chat's header row and the screen's top inset, clear of their buttons (`src/index.css`).
+  const { urls, viewer } = usePhotoViewer(photos, "chat-photo-viewer");
   return (
     <>
       {/* The scroll buttons Astryx draws over the photos are 24 px; under a finger each takes a 44 px target. */}

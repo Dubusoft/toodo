@@ -14,6 +14,7 @@ import {
 } from "@/lib/queries";
 import { isNotAdopted } from "@/lib/task-graph";
 import { type TaskContext, Markdown, taskRef } from "@/components/task-common";
+import { cn } from "@/lib/utils";
 
 
 /**
@@ -391,6 +392,50 @@ export function ShippedByForm({
   );
 }
 
+/** The most of a conclusion shown at first, in pixels: past it, what the work produced would start below the screen. */
+const CONCLUSION_PX = 240;
+
+/** A conclusion, cut at `CONCLUSION_PX` with a button that shows the rest when it is longer. */
+function ClampedConclusion({ source }: { source: string }) {
+  const m = useMessages();
+  const text = useRef<HTMLDivElement>(null);
+  const [long, setLong] = useState(false);
+  const [whole, setWhole] = useState(false);
+  // The Markdown view loads after the first render, and the panel's width changes how many lines the text takes.
+  useEffect(() => {
+    const element = text.current;
+    if (element === null) return;
+    const observer = new ResizeObserver(() => setLong(element.offsetHeight > CONCLUSION_PX));
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+  const cut = long && !whole;
+  return (
+    <>
+      <div
+        className={cn(cut && "overflow-hidden mask-b-from-80%")}
+        style={cut ? { maxHeight: CONCLUSION_PX } : undefined}
+        // A link past the cut that takes the keyboard's focus is shown.
+        onFocus={() => setWhole(true)}
+      >
+        <div ref={text}>
+          <Markdown source={source} className="text-foreground" />
+        </div>
+      </div>
+      {long && (
+        <Button
+          size="sm"
+          variant="ghost"
+          className="-ml-3 max-md:min-h-11"
+          label={whole ? m.details.outcome.showLess : m.details.outcome.showWhole}
+          aria-expanded={whole}
+          onClick={() => setWhole(!whole)}
+        />
+      )}
+    </>
+  );
+}
+
 /**
  * The completion note of a done task, with a pencil to edit it. Without a note it shows
  * nothing until `adding`, set from the task's "Add note" action.
@@ -449,7 +494,7 @@ export function CompletionNote({ task, adding, onAdded }: { task: Task; adding: 
       <div className="flex items-start gap-1 rounded-md bg-muted/60 px-2 py-1">
         <StickyNote aria-hidden className="mt-1 size-3 shrink-0 text-muted-foreground" />
         <div aria-label={m.details.outcome.note(task.id)} className="min-w-0 flex-1">
-          <Markdown source={task.completionNote} className="text-foreground" />
+          <ClampedConclusion source={task.completionNote} />
         </div>
         <IconButton
           ref={pencil}

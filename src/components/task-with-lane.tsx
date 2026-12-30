@@ -22,6 +22,7 @@ import {
 } from "@/lib/queries";
 import type { SupervisorLaneDag } from "@/lib/supervisor-status";
 import { apiRequest } from "@/web/session";
+import { savedDagLane } from "@/lib/saved-lane-dag";
 import { openLanes, useSupervisorStatus } from "@/web/supervisor-status";
 
 /**
@@ -101,15 +102,12 @@ function LaneStartFailed({ error }: { error: Error }) {
   );
 }
 
-/** The name the supervisor saves a closed lane's last workflow under on the lane's task, `lane-dag-<key>.json`. */
-const SAVED_DAG_NAME = /^lane-dag-(.+)\.json$/;
-
-/** Of a task's files, the newest (the highest id) that saves a closed lane's workflow (`SAVED_DAG_NAME`), with the lane's key. */
+/** Of a task's files, the newest (the highest id) that saves a closed lane's workflow, with that lane's key. */
 function newestSavedDag(files: readonly ChatAttachment[]): { id: ChatAttachmentId; laneKey: string } | null {
   let newest: { id: ChatAttachmentId; laneKey: string } | null = null;
   for (const { id, name } of files) {
-    const laneKey = SAVED_DAG_NAME.exec(name)?.[1];
-    if (laneKey !== undefined && (newest === null || id > newest.id)) newest = { id, laneKey };
+    const laneKey = savedDagLane(name);
+    if (laneKey !== null && (newest === null || id > newest.id)) newest = { id, laneKey };
   }
   return newest;
 }

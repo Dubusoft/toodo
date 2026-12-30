@@ -959,7 +959,9 @@ Dori attaches a lane's report and also stores it as a document. `list_task_attac
 `storedAsDocument` on a file the agent attached when a document of the task has its name and
 exactly its text. The task details leave such a file out of the files and their count: its
 document shows the whole text and downloads it. A file without such a document, and any file
-a person attached, stays in the list.
+a person attached, stays in the list. The workflow of a closed lane (`lane-dag-<key>.json`),
+which the app keeps on the task to draw it, is not listed either. Images show as previews that
+open in a viewer.
 
 On start the server copies the Markdown and plain text attachments of tasks (`.md`,
 `.markdown`, `.txt`, or a text type and no file extension) into
