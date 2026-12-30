@@ -130,7 +130,7 @@ machine's registrations off with it:
   again tries once more. A later `toodo init` needs `toodo remote connect` (one approval)
   to turn remote access on again.
 - **A Dori runner installed on this machine.** This is a runner that a supervisor added
-  with Settings > Dori or `dori runner install`. It runs as the systemd user
+  with Settings > Agent or `dori runner install`. It runs as the systemd user
   unit `dori-runner.service`, the launchd agent `com.dori.runner`, or a process in an hc
   terminal. The command stops it and removes the unit or agent, signs the runner's link out
   of toodo.dev, and deletes the runner dir (`~/.toodo/runner`). The supervisor that added this machine still
@@ -264,10 +264,10 @@ opens on the same machine run in PowerShell hc terminals; Windows has no lane sa
 those lanes run without one and each launch says `SANDBOX_SKIPPED`.
 
 Dori talks to the server on `127.0.0.1:47616` with the tokens of the default data directory,
-so keep both. Sign in an AI account in Settings > Dori, then write to Dori
+so keep both. Sign in an AI account in Settings > Agent, then write to Dori
 in the chat. If Dori cannot be set up, init still starts Toodo, prints why, and exits 1;
 until `toodo init` runs again and finishes it, the binary runs Toodo, its web app, and
-remote access with the supervisor off, and Settings > Set up Dori shows how to finish.
+remote access with the supervisor off, and Settings > Agent shows how to finish.
 `dori update` is the internal command that `toodo update` and auto-update run. On a release install it installs the newest release with its install.sh, or on
 Windows its install.ps1 in Windows PowerShell (`--dev` takes prereleases too); installed with npm (the global `@dubusoft/toodo` is the
 version the release runs), it runs `npm install -g @dubusoft/toodo@<version>` of the
@@ -1321,9 +1321,9 @@ Settings > Account & devices shows them under GitHub, with the button that insta
   the events after it (the server keeps the last 256); when some are gone, the id is of
   another server start, or a reader falls behind, the stream sends a `resync` event
   instead, after which the client refetches everything.
-- `GET /api/supervisor/status`: the Dori status panel (Settings > Dori, in full under its Details), as
+- `GET /api/supervisor/status`: Dori's status (Settings > Agent, the Agents page), as
   server-sent `status` events carrying the supervisor's latest snapshot (the `/status`
-  pages, the `/quota` text with the same read per account, which Settings > Dori draws as one card per account, every open lane with its status, its thread and pull request
+  pages, the `/quota` text with the same read per account, which the account menu's Usage draws as one card per account, every open lane with its status, its thread and pull request
   links (`https` only), and the working lanes' recent screens, and the runner machines with
   their last reading, typed in `src/lib/supervisor-status.ts`), then each new one; before the
   supervisor's first snapshot the stream starts with `ready`. The navigation's workspace list,
@@ -1391,7 +1391,7 @@ Settings > Account & devices shows them under GitHub, with the button that insta
   supervisor decides whether a lane can be taken over, refusing one it cannot with `404`; a lane that has a writer
   refuses another with `409`.
 - `GET /api/supervisor/schedules` and `POST /api/supervisor/schedules`: the scheduled jobs
-  panel (Settings > Dori), the supervisor's `dori schedule` jobs. `GET` answers
+  panel (Settings > Agent), the supervisor's `dori schedule` jobs. `GET` answers
   `{ "ok": true, "jobs": [...], "timeZone": { "name", "label" } }`, each job with its
   description (`null` when it has none), schedule, next and last run, and last result, and Dori's `displayTimeZone`, in which the
   panel says schedules ("Every day at 4:00 AM (KST)", in Korean on a Korean browser) and picks them by repeat
@@ -1420,7 +1420,7 @@ Settings > Account & devices shows them under GitHub, with the button that insta
   `400`, as is an order the supervisor refuses; `503` when no supervisor runs beside the server or it does not answer
   within 10 seconds. An order that was not taken leaves no new request. A read-only device may read but not ask.
 - `GET /api/machines`, `GET /api/machines/{label}/config`, `POST /api/machines` and
-  `GET /api/machines/jobs`: Settings > Dori's work computers (typed in `src/lib/machines.ts`).
+  `GET /api/machines/jobs`: Settings > Agent's work computers (typed in `src/lib/machines.ts`).
   `GET /api/machines` answers `{ "ok": true, "machines": [...], "jobs": [...] }`: the server
   host (runner `local`) and every runner the supervisor knows, each with its state, runner
   version, OS and hc's and omo's versions (a worker's through its runner, `null` with the

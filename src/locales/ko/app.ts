@@ -347,7 +347,7 @@ export const app: Partial<Messages["app"]> = {
       other: "모델 오류",
     },
     modelStopHint: {
-      login: "AI 로그인이 끝났습니다. 설정 > Dori에서 다시 로그인하면 이어집니다.",
+      login: "AI 로그인이 끝났습니다. 설정 > 에이전트에서 다시 로그인하면 이어집니다.",
       limit: "AI 계정의 사용량 한도에 걸려 레인이 멈췄습니다.",
       other: "마지막 AI 모델 호출이 실패해 레인이 멈췄습니다.",
     },

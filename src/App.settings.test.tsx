@@ -230,7 +230,7 @@ describe("App: workspaces and settings", () => {
     onTestFinished(() => void vi.unstubAllGlobals());
     mocked.listWorkspaces.mockResolvedValue({ status: "ok", data: [] });
     renderApp();
-    const dialog = await openSettings("External AI connections");
+    await openSettings("External AI connections");
 
     const panel = await screen.findByRole("region", { name: "Coding agents" });
     expect(await within(panel).findByLabelText("Last rejected agent request")).toHaveTextContent(
@@ -241,9 +241,6 @@ describe("App: workspaces and settings", () => {
     expect(await within(panel).findByRole("status", { name: "Connection test" })).toHaveTextContent(
       "Connected: instance 0123456789ab accepts this token.",
     );
-    // Which instance agents reach sits with the version, under General.
-    fireEvent.click(within(dialog).getByRole("tab", { name: "General" }));
-    expect(within(screen.getByRole("region", { name: "General" })).getByLabelText("Server instance")).toHaveTextContent("0123456789ab");
     const [path, init] = fetch.mock.calls[0];
     expect(path).toBe("/mcp");
     expect(JSON.parse(init?.body as string)).toMatchObject({ method: "initialize" });
@@ -285,9 +282,8 @@ describe("App: workspaces and settings", () => {
     await waitFor(() => expect(screen.queryByRole("button", { name: /^Open chat/ })).not.toBeInTheDocument());
 
     fireEvent.click(screen.getByRole("button", { name: "Add machine" }));
-    expect(await screen.findByRole("tab", { name: "Advanced", selected: true })).toBeInTheDocument();
-    expect(screen.getByText("Turn on Dori").closest("details")).not.toHaveAttribute("open");
-    expect(screen.queryByRole("tab", { name: "Set up Dori" })).not.toBeInTheDocument();
+    expect(await screen.findByRole("tab", { name: "Agent", selected: true })).toBeInTheDocument();
+    expect(screen.getByText("Turn on the agent").closest("details")).not.toHaveAttribute("open");
   });
 
   it("keeps the chat open while the settings are open, and Escape in them closes only them", async () => {
@@ -335,14 +331,16 @@ describe("App: workspaces and settings", () => {
     expect(within(dialog).getByRole("region", { name: "Notifications" })).toBeVisible();
     expect(within(dialog).queryByRole("region", { name: "General" })).not.toBeInTheDocument();
 
-    // Advanced is the last section once its group is opened; End reaches it.
-    fireEvent.click(within(dialog).getByRole("button", { name: "Advanced" }));
+    // Every section shows at once, the AI ones between the owner's and the data ones; End reaches the last.
+    expect(within(dialog).getAllByRole("tab").map((tab) => tab.id)).toEqual(
+      ["general", "notifications", "devices", "dori", "connections", "backups", "trash"].map((id) => `settings-tab-${id}`),
+    );
     fireEvent.keyDown(notifications, { key: "End" });
-    const advanced = within(dialog).getByRole("tab", { name: "Advanced" });
-    expect(advanced).toHaveAttribute("aria-selected", "true");
-    expect(advanced).toHaveFocus();
+    const trash = within(dialog).getByRole("tab", { name: "Trash" });
+    expect(trash).toHaveAttribute("aria-selected", "true");
+    expect(trash).toHaveFocus();
 
-    fireEvent.keyDown(advanced, { key: "Escape" });
+    fireEvent.keyDown(trash, { key: "Escape" });
     expect(screen.queryByRole("dialog", { name: "Settings" })).not.toBeInTheDocument();
     expect(account).toHaveFocus();
 

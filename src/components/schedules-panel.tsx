@@ -3,7 +3,9 @@ import { useI18n, useMessages, type Locale } from "@/lib/i18n";
 import { CheckboxInput } from "@astryxdesign/core/CheckboxInput";
 import { Selector } from "@astryxdesign/core/Selector";
 import { TextInput } from "@astryxdesign/core/TextInput";
+import { Pause, Pencil, Play, RotateCw, Trash2 } from "lucide-react";
 import { Button } from "@/components/button";
+import { type Action, MoreMenu } from "@/components/more-menu";
 import {
   describeRecurrence,
   describeSchedule,
@@ -203,10 +205,7 @@ function waitingText(raw: string, t: Messages["settings"]["schedules"]): string 
 
 const RELATIVE_WINDOW_SEC = 7 * 86400;
 
-/**
- * Scrolls an answer under a job's buttons into view as it appears, since those buttons may sit at the panel's
- * bottom edge.
- */
+/** Scrolls an answer under a job into view as it appears, since the job may sit at the panel's bottom edge. */
 const reveal = (element: HTMLElement | null) => element?.scrollIntoView?.({ block: "nearest" });
 
 /** A moment in full; a relative time follows only within a week, past which it would just repeat the date. */
@@ -273,6 +272,7 @@ function EditJob({
   );
 }
 
+/** One routine: when it runs and how it last went, with its actions in one More menu at its end. */
 function Job({
   job,
   zone,
@@ -296,15 +296,34 @@ function Job({
 }) {
   const m = useMessages();
   const t = m.settings.schedules;
-  const [editing, setEditing] = useState(false);
-  const [removing, setRemoving] = useState(false);
+  const [open, setOpen] = useState<"edit" | "remove" | null>(null);
   const when = describeSchedule(job, zone, locale);
+  const actions: Action[] = [
+    {
+      key: "run-now", label: t.runNow, ariaLabel: t.runJob(job.name), icon: <Play />, changesData: true, disabled: busy,
+      onSelect: () => change({ op: "run-now", name: job.name }),
+    },
+    {
+      key: "pause", label: job.paused ? t.resume : t.pause, ariaLabel: job.paused ? t.resumeJob(job.name) : t.pauseJob(job.name),
+      icon: job.paused ? <RotateCw /> : <Pause />, changesData: true, disabled: busy,
+      onSelect: () => change({ op: job.paused ? "resume" : "pause", name: job.name }),
+    },
+    { key: "edit", label: m.common.edit, ariaLabel: t.editJob(job.name), icon: <Pencil />, disabled: busy, onSelect: () => setOpen("edit") },
+    {
+      key: "remove", label: t.remove, ariaLabel: t.removeNamed(job.name), icon: <Trash2 />, destructive: true, disabled: busy,
+      onSelect: () => setOpen("remove"),
+    },
+  ];
   return (
     <li aria-label={t.job(job.name)} className="flex flex-col gap-1.5 py-2 first:pt-0">
-      <span className="flex flex-wrap items-baseline gap-x-2">
-        <span className="min-w-0 font-medium break-words">{job.description ?? job.name}</span>
-        {job.paused && <span className="rounded bg-muted px-1.5 text-xs font-medium">{t.paused}</span>}
-      </span>
+      <div className="flex items-start justify-between gap-2">
+        <span className="flex min-w-0 flex-wrap items-baseline gap-x-2">
+          <span className="min-w-0 font-medium break-words">{job.description ?? job.name}</span>
+          {job.paused && <span className="rounded bg-muted px-1.5 text-xs font-medium">{t.paused}</span>}
+        </span>
+        {/* On a phone its 44px touch box reaches past the title's line without growing it. */}
+        <MoreMenu label={t.actionsOf(job.name)} actions={actions} variant="ghost" className="shrink-0 max-md:-my-3 max-md:-me-2" />
+      </div>
       <span className="flex flex-wrap items-baseline gap-x-2 text-xs text-muted-foreground">
         <span className={when.raw ? "font-mono" : undefined}>{when.text}</span>
         {job.description !== null && <span className="font-mono break-all">{job.name}</span>}
@@ -326,46 +345,25 @@ function Job({
           {job.error}
         </p>
       )}
-      {editing ? (
+      {open === "edit" && (
         <EditJob
           job={job}
           zone={zone}
           locale={locale}
           busy={busy}
           saving={saving}
-          onSave={(request) => change(request, () => setEditing(false))}
-          onCancel={() => setEditing(false)}
+          onSave={(request) => change(request, () => setOpen(null))}
+          onCancel={() => setOpen(null)}
         />
-      ) : removing ? (
+      )}
+      {open === "remove" && (
         <div role="alertdialog" aria-label={t.confirmRemove(job.name)} className="flex flex-col gap-1 rounded-md border border-destructive/40 p-2">
           <p className="text-xs">{t.removePrompt(job.name)}</p>
           <div className="flex gap-1">
             <Button changesData size="sm" variant="destructive" className="pointer-coarse:min-h-11" label={t.removeJob} isDisabled={busy} onClick={() => change({ op: "remove", name: job.name })} />
-            <Button size="sm" variant="ghost" className="pointer-coarse:min-h-11" label={m.common.cancel} onClick={() => setRemoving(false)} isDisabled={busy} />
+            <Button size="sm" variant="ghost" className="pointer-coarse:min-h-11" label={m.common.cancel} onClick={() => setOpen(null)} isDisabled={busy} />
           </div>
         </div>
-      ) : (
-        <span className="flex flex-wrap gap-1">
-          <Button changesData size="sm" variant="secondary" label={t.runJob(job.name)} isDisabled={busy} onClick={() => change({ op: "run-now", name: job.name })}>
-            {t.runNow}
-          </Button>
-          <Button
-            changesData
-            size="sm"
-            variant="secondary"
-            label={job.paused ? t.resumeJob(job.name) : t.pauseJob(job.name)}
-            isDisabled={busy}
-            onClick={() => change({ op: job.paused ? "resume" : "pause", name: job.name })}
-          >
-            {job.paused ? t.resume : t.pause}
-          </Button>
-          <Button size="sm" variant="secondary" label={t.editJob(job.name)} isDisabled={busy} onClick={() => setEditing(true)}>
-            {m.common.edit}
-          </Button>
-          <Button size="sm" variant="ghost" label={t.removeNamed(job.name)} isDisabled={busy} onClick={() => setRemoving(true)}>
-            {t.remove}
-          </Button>
-        </span>
       )}
       {notice !== null && (
         <p ref={reveal} role="status" className="text-xs text-muted-foreground">
@@ -381,17 +379,19 @@ function Job({
   );
 }
 
-/** How a routine is added: by asking Dori in the chat, with a few phrases to start from. */
-function AskDori({ onOpenChat }: { onOpenChat: () => void }) {
+/** How a routine is added: by asking Dori in the chat, with phrases to start from while there is none (`examples`). */
+function AskDori({ examples, onOpenChat }: { examples: boolean; onOpenChat: () => void }) {
   const t = useMessages().settings.schedules;
   return (
     <div className="flex flex-col gap-2 rounded-md border p-3">
       <p>{t.askIntro}</p>
-      <ul aria-label={t.askExamplesLabel} className="list-disc pl-5 text-muted-foreground">
-        {t.askExamples.map((example) => (
-          <li key={example}>{example}</li>
-        ))}
-      </ul>
+      {examples && (
+        <ul aria-label={t.askExamplesLabel} className="list-disc pl-5 text-muted-foreground">
+          {t.askExamples.map((example) => (
+            <li key={example}>{example}</li>
+          ))}
+        </ul>
+      )}
       <div>
         <Button size="sm" variant="secondary" className="pointer-coarse:min-h-11" label={t.askDori} onClick={onOpenChat} />
       </div>
@@ -404,8 +404,8 @@ function AskDori({ onOpenChat }: { onOpenChat: () => void }) {
  * last run and result. The owner adds a routine by asking Dori in the chat (`onOpenChat`
  * opens it), and on a job changes only when it runs and whether a run a restart cut short runs
  * once more, runs it now, pauses or resumes it, or removes it; what it does stays as Dori set it
- * up. The supervisor applies a change on its next pass, without a restart. Schedules read and are picked in Dori's display time zone;
- * a cron expression the pickers cannot show is edited as it is, under Advanced.
+ * up. The supervisor applies a change on its next pass, without a restart. Schedules read and are picked in Dori's
+ * display time zone; a cron expression the pickers cannot show is edited as it is, under Advanced.
  */
 export function SchedulesPanel({ active, onOpenChat }: { active: boolean; onOpenChat: () => void }) {
   const { locale, m } = useI18n();
@@ -425,9 +425,9 @@ export function SchedulesPanel({ active, onOpenChat }: { active: boolean; onOpen
     });
   }
 
-  // While Dori is down the Dori section's status says why, so the supervisor's refusal is not repeated.
+  // While Dori is down the Agent section's status says why, so the supervisor's refusal is not repeated.
   const error = down ? null : jobs.error;
-  // The job the last change was for, so its answer shows under that job's buttons.
+  // The job the last change was for, so its answer shows under that job.
   const acting = mutation.variables !== undefined && "name" in mutation.variables ? mutation.variables.name : null;
   const data = jobs.data;
   return (
@@ -460,7 +460,7 @@ export function SchedulesPanel({ active, onOpenChat }: { active: boolean; onOpen
           ))}
         </ul>
       )}
-      <AskDori onOpenChat={onOpenChat} />
+      <AskDori examples={data?.jobs.length === 0} onOpenChat={onOpenChat} />
     </section>
   );
 }

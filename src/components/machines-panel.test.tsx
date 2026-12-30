@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, within } from "@testing-library/rea
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "@/lib/i18n";
 import { MachinesPanel } from "@/components/machines-panel";
-import type { MachineAccount, MachineGit, MachineJob, MachineRequest, MachineRow, OmoCategoryModel, OmoModelsView, SignedInAccount } from "@/lib/machines";
+import { MACHINE_JOB_EVENT, type MachineAccount, type MachineGit, type MachineJob, type MachineRequest, type MachineRow, type OmoCategoryModel, type OmoModelsView, type SignedInAccount } from "@/lib/machines";
 
 const TOKEN_KEY = "toodo-server-token";
 
@@ -71,9 +71,12 @@ afterEach(() => {
   localStorage.clear();
 });
 
+/** Sends a job's newer state on the job stream the panel follows. */
+let sendJob: (job: MachineJob) => void;
+
 /**
  * The server: lists `machines` and `jobs`, and answers the GET of `omo`'s machine with it; a POST is recorded and
- * answered with `started`, or with `omo` as a category model change leaves it. The job stream stays open and quiet.
+ * answered with `started`, or with `omo` as a category model change leaves it. The job stream stays open for `sendJob`.
  */
 function serve(
   machines: readonly MachineRow[],
@@ -85,7 +88,14 @@ function serve(
   const posted: MachineRequest[] = [];
   vi.stubGlobal("fetch", vi.fn(async (path: string, init?: RequestInit) => {
     expect(new Headers(init?.headers).get("authorization")).toBe("Bearer secret");
-    if (path === "/api/machines/jobs") return new Response(new ReadableStream(), { headers: { "content-type": "text/event-stream" } });
+    if (path === "/api/machines/jobs") {
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          sendJob = (job) => controller.enqueue(new TextEncoder().encode(`event: ${MACHINE_JOB_EVENT}\ndata: ${JSON.stringify(job)}\n\n`));
+        },
+      });
+      return new Response(stream, { headers: { "content-type": "text/event-stream" } });
+    }
     if (omo && path === `/api/machines/${omo.machine}/omo`) return Response.json({ ok: true, omo });
     expect(path).toBe("/api/machines");
     if (init?.method !== "POST") return Response.json({ ok: true, machines, jobs });
@@ -128,6 +138,12 @@ async function openSignInMenu(machine: string) {
   return screen.findByRole("menu", { name });
 }
 
+/** Opens the running sign-in of `provider` from its row and answers it in the dialog. */
+async function openSignIn(provider: string) {
+  fireEvent.click(await screen.findByRole("button", { name: `Continue the sign-in to ${provider}` }));
+  return within(await screen.findByRole("dialog", { name: "AI sign-ins" })).findByRole("listitem", { name: `${provider} sign-in` });
+}
+
 function openOptions(picker: HTMLElement) {
   if (picker.getAttribute("aria-expanded") !== "true") fireEvent.click(picker);
   return document.getElementById(picker.getAttribute("aria-controls")!)!;
@@ -158,17 +174,17 @@ describe("MachinesPanel", () => {
     expect(within(server).getByText("Linux")).toBeInTheDocument();
     const details = within(server).getByText("Technical details").closest("details")!;
     expect(details).not.toHaveAttribute("open");
-    expect(within(details).getByText("Dori's work tool 0.1.22")).toBeInTheDocument();
+    expect(within(details).getByText("Work tool 0.1.22")).toBeInTheDocument();
     expect(within(details).getByText("runner 137aa4c")).toBeInTheDocument();
     const runner = screen.getByRole("listitem", { name: "Work computer mac-mini" });
     expect(within(runner).getByText(/the runner does not report tool versions yet/)).toBeInTheDocument();
-    // A runner's settings are under Settings > Dori's Details, not on its card.
+    // A runner's settings are under Settings > Agent > Details, not on its card.
     expect(within(runner).queryByText("This runner's settings are changed on that machine, with dori runner setup.")).not.toBeInTheDocument();
-    expect(within(runner).queryByRole("button", { name: "Update Dori's work tool" })).not.toBeInTheDocument();
+    expect(within(runner).queryByRole("button", { name: "Update Work tool" })).not.toBeInTheDocument();
 
-    fireEvent.click(within(details).getByRole("button", { name: "Update Dori's work tool" }));
+    fireEvent.click(within(details).getByRole("button", { name: "Update Work tool" }));
     expect(posted).toEqual([]);
-    const confirm = within(server).getByRole("alertdialog", { name: "Update Dori's work tool" });
+    const confirm = within(server).getByRole("alertdialog", { name: "Update Work tool" });
     fireEvent.click(within(confirm).getByRole("button", { name: "Run" }));
     await vi.waitFor(() => expect(posted).toEqual([{ op: "install", machine: "local", tool: "hc" }]));
   });
@@ -180,12 +196,12 @@ describe("MachinesPanel", () => {
 
     const outdated = await screen.findByRole("listitem", { name: "Work computer studio" });
     expect(within(outdated).getByText(/needs a newer runner/)).toBeInTheDocument();
-    expect(within(outdated).queryByRole("button", { name: "Update Dori's work tool" })).not.toBeInTheDocument();
+    expect(within(outdated).queryByRole("button", { name: "Update Work tool" })).not.toBeInTheDocument();
     const runner = screen.getByRole("listitem", { name: "Work computer mac-mini" });
     expect(within(runner).getByText(/Cannot tell which AI accounts are signed in/)).toBeInTheDocument();
-    fireEvent.click(within(runner).getByRole("button", { name: "Update Dori's work tool" }));
-    const confirm = within(runner).getByRole("alertdialog", { name: "Update Dori's work tool" });
-    expect(within(confirm).getByText(/Update Dori's work tool on mac-mini to its newest release/)).toBeInTheDocument();
+    fireEvent.click(within(runner).getByRole("button", { name: "Update Work tool" }));
+    const confirm = within(runner).getByRole("alertdialog", { name: "Update Work tool" });
+    expect(within(confirm).getByText(/Update Work tool on mac-mini to its newest release/)).toBeInTheDocument();
     fireEvent.click(within(confirm).getByRole("button", { name: "Run" }));
     await vi.waitFor(() => expect(posted).toEqual([{ op: "install", machine: "mac-mini", tool: "hc" }]));
   });
@@ -408,7 +424,7 @@ describe("MachinesPanel", () => {
     const dialog = await screen.findByRole("dialog", { name: "AI sign-ins" });
     expect(posted).toEqual([{ op: "login", machine: "local", provider: "chatgpt-subscription", authType: "oauth" }]);
     expect(within(dialog).getByText("Preparing the sign-in...")).toHaveAttribute("role", "status");
-    expect(within(dialog).getByRole("button", { name: "Stop" })).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "Cancel the ChatGPT Subscription (Plus/Pro) sign-in" })).toBeInTheDocument();
   });
 
   it("opens a running sign-in again from its provider's row", async () => {
@@ -438,14 +454,13 @@ describe("MachinesPanel", () => {
     expect(within(dialog).getByRole("listitem", { name: "ChatGPT Subscription (Plus/Pro) sign-in" })).toBeInTheDocument();
   });
 
-  it("shows a running sign-in's page and sends the code pasted from it, with its log", async () => {
+  it("shows a running sign-in's page and sends the code pasted from it, with no log", async () => {
     const posted = serve([{ ...host, tools: { hc: "0.1.22", omo: "5.1.84" }, accounts }], [login]);
     renderPanel();
 
-    const job = await screen.findByRole("listitem", { name: "Anthropic Subscription (Claude Pro/Max) sign-in" });
+    const job = await openSignIn("Anthropic Subscription (Claude Pro/Max)");
     expect(within(job).getByRole("link", { name: "Open the sign-in page" })).toHaveAttribute("href", "https://claude.com/cai/oauth/authorize?code=true");
-    expect(within(job).getByLabelText("Log of Anthropic Subscription (Claude Pro/Max) sign-in")).toHaveTextContent("Sign-in page: https://claude.com/cai/oauth/authorize");
-    expect(within(job).getByRole("button", { name: "Stop" })).toBeInTheDocument();
+    expect(job).not.toHaveTextContent("omo --mode rpc");
     expect(screen.getByRole("button", { name: "Sign in to an AI provider on This server" })).toHaveAttribute("aria-disabled", "true");
     const form = within(job).getByRole("form", { name: "Finish the sign-in" });
     expect(within(form).getByRole("button", { name: "Send" })).toHaveAttribute("aria-disabled", "true");
@@ -456,31 +471,100 @@ describe("MachinesPanel", () => {
     await vi.waitFor(() => expect(posted).toEqual([{ op: "login-answer", job: "job-1", value: "abc#def" }]));
   });
 
-  it("offers omo's choices as buttons, and hides an API key as it is typed", async () => {
-    const kimi = { id: "kimi-coding", name: "Kimi Code (subscription)", authType: "oauth" } as const;
-    const choosing: MachineJob = {
-      ...login, provider: kimi,
-      signIn: { url: null, ask: "Which Kimi service hosts your account?", options: ["Mainland China (kimi.com)", "Outside mainland China (kimi.ai)"], secret: false },
-    };
-    const key: MachineJob = {
-      ...login, id: "job-3", provider: { id: "openai", name: "OpenAI", authType: "api_key" },
-      signIn: { url: null, ask: "API key for OpenAI", options: null, secret: true },
-    };
-    const posted = serve([host], [choosing, key]);
+  it.each([
+    {
+      case: "omo's choices as buttons", provider: { id: "chatgpt-subscription", name: "ChatGPT Subscription (Plus/Pro)", authType: "oauth" as const },
+      signIn: { url: null, ask: "Which service hosts your account?", options: ["Region one", "Region two"], secret: false },
+      reply: (job: HTMLElement) => fireEvent.click(within(within(job).getByRole("group", { name: "Which service hosts your account?" })).getByRole("button", { name: "Region two" })),
+      value: "Region two",
+    },
+    {
+      case: "a field that hides an API key as it is typed", provider: { id: "openrouter", name: "OpenRouter", authType: "api_key" as const },
+      signIn: { url: null, ask: "API key for OpenRouter", options: null, secret: true },
+      reply: (job: HTMLElement) => {
+        const field = within(job).getByLabelText("API key for OpenRouter");
+        expect(field).toHaveAttribute("type", "password");
+        fireEvent.change(field, { target: { value: "sk-test" } });
+        fireEvent.click(within(job).getByRole("button", { name: "Send" }));
+      },
+      value: "sk-test",
+    },
+  ])("answers a sign-in that asks with $case", async ({ provider, signIn, reply, value }) => {
+    const posted = serve([{ ...host, tools: { hc: "0.1.22", omo: "5.1.84" }, accounts }], [{ ...login, provider, signIn }]);
     renderPanel();
 
-    const choice = await screen.findByRole("group", { name: "Which Kimi service hosts your account?" });
-    expect(screen.queryByRole("link", { name: "Open the sign-in page" })).not.toBeInTheDocument();
-    fireEvent.click(within(choice).getByRole("button", { name: "Outside mainland China (kimi.ai)" }));
-    const keyJob = screen.getByRole("listitem", { name: "OpenAI sign-in" });
-    const field = within(keyJob).getByLabelText("API key for OpenAI");
-    expect(field).toHaveAttribute("type", "password");
-    fireEvent.change(field, { target: { value: "sk-test" } });
-    fireEvent.click(within(keyJob).getByRole("button", { name: "Send" }));
-    await vi.waitFor(() => expect(posted).toEqual([
-      { op: "login-answer", job: "job-1", value: "Outside mainland China (kimi.ai)" },
-      { op: "login-answer", job: "job-3", value: "sk-test" },
-    ]));
+    const job = await openSignIn(provider.name);
+    expect(within(job).queryByRole("link", { name: "Open the sign-in page" })).not.toBeInTheDocument();
+    reply(job);
+    await vi.waitFor(() => expect(posted).toEqual([{ op: "login-answer", job: "job-1", value }]));
+  });
+
+  it("closes a cancelled sign-in once it has ended, and another one can start then", async () => {
+    const machines = [{ ...host, tools: { hc: "0.1.22", omo: "5.1.84" }, accounts }];
+    const posted = serve(machines, [login], undefined, login);
+    renderPanel();
+
+    const job = await openSignIn("Anthropic Subscription (Claude Pro/Max)");
+    const cancel = within(job).getByRole("button", { name: "Cancel the Anthropic Subscription (Claude Pro/Max) sign-in" });
+    fireEvent.click(cancel);
+    // omo has not let go of the sign-in yet, so nothing else may start.
+    await vi.waitFor(() => expect(cancel).toHaveTextContent("Canceling..."));
+    expect(posted).toEqual([{ op: "cancel", job: "job-1" }]);
+    const signIn = screen.getByRole("button", { name: "Sign in to an AI provider on This server" });
+    expect(signIn).toHaveAttribute("aria-disabled", "true");
+
+    sendJob({ ...login, state: "cancelled", endedAt: 2, signIn: null });
+    await vi.waitFor(() => expect(screen.queryByRole("dialog", { name: "AI sign-ins" })).not.toBeInTheDocument());
+    expect(signIn).not.toHaveAttribute("aria-disabled", "true");
+  });
+
+  it("says why a sign-in failed in one line, with no exit code or log", async () => {
+    serve([{ ...host, tools: { hc: "0.1.22", omo: "5.1.84" }, accounts }], [login]);
+    renderPanel();
+
+    const job = await openSignIn("Anthropic Subscription (Claude Pro/Max)");
+    sendJob({ ...login, state: "failed", endedAt: 2, exitCode: 1, signIn: null, log: "$ omo --mode rpc\nSigning in\nThe code was rejected.\n" });
+    expect(await within(job).findByRole("alert")).toHaveTextContent(/^The sign-in failed: The code was rejected\.$/);
+    expect(job).not.toHaveTextContent(/exit code|omo --mode rpc|Signing in/);
+    expect(within(job).queryByRole("button")).toBeNull();
+  });
+
+  it("shows a tool's update in its button's place: that it runs, why it failed with a retry, and that it is done", async () => {
+    const update: MachineJob = { ...login, kind: "install", tool: "hc", provider: null, signIn: null, command: "hc update", log: "$ hc update\n" };
+    const posted = serve([{ ...host, tools: { hc: "0.1.22", omo: null } }], [update], undefined, { ...update, id: "job-2", startedAt: 2 });
+    renderPanel();
+
+    const server = await screen.findByRole("listitem", { name: "Work computer This server" });
+    expect(within(server).getByText("Updating Work tool…")).toBeInTheDocument();
+    expect(within(server).queryByRole("button", { name: "Update Work tool" })).toBeNull();
+
+    sendJob({ ...update, state: "failed", endedAt: 2, exitCode: 7, log: "$ hc update\nresolving\nnetwork timeout\n" });
+    expect(await within(server).findByText("Work tool could not be updated: network timeout")).toBeInTheDocument();
+    expect(server).not.toHaveTextContent(/resolving|exit code/);
+    fireEvent.click(within(server).getByRole("button", { name: "Try Work tool again" }));
+    expect(await within(server).findByText("Updating Work tool…")).toBeInTheDocument();
+    expect(posted).toEqual([{ op: "install", machine: "local", tool: "hc" }]);
+
+    sendJob({ ...update, id: "job-2", startedAt: 2, state: "succeeded", endedAt: 3, exitCode: 0, version: "0.1.23" });
+    expect(await within(server).findByText("Work tool is now 0.1.23.")).toBeInTheDocument();
+    expect(within(server).getByRole("button", { name: "Update Work tool" })).toBeInTheDocument();
+  });
+
+  it("folds the AI sign-ins into one line with their count, and opens them with a badge when one must be made again", async () => {
+    const [claudeAccount, , , , openrouter] = accounts;
+    const tools = { hc: "0.1.22", omo: "5.1.84" };
+    serve([
+      { ...host, tools, accounts: [claudeAccount, openrouter] },
+      { ...mini, tools, accounts: [{ ...claudeAccount, needsSignIn: ["default"] }, openrouter] },
+    ]);
+    renderPanel();
+
+    const folded = within(await screen.findByRole("listitem", { name: "Work computer This server" })).getByText(/^AI sign-ins/);
+    expect(folded).toHaveTextContent(/^AI sign-ins · 3 accounts$/);
+    expect(folded.closest("details")).not.toHaveAttribute("open");
+    const opened = within(screen.getByRole("listitem", { name: "Work computer mac-mini" })).getByText(/^AI sign-ins/);
+    expect(opened).toHaveTextContent(/^AI sign-ins · 3 accountsNeeds sign-in$/);
+    expect(opened.closest("details")).toHaveAttribute("open");
   });
 
   it("keeps git's version in the details and says nothing of a sign-in that works, is unknown or that an older runner does not check", async () => {
@@ -567,7 +651,6 @@ describe("MachinesPanel", () => {
     const outside = server.cloneNode(true) as HTMLElement;
     within(outside).getByText("Technical details").closest("details")!.remove();
     expect(within(outside).queryAllByText(/\b(hc|omo|gh)\b/)).toEqual([]);
-    expect(within(outside).queryByText("AI sign-ins")).not.toBeInTheDocument();
     // Both providers omo lists are signed in: the list shows them, and no Sign in button is left.
     const list = within(server).getByRole("list", { name: "AI provider sign-ins on This server" });
     expect(within(list).getAllByRole("listitem")).toHaveLength(2);
@@ -579,7 +662,7 @@ describe("MachinesPanel", () => {
     renderPanel();
 
     const server = await screen.findByRole("listitem", { name: "Work computer This server" });
-    expect(within(server).getByText("AI sign-ins")).toBeInTheDocument();
+    expect(within(server).getByText(/^AI sign-ins/)).toHaveTextContent(/^AI sign-insNot signed in$/);
     expect(within(server).getByText(/No AI account is signed in on this computer yet/)).toBeInTheDocument();
     expect(within(server).queryByRole("list", { name: "AI provider sign-ins on This server" })).not.toBeInTheDocument();
     const menu = await openSignInMenu("This server");

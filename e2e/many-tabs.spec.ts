@@ -44,9 +44,8 @@ test("saves a task with many tabs open", async ({ app, server }) => {
   await app.getByRole("button", { name: /^Account/ }).click();
   await app.getByRole("menuitem", { name: "Settings" }).click();
   const settings = app.getByRole("dialog", { name: "Settings" });
-  await settings.getByRole("button", { name: "Advanced" }).click();
-  await settings.getByRole("tab", { name: "Dori" }).click();
-  await expect(settings.getByRole("region", { name: "Dori", exact: true })).toBeVisible();
+  await settings.getByRole("tab", { name: "Agent" }).click();
+  await expect(settings.getByRole("region", { name: "Agent", exact: true })).toBeVisible();
 
   const watching = await openTab(app, server.url);
   await openAlpha(watching);

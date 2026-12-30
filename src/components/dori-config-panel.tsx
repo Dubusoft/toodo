@@ -59,7 +59,7 @@ const DORI_CONFIG_RECHECK_MS = 30_000;
 /**
  * The Dori config of the server's host, shared by every setting that shows a key of it. A setting
  * that mounts later reads the answer already given instead of asking again: asking again would
- * clear a refusal (a server without Dori) while it waits, and whether the Dori sections show
+ * clear a refusal (a server without Dori) while it waits, and whether the Agent section shows Dori
  * would flip with it. A failure other than that refusal is retried with backoff, then asked again
  * every 30 seconds until the server answers, so a passing error does not stay for the session.
  */
@@ -376,7 +376,7 @@ function DoriEntryRow({ entry, models }: { entry: DoriConfigEntry; models: Model
 
 /**
  * The keys other settings show in plain words: the language in the account menu, the time zone in
- * General, how Dori works in the Dori section. The Dori config panel leaves them out.
+ * General, the completion reports in the Agent section. The Dori config panel leaves them out.
  */
 const DORI_KEYS_SHOWN_ELSEWHERE: readonly string[] = [DORI_LANGUAGE_KEY, DORI_TIME_ZONE_KEY, "autoReport"];
 
@@ -442,7 +442,7 @@ export function DoriConfigPanel({ active }: { active: boolean }) {
     enabled: active && editable.some((e) => DORI_MODEL_KEYS.includes(e.key)),
   });
   return (
-    <section aria-label={m.settings.advanced.doriConfig} className="flex flex-col gap-4 text-sm">
+    <section aria-label={m.settings.doriConfig.title} className="flex flex-col gap-4 text-sm">
       {config.error && <p role="alert" className="break-words text-destructive">{config.error.message}</p>}
       {view && (
         <>
@@ -464,9 +464,9 @@ export function DoriConfigPanel({ active }: { active: boolean }) {
           })}
           {hostOnly.length > 0 && (
             <details>
-              <summary className="cursor-pointer text-muted-foreground pointer-coarse:-my-3 pointer-coarse:py-3">{m.settings.advanced.hostOnlyKeys(hostOnly.length)}</summary>
+              <summary className="cursor-pointer text-muted-foreground pointer-coarse:-my-3 pointer-coarse:py-3">{m.settings.doriConfig.hostOnlyKeys(hostOnly.length)}</summary>
               <div className="pt-3">
-                <EntryList label={m.settings.advanced.hostOnlyKeys(hostOnly.length)} entries={hostOnly} models={models} />
+                <EntryList label={m.settings.doriConfig.hostOnlyKeys(hostOnly.length)} entries={hostOnly} models={models} />
               </div>
             </details>
           )}

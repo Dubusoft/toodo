@@ -75,12 +75,12 @@ function useTriggerRef(menu: (element: HTMLElement | null) => void, caller: Ref<
   );
 }
 
-/** Dori's usage of its AI accounts, the same as Settings > Dori shows, following the supervisor's snapshots while it is shown. */
+/** Dori's usage of its AI accounts, following the supervisor's snapshots while it is shown. */
 function UsageDialog({ onClose }: { onClose: () => void }) {
   const { m } = useI18n();
   const { snapshot, error } = useSupervisorStatus(true);
   const notice = useSupervisorNotice(true);
-  const problem = notice?.message ?? (snapshot === null ? error : null);
+  const problem = notice ?? (snapshot === null ? error : null);
   const dialog = (
     // Its close button, the only visible way out, is big enough to tap on a phone. It bleeds 6px above and below,
     // so the header keeps the height its title is centred in.
@@ -93,7 +93,7 @@ function UsageDialog({ onClose }: { onClose: () => void }) {
       <DialogHeader title={m.app.account.usage} onOpenChange={(isOpen) => !isOpen && onClose()} />
       {/* The dialog keeps to the screen's height, so the accounts scroll inside it rather than run off its foot. */}
       <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto overscroll-contain py-4 text-sm">
-        <p className="break-words-keep text-muted-foreground">{m.settings.doriPanel.usageIntro}</p>
+        <p className="break-words-keep text-muted-foreground">{m.settings.supervisorPanel.usageIntro}</p>
         {problem !== null ? (
           <p role="alert" className="break-words-keep text-destructive">
             {problem}
@@ -154,7 +154,7 @@ function AccountButton({
 /**
  * The account row at the foot of the sidebar: who is signed in, opening a menu of the theme, one Language
  * submenu for the languages of the app's screens and of Dori, Settings, Dori's usage, and logging this browser out.
- * Settings > General offers the theme and both languages too, and Settings > Dori the usage; this
+ * Settings > General offers the theme and both languages too; this
  * menu is the shortcut.
  */
 export function AccountMenu({ onOpenSettings, triggerRef }: { onOpenSettings: () => void; triggerRef: Ref<HTMLButtonElement> }) {

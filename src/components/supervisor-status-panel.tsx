@@ -3,10 +3,8 @@ import { Card } from "@astryxdesign/core/Card";
 import { ProgressBar } from "@astryxdesign/core/ProgressBar";
 import { useI18n, useMessages } from "@/lib/i18n";
 import type { Messages } from "@/locales/en";
-import type { SupervisorLane, SupervisorQuotaAccount, SupervisorQuotaWindow, SupervisorStatusSnapshot } from "@/lib/supervisor-status";
+import type { SupervisorQuotaAccount, SupervisorQuotaWindow, SupervisorStatusSnapshot } from "@/lib/supervisor-status";
 import { formatClock } from "@/lib/timeline";
-import { useSupervisorNotice } from "@/web/host-status";
-import { useSupervisorStatus, workingLanes } from "@/web/supervisor-status";
 
 /** A snapshot older than this means the supervisor stopped reporting: it pushes every 10 s while a panel is open. */
 export const STALE_AFTER_MS = 2 * 60_000;
@@ -26,12 +24,6 @@ export function useNow(): number {
   }, []);
   return now;
 }
-
-const monospace = "rounded-md bg-muted px-2 py-1.5 font-mono text-xs leading-snug";
-/** Quota and lane screens line up in columns, so they keep their lines and scroll sideways. */
-const preformatted = `${monospace} overflow-x-auto whitespace-pre`;
-/** `/status` is prose lines, which wrap to the width so a phone shows them whole. */
-const wrapped = `${monospace} whitespace-pre-wrap wrap-anywhere`;
 
 /** A window used this much or more is close to its limit and drawn as such. */
 const HIGH_USAGE_PCT = 90;
@@ -99,6 +91,7 @@ function QuotaAccountCard({ account, fetchedAt, now }: { account: SupervisorQuot
   );
 }
 
+/** Dori's usage of its AI accounts, one card per account, as the account menu's Usage shows it. */
 export function Quota({ quota }: { quota: SupervisorStatusSnapshot["quota"] }) {
   const m = useMessages();
   const t = m.settings.supervisorPanel;
@@ -111,8 +104,8 @@ export function Quota({ quota }: { quota: SupervisorStatusSnapshot["quota"] }) {
       </p>
     );
   }
-  // An older supervisor sends the text alone.
-  if (quota.accounts === undefined) return <pre className={preformatted}>{quota.text}</pre>;
+  // An older supervisor sends the text alone, lined up in columns, so it keeps its lines and scrolls sideways.
+  if (quota.accounts === undefined) return <pre className="overflow-x-auto rounded-md bg-muted px-2 py-1.5 font-mono text-xs leading-snug whitespace-pre">{quota.text}</pre>;
   if (quota.accounts.length === 0) return <p className="text-muted-foreground">{t.noAccounts}</p>;
   return (
     <div className="grid gap-3 sm:grid-cols-2">
@@ -120,102 +113,5 @@ export function Quota({ quota }: { quota: SupervisorStatusSnapshot["quota"] }) {
         <QuotaAccountCard key={`${account.provider}/${account.account ?? ""}`} account={account} fetchedAt={quota.fetchedAt} now={now} />
       ))}
     </div>
-  );
-}
-
-function Lane({ lane }: { lane: SupervisorLane }) {
-  const m = useMessages();
-  const t = m.settings.supervisorPanel;
-  return (
-    <li aria-label={t.lane(lane.key)} className="flex flex-col gap-1">
-      <span className="flex flex-wrap items-baseline gap-x-2">
-        <span className="font-medium break-all">{lane.key}</span>
-        {lane.task !== null && <span className="text-muted-foreground">#{lane.task}</span>}
-        <span className="text-muted-foreground">
-          {lane.machine}
-          {lane.model !== null && ` · ${lane.model}`} · {age(lane.ageMin * 60_000, t)}
-        </span>
-      </span>
-      {lane.progress !== null && <span className="break-words text-muted-foreground">{lane.progress}</span>}
-      <details>
-        <summary className="cursor-pointer py-0.5 text-muted-foreground pointer-coarse:-my-3 pointer-coarse:py-3">{t.screen}</summary>
-        {lane.screen === null ? (
-          <p className="text-muted-foreground">{t.readingScreen}</p>
-        ) : "error" in lane.screen ? (
-          <p role="alert" className="break-words text-destructive">
-            {t.screenFailure(lane.screen.error)}
-          </p>
-        ) : (
-          <pre aria-label={t.screenOf(lane.key)} className={preformatted}>
-            {lane.screen.text}
-          </pre>
-        )}
-      </details>
-    </li>
-  );
-}
-
-/**
- * Dori's state and working lanes with their recent screens: what Discord's `/status` shows, from
- * the supervisor's latest snapshot; its quota is in Settings > Dori's status and the account menu's Usage. It follows the
- * snapshots only while `active` (shown), since the supervisor reads screens only for an open panel.
- */
-export function SupervisorStatusPanel({ active }: { active: boolean }) {
-  const m = useMessages();
-  const t = m.settings.supervisorPanel;
-  const { snapshot, error } = useSupervisorStatus(active);
-  const notice = useSupervisorNotice(active);
-  const now = useNow();
-  const noticeLine = notice !== null && (
-    <div role="alert" className="flex flex-col gap-1 break-words">
-      <p className="text-destructive">{notice.message}</p>
-      <details>
-        <summary className="cursor-pointer py-0.5 text-muted-foreground pointer-coarse:-my-3 pointer-coarse:py-3">{t.advanced}</summary>
-        <p className="pt-1 text-muted-foreground">{notice.advanced}</p>
-      </details>
-    </div>
-  );
-  if (snapshot === null) {
-    return (
-      <section aria-label={m.settings.advanced.supervisor} className="flex flex-col gap-2 text-sm">
-        {noticeLine || <p className="text-muted-foreground">{t.waiting}</p>}
-        {notice === null && error !== null && (
-          <p role="alert" className="break-words text-destructive">
-            {error}
-          </p>
-        )}
-      </section>
-    );
-  }
-  const stale = now - snapshot.at > STALE_AFTER_MS;
-  const lanes = workingLanes(snapshot);
-  return (
-    <section aria-label={m.settings.advanced.supervisor} className="flex flex-col gap-5 text-sm">
-      {noticeLine}
-      <p role="status" className={stale ? "text-destructive" : "text-muted-foreground"}>
-        {(stale ? t.stale : t.updated)(age(now - snapshot.at, t))}
-        {error !== null && ` ${error}`}
-      </p>
-      <div className="flex flex-col gap-2">
-        <h4 className="font-medium">{t.lanes(lanes.length)}</h4>
-        {lanes.length === 0 ? (
-          <p className="text-muted-foreground">{t.empty}</p>
-        ) : (
-          <ul className="flex flex-col gap-3">
-            {lanes.map((lane) => (
-              <Lane key={lane.key} lane={lane} />
-            ))}
-          </ul>
-        )}
-      </div>
-      <div className="flex flex-col gap-2">
-        <h4 className="font-medium">{t.status}</h4>
-        {snapshot.status.map((page, index) => (
-          <pre key={index} aria-label={t.page(index + 1)} className={wrapped}>
-            {page}
-          </pre>
-        ))}
-      </div>
-    </section>
   );
 }

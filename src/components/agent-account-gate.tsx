@@ -1,6 +1,6 @@
 import { useId, useState } from "react";
 import { Banner } from "@astryxdesign/core/Banner";
-import { AgentAccounts, MachineJobCard } from "@/components/machines-panel";
+import { AgentAccounts, SignInJob } from "@/components/machines-panel";
 import { useMessages } from "@/lib/i18n";
 import { HOST_MACHINE, type MachineRow } from "@/lib/machines";
 import { cn } from "@/lib/utils";
@@ -9,7 +9,7 @@ import { useMachineJobs, useMachines } from "@/web/machines";
 /**
  * Whether omo on `row` has no AI account Dori's lead and lanes can use: none is signed in, or every one signed in must
  * sign in again. Not when that is unknown (omo is missing, its sign-ins were not reported, or its tools cannot be
- * installed from here): Settings > Dori's computers explains those.
+ * installed from here): Settings > Agent's computers explains those.
  */
 function noUsableAccount(row: MachineRow): boolean {
   if (row.tools?.omo == null || row.jobsUnavailable !== null || row.accounts === null) return false;
@@ -40,8 +40,8 @@ export function AgentAccountGate({ active }: { active: boolean }) {
   const often = shown && signingIn;
   if (again !== asking.again || often !== asking.often) setAsking({ again, often });
   if (host === undefined || !shown) return null;
-  // The running sign-ins, and the latest one when it failed or was stopped, so its log says why before the next try.
-  const signInJobs = signIns.filter((job, index) => job.state === "running" || (index === 0 && job.state !== "succeeded"));
+  // The running sign-ins, and the latest one when it failed, so it says why before the next try.
+  const signInJobs = signIns.filter((job, index) => job.state === "running" || (index === 0 && job.state === "failed"));
   const busy = jobs.some((job) => job.machine === HOST_MACHINE && job.tool === "omo" && job.state === "running");
   return (
     <section
@@ -57,8 +57,8 @@ export function AgentAccountGate({ active }: { active: boolean }) {
       >
         <div className="flex flex-col gap-3">
           {signInJobs.length > 0 && (
-            <ul aria-label={t.jobs} className="flex flex-col gap-3">
-              {signInJobs.map((job) => <MachineJobCard key={job.id} job={job} t={t} />)}
+            <ul aria-label={t.accounts} className="flex flex-col gap-3">
+              {signInJobs.map((job) => <SignInJob key={job.id} job={job} t={t} />)}
             </ul>
           )}
           <AgentAccounts row={host} jobs={jobs} busy={busy} t={t} />

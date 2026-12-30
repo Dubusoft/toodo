@@ -1,15 +1,14 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Selector } from "@astryxdesign/core/Selector";
-import { Activity, Bell, ChevronDown, ChevronLeft, ChevronRight, DatabaseBackup, Plug, SlidersHorizontal, Trash2, UserRound, Wrench, X } from "lucide-react";
-import { AdvancedSettings } from "@/components/advanced-settings";
+import { Bell, Bot, ChevronLeft, ChevronRight, DatabaseBackup, Plug, SlidersHorizontal, Trash2, UserRound, X } from "lucide-react";
 import { AiConnectionsPanel } from "@/components/ai-connections-panel";
 import { useAppLanguageChoice } from "@/components/app-language-setting";
 import { AppVersion, NewerNotice, VersionRow } from "@/components/app-version";
 import { ArchivePanel } from "@/components/archive-panel";
 import { BackupPanel, BackupStatusLabel } from "@/components/backup-panel";
 import { DevicesPanel, DevicesStatus } from "@/components/devices-panel";
-import { useDoriConfig, useDoriConnected, useDoriLanguageChoice } from "@/components/dori-config-panel";
+import { useDoriConfig, useDoriLanguageChoice } from "@/components/dori-config-panel";
 import { DoriPanel } from "@/components/dori-panel";
 import { ErrorBoundary } from "@/components/error-boundary";
 import { NotificationsPanel, NotificationsStatus } from "@/components/notifications-panel";
@@ -18,7 +17,6 @@ import { ServerUpdate } from "@/components/server-update";
 import { useServerDown } from "@/components/task-common";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { commands } from "@/lib/bindings";
-import { useMcpServerInfo } from "@/lib/queries";
 import { DORI_TIME_ZONE_KEY, type DoriConfigView } from "@/lib/dori-config";
 import { displayTimeZoneKey, useDisplayTimeZone, useI18n, useMessages } from "@/lib/i18n";
 import { unwrap } from "@/lib/queries/command";
@@ -38,8 +36,7 @@ export type SettingsSection =
   | "connections"
   | "dori"
   | "backups"
-  | "trash"
-  | "advanced";
+  | "trash";
 
 type Section = {
   id: SettingsSection;
@@ -47,7 +44,7 @@ type Section = {
   status?: ReactNode;
 };
 
-/** A run of sections under a heading; the Advanced run is collapsed in the list until opened. */
+/** A run of sections under a heading. */
 type Group = { id: keyof Messages["settings"]["groups"]; sections: Section[] };
 
 const SECTIONS = {
@@ -55,36 +52,24 @@ const SECTIONS = {
   notifications: { id: "notifications", icon: <Bell />, status: <NotificationsStatus /> },
   devices: { id: "devices", icon: <UserRound />, status: <DevicesStatus /> },
   connections: { id: "connections", icon: <Plug /> },
-  dori: { id: "dori", icon: <Activity /> },
+  dori: { id: "dori", icon: <Bot /> },
   backups: { id: "backups", icon: <DatabaseBackup />, status: <BackupStatusLabel /> },
   trash: { id: "trash", icon: <Trash2 /> },
-  advanced: { id: "advanced", icon: <Wrench /> },
 } satisfies Record<string, Section>;
 
 /**
- * The sections in three groups, most used first: My settings; Data; and Advanced, which holds the
- * connections, Dori's section only once the server has Dori (Advanced says how to turn it on once
- * it is known not to), and Advanced. My settings holds General, which ends with the app's and the
- * server's versions, and Account & devices, which in the app built for the relay also carries the
- * toodo.dev account and its deletion.
+ * The sections in three groups: My settings; AI, with Dori's section, named Agent (on a server without Dori it says how
+ * to turn it on), and the connections; and Data. My settings holds General, which ends with the app's and the server's
+ * versions, and Account & devices, which in the app built for the relay also carries the toodo.dev account, its
+ * deletion, and the way to a different server.
  */
-function groupsFor(doriConnected: boolean | null): Group[] {
-  return [
-    {
-      id: "mine",
-      sections: [SECTIONS.general, SECTIONS.notifications, SECTIONS.devices],
-    },
-    { id: "data", sections: [SECTIONS.backups, SECTIONS.trash] },
-    {
-      id: "advanced",
-      sections: [
-        SECTIONS.connections,
-        ...(doriConnected ? [SECTIONS.dori] : []),
-        SECTIONS.advanced,
-      ],
-    },
-  ];
-}
+const GROUPS: readonly Group[] = [
+  { id: "mine", sections: [SECTIONS.general, SECTIONS.notifications, SECTIONS.devices] },
+  { id: "ai", sections: [SECTIONS.dori, SECTIONS.connections] },
+  { id: "data", sections: [SECTIONS.backups, SECTIONS.trash] },
+];
+
+const ALL_SECTIONS = GROUPS.flatMap((group) => group.sections);
 
 const sectionLabel = (id: SettingsSection, m: Messages) => m.settings.sections[id];
 
@@ -186,10 +171,10 @@ function DisplayTimeZoneField() {
 
 /**
  * The versions at the foot of Settings > General (`active` while it is shown), each with whether a newer one is out
- * and its own update: the app's, then the server's, which `appInfo` names, with its instance, what its update check
- * found, and its update, whose button is disabled while the check finds the server on the newest version. The server's
- * version and update check are read again when the section is shown if they are older than a minute, as an automatic
- * server update goes unseen and the cached check can be hours old.
+ * and its own update: the app's, then the server's, which `appInfo` names, with what its update check found and its
+ * update, whose button is disabled while the check finds the server on the newest version. The server's version and
+ * update check are read again when the section is shown if they are older than a minute, as an automatic server update
+ * goes unseen and the cached check can be hours old.
  */
 export function VersionSettings({ active }: { active: boolean }) {
   const { locale, m } = useI18n();
@@ -204,18 +189,11 @@ export function VersionSettings({ active }: { active: boolean }) {
       void queryClient.refetchQueries({ queryKey, exact: true, predicate: old }, { cancelRefetch: false });
     }
   }, [active, queryClient]);
-  const instance = useMcpServerInfo().data?.instance;
   return (
     <div className="flex flex-col gap-4">
       <span className="font-semibold">{m.settings.version}</span>
       <AppVersion />
       <VersionRow label={m.settings.serverVersion} version={appInfo.data ? `v${appInfo.data.version}` : m.settings.connecting}>
-        {instance && (
-          <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
-            <span>{m.settings.agentAccess.instance}</span>
-            <code aria-label={m.settings.agentAccess.instance}>{instance}</code>
-          </div>
-        )}
         {update?.newer ? (
           <NewerNotice>{m.settings.newVersion(`v${update.latest}`, update.channel)}</NewerNotice>
         ) : (
@@ -247,6 +225,7 @@ export function SettingsDialog({
   openAt = null,
   onClose,
   onOpenChat,
+  onOpenAgents,
   returnFocus,
 }: {
   open: boolean;
@@ -255,6 +234,8 @@ export function SettingsDialog({
   onClose: () => void;
   /** Closes Settings and opens the chat, for asking Dori. */
   onOpenChat: () => void;
+  /** Closes Settings and opens the Agents page, which lists the work in progress. */
+  onOpenAgents: () => void;
   returnFocus: () => HTMLElement | null | undefined;
 }) {
   const m = useMessages();
@@ -262,23 +243,12 @@ export function SettingsDialog({
   const contentHeading = useRef<HTMLHeadingElement>(null);
   // Null shows the list below `md`.
   const [section, setSection] = useState<SettingsSection | null>(null);
-  // The Advanced group starts collapsed on each opening.
-  const [advancedOpen, setAdvancedOpen] = useState(false);
   const [wasOpen, setWasOpen] = useState(open);
   if (open !== wasOpen) {
     setWasOpen(open);
-    if (open) {
-      setSection(openAt);
-      setAdvancedOpen(false);
-    }
+    if (open) setSection(openAt);
   }
-  const groups = groupsFor(useDoriConnected());
-  const sections = groups.flatMap((group) => group.sections);
-  // A section that is not listed (Dori's, once the server turns out to have none) shows General.
-  const shown = sections.some((item) => item.id === section) ? (section ?? "general") : "general";
-  // The Advanced group lists its sections while opened, and always while the shown one is its own.
-  const expanded = (group: Group) => group.id !== "advanced" || advancedOpen || group.sections.some((item) => item.id === shown);
-  const visible = groups.filter(expanded).flatMap((group) => group.sections);
+  const shown = section ?? "general";
   const close = useRef(onClose);
   close.current = onClose;
   const restore = useRef(returnFocus);
@@ -328,26 +298,24 @@ export function SettingsDialog({
   const onTabKeyDown = (event: ReactKeyboardEvent) => {
     // Below md the list is a menu: an arrow key only moves focus from the tab that has it, because the
     // shown section is not the focused one and selecting would swap the list out from under the focus.
-    const focused = visible.findIndex((item) => tabId(item.id) === document.activeElement?.id);
-    const index = narrow && focused !== -1 ? focused : visible.findIndex((item) => item.id === shown);
+    const focused = ALL_SECTIONS.findIndex((item) => tabId(item.id) === document.activeElement?.id);
+    const index = narrow && focused !== -1 ? focused : ALL_SECTIONS.findIndex((item) => item.id === shown);
     const next =
       event.key === "ArrowDown"
-        ? (index + 1) % visible.length
+        ? (index + 1) % ALL_SECTIONS.length
         : event.key === "ArrowUp"
-          ? (index - 1 + visible.length) % visible.length
+          ? (index - 1 + ALL_SECTIONS.length) % ALL_SECTIONS.length
           : event.key === "Home"
             ? 0
             : event.key === "End"
-              ? visible.length - 1
+              ? ALL_SECTIONS.length - 1
               : null;
     if (next === null) return;
     event.preventDefault();
-    const id = visible[next].id;
+    const id = ALL_SECTIONS[next].id;
     if (!narrow) setSection(id);
     document.getElementById(tabId(id))?.focus();
   };
-
-  const current = sections.find((item) => item.id === shown) ?? sections[0];
 
   return (
     // They float centered over a translucent backdrop, and what was on screen, the chat too, stays in place behind it.
@@ -388,24 +356,12 @@ export function SettingsDialog({
             />
           </div>
           <div role="tablist" aria-orientation="vertical" aria-label={m.settings.sectionsLabel} className="flex flex-col gap-0.5" onKeyDown={onTabKeyDown}>
-            {groups.map((group) => (
+            {GROUPS.map((group) => (
               <Fragment key={group.id}>
-                {group.id === "advanced" ? (
-                  <button
-                    type="button"
-                    aria-expanded={expanded(group)}
-                    onClick={() => setAdvancedOpen(!advancedOpen)}
-                    className="mt-2 flex items-center gap-1 rounded-md px-2.5 py-1 text-left text-xs font-medium text-muted-foreground outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring max-md:min-h-11 [&_svg]:size-3.5 [&_svg]:shrink-0"
-                  >
-                    <ChevronDown aria-hidden className={cn("transition-transform", !expanded(group) && "-rotate-90")} />
-                    <span>{m.settings.groups[group.id]}</span>
-                  </button>
-                ) : (
-                  <div role="presentation" className="px-2.5 pt-3 pb-1 text-xs font-medium text-muted-foreground first:pt-0">
-                    {m.settings.groups[group.id]}
-                  </div>
-                )}
-                {expanded(group) && group.sections.map((item) => {
+                <div role="presentation" className="px-2.5 pt-3 pb-1 text-xs font-medium text-muted-foreground first:pt-0">
+                  {m.settings.groups[group.id]}
+                </div>
+                {group.sections.map((item) => {
                   const selected = item.id === shown;
                   return (
                     <button
@@ -445,7 +401,7 @@ export function SettingsDialog({
               onClick={back}
             />
             <h3 ref={contentHeading} tabIndex={-1} className="text-base font-semibold outline-none">
-              {sectionLabel(current.id, m)}
+              {sectionLabel(shown, m)}
             </h3>
             <IconButton
               variant="ghost"
@@ -459,7 +415,7 @@ export function SettingsDialog({
             />
           </div>
           <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4 md:px-6">
-            {sections.map((item) => (
+            {ALL_SECTIONS.map((item) => (
               <div
                 key={item.id}
                 id={panelId(item.id)}
@@ -478,13 +434,11 @@ export function SettingsDialog({
                   ) : item.id === "connections" ? (
                     <AiConnectionsPanel />
                   ) : item.id === "dori" ? (
-                    <DoriPanel active={open && shown === "dori"} onOpenChat={onOpenChat} />
+                    <DoriPanel active={open && shown === "dori"} onOpenChat={onOpenChat} onOpenAgents={onOpenAgents} />
                   ) : item.id === "backups" ? (
                     <BackupPanel />
-                  ) : item.id === "trash" ? (
-                    <ArchivePanel />
                   ) : (
-                    <AdvancedSettings />
+                    <ArchivePanel />
                   )}
                 </ErrorBoundary>
               </div>
