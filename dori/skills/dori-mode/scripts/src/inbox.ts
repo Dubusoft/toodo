@@ -253,36 +253,44 @@ export const recordAcked = (stateDir: string, ids: readonly string[], at: number
 };
 
 /**
- * Owner messages `dori ack` acked that no reply has answered yet (event id -> {ref, at}), the newest SEEN_MAX kept.
- * `dori launch` refuses while any is here; `dori send` and `dori handled` clear them.
+ * Owner messages `dori ack` acked that no reply has answered yet (event id -> {ref, at, session}), the newest SEEN_MAX
+ * kept. `dori launch` refuses while any is here, and the supervisor keeps the typing dots on at the refs of the lead
+ * session's own (lead-activity.ts); `dori send` and `dori handled` clear them.
  */
 const AWAITING_REPLY_FILE = "awaiting-reply.json";
-type AwaitingReply = { readonly id: string; readonly ref: string; readonly at: number };
+export type AwaitingReply = {
+  readonly id: string; readonly ref: string; readonly at: number;
+  /** The lead session that acked it last, when known. */
+  readonly session?: string;
+};
 export const readAwaitingReply = (stateDir: string): AwaitingReply[] => {
   try {
     const entries: unknown = JSON.parse(readFileSync(join(stateDir, AWAITING_REPLY_FILE), "utf8"));
     if (typeof entries !== "object" || entries === null || Array.isArray(entries)) return [];
     return Object.entries(entries).flatMap(([id, value]) => {
-      const { ref, at } = (value ?? {}) as { ref?: unknown; at?: unknown };
-      return typeof ref === "string" && typeof at === "number" && Number.isFinite(at) ? [{ id, ref, at }] : [];
+      const { ref, at, session } = (value ?? {}) as { ref?: unknown; at?: unknown; session?: unknown };
+      return typeof ref === "string" && typeof at === "number" && Number.isFinite(at)
+        ? [{ id, ref, at, ...(typeof session === "string" ? { session } : {}) }] : [];
     });
   } catch { return []; }
 };
 const writeAwaitingReply = (stateDir: string, entries: readonly AwaitingReply[]): void => {
-  writeDurable(join(stateDir, AWAITING_REPLY_FILE), JSON.stringify(Object.fromEntries(entries.slice(-SEEN_MAX).map((e) => [e.id, { ref: e.ref, at: e.at }]))));
+  writeDurable(join(stateDir, AWAITING_REPLY_FILE), JSON.stringify(Object.fromEntries(entries.slice(-SEEN_MAX).map(({ id, ...entry }) => [id, entry]))));
 };
-/** Records acked owner messages (canonical chat ref, message id) as awaiting a reply; one acked again keeps its first time. */
-export const recordAwaitingReply = (stateDir: string, pairs: readonly { readonly ref: string; readonly id: number }[], at: number): void => {
+/**
+ * Records owner messages (canonical chat ref, message id) lead session `session` acked as awaiting a reply; one acked
+ * again keeps its first time and place in the list.
+ */
+export const recordAwaitingReply = (
+  stateDir: string, pairs: readonly { readonly ref: string; readonly id: number }[], at: number, session?: string,
+): void => {
   if (!pairs.length) return;
-  const entries = readAwaitingReply(stateDir);
-  const known = new Set(entries.map((e) => e.id));
+  const entries = new Map(readAwaitingReply(stateDir).map((e) => [e.id, e]));
   for (const { ref, id } of pairs) {
     const eventId = toodoChatEventId(id);
-    if (known.has(eventId)) continue;
-    known.add(eventId);
-    entries.push({ id: eventId, ref, at });
+    entries.set(eventId, { ...(entries.get(eventId) ?? { id: eventId, ref, at }), ...(session ? { session } : {}) });
   }
-  writeAwaitingReply(stateDir, entries);
+  writeAwaitingReply(stateDir, [...entries.values()]);
 };
 /** A reply posted at `ref` answers every acked message there; `ids` (message ids) are cleared wherever they were. */
 export const clearAwaitingReply = (stateDir: string, ref: string | undefined, ids: readonly number[] = []): void => {
@@ -297,7 +305,7 @@ export const unansweredOwnerMessages = (stateDir: string): string | undefined =>
   const message = (e: AwaitingReply): string => e.id.slice(e.id.indexOf(":") + 1);
   const [first] = entries;
   if (!first) return undefined;
-  return `owner message(s) ${entries.map((e) => `${e.ref} ${message(e)}`).join(", ")} acked but not answered; reply first with dori send --to ${first.ref} --text TEXT --handles ${message(first)}, or mark it handled with dori handled ${first.ref} ${message(first)} --reply ID|--task N`;
+  return `owner message(s) ${entries.map((e) => `${e.ref} ${message(e)}`).join(", ")} acked but not answered; answer it, or say which task the work goes to, with dori send --to ${first.ref} --text TEXT --handles ${message(first)}, or mark it handled with dori handled ${first.ref} ${message(first)} --reply ID|--task N`;
 };
 
 /**

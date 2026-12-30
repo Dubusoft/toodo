@@ -169,9 +169,10 @@ export const USAGE = `dori <command> [options]
                                        REF is toodo:channel/<id>, toodo:thread/<id> or toodo
   handled REF ID (--reply ID | --task ID)
                                        link the reply message or the Toodo task that handled an owner message
-  send [toodo] --to REF|alerts --text TEXT [--handles ID,...] [--file PATH ...] [--force]
+  send [toodo] --to REF|alerts --text TEXT [--handles ID,...] [--more] [--file PATH ...] [--force]
                                        post on the Toodo chat; --to alerts is its default room; --handles marks those owner
-                                       messages handled by this post; --file attaches a file (repeatable). Refused with
+                                       messages handled by this post; --more says another post at REF follows, so the owner's
+                                       messages there stay unanswered and the typing dots stay on; --file attaches a file (repeatable). Refused with
                                        SEND_STALE <n> (the unseen owner messages follow as UNREAD lines, exit 3) when REF got
                                        owner messages you have not taken, acked or been shown; merge them and resend.
                                        --force skips the check

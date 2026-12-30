@@ -823,9 +823,12 @@ export function Messages({
 }
 
 /** Whether the agent is writing in `place`: the chat's answer, then its chat-typing events
- * for that place. */
-export function useTyping(place: ChatPlace, initial: Timestamp | null | undefined): boolean {
-  const [until, setUntil] = useState<Timestamp | null>(null);
+ * for that place. While it writes, this is the number of the stretch of typing, which grows each time the
+ * typing stops, so typing that stopped and started again between two renders still shows as a new stretch. */
+export function useTyping(place: ChatPlace, initial: Timestamp | null | undefined): number | null {
+  const [{ until, stretch }, setTyping] = useState<{ until: Timestamp | null; stretch: number }>({ until: null, stretch: 0 });
+  const setUntil = (until: Timestamp | null) =>
+    setTyping(({ stretch }) => ({ until, stretch: until === null ? stretch + 1 : stretch }));
   useEffect(() => setUntil(initial ?? null), [initial]);
   useEffect(() => {
     const listening = events.chatTyping.listen((event) => {
@@ -841,7 +844,7 @@ export function useTyping(place: ChatPlace, initial: Timestamp | null | undefine
     const timer = setTimeout(() => setNow(Date.now() / 1000), wait);
     return () => clearTimeout(timer);
   }, [until]);
-  return until !== null && until > Math.max(now, Date.now() / 1000);
+  return until !== null && until > Math.max(now, Date.now() / 1000) ? stretch : null;
 }
 
 /** What the agent is doing, the same in every place: the chat's answer, then its chat-activity events. */
@@ -867,19 +870,23 @@ const GROW_MS = 260;
 /**
  * The typing dots and the reply they turn into. The server stops the agent's typing as the agent posts, a
  * moment before the reply loads, so the dots stay until the next agent message comes, or for REPLY_WAIT_MS
- * when the agent stopped without writing. That message is the reply, shown in the dots' place. Typing still
- * on when the reply came belongs to it, so the dots come back only once typing stops and starts again.
+ * when the agent stopped without writing. That message is the reply, shown in the dots' place. The stretch of
+ * typing the dots began with (`useTyping`) belongs to it, so the dots come back only once typing stops and starts
+ * again: at once when it already did while the reply loaded, as for an answer that goes on in another message.
  */
-export function useTypingReply(typing: boolean, newestAgent: number | undefined) {
-  const [dots, setDots] = useState<{ before: number | undefined; stopped: boolean } | null>(null);
-  const [reply, setReply] = useState<{ id: number; typing: boolean } | null>(null);
+export function useTypingReply(typing: number | null, newestAgent: number | undefined) {
+  const [dots, setDots] = useState<{ before: number | undefined; typing: number; stopped: boolean } | null>(null);
+  const [reply, setReply] = useState<{ id: number; typing: number | null } | null>(null);
+  const stopped = typing === null;
   if (dots !== null && newestAgent !== undefined && newestAgent !== dots.before) {
     setDots(null);
-    setReply({ id: newestAgent, typing });
-  } else if (reply?.typing && !typing) {
-    setReply({ ...reply, typing: false });
-  } else if (dots === null ? typing && !reply?.typing : dots.stopped === typing) {
-    setDots({ before: dots?.before ?? newestAgent, stopped: !typing });
+    setReply({ id: newestAgent, typing: dots.typing });
+  } else if (reply !== null && reply.typing !== null && stopped) {
+    setReply({ ...reply, typing: null });
+  } else if (dots !== null) {
+    if (dots.stopped !== stopped) setDots({ ...dots, stopped });
+  } else if (typing !== null && typing !== reply?.typing) {
+    setDots({ before: newestAgent, typing, stopped: false });
   }
   useEffect(() => {
     if (!dots?.stopped) return;

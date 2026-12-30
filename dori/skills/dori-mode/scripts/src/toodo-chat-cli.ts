@@ -45,7 +45,7 @@ export const ackOwnerMessages = async (
   await chat.ack(pairs.map((p) => p.id));
   recordSeen(flow.config.stateDir, pairs.map((p) => toodoChatEventId(p.id)));
   recordAcked(flow.config.stateDir, pairs.map((p) => toodoChatEventId(p.id)), flow.clock.now());
-  recordAwaitingReply(flow.config.stateDir, pairs.map((p) => ({ ref: toodoRef(parseToodoRef(p.ref)), id: p.id })), flow.clock.now());
+  recordAwaitingReply(flow.config.stateDir, pairs.map((p) => ({ ref: toodoRef(parseToodoRef(p.ref)), id: p.id })), flow.clock.now(), process.env.PI_SESSION_ID);
   try {
     for (const place of places.values()) await chat.typing(place, true);
   } catch { console.error("ACK_TYPING_FAILED toodo: the typing dots could not be set; the messages are acked"); }
@@ -53,12 +53,27 @@ export const ackOwnerMessages = async (
 };
 
 /**
+ * Settles what awaits a reply at `place` once a post there is out. The answer's last post clears it. One with `more` to
+ * follow leaves it awaiting and shows the typing dots again, which the server stopped for the post.
+ */
+const settleAwaiting = async (flow: FlowDeps, chat: ToodoChat, place: ToodoPlace, answered: readonly number[], more: boolean): Promise<void> => {
+  if (!more) {
+    clearAwaitingReply(flow.config.stateDir, toodoRef(place), answered);
+    return;
+  }
+  try { await chat.typing(place, true); }
+  catch { console.error("SEND_TYPING_FAILED toodo: the typing dots could not be set; the message is posted, so do not send it again"); }
+};
+
+/**
  * `dori send|ack|handled|typing` on the Toodo chat, through toodo-server's MCP chat tools with the `mcp-token`:
- *   send toodo --to REF --text TEXT [--handles ID,...] [--file PATH ...] [--force]
+ *   send toodo --to REF --text TEXT [--handles ID,...] [--more] [--file PATH ...] [--force]
  *                                                        Dori's message at REF with the files attached (up to 10; then
  *                                                        --text may be left out); it marks the listed messages handled.
  *                                                        Refused with SEND_STALE (exit 3) while REF holds owner
  *                                                        messages the lead has not seen; --force skips that check.
+ *                                                        --more: another post at REF follows, so the owner's
+ *                                                        messages there stay unanswered and the typing dots stay on.
  *                                                        With --handles, warns SEND_TOODO_UNREAD (stderr, still
  *                                                        posted) when a reply naming a task (#N) went out and the
  *                                                        lead session read no Toodo task since those messages
@@ -72,7 +87,8 @@ export const ackOwnerMessages = async (
  *                                                        A text or file that holds a secret is refused (SEND_REFUSED)
  *   ack REF ID [REF ID ...]                              read receipts on the owner's messages, and the typing dots on
  *                                                        at each REF; until a send at REF (or handled) answers them,
- *                                                        launch is refused
+ *                                                        launch is refused and the supervisor keeps the dots on
+ *                                                        while the lead works
  *   handled REF ID (--reply ID | --task ID)              the owner's message handled by Dori's reply or a task
  *   typing REF [--off]                                   the typing dots at REF, where the reply goes
  * REF is `toodo:channel/<id>`, `toodo:thread/<id>` or `toodo` (the default room), as INBOUND lines name it.
@@ -91,12 +107,13 @@ export const toodoChatMain = async (
       // A lead session that has not confirmed reading the current skill posts nothing (SKILL_UNREAD, exit 3).
       const { requireSkillRead } = await import("./read-receipts.ts");
       requireSkillRead(flow.config.stateDir, die);
-      const usage = "usage: dori send [toodo] --to REF --text TEXT [--handles ID,...] [--file PATH ...]";
+      const usage = "usage: dori send [toodo] --to REF --text TEXT [--handles ID,...] [--more] [--file PATH ...]";
       const place = parseToodoRef(d.opt("to") ?? "toodo");
       const handles = d.opt("handles");
       const answered = handles === undefined ? [] : ids(handles.split(",").map((v) => v.trim()), die, "--handles takes Toodo message ids separated by commas");
       // --file repeats, which the shared flags (one --file for decision) do not read: take every one from the arguments.
-      const own = parseArgs({ args: [...rest], allowPositionals: true, strict: false, options: { file: { type: "string", multiple: true }, force: { type: "boolean" } } }).values;
+      const own = parseArgs({ args: [...rest], allowPositionals: true, strict: false, options: { file: { type: "string", multiple: true }, force: { type: "boolean" }, more: { type: "boolean" } } }).values;
+      const more = own.more === true;
       const paths = own.file;
       const files = (Array.isArray(paths) ? paths : []).map((p) => (typeof p === "string" ? p.trim() : ""));
       if (files.some((p) => !p)) die("--file takes a file path");
@@ -126,7 +143,7 @@ export const toodoChatMain = async (
             throw new Error(`${e instanceof Error ? e.message : String(e)}; retry the exact original text and files: ${answerCommand(q)}`, { cause: e });
           }
           if (!sent) return die(`question ${q.message_id}: keyed reply is unavailable; restore effect_key, then repeat the exact original text and files: ${answerCommand(q)}`);
-          clearAwaitingReply(flow.config.stateDir, toodoRef(place), answered);
+          await settleAwaiting(flow, chat, place, answered, more);
           notePromise(flow, text, toodoRef(sent.place), sent.id);
           console.log(`SENT toodo:${sent.id} ${toodoRef(sent.place)}${sent.attachments.length ? ` files=${sent.attachments.join(",")}` : ""}${sent.replayed ? " replayed" : ""}`);
           return 0;
@@ -176,7 +193,7 @@ export const toodoChatMain = async (
       }
       warnTone(text);
       const sent = await chat.reply(place, text, answered, attachments);
-      clearAwaitingReply(flow.config.stateDir, toodoRef(place), answered);
+      await settleAwaiting(flow, chat, place, answered, more);
       notePromise(flow, text, toodoRef(sent.place), sent.id);
       console.log(`SENT toodo:${sent.id} ${toodoRef(sent.place)}${attachments.length ? ` files=${sent.attachments.map((a) => a.id).join(",")}` : ""}`);
       if (unread) console.error(unread);

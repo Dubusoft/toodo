@@ -609,6 +609,39 @@ describe("Chat", () => {
     expect(screen.queryByText("Typing")).not.toBeInTheDocument();
   });
 
+  it("shows the typing dots again under a reply when the agent goes on writing before it loads", async () => {
+    let announce: (event: { payload: ChatTyping }) => void = () => {};
+    mockedEvents.chatTyping.listen.mockImplementation(async (handler) => {
+      announce = handler as typeof announce;
+      return () => {};
+    });
+    serve([message(1, "user", "Hello")]);
+    const queryClient = renderChat();
+    fireEvent.click(await screen.findByRole("button", { name: "Open chat" }));
+    expect(await screen.findByText("Hello")).toBeInTheDocument();
+    const place = { channel: 1 };
+    const until = Math.floor(Date.now() / 1000) + 30;
+
+    act(() => announce({ payload: { place, until } }));
+    expect(await screen.findByText("Typing")).toBeInTheDocument();
+    // The first part's post stops the typing and the agent starts it again, both before one render.
+    act(() => {
+      announce({ payload: { place, until: null } });
+      announce({ payload: { place, until } });
+    });
+    serve([message(1, "user", "Hello"), message(2, "agent", "First part")]);
+    await act(() => queryClient.invalidateQueries());
+    expect(await screen.findByText("First part")).toBeInTheDocument();
+    expect(screen.getByText("Typing")).toBeInTheDocument();
+
+    // The last part ends it.
+    act(() => announce({ payload: { place, until: null } }));
+    serve([message(1, "user", "Hello"), message(2, "agent", "First part"), message(3, "agent", "Last part")]);
+    await act(() => queryClient.invalidateQueries());
+    expect(await screen.findByText("Last part")).toBeInTheDocument();
+    expect(screen.queryByText("Typing")).not.toBeInTheDocument();
+  });
+
   it("shows only the server bubble when a message arrives before its send request finishes", async () => {
     const saved = (clientId: string): ChatMessage => ({ ...message(2, "user", "Thanks"), clientId });
     serve([message(1, "user", "Thanks")]);
