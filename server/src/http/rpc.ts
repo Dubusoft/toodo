@@ -89,10 +89,6 @@ function laneDef<N extends Name>(
   };
 }
 
-/** Commands outside the shared API that older versions of Dori and the web app still call, on
- * every lane launch and workspace screen: each answers an empty list, whatever its arguments. */
-const EMPTY_LIST_COMMANDS: ReadonlySet<string> = new Set(["list_guidelines", "list_effective_guidelines"]);
-
 /** The commands a read-only device may run: they only read. `mcp_server_info` is left out
  * because it shows the MCP token, which can change data. */
 export const READ_COMMANDS: ReadonlySet<string> = new Set([
@@ -113,7 +109,6 @@ export const READ_COMMANDS: ReadonlySet<string> = new Set([
   "get_task_document",
   "review_period",
   "list_archive",
-  ...EMPTY_LIST_COMMANDS,
   "review_report",
   "get_review_summary",
   "get_review_time_zone",
@@ -536,7 +531,6 @@ export function badArguments(message: string): Response {
 
 /** Runs `command` with the JSON `args`, answering with its result or its error. */
 async function dispatch(s: Services, lanes: LaneBridge | null, command: string, args: unknown): Promise<Response> {
-  if (EMPTY_LIST_COMMANDS.has(command)) return json(200, []);
   const entry = COMMANDS.get(command);
   if (entry === undefined) {
     return json(

@@ -1310,8 +1310,6 @@ Settings > Account & devices shows them under GitHub, with the button that insta
   `unknownCommand` and malformed arguments `400` with code `invalidArguments`. A command
   that panics is `500` with code `commandPanicked`; the panic text goes only to the
   server log.
-  `list_guidelines` and `list_effective_guidelines` answer an empty list, for older Dori and app versions that
-  still call them.
 - `GET /api/events`: server-sent events `tasks-changed`, `workspaces-changed`,
   `task-status-changed`, `task-ready`, `chat-changed`,
   `chat-typing`, `app-language-changed`, and `review-summary-changed`

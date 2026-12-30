@@ -24,12 +24,9 @@ describe("commands", () => {
   });
 
   test("read commands are served and leave out the MCP token", () => {
-    // The two outside the bindings answer older clients with an empty list.
-    expect([...READ_COMMANDS].filter((command) => !COMMANDS.has(command))).toEqual(["list_guidelines", "list_effective_guidelines"]);
+    expect([...READ_COMMANDS].filter((command) => !COMMANDS.has(command))).toEqual([]);
     expect(READ_COMMANDS.has("mcp_server_info")).toBe(false);
     expect(changesData("list_tasks")).toBe(false);
-    expect(changesData("list_guidelines")).toBe(false);
-    expect(changesData("list_effective_guidelines")).toBe(false);
     expect(changesData("mcp_server_info")).toBe(false);
     expect(changesData("get_backup_status")).toBe(false);
     expect(changesData("create_task")).toBe(true);
@@ -59,25 +56,6 @@ describe("arguments", () => {
       code: "invalidArguments",
       message: "invalid arguments: missing field `taskId`; reload the web app so that it matches the server's version",
     });
-  });
-
-  test("older clients that list guidelines get an empty list, whatever the table holds", async () => {
-    const workspace = (await rpc("create_workspace", { workspace: { name: "guides", description: null, repository: null } })).body;
-    server.services.storage.db.run(
-      `INSERT INTO workspace_guidelines (workspace_id, kind, body, created_at, updated_at) VALUES
-         (?1, 'memory', 'Local', 1, 1), (NULL, 'rule', 'Global', 2, 2)`,
-      [workspace.id],
-    );
-    for (const [command, args] of [
-      ["list_guidelines", { workspaceId: workspace.id }],
-      ["list_effective_guidelines", { workspaceId: workspace.id }],
-      ["list_effective_guidelines", { workspaceId: null }],
-    ] as const) {
-      const answer = await rpc(command, args);
-      expect([answer.status, answer.body]).toEqual([200, []]);
-    }
-    const add = await rpc("add_guideline", { guideline: { workspaceId: workspace.id, kind: "memory", body: "New" } });
-    expect([add.status, add.body.code]).toEqual([404, "unknownCommand"]);
   });
 
   test("arguments of the wrong type are refused as serde words it", async () => {
