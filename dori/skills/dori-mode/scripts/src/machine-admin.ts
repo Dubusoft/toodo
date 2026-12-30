@@ -1,8 +1,7 @@
 // Settings > Agent in the supervisor Worker (src/lib/machines.ts): the host relays each request of the
 // Toodo web app here, so every command runs on this thread and none on the core's. It lists the server host and the
-// runners the hub knows with hc's and omo's versions, reads and edits a runner's runner-config.json (the local one, or
-// a worker's over ssh; the runner's own file watch applies a saved change without a restart), reads and sets omo's
-// per-category models in a machine's ~/.omo/omo.jsonc (omo-config.ts: on the host itself, through a connected runner
+// runners the hub knows with hc's and omo's versions, reads and sets omo's per-category models in a machine's
+// ~/.omo/omo.jsonc (omo-config.ts: on the host itself, through a connected runner
 // that does it on its host with `q.omo.config` and `omo.config.set`, else over ssh), and runs the jobs that
 // install or update hc and omo (tool-jobs.ts) and sign in the providers omo lists (provider-login.ts), publishing
 // each job's state as it changes: on the host itself, and on a runner's machine through that runner (`tool.job`, whose
@@ -16,12 +15,10 @@ import { join } from "node:path";
 
 import {
   type EnrollStatus, HOST_MACHINE, MACHINE_JOB_LOG_LIMIT, type MachineAccount, type MachineGit, type MachineJob, type MachineJobsUnavailable, type MachineProvider, type MachineReply,
-  type MachineRequest, type MachineRow, type MachineTool, type OmoModelsView, type ProviderAuthType, type RunnerConfigView,
+  type MachineRequest, type MachineRow, type MachineTool, type OmoModelsView, type ProviderAuthType,
 } from "../../../../../src/lib/machines.ts";
-import type { DoriConfigEntry, DoriModelList } from "../../../../../src/lib/dori-config.ts";
-import { ConfigKeyError, formatValue, type Json, parseValue, RUNNER_CONFIG_KEYS } from "./config-keys.ts";
+import type { DoriModelList } from "../../../../../src/lib/dori-config.ts";
 import { type LaneOps, LaneOpsError } from "./lane-ops.ts";
-import { redactSecrets } from "./redact.ts";
 import type { Lane } from "./registry.ts";
 import { checkMachineName, readMachineNames, writeMachineName } from "./machine-names.ts";
 import { localOmoConfigIO, type OmoConfigIO, type OmoConfigView, readOmoView, remoteOmoConfigIO, sshCommandRunner, writeCategoryModel } from "./omo-config.ts";
@@ -32,7 +29,6 @@ import { SupervisorAuth } from "./runner/auth.ts";
 import { readRunnerLinks, removeRunnerEndpoint } from "./runner/endpoints.ts";
 import { forgetRunner, readRunnerRows } from "./runner/hub.ts";
 import { buildBundle } from "./runner/install.ts";
-import { PLACEMENT_ONLY_KEYS } from "./runner/local-policy.ts";
 import { labelFromHost, parseInstallTarget, removeRunnerMachine } from "./runner/machines.ts";
 import { bootstrapScript, EnrollRefused, PasteEnrollments } from "./runner/paste-enroll.ts";
 import { installProblem, precheckRunner } from "./runner/precheck.ts";
@@ -40,20 +36,10 @@ import { LABEL_PATTERN } from "./runner/protocol.ts";
 import {
   checkProviderJob, providerCommand, type ProviderJobKind, type ProviderJobTarget, type ProviderLoginHandle, readProviderAccounts, startProviderJob,
 } from "./provider-login.ts";
-import { localRunnerConfigIO, remoteRunnerConfigIO, type RunnerConfigIO, runRunnerSetup } from "./runner/runner-setup.ts";
-import { defaultsPrompter } from "./setup-cli.ts";
 import { queueRunnerAdmin } from "./runner/serve.ts";
 import { runnerLaneCount, runnerViews } from "./status.ts";
 import { envRunner, installCommand, jobLog, runStreamedJob, type ToolJobKind, withLocalBin } from "./tool-jobs.ts";
 import { gitTools, toolVersions, type ToolVersions } from "./tool-versions.ts";
-
-/**
- * The runner-config keys the web app may change: only those that declare placement. Every other key either runs a
- * command (agents, sandboxCheck, hostCommands), moves the sandbox boundary (allowedRoots, sandbox, grants, jobs) or
- * kills processes (heavyKill), so it is changed on that machine; and on the host a file holding any other key replaces
- * the policy the local runner derives from config.json (runner/local-policy.ts).
- */
-const EDITABLE_RUNNER_KEYS: ReadonlySet<string> = new Set(PLACEMENT_ONLY_KEYS);
 
 /** `dori runner install`: bundling, then up to three ssh passes of INSTALL_TIMEOUT_MS (Windows: longer) each. */
 const RUNNER_INSTALL_TIMEOUT_MS = 30 * 60_000;
@@ -70,12 +56,11 @@ const FOLLOW_GIVE_UP_MS = 2 * 60_000;
 type MachineAdminDeps = {
   readonly stateDir: string;
   readonly guardMachines: Readonly<Record<string, string>>;
-  readonly runnerDir: string;
   readonly home: string;
   /** The environment the jobs and version reads run in; ~/.local/bin, where hc and omo install, is put on its PATH. */
   readonly env: Readonly<Record<string, string | undefined>>;
   /**
-   * Runs the ssh commands that read and write a worker's runner-config.json and pre-check a new one, and the host's git
+   * Runs the ssh commands that read and write a worker's omo.jsonc and pre-check a new one, and the host's git
    * and gh sign-in checks, whose own variables (no prompt) `#run` would drop.
    */
   readonly run: Runner;
@@ -142,8 +127,6 @@ export class MachineAdmin {
     try {
       switch (request.op) {
         case "list": return { ok: true, machines: await this.#machines(), jobs: this.jobs() };
-        case "config": return { ok: true, config: await this.#config(request.machine) };
-        case "config-set": return { ok: true, config: await this.#configSet(request.machine, request.key, request.value) };
         case "omo-models": return { ok: true, omo: await this.#omoModels(request.machine) };
         case "omo-model-set": return { ok: true, omo: await this.#omoModelSet(request.machine, request.category, request.model, request.reasoning) };
         case "install": return { ok: true, job: await this.#install(request.machine, request.tool) };
@@ -254,15 +237,9 @@ export class MachineAdmin {
       }
       return {
         label: view.label, name: names[view.label] ?? null, state: view.state, version: view.version ?? null, os, tools, toolsError, git, jobsUnavailable, accounts,
-        config: host || ssh.has(view.label), omo: host || omoConfig || ssh.has(view.label),
+        omo: host || omoConfig || ssh.has(view.label),
       };
     }));
-  }
-
-  /** Runner `label`'s ssh target and shell; `refusal` says what is changed on that machine instead when it has none. */
-  async #reach(label: string, refusal: string): Promise<{ readonly machine: GuardMachine; readonly kind: MachineKind }> {
-    if (!this.#sshTargets().some((m) => m.label === label)) throw new Error(`the host has no ssh target for ${label}, so ${refusal}`);
-    return this.#sshReach(label);
   }
 
   /** The runners the host reaches over ssh (config guardMachines and the machines `dori runner install` saved). */
@@ -276,12 +253,6 @@ export class MachineAdmin {
     const kind = await machineKind(this.#deps.run, machine);
     if (!kind.ok) throw new Error(`${label} cannot be reached over ssh: ${kind.detail}`);
     return { machine, kind: kind.kind };
-  }
-
-  async #io(label: string): Promise<RunnerConfigIO> {
-    if (label === HOST_MACHINE) return localRunnerConfigIO(this.#deps.runnerDir);
-    const { machine, kind } = await this.#reach(label, "its runner-config.json is changed on that machine (dori runner setup)");
-    return remoteRunnerConfigIO(this.#deps.run, machine, kind);
   }
 
   /**
@@ -354,54 +325,6 @@ export class MachineAdmin {
     }
     await writeCategoryModel(reach.io, category, model, reasoning);
     return { machine: label, ...(await readOmoView(reach.io, this.#listModels(label, reach.omo))) };
-  }
-
-  async #view(label: string, io: RunnerConfigIO): Promise<RunnerConfigView> {
-    const text = await io.read();
-    let raw: Json = {};
-    if (text !== undefined) {
-      const parsed: unknown = JSON.parse(text);
-      if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) throw new Error(`${io.where} is not a JSON object`);
-      raw = parsed as Json;
-    }
-    const entries = RUNNER_CONFIG_KEYS.map((spec): DoriConfigEntry => {
-      const value = formatValue(spec, raw[spec.key]);
-      // A value that looks like a credential is never shown, whatever key holds it.
-      const redacted = redactSecrets(value);
-      const access = redacted !== value ? "masked" : EDITABLE_RUNNER_KEYS.has(spec.key) ? "edit" : "readOnly";
-      return {
-        key: spec.key, kind: spec.kind, describe: spec.describe, values: spec.values ?? null, required: spec.required,
-        value: redacted, access, restart: false,
-      };
-    });
-    return { machine: label, where: io.where, present: text !== undefined, entries };
-  }
-
-  async #config(label: string): Promise<RunnerConfigView> {
-    return this.#view(label, await this.#io(label));
-  }
-
-  async #configSet(label: string, key: string, value: string): Promise<RunnerConfigView> {
-    const spec = RUNNER_CONFIG_KEYS.find((s) => s.key === key);
-    if (spec === undefined) throw new Error(`${key} is not a runner-config key`);
-    if (!EDITABLE_RUNNER_KEYS.has(key)) throw new Error(`${key} is changed only on that machine (dori runner setup)`);
-    let patch: Json = {};
-    const unset: string[] = [];
-    if (value.trim() === "") unset.push(key);
-    else {
-      try { patch = { [key]: parseValue(spec, value) }; } catch (e) {
-        if (e instanceof ConfigKeyError) throw new Error(e.message);
-        throw e;
-      }
-    }
-    const io = await this.#io(label);
-    const lines: string[] = [];
-    const code = await runRunnerSetup({
-      io, prompt: defaultsPrompter, interactive: false, log: (line) => { lines.push(line); }, mode: "new",
-      seenPath: join(this.#deps.stateDir, "runner-setup-keys", `${label}.json`),
-    }, { patch, unset });
-    if (code === 1) throw new Error(lines.find((l) => l.startsWith("RUNNER_SETUP_FAILED")) ?? lines.at(-1) ?? "runner setup failed");
-    return this.#view(label, io);
   }
 
   #runningFor(machine: string, tool: MachineTool): Running | undefined {

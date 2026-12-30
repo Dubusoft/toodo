@@ -1419,7 +1419,7 @@ Settings > Account & devices shows them under GitHub, with the button that insta
   request; `review-summary-changed` announces both. A body or query that names no period, or an unknown workspace, is
   `400`, as is an order the supervisor refuses; `503` when no supervisor runs beside the server or it does not answer
   within 10 seconds. An order that was not taken leaves no new request. A read-only device may read but not ask.
-- `GET /api/machines`, `GET /api/machines/{label}/config`, `POST /api/machines` and
+- `GET /api/machines`, `POST /api/machines` and
   `GET /api/machines/jobs`: Settings > Agent's work computers (typed in `src/lib/machines.ts`).
   `GET /api/machines` answers `{ "ok": true, "machines": [...], "jobs": [...] }`: the server
   host (runner `local`) and every runner the supervisor knows, each with its state, runner
@@ -1440,11 +1440,8 @@ Settings > Account & devices shows them under GitHub, with the button that insta
   a sign-in that expired and could not be refreshed, or one the provider rejected), whether one
   more account can be added (`canAdd`; absent while its accounts are not known and from a runner
   that cannot add one), and `blocked` when it cannot be signed in from the web
-  app; `null` when omo cannot be asked or the runner predates it), and the latest jobs. `GET .../config` answers a runner's
-  `runner-config.json` as config entries: the host's own file, or a worker's over ssh when the
-  host has its target. `POST` takes one request: `config-set` of a key (only the placement keys
-  `workspaces`, `detectWorkspaces`, `reposRoot` and `worktreeRoot`; every other key runs a
-  command or moves the sandbox and is changed on that machine), `install` of `hc` or `omo` on
+  app; `null` when omo cannot be asked or the runner predates it), and the latest jobs.
+  `POST` takes one request: `install` of `hc` or `omo` on
   a `machine` (an update when it is installed), `login` of an omo `provider` id with its
   `authType` on a `machine` (with `account`, that account alone again; with `add: true`, never
   beside `account`, one more account, leaving the others as they are), `account-remove` of one

@@ -9,11 +9,11 @@ const TOKEN_KEY = "toodo-server-token";
 
 const host: MachineRow = {
   label: "local", name: null, state: "connected", version: "137aa4c", os: "linux", tools: { hc: "0.1.22", omo: null }, toolsError: null, git: { git: "2.47.1", gh: "2.63.0", ghAuth: true, pushAuth: true }, jobsUnavailable: null,
-  accounts: null, config: true, omo: true,
+  accounts: null, omo: true,
 };
 const mini: MachineRow = {
   label: "mac-mini", name: null, state: "connected", version: "1e37e35", os: "darwin", tools: null,
-  toolsError: "the runner does not report tool versions yet; update it (dori update)", git: null, jobsUnavailable: null, accounts: null, config: false, omo: false,
+  toolsError: "the runner does not report tool versions yet; update it (dori update)", git: null, jobsUnavailable: null, accounts: null, omo: false,
 };
 /** A connected runner on `os` with hc alone, and git and gh as `git` says. */
 const runner = (label: string, os: string, git: MachineGit): MachineRow => ({ ...mini, label, os, tools: { hc: "0.1.22", omo: null }, toolsError: null, git });
@@ -178,8 +178,6 @@ describe("MachinesPanel", () => {
     expect(within(details).getByText("runner 137aa4c")).toBeInTheDocument();
     const runner = screen.getByRole("listitem", { name: "Work computer mac-mini" });
     expect(within(runner).getByText(/the runner does not report tool versions yet/)).toBeInTheDocument();
-    // A runner's settings are under Settings > Agent > Details, not on its card.
-    expect(within(runner).queryByText("This runner's settings are changed on that machine, with dori runner setup.")).not.toBeInTheDocument();
     expect(within(runner).queryByRole("button", { name: "Update Work tool" })).not.toBeInTheDocument();
 
     fireEvent.click(within(details).getByRole("button", { name: "Update Work tool" }));

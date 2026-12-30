@@ -86,7 +86,7 @@ describe("DoriPanel", () => {
     expect(details).not.toHaveAttribute("open");
     expect(await within(details).findByRole("heading", { name: "Agent config file" })).toBeInTheDocument();
     const headings = within(section).getAllByRole("heading", { level: 4 }).map((heading) => heading.textContent);
-    expect(headings).toEqual(["Status", "Work computers", "Routines", "Work secret keys", "Add a secret key", "Agent config file", "Runner settings"]);
+    expect(headings).toEqual(["Status", "Work computers", "Routines", "Work secret keys", "Add a secret key", "Agent config file"]);
   });
 
   it("says plainly that Dori is off instead of checking on it, and how to turn it on", async () => {

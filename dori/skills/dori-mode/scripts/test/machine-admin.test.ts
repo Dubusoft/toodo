@@ -112,8 +112,6 @@ const world = (omo: {
     "  esac ;;",
     "esac",
   ].join("\n"));
-  const runnerDir = join(root, "runner");
-  mkdirSync(runnerDir);
   const published: MachineJob[] = [];
   const waiters: { readonly match: (job: MachineJob) => boolean; readonly resolve: (job: MachineJob) => void }[] = [];
   const rpcLog = join(root, "rpc.log");
@@ -145,7 +143,7 @@ const world = (omo: {
     return { code: 1, out: "", err: "omo: not found" };
   };
   const admin = new MachineAdmin({
-    stateDir, guardMachines: omo.ssh ?? {}, runnerDir, home: root, env,
+    stateDir, guardMachines: omo.ssh ?? {}, home: root, env,
     run: sshRun, now: () => Date.now(), agentCommand: [],
     runners: {
       observeMachine: async (machine) => ({
@@ -188,7 +186,7 @@ const world = (omo: {
     waiters.push({ match: (job) => job.id === id && match(job), resolve: (job) => { clearTimeout(timer); resolve(job); } });
   });
   const answers = (): string => { try { return readFileSync(rpcLog, "utf8"); } catch { return ""; } };
-  return { admin, runnerDir, root, runnerHome, ssh, next, answers };
+  return { admin, root, runnerHome, ssh, next, answers };
 };
 
 const ok = <T extends MachineReply>(reply: T): Extract<T, { ok: true }> => {
@@ -264,12 +262,12 @@ test("names a machine without touching its label, refuses a name another machine
   }
 });
 
-test("lists the server host with hc's, omo's, git's and gh's versions, its GitHub sign-ins, the providers omo signs in there and its runner settings", async () => {
+test("lists the server host with hc's, omo's, git's and gh's versions, its GitHub sign-ins and the providers omo signs in there", async () => {
   const { admin } = world();
   const { machines, jobs } = ok(await admin.handle({ op: "list" }));
   expect(jobs).toEqual([]);
   expect(machines).toHaveLength(1);
-  expect(machines[0]).toMatchObject({ label: "local", tools: { hc: "0.1.22", omo: "5.1.84" }, toolsError: null, config: true, omo: true });
+  expect(machines[0]).toMatchObject({ label: "local", tools: { hc: "0.1.22", omo: "5.1.84" }, toolsError: null, omo: true });
   expect(machines[0]?.git).toEqual({ git: "2.39.5", gh: "2.63.0", ghAuth: false, pushAuth: true });
   const none = { configured: false, source: null, envName: null, accounts: null, blocked: null };
   const held = { displayName: null, email: null, plan: null, state: "ready", environment: false } as const;
@@ -300,29 +298,6 @@ test("a Windows runner starts a tool job instead of refusing it", async () => {
   const jobs = new RunnerToolJobs({ env: { PATH: `:${join(root, "bin")}:/usr/bin:/bin` }, home: root, platform: "win32" });
   expect(await jobs.start({ job: "j1", tool: "omo", kind: "install" })).toEqual({ detail: "started omo update", result: { command: "omo update" } });
   jobs.cancel("j1");
-});
-
-test("edits only the placement keys of the host's runner-config.json, and refuses the rest unwritten", async () => {
-  const { admin, runnerDir, root } = world();
-  const before = ok(await admin.handle({ op: "config", machine: "local" })).config;
-  expect(before.present).toBe(false);
-  expect(before.entries.find((e) => e.key === "reposRoot")?.access).toBe("edit");
-  expect(before.entries.find((e) => e.key === "agents")?.access).toBe("readOnly");
-  expect(before.entries.find((e) => e.key === "guard")?.access).toBe("readOnly");
-
-  const repos = join(root, "repos");
-  const after = ok(await admin.handle({ op: "config-set", machine: "local", key: "reposRoot", value: repos })).config;
-  expect(after.present).toBe(true);
-  expect(after.entries.find((e) => e.key === "reposRoot")?.value).toBe(repos);
-  expect(JSON.parse(readFileSync(join(runnerDir, "runner-config.json"), "utf8"))).toEqual({ reposRoot: repos });
-
-  for (const [key, value] of [["agents", '{"default":["sh"]}'], ["guard", '{"panesMax":2}'], ["allowedRoots", "/"], ["nope", "x"]] as const) {
-    const refused = await admin.handle({ op: "config-set", machine: "local", key, value });
-    expect(refused.ok).toBe(false);
-  }
-  expect(JSON.parse(readFileSync(join(runnerDir, "runner-config.json"), "utf8"))).toEqual({ reposRoot: repos });
-  const remote = await admin.handle({ op: "config", machine: "mac-mini" });
-  expect(remote).toEqual({ ok: false, error: "the host has no ssh target for mac-mini, so its runner-config.json is changed on that machine (dori runner setup)" });
 });
 
 test("updates an installed omo as a job whose output and new version are published", async () => {
@@ -541,7 +516,7 @@ test("edits a connected runner's omo category models through its runner, not ove
   writeFileSync(file, before);
 
   const row = ok(await admin.handle({ op: "list" })).machines.find((m) => m.label === "mac-mini");
-  expect(row).toMatchObject({ state: "connected", config: true, omo: true });
+  expect(row).toMatchObject({ state: "connected", omo: true });
   const read = ok(await admin.handle({ op: "omo-models", machine: "mac-mini" })).omo;
   expect(read).toMatchObject({ machine: "mac-mini", where: `mac-mini:${file}`, present: true, error: null, models: ["anthropic-subscription/claude-opus-5-5"] });
   expect(read.categories.find((c) => c.category === "quick")).toMatchObject({ model: "a/b", extraModels: 1 });
@@ -561,8 +536,8 @@ test("edits a connected runner's omo category models through its runner, not ove
 test("falls back to ssh for a runner too old to edit omo's models, and refuses one with no ssh target or no connection", async () => {
   const { admin, ssh } = world({ connected: { "mac-mini": "old", studio: "old" }, ssh: { studio: "u@studio-omo", attic: "u@attic-omo" } });
   const rows = ok(await admin.handle({ op: "list" })).machines;
-  expect(rows.find((m) => m.label === "mac-mini")).toMatchObject({ state: "connected", config: false, omo: false });
-  expect(rows.find((m) => m.label === "studio")).toMatchObject({ state: "connected", config: true, omo: true });
+  expect(rows.find((m) => m.label === "mac-mini")).toMatchObject({ state: "connected", omo: false });
+  expect(rows.find((m) => m.label === "studio")).toMatchObject({ state: "connected", omo: true });
 
   const studio = ok(await admin.handle({ op: "omo-models", machine: "studio" })).omo;
   expect(studio).toMatchObject({ machine: "studio", where: "studio:~/.omo/omo.jsonc", present: false, error: null, models: [] });
