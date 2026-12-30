@@ -86,7 +86,9 @@ const URGENT_KINDS = [
   // a close after a claim the lead already received (`LANE_CLOSED <key> closed seen-claim`) too: the lead's task cleanup
   // waits on the close itself, so it must not sit in the digest. Only a seen-claim close with no task left to finish
   // (`toodo=done`, `toodo=not-adopted` or `toodo=no-task`, below) is digest; a task it could not finish is TOODO_TASK_NOT_COMPLETED.
-  "LANE_CLOSED", "LANE_AUTO_CLOSED", "CI_MERGED", "TOODO_TASK_NOT_COMPLETED",
+  // A lane that stays open for its owner tells the same as LANE_FINISHED once its task is finished (done-finish.ts), and
+  // its later close is digest (`toodo=handed-over`).
+  "LANE_CLOSED", "LANE_FINISHED", "LANE_AUTO_CLOSED", "CI_MERGED", "TOODO_TASK_NOT_COMPLETED",
   // The automatic `dori update --dev` after a merge of dori's own repo failed (update.ts AutoUpdate); its success is digest.
   "AUTO_UPDATE_FAILED",
   // An autopilot lane's close settled its launch attempt: a failed one goes to the owner (never relaunched; the supervisor
@@ -161,6 +163,8 @@ const DIGEST_KINDS = [
   // A close after a claim the lead already took, whose Toodo task the supervisor completed (task-finish.ts), or
   // whose lane has no Toodo task: nothing is left for the lead.
   "LANE_CLOSED * closed seen-claim toodo=done", "LANE_CLOSED * closed seen-claim toodo=no-task", "TOODO_TASK_COMPLETED",
+  "LANE_FINISHED * finished seen-claim toodo=done", "LANE_FINISHED * finished seen-claim toodo=not-adopted",
+  "LANE_CLOSED * closed seen-claim toodo=handed-over",
   // The same for an autopilot lane that found nothing to change: its task concluded not adopted and read back.
   "LANE_CLOSED * closed seen-claim toodo=not-adopted", "TOODO_TASK_NOT_ADOPTED",
   // A clean done claim the supervisor settles itself (done-watch.ts settledAlone): it merges the PR, closes the lane

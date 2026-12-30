@@ -1,6 +1,6 @@
 /**
- * How a lane that continues a closed one for the owner (lane-continue.ts) ends. After its done claim it stays open for
- * a while for the owner's next message (heldUntil). When its last claim bound no pull request, its answer is the
+ * How long a claimed lane stays open for its owner's next message (heldUntil), and how a lane that continues a closed one
+ * for the owner (lane-continue.ts) ends. When its last claim bound no pull request, its answer is the
  * message it wrote in its conversation, where the owner reads it: its claim and close are not announced, and only an
  * answer that is not there reaches the lead, once, as LANE_ANSWER_MISSING. One that merged a pull request is announced
  * as any lane is, and the supervisor posts its result in its conversation (conversation-posts.ts).
@@ -14,7 +14,7 @@ import { finishClosedTask } from "./done-finish.ts";
 import type { FlowDeps } from "./done-flow.ts";
 import { laneReportFile } from "./lane-files.ts";
 import { errLine } from "./line-text.ts";
-import { type Lane, ownerDriven, statusOf } from "./registry.ts";
+import { awaitsOwner, handedOver, type Lane, statusOf, staysForOwner } from "./registry.ts";
 import { laneTranscript } from "./session-transcript.ts";
 import { resultNotPostedId, resultNotPostedLine } from "./task-finish.ts";
 import { doneRepos } from "./signals.ts";
@@ -35,13 +35,17 @@ const RESULT_WAIT_MS = 5 * 60_000;
 const LATE_MERGE_MS = 7 * 24 * 60 * 60_000;
 
 /**
- * Until when (epoch ms) claimed lane `lane` stays open for the owner's next message, counted from its done claim: only
- * a lane that continues a closed one does. It closes later when its pull request is still to merge then, and sooner
- * when its machine has no free slot, its terminal is gone, or its owner ends it.
+ * Until when (epoch ms) claimed lane `lane` stays open for the owner's next message, counted from its done claim
+ * (registry.ts staysForOwner). It closes later when its pull request is still to merge then, and sooner when a new lane
+ * needs its slot, its terminal is gone, or its owner ends it.
  */
 export const heldUntil = (deps: Pick<FlowDeps, "tunables">, lane: Lane): number | undefined =>
-  lane.continues !== undefined && lane.claim && statusOf(lane) === "done-claimed" && !ownerDriven(lane)
+  lane.claim && statusOf(lane) === "done-claimed" && staysForOwner(lane)
     ? Date.parse(lane.claim.at) + deps.tunables.continueHoldMin * 60_000 : undefined;
+
+/** When (epoch ms) open lane `lane`, whose work is done and which waits for its owner's next message, closes. */
+export const closesAt = (deps: Pick<FlowDeps, "tunables">, lane: Lane): number | undefined =>
+  awaitsOwner(lane) ? heldUntil(deps, lane) : undefined;
 
 const wordsOf = (text: string): Set<string> => new Set(text.toLowerCase().match(/[\p{L}\p{N}]{2,}/gu));
 
@@ -87,9 +91,9 @@ export const endContinuation = async (deps: Pick<FlowDeps, "config" | "ops">, la
   return true;
 };
 
-/** Whether `lane` closed on a pull request, whose result the supervisor posts in its conversation. */
+/** Whether `lane` closed on a pull request whose result the supervisor posts in its conversation, not on its task. */
 const endsInConversation = (lane: Lane): boolean =>
-  postsInConversation(lane) && statusOf(lane) === "closed" && !cancellationOf(lane) && Boolean(lane.claim?.pulls?.length);
+  postsInConversation(lane) && !handedOver(lane) && statusOf(lane) === "closed" && !cancellationOf(lane) && Boolean(lane.claim?.pulls?.length);
 
 /** Whether the result of `lane`, closed a moment ago, is still to come in its conversation. */
 export const resultPending = (stateDir: string, lane: Lane, now: number): boolean => {

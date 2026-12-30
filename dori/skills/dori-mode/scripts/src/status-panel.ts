@@ -255,6 +255,7 @@ export const collectPanel = async (
       ...(lane.workspace !== undefined ? { workspace: lane.workspace } : {}),
       ...(lane.takeover ? { takeover: true as const } : {}),
       ...(lane.modelStop ? { modelStop: lane.modelStop } : {}),
+      ...(lane.closesAt !== undefined ? { closesAt: lane.closesAt } : {}),
       ...(lane.omoSession ? { omoSession: lane.omoSession } : {}),
       screen,
       ...(asking ? { asking: true as const } : {}),

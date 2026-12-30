@@ -40,6 +40,11 @@ export type Claim = {
   readonly text?: string;
   /** The supervisor found the claim clean and settles it without the lead (done-watch.ts settledAlone). */
   readonly verified?: true;
+  /**
+   * Nothing is left to do on the claim (done-watch.ts): its pull requests merged and its result is handed over, so the
+   * lane only waits for its owner's next message until it closes (awaitsOwner).
+   */
+  readonly settled?: true;
 };
 /** Which claim a lane holds: its id, else its time (an older claim), null with none. */
 export const claimVersion = (claim: Pick<Claim, "at" | "id"> | undefined): string | null => claim?.id ?? claim?.at ?? null;
@@ -223,6 +228,11 @@ export type Lane = {
   /** The status a paused lane had before it was paused; `resume` restores it. */
   readonly pausedFrom?: LaneStatus;
   readonly receipt?: unknown;
+  /**
+   * The lane's task result was handed over while the lane stayed open for its owner (done-finish.ts finishOpenLane), on
+   * claim `claim` (claimVersion). From then on nothing the lane does changes that task.
+   */
+  readonly finished?: { readonly at: string; readonly claim: string | null };
   /** The runner (machine label) that owns this lane; every lane gets one at launch or adopt; there is no direct path, so a lane without it is only a record left by an old version. */
   readonly runner?: string;
   /** When the lane was bound to its runner (ms since epoch). */
@@ -243,6 +253,28 @@ export const shownTask = (lane: Pick<Lane, "task" | "continues" | "parentTask">)
 
 /** Driven by its owner, so no automatic input reaches it: a web-manual lane, or one the owner took over (ownerTakeover). */
 export const ownerDriven = (lane: Pick<Lane, "webManual" | "ownerTakeover">): boolean => lane.webManual === true || lane.ownerTakeover !== undefined;
+
+/**
+ * Whether the lane stays open for its owner's next message after its done claim (continuation-end.ts heldUntil): one run
+ * for a task of its own, or one that continues a closed lane.
+ */
+export const staysForOwner = (lane: Lane): boolean =>
+  !lane.review && lane.records === undefined && !ownerDriven(lane)
+  && (lane.continues !== undefined || (lane.task !== undefined && lane.parentTask === undefined));
+
+/**
+ * Whether what the lane does now is between it and its owner alone: it continues a closed lane, or its task's result is
+ * handed over. The owner's messages to it and its answers are no news for the lead.
+ */
+export const servesOwner = (lane: Pick<Lane, "continues" | "finished">): boolean => lane.continues !== undefined || lane.finished !== undefined;
+
+/** Whether the lane's task result was handed over on the claim it holds now, so that claim has nothing more to tell. */
+export const handedOver = (lane: Pick<Lane, "finished" | "claim">): boolean =>
+  lane.finished !== undefined && lane.finished.claim === claimVersion(lane.claim);
+
+/** Whether the lane has nothing left to do and only waits for its owner's next message: it gives up its slot to a new lane. */
+export const awaitsOwner = (lane: Lane): boolean =>
+  statusOf(lane) === "done-claimed" && lane.claim?.settled === true && staysForOwner(lane);
 
 /**
  * Whether the runner takes the owner's conversation texts and answers for a lane that refuses every other input: a

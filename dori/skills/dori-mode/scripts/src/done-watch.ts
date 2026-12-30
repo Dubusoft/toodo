@@ -2,7 +2,7 @@
  * Watching claimed lanes (done-flow.ts): the claim's preverify and auto report, its settlement, and the watcher
  * tick.
  */
-import { type Claim, claimVersion, type Lane, ownerDriven, statusOf, withStatus } from "./registry.ts";
+import { awaitsOwner, type Claim, claimVersion, type Lane, ownerDriven, servesOwner, statusOf, withStatus } from "./registry.ts";
 import { GitHubAuthError, type GitHubResult } from "./github-types.ts";
 import { iso } from "./run.ts";
 import { plan, settleOperation } from "./operations.ts";
@@ -14,8 +14,8 @@ import { openOwnerDecisions } from "./owner-decisions.ts";
 import { latestChecks, type RollupCheck } from "./check-rollup.ts";
 import type { FlowDeps, Emit } from "./done-flow.ts";
 import { EVENT_TEXT_MAX, eventText, machineClose, claimWaitsForLead, claimEventId, blockingWait, objectDone, unpushedIn } from "./done-claim.ts";
-import { closedEvent, CLOSE_ACTION, closeId, closeLane, noPrClose, resumeOperations, laneMeta, settleSkipped } from "./done-close.ts";
-import { showStalledClaim, pushClaimClose, finishClosedTask, finishSupervisorClose, laneMerges, mergeConfirmed } from "./done-finish.ts";
+import { closedEvent, CLOSE_ACTION, closeId, closeLane, noPrClose, type NoPrClose, resumeOperations, laneMeta, settleSkipped } from "./done-close.ts";
+import { showStalledClaim, pushClaimClose, finishClosedTask, finishOpenLane, finishSupervisorClose, laneMerges, mergeConfirmed } from "./done-finish.ts";
 import { heldUntil } from "./continuation-end.ts";
 import { postsInConversation } from "./conversation-posts.ts";
 import { precheckSlots } from "./launch-admission.ts";
@@ -137,12 +137,13 @@ const openAsks = (stateDir: string, lane: string): string[] => [
  * finisher, and the lane has a Toodo task or continues a closed one, never a review lane), the preverify snapshot is
  * clean, the claim bound a PR (a claim without one is the lead's to check), and the lane has no objection on record and
  * nothing open for the lead (openAsks). Anything else is an urgent LANE_DONE_CLAIMED. The owner's next message to a
- * lane that continues a closed one found nothing wrong with it, so it is no objection here, and such a lane is settled
- * alone only while its close waits for the merge (boundMergeWait); any other claim of it keeps the lead's window.
+ * lane that serves its owner alone (servesOwner) found nothing wrong with it, so it is no objection here, and such a lane
+ * is settled alone only while its close waits for the merge (boundMergeWait); any other claim of it keeps the lead's
+ * window.
  */
 const settledAlone = async (deps: FlowDeps, lane: Lane, claim: Claim, clean: boolean): Promise<boolean> => {
   if (claim.verified) return true;
-  const objected = lane.objection && !(lane.continues !== undefined && lane.objection.by === "owner");
+  const objected = lane.objection && !(servesOwner(lane) && lane.objection.by === "owner");
   if (!deps.finishTask || lane.review || !clean || objected || !claim.pulls?.length || openAsks(deps.config.stateDir, lane.key).length) return false;
   if (postsInConversation(lane)) return (await boundMergeWait(deps, lane, deps.clock.now())).waiting;
   return lane.task !== undefined;
@@ -237,8 +238,8 @@ const boundMergeWait = async (deps: FlowDeps, lane: Lane, start: number): Promis
  * A claim with no PR that is already confirmed: the reason it closes now, else undefined. It is confirmed when every
  * Done signal (at least one, none a `pr` signal) reads back live, or on the not-adopted.md or report.md noPrClose
  * finds. Never when the claim bound a PR or a worktree holds unpushed work (the settle at the window's end objects to
- * it), nor on a live `pr` signal, which means a PR exists that the claim did not bind. A lane that continues a closed
- * one may answer again after that PR merged: a `pr` signal that reads MERGED then leaves nothing open. Like a merged
+ * it), nor on a live `pr` signal, which means a PR exists that the claim did not bind. A lane that serves its owner
+ * alone may answer again after that PR merged: a `pr` signal that reads MERGED then leaves nothing open. Like a merged
  * PR, nothing is left for the lead's window to wait for.
  */
 const noPrConfirmed = async (deps: FlowDeps, lane: Lane): Promise<string | undefined> => {
@@ -247,7 +248,7 @@ const noPrConfirmed = async (deps: FlowDeps, lane: Lane): Promise<string | undef
   if (unpushedIn(read.worktrees).length) return undefined;
   const checks = read.checks ?? [];
   // A passing check's signal parsed to be checked, so parseSignal cannot throw here.
-  const open = (c: Check) => parseSignal(c.signal).kind === "pr" && !(lane.continues !== undefined && c.detail.startsWith("MERGED "));
+  const open = (c: Check) => parseSignal(c.signal).kind === "pr" && !(servesOwner(lane) && c.detail.startsWith("MERGED "));
   if (checks.length && checks.every((c) => c.ok) && !checks.some(open)) return "every Done signal holds";
   const noPr = await noPrClose(deps, lane, checks);
   return noPr?.notAdopted ? "not adopted on its conclusion" : noPr?.reported ? "completed on its report" : undefined;
@@ -291,17 +292,17 @@ type Settled = { readonly line: string; readonly outcomes?: readonly string[] } 
  * waiting for the supervisor's merge of its bound PR (mergeWait, boundMergeWait) is kept: undefined, nothing to report,
  * and the next pass settles it again. `held` is a claim that would close now, but its lane is back at work or owed an
  * owner message: it is kept too, and so is one with nothing left to do whose lane waits for the owner's next message
- * (`holding`), which is `holding`. Returns the line to report and, after a close, the autopilot outcome lines it
+ * (`holding`), which is `waits` with how it closes when it has no PR. Returns the line to report and, after a close, the autopilot outcome lines it
  * produced.
  */
-const settle = async (deps: FlowDeps, lane: Lane, evidence: string, start: number, holding: boolean): Promise<Settled | "holding" | undefined> => {
+const settle = async (deps: FlowDeps, lane: Lane, evidence: string, start: number, holding: boolean): Promise<Settled | { readonly waits: NoPrClose | undefined } | undefined> => {
   const judged = await judge(deps, lane, start);
   if ("waiting" in judged) return undefined;
   if ("why" in judged) return { line: await objectDone(deps, lane, judged.why) };
   // A claim that moved is left to the verification in closeJudged, which reports it as superseded.
   const hold = await claimHold(deps, lane);
   if (hold && hold !== "moved") return "held";
-  if (holding && !hold) return "holding";
+  if (holding && !hold) return { waits: judged.noPr };
   return closeJudged(deps, lane, evidence, judged);
 };
 
@@ -360,8 +361,9 @@ const closeJudged = async (deps: FlowDeps, lane: Lane, evidence: string, { check
 /**
  * One lane's pass: announces a new claim, then settles it. A claim the lead is asked to judge closes closeAfterMin after
  * the lead receives it (sooner once its PR is merged, or once a claim with no PR is confirmed, noPrConfirmed);
- * any other claim is settled on the pass that announced it. A lane that continues a closed one then stays open for its
- * owner's next message until heldUntil, unless its terminal is gone or it is to give up its slot (`yielding`).
+ * any other claim is settled on the pass that announced it. A lane that stays for its owner then waits for the next
+ * message until heldUntil, with the result of its task handed over at once (finishOpenLane), unless its terminal is gone
+ * or it is to give up its slot (`yielding`).
  */
 const watchLane = async (deps: FlowDeps, listed: Lane, push: Emit, yielding = false): Promise<void> => {
   const status = statusOf(listed);
@@ -372,8 +374,8 @@ const watchLane = async (deps: FlowDeps, listed: Lane, push: Emit, yielding = fa
   // A lane is heard only through its reports (`dori report` or its runner's `lane.report`); its screen is never read for one.
   const withdrawn = await watchOwnerWithdrawal(deps, listed);
   if (withdrawn) {
-    // The owner goes on talking with a lane that continues a closed one: there is nothing in it for the lead.
-    if (listed.continues === undefined) await push(withdrawn.line, withdrawn.id, laneMeta(listed));
+    // The owner goes on talking with a lane that serves the owner alone: there is nothing in it for the lead.
+    if (!servesOwner(listed)) await push(withdrawn.line, withdrawn.id, laneMeta(listed));
     await withdrawn.heard();
     return;
   }
@@ -395,9 +397,9 @@ const watchLane = async (deps: FlowDeps, listed: Lane, push: Emit, yielding = fa
       await push(await objectDone(deps, lane, pre.reasons), undefined, laneMeta(lane));
       return;
     }
-    // A lane that continues a closed one and needs no pull request answered the owner itself: its claim is not
-    // announced, and its close tells the lead only of a missing answer (continuation-end.ts).
-    const silent = lane.continues !== undefined && (await noPrConfirmed(deps, lane)) !== undefined;
+    // A lane that serves its owner alone and needs no pull request answered the owner itself: its claim is not
+    // announced, and the close of one that continues a closed lane tells only of a missing answer (continuation-end.ts).
+    const silent = servesOwner(lane) && (await noPrConfirmed(deps, lane)) !== undefined;
     const event = machine || silent ? undefined : claimEventId(lane.key, claim);
     const verified = pre !== undefined && (await settledAlone(deps, lane, claim, pre.clean));
     const kind = machine ? "LANE_AUTO_CLAIMED" : verified ? "LANE_DONE_VERIFIED" : "LANE_DONE_CLAIMED";
@@ -411,7 +413,8 @@ const watchLane = async (deps: FlowDeps, listed: Lane, push: Emit, yielding = fa
   const start = await windowStart(deps, lane, claim);
   const now = deps.clock.now();
   const inWindow = claimWaitsForLead(deps, lane, claim) && (start === undefined || now - start < windowMs(deps));
-  const until = yielding ? undefined : heldUntil(deps, lane);
+  // A watcher that finishes no tasks closes a task's lane at once, as only the lead can finish the task then.
+  const until = yielding || (lane.continues === undefined && !deps.finishTask) ? undefined : heldUntil(deps, lane);
   const holding = until !== undefined && now < until && lane.pane !== undefined && (await agentPane(deps, lane)) !== "gone";
   // The sweep still notices the objection and merge deadlines. Between them only a new observation can settle
   // a waiting claim. A failed action is not remembered, so a runner coming back can finish it.
@@ -438,12 +441,23 @@ const watchLane = async (deps: FlowDeps, listed: Lane, push: Emit, yielding = fa
     await showStalledClaim(deps, push, lane, claim);
     return remember();
   }
-  const settled = await settle(deps, lane, evidence, start ?? deps.clock.now(), holding);
+  const from = start ?? deps.clock.now();
+  let settled = await settle(deps, lane, evidence, from, holding);
+  if (typeof settled === "object" && "waits" in settled) {
+    if (servesOwner(lane)) {
+      // The owner reads the merge in the conversation now, not at the close; the close finds it posted.
+      if (claim.pulls?.length) await finishClosedTask(deps, lane);
+    } else {
+      const finished = await finishOpenLane(deps, push, lane, evidence, settled.waits);
+      if (finished === "busy") return;
+      if (finished === "moved-back") settled = await settle(deps, lane, evidence, from, false);
+    }
+  }
   // Never remembered in claimChecks: nothing it is keyed by changes when the lane goes idle or takes the message.
   if (settled === "held") return;
-  if (settled === "holding") {
-    // The owner reads the merge in the conversation now, not at the close; the close finds it posted.
-    if (claim.pulls?.length) await finishClosedTask(deps, lane);
+  if (typeof settled === "object" && "waits" in settled) {
+    const version = claimVersion(claim);
+    if (!claim.settled) await deps.registry.patch(lane.key, (current) => (claimVersion(current.claim) === version ? { claim: { ...current.claim!, settled: true } } : undefined));
     return remember();
   }
   if (settled === undefined) {
@@ -477,23 +491,23 @@ const windowStart = async (deps: FlowDeps, lane: Lane, claim: NonNullable<Lane["
 };
 
 /**
- * On each machine without a free slot, closes the one lane that has waited longest for its owner's next message
- * (heldUntil), so a new lane finds room at its next try. A lane at work, owed a message, or with a PR still to merge is
- * passed over, as its claim does not settle.
+ * On each machine without a free slot, or short of memory, closes the one lane that has waited longest for its owner's
+ * next message (awaitsOwner). A new lane makes its own room as it launches (launch-service.ts makeRoom); this keeps a slot
+ * for the starts that do not, such as a merge lane's, and gives back the memory a waiting lane holds. A lane owed a
+ * message is passed over, as its claim does not settle.
  */
 const yieldSlots = async (
   deps: FlowDeps, lanes: readonly Lane[], admitted: (machine?: string) => Promise<boolean>, visit: (lane: Lane, yielding: true) => Promise<void>,
 ): Promise<void> => {
-  const waiting = lanes.filter((lane) => heldUntil(deps, lane) !== undefined)
-    .sort((a, b) => heldUntil(deps, a)! - heldUntil(deps, b)!);
+  const waiting = lanes.filter(awaitsOwner).sort((a, b) => Date.parse(a.claim!.at) - Date.parse(b.claim!.at));
   for (const [machine, held] of Map.groupBy(waiting, (lane) => lane.machine)) {
     if (!(await admitted(machine))) continue;
     const check = await checkMachine(deps.ops, deps.config, machine ?? LOCAL_MACHINE);
     // A machine that could not be observed has no pane cap to count against.
-    if (check.paneCap === undefined || precheckSlots(deps.config.stateDir, check, deps.clock.now()).free > 0) continue;
+    if (check.paneCap === undefined || (!check.memoryShort && !precheckSlots(deps.config.stateDir, check, deps.clock.now()).over)) continue;
     for (const { key } of held) {
       const lane = await deps.registry.read(key);
-      if (!lane || heldUntil(deps, lane) === undefined) continue;
+      if (!lane || !awaitsOwner(lane)) continue;
       await visit(lane, true);
       if (statusOf((await deps.registry.read(key)) ?? lane) === "closed") break;
     }

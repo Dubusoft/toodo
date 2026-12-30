@@ -4,7 +4,7 @@ import { parseArgs } from "node:util";
 
 import {
   type AutopilotConfig, autopilotLaneKey, candidatesJson, type CandidatesReport, formatCandidates, type HostSummary, type Hosts, judgeAll,
-  LAUNCH_ACTION, laneKeyOf, ledgerRows, ledgerState, OWNER_REF_UNVERIFIED_FIX, ownerRefFailureText, pendingReservations, type QuotaAccount,
+  LAUNCH_ACTION, laneKeyOf, laneRuns, ledgerRows, ledgerState, OWNER_REF_UNVERIFIED_FIX, ownerRefFailureText, pendingReservations, type QuotaAccount,
   quotaAccountText, quotaSplit, type QuotaSummary, type Reason, REARM_ACTION, rearmedThrough, taskFingerprint, type ToodoTask, type Verdict,
 } from "./autopilot.ts";
 import { autopilotQuotaProviders, type ClaudeSkip, type ClaudeUsage, readUsage } from "./claude-quota.ts";
@@ -223,7 +223,7 @@ const QUOTA_PROBE_MS = 30_000;
 export const liveJudgeDeps = (flow: Pick<FlowDeps, "ops" | "config" | "registry" | "tunables" | "clock">, store: OperationStore): JudgeDeps => ({
   config: flow.config.autopilot, store, pauseFile: autopilotPausePath(flow.config.stateDir),
   toodo: () => new ToodoClient(flow.tunables.toodoEvents),
-  openLanes: async () => new Set((await flow.registry.open()).map((l) => l.key)),
+  openLanes: async () => laneRuns(await flow.registry.open()),
   laneTasks: async () => new Map((await flow.registry.open()).flatMap((l) => l.task === undefined ? [] : [[l.key, l.task] as const])),
   blockingDecisionTasks: () => new Set(pendingBlockingDecisions(readDecisions(flow.config.stateDir).decisions, {}).flatMap((d) => d.task === undefined ? [] : [d.task])),
   quota: () => within(QUOTA_PROBE_MS, async () => {

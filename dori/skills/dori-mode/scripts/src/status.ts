@@ -19,7 +19,8 @@ import { paneRow } from "./panes.ts";
 import { HC_CORE_UNIT } from "./runtime/hc.ts";
 import { hostServices, supervisorUnit } from "./host-runtimes.ts";
 import type { RecoveryLane } from "./recover.ts";
-import { type Lane, type LaneStatus, type Registry, shownTask, statusOf } from "./registry.ts";
+import { closesAt } from "./done-flow.ts";
+import { awaitsOwner, type Lane, type LaneStatus, type Registry, shownTask, statusOf } from "./registry.ts";
 import { Repos } from "./repos.ts";
 import type { Clock, Runner } from "./run.ts";
 import { procTable, resolvePaneSession, sessionDirOf } from "./session-id.ts";
@@ -123,6 +124,8 @@ export type StatusLane = {
   readonly takeover?: true;
   /** Why a failed model call stopped the lane (Lane.modelStop): it is open but does not work. Absent otherwise. */
   readonly modelStop?: ModelStop["cause"];
+  /** When (epoch ms) the lane closes, whose work is done and which waits for its owner's next message. Absent otherwise. */
+  readonly closesAt?: number;
   /** The omo session id the lane's runner saw its agent run (Lane.omoSession); absent until the runner reported one. */
   readonly omoSession?: string;
 };
@@ -429,6 +432,7 @@ export const collectStatus = async (d: StatusDeps): Promise<Status> => {
     ...(l.ownerTakeover ? { takeover: true as const } : {}),
     ...(l.asking ? { asking: true as const } : {}),
     ...(l.modelStop ? { modelStop: l.modelStop.cause } : {}),
+    ...(awaitsOwner(l) ? { closesAt: closesAt(d, l)! } : {}),
     ...(l.omoSession ? { omoSession: l.omoSession } : {}),
     // The same owner rule as runnerLaneCount: the owning runner, else the unowned lane's machine, else local.
     machine: l.runner ?? (l.machine || LOCAL_RUNNER),
@@ -562,11 +566,12 @@ const verdictLine = (problems: readonly Problem[]): string => {
 };
 
 /** "ap-12-1 paused task=#12 machine=mac-mini age=3h pr=o/r#7 ...". */
-const laneLine = (lane: StatusLane, status: LaneStatus): string => [
-  lane.key, status,
+const laneLine = (s: Status, lane: StatusLane, status: LaneStatus): string => [
+  lane.key, lane.closesAt === undefined ? status : "waiting-for-owner",
   ...(lane.task !== undefined ? [`task=#${lane.task}`] : []),
   ...(lane.workspace !== undefined ? [`workspace=${lane.workspace}`] : []),
   `machine=${laneMachine(lane)}`, `age=${dur(lane.ageMin)}`,
+  ...(lane.closesAt !== undefined ? [`closes=${due(s, lane.closesAt)}`] : []),
   ...(lane.pr !== undefined ? [`pr=${lane.repo ?? ""}#${lane.pr}`] : []),
   ...(lane.recovery ? [`recovery=${lane.recovery}`] : []),
   ...(lane.modelStop ? [`model-stop=${lane.modelStop}`] : []),
@@ -628,8 +633,8 @@ export const statusText = (s: Status): string => {
   ].join(" "));
   if (s.autopilot?.paused) lines.push(`autopilot: paused since=${displayTime(Date.parse(s.autopilot.since), s.timeZone, "short")}${s.autopilot.reason ? ` reason=${quoted(s.autopilot.reason, 120)}` : ""}`);
   section("lanes", [
-    ...s.lanes.map((lane) => laneLine(lane, "working")),
-    ...(s.otherLanes ?? []).filter((lane) => lane.status !== "closed").map((lane) => laneLine(lane, lane.status)),
+    ...s.lanes.map((lane) => laneLine(s, lane, "working")),
+    ...(s.otherLanes ?? []).filter((lane) => lane.status !== "closed").map((lane) => laneLine(s, lane, lane.status)),
   ]);
   section("decisions", (s.decisions ?? []).map((d) => [
     d.id, d.state, ...(d.task !== undefined ? [`task=#${d.task}`] : []), ...(d.lane ? [`lane=${d.lane}`] : []), `age=${age(Date.parse(d.since), Date.parse(s.at))}`, ...(d.blocking ? ["blocking"] : []),

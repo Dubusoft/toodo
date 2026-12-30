@@ -3,7 +3,7 @@ import { join } from "node:path";
 
 import type { Database } from "bun:sqlite";
 import type { MachineCheck } from "./placement.ts";
-import { type Lane, statusOf } from "./registry.ts";
+import { awaitsOwner, type Lane, statusOf } from "./registry.ts";
 import type { LaunchVerdict } from "./routing.ts";
 import { immediate, openStateDb } from "./store.ts";
 
@@ -41,19 +41,25 @@ const readLane = (path: string): Lane | undefined => {
   }
 };
 
-/** Keys of the registry's open lanes on `machine` ("local": lanes without a machine). */
-const openLaneKeys = (stateDir: string, machine: string): string[] => {
+/** The registry's open lanes on `machine` ("local": lanes without a machine). */
+const openLanes = (stateDir: string, machine: string): Lane[] => {
   const dir = join(stateDir, "lanes");
   if (!existsSync(dir)) return [];
   return readdirSync(dir).filter((f) => f.endsWith(".json")).flatMap((f) => {
     const lane = readLane(join(dir, f));
-    return lane && statusOf(lane) !== "closed" && (lane.machine ?? "local") === machine ? [lane.key] : [];
+    return lane && statusOf(lane) !== "closed" && (lane.machine ?? "local") === machine ? [lane] : [];
   });
 };
 
+/** Keys of the lanes on `machine` that only wait for their owner's next message in one of `panes`, the longest waiting first. */
+export const waitingLanes = (stateDir: string, machine: string, panes: ReadonlySet<string>): string[] =>
+  openLanes(stateDir, machine).filter((lane) => awaitsOwner(lane) && lane.pane !== undefined && panes.has(lane.pane))
+    .sort((a, b) => Date.parse(a.claim!.at) - Date.parse(b.claim!.at)).map((lane) => lane.key);
+
 /**
  * The locked snapshot includes registry reads, pruning, the decision and (for claims) the write. With a lane cap, the
- * machine's open lanes and pending launches (by key, never `key` itself) must stay below it.
+ * machine's open lanes and pending launches (by key, never `key` itself) must stay below it. The check's waiting lanes
+ * take no room; `over` is how many of them must close before one more lane starts.
  */
 const inspect = (stateDir: string, check: MachineCheck, now: number, key?: string, claim = false) =>
   withLedger(stateDir, (db) => {
@@ -65,13 +71,17 @@ const inspect = (stateDir: string, check: MachineCheck, now: number, key?: strin
       return now - slot.at <= LAUNCH_SLOT_TTL_MS;
     });
     const pending = slots.filter((s) => s.machine === check.machine && s.key !== key);
-    const paneFree = admissionSlots(check.paneCap!, check.paneCount!, pending.length);
+    const waiting = (check.waiting ?? []).filter((k) => k !== key).length;
+    const paneFree = admissionSlots(check.paneCap!, check.paneCount! - waiting, pending.length);
     const lanes = check.laneCap === undefined ? 0
-      : new Set([...openLaneKeys(stateDir, check.machine), ...pending.map((s) => s.key)].filter((k) => k !== key)).size;
-    const free = check.laneCap === undefined ? paneFree : Math.min(paneFree, Math.max(0, check.laneCap - lanes));
+      : new Set([...openLanes(stateDir, check.machine).map((lane) => lane.key), ...pending.map((s) => s.key)].filter((k) => k !== key)).size;
+    const free = check.laneCap === undefined ? paneFree : Math.min(paneFree, Math.max(0, check.laneCap - (lanes - waiting)));
+    const over = Math.max(0,
+      check.paneCap! > 0 ? check.paneCount! + pending.length + 1 - check.paneCap! : 0,
+      check.laneCap === undefined ? 0 : lanes + 1 - check.laneCap);
     const verdict: LaunchVerdict = !check.verdict.ok ? check.verdict
       : paneFree <= 0 ? { ok: false, reasons: [`launch slots 0 on machine ${check.machine}: ${pending.length} pending launch(es) fill the pane cap ${check.paneCap}`] }
-      : free <= 0 ? { ok: false, reasons: [`lanes ${lanes} >= maxLanes ${check.laneCap} on machine ${check.machine}`] }
+      : free <= 0 ? { ok: false, reasons: [`lanes ${lanes - waiting} >= maxLanes ${check.laneCap} on machine ${check.machine}`] }
       : { ok: true, reasons: [] };
     if (claim && key !== undefined && verdict.ok) {
       const previous = slots.findIndex((s) => s.key === key);
@@ -79,7 +89,7 @@ const inspect = (stateDir: string, check: MachineCheck, now: number, key?: strin
       slots.push({ key, machine: check.machine, at: now });
     }
     if (JSON.stringify(before) !== JSON.stringify(slots)) importLaunchSlots(db, slots);
-    return { verdict, free, reservedKeys: pending.map((s) => s.key) };
+    return { verdict, free, over, reservedKeys: pending.map((s) => s.key) };
   });
 
 /** Non-binding precheck, also used to report slots already charged to the durable ledger. */
