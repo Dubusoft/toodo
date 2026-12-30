@@ -417,6 +417,44 @@ test.each([
   }
 });
 
+test.each([
+  ["starts", undefined, []],
+  ["is refused", "hc run failed", [expect.stringMatching(/^LANE_RECOVERY_ERROR recover-lane start-failed: .*hc run failed/)]],
+] as const)("a lane its runner does not know is started again: the lead gets no recovery failure when it %s, only the start's own", async (_name, failure, urgent) => {
+  for (const hubFirst of [true, false]) {
+    const { deps, lane, clock } = await fixture();
+    await deps.registry.write({ ...lane, runner: "local" });
+    const notices = new Map<string, string>();
+    const hub: LaneHubDeps = { stateDir: state.dir, registry: deps.registry, reports: () => undefined, now: clock.now,
+      emit: (id, line) => { notices.set(id, line); }, prepareRecovery: async () => ({ cmdId: "unused", notes: [] }), recover: () => undefined };
+    const answers: (() => Promise<void>)[] = [];
+    const refuse = async (cmdId: string, detail: string): Promise<never> => {
+      const seq = answers.length + 1;
+      const answer = () => acceptLaneEvent(hub, "local", { v: 1, runner: "local", gen: 1, epoch: 1, seq, type: "cmd.result", body: { cmdId, cmdSeq: seq, state: "failed", detail } }, seq);
+      answers.push(answer);
+      if (hubFirst) await answer();
+      throw new LaneOpsError("LANE_OP_FAILED", "local", detail);
+    };
+    const ops: LaneOps = { ...deps.ops,
+      recover: async (_lane, opts) => refuse(opts!.cmdId!, "RUNNER_LANE_UNKNOWN recover-lane"),
+      start: async (input) => failure ? refuse(input.cmdId!, failure) : deps.ops.start(input),
+    };
+    const lines = await recoverLanes({ ...deps, ops }, undefined, async (line, id) => { notices.set(id, line); });
+    if (!hubFirst) for (const answer of answers) await answer();
+    expect([...lines, ...notices.values()].filter((line) => eventClass(line) === "lead-urgent" && line !== SKIP)).toEqual([...urgent]);
+    expect(lines.some((line) => line.startsWith("LANE_RECOVERED recover-lane "))).toBe(!failure);
+  }
+});
+
+test("a lane started again whose agent fails its startup is an urgent failure of that start", async () => {
+  const { deps, control } = await fixture();
+  control.startup = { verdict: "error", detail: "agent exited" };
+  const ops: LaneOps = { ...deps.ops, recover: async () => { throw new LaneOpsError("LANE_OP_FAILED", "local", "RUNNER_LANE_UNKNOWN recover-lane"); } };
+  const lines = await recoverLanes({ ...deps, ops });
+  expect(lines).toContain("STARTUP_ERROR recover-lane new:p1: agent exited");
+  expect(lines.filter((line) => eventClass(line) === "lead-urgent" && line !== SKIP)).toEqual(["LANE_RECOVERY_ERROR recover-lane start-failed: replacement-unconfirmed"]);
+});
+
 test("failed attempts exhaust the persisted recovery budget", async () => {
   const { deps, control, lane } = await fixture();
   control.fail = true;

@@ -392,6 +392,15 @@ export const restoreFileProposal = async (deps: FlowDeps, key: string, runId: st
 };
 
 /**
+ * The one urgent notice of a recovery attempt whose new start of the lane failed. The recovery and the hub, which reads
+ * the runner's answer from its journal, may both see it, so its id is the attempt's: the journal takes it once.
+ */
+export const startAgainFailedNotice = (lane: Lane, detail: string): { readonly id: string; readonly line: string } => ({
+  id: `recovery-start:${JSON.stringify([lane.key, lane.openedAt, lane.lastRecoveryAt])}`,
+  line: `LANE_RECOVERY_ERROR ${lane.key} start-failed: ${detail.replace(/\s+/g, " ").trim()}; the lane has no agent, and the supervisor tries again until LANE_RECOVERY_EXHAUSTED`,
+});
+
+/**
  * A `--grant` launch its runner refused for the grant: a name its table lacks or a path it may not name (`grant-unknown`,
  * `grant-path`, `grant-unsandboxed`), or a runner too old to know grants at all (`unknown-field ...grants`).
  */

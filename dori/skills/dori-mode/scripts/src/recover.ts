@@ -6,9 +6,9 @@ import { laneModel } from "./config.ts";
 import { laneOutcomeEventId } from "./autopilot.ts";
 import { GitHubAuthError } from "./github-types.ts";
 import { closeLane, closeRunning, endContinuation, finishSupervisorClose, type FlowDeps, finishedReason, pushFollowUps } from "./done-flow.ts";
-import { LaunchError, launchLane, prepareLeadLaneBrief, ProfileRefusal, recoveryFields, restoreFileProposal, SandboxRefusal, startupLine } from "./launch.ts";
+import { LaunchError, launchLane, prepareLeadLaneBrief, ProfileRefusal, recoveryFields, restoreFileProposal, SandboxRefusal, startAgainFailedNotice, startupLine } from "./launch.ts";
 import { profileRecoveryNotice, runnerProfileRefusal } from "./launch-profile.ts";
-import { runnerJournalHead } from "./runner/lanes-hub.ts";
+import { laneUnknown, runnerJournalHead } from "./runner/lanes-hub.ts";
 import { resumeArgv } from "./runner/lane-control.ts";
 import { argvModel } from "./runner/lane-launch.ts";
 import { checkLaneFilesBody } from "./lane-file-contract.ts";
@@ -186,10 +186,15 @@ const finishRecovery = async (deps: FlowDeps, lane: Lane, reason: string): Promi
   return [`LANE_RECOVERED ${lane.key} ${lane.pane} ${reason}`, ...left];
 };
 
-type Relaunched = { readonly lane: Lane; readonly startup?: string; readonly ok: boolean; readonly resumed: boolean; readonly notes?: readonly string[] };
+type Relaunched = { readonly lane: Lane; readonly startup?: string; readonly ok: boolean; readonly resumed: boolean; readonly notes?: readonly string[];
+  /** The runner did not know the lane, so it was started anew. */
+  readonly anew?: true };
+
+/** The new start of a lane its runner does not know failed, and nothing runs: the lead hears of it urgently. */
+class StartAgainFailed extends Error {}
 
 /** The runner knows no lane `key` (a lane it never started, or one closed for a replacement that did not start). */
-const unknownToRunner = (error: unknown): boolean => error instanceof LaneOpsError && error.code === "LANE_OP_FAILED" && error.detail.includes("RUNNER_LANE_UNKNOWN");
+const unknownToRunner = (error: unknown): boolean => error instanceof LaneOpsError && error.code === "LANE_OP_FAILED" && laneUnknown(error.detail);
 
 /** Starts the lane again from its brief through its runner (`lane.start`, launchLane with the stored record). */
 const startAgain = async (deps: FlowDeps, lane: Lane, stored: RecoveryLane, session: string | undefined): Promise<Relaunched> => {
@@ -235,7 +240,15 @@ const runnerRecover = async (deps: FlowDeps, lane: Lane, stored: RecoveryLane, s
       await restoreFileProposal(deps, lane.key, prepared.files.run.id, prior);
       const fresh = await deps.registry.read(lane.key);
       if (!fresh) throw new LaunchError(`lane ${lane.key} disappeared during recovery`);
-      return startAgain(deps, lane, fresh, session);
+      try {
+        return { ...await startAgain(deps, lane, fresh, session), anew: true };
+      } catch (failure) {
+        // Refusals and a runner that is down have their own notices. While the run is pending the start may have
+        // happened: the runner's answer decides, and the hub reports it.
+        if (failure instanceof ProfileRefusal || failure instanceof SandboxRefusal || runnerDown(failure)
+          || (await deps.registry.read(lane.key))?.pendingFileRun) throw failure;
+        throw new StartAgainFailed(errText(failure), { cause: failure });
+      }
     }
     if (error instanceof LaneOpsError && (error.code === "LANE_OP_FAILED" || error.code === "RUNNER_OUTDATED"
       || (error.code === "RUNNER_UNAVAILABLE" && error.detail.startsWith("disconnected"))))
@@ -373,9 +386,10 @@ const recoverOne = async (deps: FlowDeps, lane: Lane, enqueue: RecoveryEnqueue |
   const unsandboxed = [...(relaunched.notes ?? []), ...await postSkippedNotices(deps, lane, skipped)];
   if (!relaunched.ok) {
     const startup = relaunched.startup ?? `STARTUP_UNCONFIRMED ${lane.key} -`;
-    if (!session) return [startup, `LANE_RECOVERY_ERROR ${lane.key} replacement-unconfirmed`, ...unsandboxed];
+    const failed = `LANE_RECOVERY_ERROR ${lane.key} ${relaunched.anew && startup.startsWith("STARTUP_ERROR ") ? "start-failed: " : ""}replacement-unconfirmed`;
+    if (!session) return [startup, failed, ...unsandboxed];
     await deps.registry.patch<RecoveryLane>(lane.key, { session: undefined, sessionVia: undefined, recoveryResumeFailed: session });
-    return [startup, `LANE_RECOVERY_ERROR ${lane.key} replacement-unconfirmed; session ${session} not resumed, the next attempt starts from the brief`, ...unsandboxed];
+    return [startup, `${failed}; session ${session} not resumed, the next attempt starts from the brief`, ...unsandboxed];
   }
   const why = relaunched.startup ? (relaunched.resumed ? `${reason} session-resumed` : reason) : `${reason} runner-alive`;
   return [...await finishRecovery(deps, relaunched.lane, why), ...(relaunched.startup ? [relaunched.startup] : []), ...unsandboxed];
@@ -416,6 +430,11 @@ const relaunchLane = async (deps: FlowDeps, lane: Lane, enqueue: RecoveryEnqueue
       if (error instanceof SandboxRefusal) {
         const event = `LANE_RECOVERY_ERROR ${lane.key} ${error.code.toLowerCase().replace("_", "-")}: ${error.message}`;
         return [event, ...await postSandboxNotice(deps, current, error.message)];
+      }
+      if (error instanceof StartAgainFailed) {
+        const { id, line } = startAgainFailedNotice(await deps.registry.read(lane.key) ?? current, error.message);
+        if (enqueue) await enqueue(line, id);
+        return enqueue ? [] : [line];
       }
       return [`LANE_RECOVERY_ERROR ${lane.key} ${errText(error)}`];
     }

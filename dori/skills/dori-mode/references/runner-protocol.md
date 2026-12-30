@@ -252,7 +252,9 @@ refused. `dori runner install` writes a starter file when the worker has none: `
 directory (`/tmp` on Linux, `/private/tmp` on macOS). An existing file is never rewritten. A `lane.start` the runner
 refuses or fails leaves the lane without an agent and raises `RUNNER_LAUNCH_FAILED <key> runner=<label> <detail>`
 (urgent; a missing agent profile is left to the autopilot execution that waits on the start, which reports it); the supervisor's own recovery never relaunches a runner-owned lane, which only its runner recovers
-(`lane.recover`).
+(`lane.recover`). A `lane.recover` that fails raises `RUNNER_RECOVER_FAILED` (urgent), except for
+`RUNNER_LANE_UNKNOWN` on a lane recovery starts again itself: only a failure of that start is told, as urgent
+`LANE_RECOVERY_ERROR <key> start-failed: ...`.
 
 Edits apply without restarting the runner. It watches `runner-config.json` (the local runner also watches the
 `config.json` its derived policy and guard defaults come from), debounced by 0.5 s, with a stat check every 30 s for
