@@ -419,7 +419,7 @@ const sweepTask = (p: SweepTaskParts): (() => Promise<void>) => {
     claimRevision: (lane) => JSON.stringify([mergePauseHolds(deps.config.stateDir, lane),
       lane.claim?.pulls?.map(({ repo, number }) => [p.github.revision(repo, number), p.review.decisionVersion(repo, number)])]),
   }, p.review);
-  const sweeps = supervisorSweeps(sweepDeps, home, async (line, id) => { enqueue(id, line); }, p.reports, pressureIo(sweepDeps), p.runnerGuard, () => p.github.openPulls(), p.ownerAlert, p.onAutoUpdate).map(([name, step]): Sweep => [name, async (emit) =>
+  const sweeps = supervisorSweeps(sweepDeps, home, async (line, id) => { enqueue(id, line); }, p.reports, pressureIo(sweepDeps), p.runnerGuard, () => p.github.openPulls(), p.ownerAlert, p.onAutoUpdate, (id, text) => { supervisor.announce(id, scrubForThread(text, home)); }).map(([name, step]): Sweep => [name, async (emit) =>
     p.watchdog.track(`sweep:${name}`, sweepProbe.step(`loop:sweep:${name}`, () => step(emit)))]);
   const recentWarnings = new Map<string, number>();
   let sequence = 0;

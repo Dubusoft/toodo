@@ -1431,8 +1431,9 @@ Settings > Account & devices shows them under GitHub, with the button that insta
   `omo --mode rpc`, each with its id, name, `authType` (`oauth` or `api_key`), whether it is
   signed in and from where (`configured`, `source`, `envName`), its accounts read with
   `omo auth check` without credentials (their count `accounts`, and `signedIn`: each one's `name`,
-  `displayName`, `email`, subscription (`plan`), `state` (`ready`, `needs-sign-in`, `limited`)
-  and whether an `environment` variable sets it; omo gives no `email` for a ChatGPT account, so
+  `displayName`, `email`, subscription (`plan`), `state` (`ready`, `needs-sign-in`, `limited`),
+  whether an `environment` variable sets it, and when the sign-in ends (`endsAt`, epoch ms, only
+  where that machine can tell); omo gives no `email` for a ChatGPT account, so
   it is read on that machine from the account's stored token, of which nothing else is sent, and
   is `null` when it cannot be read; a runner older than that list only counts them,
   and the panel then shows the count), the accounts omo says must sign in again (`needsSignIn`:

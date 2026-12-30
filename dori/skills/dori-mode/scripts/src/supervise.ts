@@ -127,6 +127,9 @@ export class Supervisor {
     return this.core.journal.pending?.some((item) => item.id === id && item.resolvedAt !== undefined) ?? false;
   }
 
+  /** Tells the owner `text` in the main channel, retried until it is posted (AnnouncementOutbox.announce). */
+  announce(id: string, text: string): void { this.outbox.announce(id, text); }
+
   announcementsSettled(): Promise<void> { return this.outbox.settled(); }
 
   flush(): Promise<void> { return this.delivery.flush(); }

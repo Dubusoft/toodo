@@ -63,6 +63,8 @@ export type SignedInAccount = {
   readonly plan: string | null;
   readonly state: "ready" | "needs-sign-in" | "limited";
   readonly environment: boolean;
+  /** When the sign-in ends for good (epoch ms); absent where the machine cannot tell and from an older runner. */
+  readonly endsAt?: number;
 };
 
 /**

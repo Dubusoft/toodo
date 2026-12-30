@@ -1,8 +1,9 @@
 import { expect, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { claudeSignInEnds } from "../src/claude-sign-in-end.ts";
 import { accountToReuse, newAccountName, parseAuthCheck, parseAuthProviders, readProviderAccounts, routeChoice, signInBlock } from "../src/provider-login.ts";
 import type { Runner } from "../src/run.ts";
 
@@ -121,4 +122,30 @@ test("tells an account that must sign in again from one omo passes over for a wh
   expect(state({ blocked: true, blockedReason: "rate_limit" })).toBe("limited");
   expect(state({ paused: true })).toBe("limited");
   expect(state({ blocked: false })).toBe("ready");
+});
+
+test("tells when a Claude sign-in ends, from its own stored credentials and nothing else of them", async () => {
+  const agentDir = mkdtempSync(join(tmpdir(), "provider-login-"));
+  try {
+    const dirs = { one: "a".repeat(32), two: "b".repeat(32), three: "c".repeat(32) };
+    const configDir = (name: keyof typeof dirs) => join(agentDir, "anthropic-subscription-claude", dirs[name]);
+    const stored = (end: unknown) => JSON.stringify({ claudeAiOauth: { accessToken: "secret-a", refreshToken: "secret-r", refreshTokenExpiresAt: end } });
+    writeFileSync(join(agentDir, "auth.json"), JSON.stringify({ "anthropic-subscription": {
+      accounts: Object.entries(dirs).map(([name, dirId]) => ({ name, store: "claude-cli", dirId })),
+    } }));
+    for (const [name, text] of [["one", stored(1)], ["two", stored(2)], ["three", "not json"]] as const) {
+      mkdirSync(configDir(name), { recursive: true });
+      writeFileSync(join(configDir(name), ".credentials.json"), text);
+    }
+    const asked: string[] = [];
+    // The keychain holds only the first account's item, and wins over its file.
+    const run: Runner = async (argv) => {
+      asked.push(argv[0] ?? "");
+      return asked.length === 1 ? { code: 0, err: "", out: stored(5) } : { code: 44, err: "not found", out: "" };
+    };
+    expect([...await claudeSignInEnds(run, agentDir, "darwin")]).toEqual([["one", 5], ["two", 2]]);
+    expect(asked).toEqual(["security", "security", "security"]);
+    expect([...await claudeSignInEnds(run, agentDir, "linux")]).toEqual([["one", 1], ["two", 2]]);
+    expect(asked).toHaveLength(3);
+  } finally { rmSync(agentDir, { recursive: true, force: true }); }
 });
