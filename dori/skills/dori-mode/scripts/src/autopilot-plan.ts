@@ -387,7 +387,9 @@ const renderBrief = (
         ? [bullet(`이 태스크의 대상 브랜치는 ${contract.base}다(base:${contract.base}). 푸터 규칙이 ${mergeBase} 브랜치를 말하면 이 레인에서는 ${contract.base} 브랜치를 뜻한다. 슈퍼바이저는 ${mergeBase} 브랜치로 가는 PR만 머지하므로 이 PR은 오너가 머지한다: PR을 열고 done을 보고한다.`)]
         : contract.base === mergeBase ? []
         : [bullet(`이 저장소에는 ${mergeBase} 브랜치가 없어 기본 브랜치(${contract.base})를 쓴다. 푸터 규칙이 ${mergeBase} 브랜치를 말하면 이 레인에서는 ${contract.base} 브랜치를 뜻한다.`)]),
-      ...(contract.ci === false ? [bullet(`이 저장소에는 CI 워크플로가 없어 PR에 체크가 붙지 않는다. 열린 PR이면 PR 신호가 충족된다. 체크를 만들려고 CI 워크플로나 테스트를 추가하지 않는다. 슈퍼바이저는 체크가 통과한 PR만 ${mergeBase} 브랜치에 머지하므로 이 PR은 오너가 머지한다.`)] : []),
+      ...(contract.ci === false ? [bullet(`이 저장소에는 CI 워크플로가 없어 PR에 체크가 붙지 않는다. 열린 PR이면 PR 신호가 충족된다. 체크를 만들려고 CI 워크플로나 테스트를 추가하지 않는다. ${contract.base === mergeBase
+        ? `PR을 열고 done을 보고하면, 충돌이 없는 PR은 몇 분 뒤 슈퍼바이저가 ${mergeBase} 브랜치에 머지한다. 외부 서비스의 체크가 붙으면 그 결과를 따른다.`
+        : `슈퍼바이저는 ${mergeBase} 브랜치로 가는 PR만 머지하므로 이 PR은 오너가 머지한다.`}`)] : []),
       bullet(`PR 없이 끝나는 일(보고서·조사 등)을 다 했으면 PR을 열지 않고 브랜치도 푸시하지 않는다. DORI_LANE_OUT/${LANE_REPORT_NAME}에 결과를 자세히 쓰고, 기준별 근거는 result.json에 쓴 뒤 done을 보고한다. 그 파일이 있고 ${contract.branch}에서 연 PR이 없으면 레인은 Done의 PR 대신 그 보고서로 닫히고, 태스크는 result.json에 근거가 있는 기준만 체크되어 모든 기준에 근거가 있을 때 완료(completed)된다. 근거가 없는 기준은 체크되지 않고 리드에게 남는다. 이때 ${LANE_NOT_ADOPTED_NAME}는 쓰지 않는다.`),
       bullet(`조사 결과 수정할 것이 없거나 채택하지 않기로 했으면(not adopted) PR을 열지 않고 브랜치도 푸시하지 않는다. DORI_LANE_OUT/${LANE_NOT_ADOPTED_NAME}에 결론과 근거(확인한 내용, 파일, 링크)를 쓰고 done을 보고한다. 그 파일이 있고 ${contract.branch}에서 연 PR이 없으면 레인은 Done의 PR 대신 그 결론으로 닫히고 태스크는 not_adopted로 마무리된다(${LANE_REPORT_NAME}가 함께 있어도 not_adopted).`),
     );

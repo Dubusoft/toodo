@@ -496,6 +496,23 @@ test("a lane whose PR does not read back merged with a merge SHA wakes the lead 
   expect(calls.map((c) => c.name)).toEqual(["get_task"]);
 });
 
+test("a PR into dev still open once the merge wait is over leaves its task open and tells the lead the wait ended and why; one into main says only that it is open", async () => {
+  const toodo = fakeToodo(inProgress([manual(1, true)]));
+  stops.push(toodo.stop);
+  const finishTask = taskFinisher({ writer: new ToodoWriter({ url: toodo.url, tokenFile: join(state.dir, "mcp-token") }), ...recordingOutcome().outcome });
+  const head = "a".repeat(40);
+  const claimed: Lane = { ...lane, claim: { at: new Date(T0).toISOString(), evidence: PR, emitted: true, pulls: [{ repo: "acme/app", number: 1, sha: head }] } };
+  const finish = (min: number, baseRefName: string) => {
+    const github = fakeGitHubApi({ pull: async () => ({ ok: true, value: { ...fakePull({ state: "OPEN", baseRefName, headRefOid: head, mergeCommit: null }), mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", isCrossRepository: false, statusCheckRollup: [] } }) });
+    return finishClosedTask({ ...at(T0 + min * MIN), github, finishTask }, claimed);
+  };
+  const open = "TOODO_TASK_NOT_COMPLETED demo-lane #951 no merge read back: acme/app#1 reads OPEN with no merge commit";
+  expect((await finish(60, "dev"))?.lines[0]).toStartWith(`${open}, not merged within 60 min of the claim (no checks);`);
+  expect((await finish(59, "dev"))?.lines[0]).toStartWith(`${open};`);
+  expect((await finish(60, "main"))?.lines[0]).toStartWith(`${open};`);
+  expect(toodo.calls.map((c) => c.name)).toEqual(["get_task", "get_task", "get_task"]);
+});
+
 /** The finish of `demo-lane` closed with no PR recorded (no claim), against a toodo holding `task`. */
 const finishNoPr = async (task: Task, token = "mcp-1") => {
   const toodo = fakeToodo(task);

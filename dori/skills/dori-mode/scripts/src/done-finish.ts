@@ -9,7 +9,7 @@ import { type Operation, settleOperation } from "./operations.ts";
 import { tryStateLock } from "./state-lock.ts";
 import { doneRepos } from "./signals.ts";
 import { readBindings, readBranchBindings } from "./branch-cleanup.ts";
-import { MERGE_VERIFY } from "./ci-follow.ts";
+import { MERGE_VERIFY, mergeGate } from "./ci-follow.ts";
 import { finishedOutcome, type LaneMerge, type LaneMergeRead, notCompletedLine, resultNotPostedId, resultNotPostedLine, taskCompleted, type TaskFinish } from "./task-finish.ts";
 import { laneReportFile } from "./lane-files.ts";
 import { readLane, withOperations } from "./flow-io.ts";
@@ -197,6 +197,26 @@ const laneReport = (deps: FlowDeps, lane: Lane): LaneMergeRead => {
 };
 
 /**
+ * What to add about a PR `lane` claimed that is still open into `ciMergeBase` once the claim's merge wait is over:
+ * that the wait ended, and what the supervisor's merge gate says of the PR now. Empty when there is none.
+ */
+const waitEnded = async (deps: FlowDeps, lane: Lane): Promise<string> => {
+  const { claim } = lane;
+  const maxMin = deps.tunables.mergeWaitMaxMin;
+  if (!claim || deps.clock.now() - Date.parse(claim.deliveredAt ?? claim.at) < maxMin * 60_000) return "";
+  const base = deps.config.ciMergeBase;
+  for (const { repo, number, sha } of claim.pulls ?? []) {
+    const r = await viewPull(deps.github, repo, number, true);
+    if (r.ok && r.value.state === "OPEN" && r.value.baseRefName === base) {
+      // Without checks a draft or a required review may be what stops the merge, so that is named first.
+      const gate = mergeGate(r.value, sha, base, true);
+      return `, not merged within ${maxMin} min of the claim (${gate.verdict === "merge" ? mergeGate(r.value, sha, base).why : gate.why})`;
+    }
+  }
+  return "";
+};
+
+/**
  * What lane `lane` ended with, as its task's finisher reads it: a not-adopted conclusion, its report (a lane closed on
  * its report, or one with no repo to merge), else its merges. `attempt` is its autopilot launch attempt, if any. A lane
  * still open passes how its claim closes with no PR (`noPr`). The lane passed in may predate its close receipt, so the
@@ -207,7 +227,10 @@ export const closedLaneRead = async (deps: FlowDeps, lane: Lane, attempt: Operat
   const closed = byReport ? ((await deps.registry.read(lane.key)) ?? lane) : undefined;
   const notAdopted = byReport && closed ? noPr?.notAdopted?.conclusion ?? receiptPath(closed, "notAdopted", "conclusion") : undefined;
   const reported = byReport && closed ? (noPr?.reported?.report ?? receiptPath(closed, "reported", "report")) !== undefined : false;
-  return notAdopted ? { notAdopted } : byReport && (reported || !doneRepos(lane.done).length) ? laneReport(deps, lane) : laneMerges(deps, lane);
+  if (notAdopted) return { notAdopted };
+  if (byReport && (reported || !doneRepos(lane.done).length)) return laneReport(deps, lane);
+  const merges = await laneMerges(deps, lane);
+  return "why" in merges ? { why: `${merges.why}${await waitEnded(deps, lane)}` } : merges;
 };
 
 /**

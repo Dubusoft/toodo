@@ -34,7 +34,10 @@ const repoFactsLine = (f: RepoFacts): string => {
   const base = repoBase(f);
   const facts = [`default branch ${f.defaultBranch}`, ...(f.hasMergeBase ? [] : [`no ${f.mergeBase} branch`]), ...(f.hasCi ? [] : ["no CI workflows, so its PRs get no checks"])];
   const names = [...(f.hasMergeBase ? [] : [f.mergeBase]), ...(f.hasCi ? [] : ["CI"])];
-  return `- Repo facts for ${f.repo} (read at launch): ${facts.join("; ")}. These facts override any rule above that names ${names.join(" or ")}: branch from origin/${base} and open the PR into ${base} unless the brief's execution contract names another base branch${f.hasCi ? "" : "; an open PR is this repo's finished state (do not add CI workflows or tests to create checks; the owner merges it)"}.`;
+  const finished = f.hasMergeBase
+    ? `do not add CI workflows or tests to create checks. Claim done once the PR is open: with no check to wait for, the supervisor merges a claimed PR into ${f.mergeBase} a few minutes after the claim when it has no conflict; if an outside service does check the PR, its result decides`
+    : "an open PR is this repo's finished state (do not add CI workflows or tests to create checks; the owner merges it)";
+  return `- Repo facts for ${f.repo} (read at launch): ${facts.join("; ")}. These facts override any rule above that names ${names.join(" or ")}: branch from origin/${base} and open the PR into ${base} unless the brief's execution contract names another base branch${f.hasCi ? "" : `; ${finished}`}.`;
 };
 
 /**

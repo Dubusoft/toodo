@@ -4,7 +4,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import {
-  CI_FOLLOW_STUCK_POLLS, CiFollowUp, type CiIo, type CiReview, ciMessageId, laneDown, launchMergeLane, MERGEABILITY_PAUSE_MS, MERGEABILITY_READS, mergeLaneKey, OWNER_TAKEOVER_REFUSAL, rebaseMessageId,
+  CI_FOLLOW_STUCK_POLLS, CiFollowUp, type CiIo, type CiReview, ciMessageId, laneDown, LATE_CHECKS_MS, launchMergeLane, MERGEABILITY_PAUSE_MS, MERGEABILITY_READS, mergeLaneKey, OWNER_TAKEOVER_REFUSAL, rebaseMessageId,
 } from "../src/ci-follow.ts";
 import { loadConfig } from "../src/config.ts";
 import type { FlowDeps } from "../src/done-flow.ts";
@@ -59,6 +59,15 @@ const api = (gh: Gh) => fakeGitHubApi({
     return { ok: true, value: { merged: true, sha: "m3rge5ha", message: "merged" } };
   },
 });
+
+/**
+ * The fake GitHub of a repo with (`ci`) or without an active workflow, whose recent PRs had (`outside`) checks of
+ * other services; an undefined fact cannot be read.
+ */
+const checkless = (facts: { readonly ci?: boolean; readonly outside?: boolean }) => {
+  const answer = (value: boolean | undefined) => async () => value === undefined ? { ok: false as const, code: 1, status: 502, error: "Bad Gateway" } : { ok: true as const, value };
+  return fakeGitHubApi({ ...api(gh), hasActiveWorkflow: answer(facts.ci), hasOutsideChecks: answer(facts.outside) });
+};
 
 let state: ReturnType<typeof withState>;
 let world: World;
@@ -301,6 +310,91 @@ test("a green lane PR is merged only at the head its done claim recorded: no cla
   expect(gh.merges).toEqual([["acme/app", 7, SHA]]);
 });
 
+test("a claimed PR without checks in a repo without CI is merged once its claim is 5 minutes old, not before", async () => {
+  gh.view = greenView({ statusCheckRollup: [] });
+  deps = { ...deps, github: checkless({ ci: false, outside: false }) };
+  const ci = follow();
+  const quiet = new Set<string>();
+  clock.at = T0 + MIN + LATE_CHECKS_MS - 1;
+  await ci.tick([pull({ checks: "none" })], emit, [], new Set(["acme/app#7"]));
+  expect(gh.merges).toEqual([]);
+  clock.at += 1;
+  await ci.tick([pull({ checks: "none" })], emit, [], quiet);
+  expect(gh.merges).toEqual([["acme/app", 7, SHA]]);
+  expect(lines("CI_MERGED")).toHaveLength(1);
+  expect(lines("MERGE_STALLED")).toEqual([]);
+});
+
+test("a check that appears late on a PR without CI decides its merge, read again on every pass until it finishes", async () => {
+  const running: GitHubRollupItem = { __typename: "StatusContext", context: "preview", state: "PENDING" };
+  deps = { ...deps, github: checkless({ ci: false, outside: false }) };
+  clock.at = T0 + 10 * MIN;
+  const ci = follow();
+  const none = [pull({ checks: "none" })];
+  for (const state of ["PENDING", "FAILURE"]) {
+    gh.view = greenView({ statusCheckRollup: [{ ...running, state }], mergeStateStatus: "UNSTABLE" });
+    await ci.tick(none, emit, [], new Set());
+    expect(gh.merges).toEqual([]);
+  }
+  gh.view = greenView({ statusCheckRollup: [{ ...running, state: "SUCCESS" }] });
+  await ci.tick(none, emit, [], new Set());
+  expect(gh.merges).toEqual([["acme/app", 7, SHA]]);
+});
+
+test("a check that appears between the repo lookups and the merge stops it", async () => {
+  gh.view = greenView({ statusCheckRollup: [] });
+  const github = checkless({ ci: false });
+  deps = { ...deps, github: fakeGitHubApi({ ...github, hasOutsideChecks: async () => {
+    gh.view = greenView({ statusCheckRollup: [checkRun("FAILURE")] });
+    return { ok: true, value: false };
+  } }) };
+  clock.at = T0 + 10 * MIN;
+  await follow().tick([pull({ checks: "none" })], emit);
+  expect(gh.merges).toEqual([]);
+});
+
+test("a PR without checks is never merged where CI or an outside check is expected or unreadable, nor past any other merge rule; the lead hears why", async () => {
+  const cases: readonly (readonly [Parameters<typeof checkless>[0], Partial<View>, string | undefined])[] = [
+    [{ ci: true, outside: false }, {}, "no checks for 15+ min"],
+    [{ outside: false }, {}, "no checks and whether the repo has CI could not be read for 15+ min"],
+    [{ ci: false, outside: true }, {}, "no checks for 15+ min: the repo has no CI workflow, but an outside service checked its recent PRs"],
+    [{ ci: false }, {}, "no checks and the checks of its recent PRs could not be read for 15+ min"],
+    [{ ci: false, outside: false }, { baseRefName: "main" }, "no checks for 15+ min"],
+    [{ ci: false, outside: false }, { isDraft: true }, "draft for 15+ min"],
+    [{ ci: false, outside: false }, { mergeStateStatus: "BLOCKED" }, "mergeable MERGEABLE state BLOCKED for 15+ min"],
+    [{ ci: false, outside: false }, { mergeable: "CONFLICTING", mergeStateStatus: "DIRTY" }, undefined],
+    [{ ci: false, outside: false }, { headRefOid: "f".repeat(40) }, undefined],
+  ];
+  for (const [facts, view, why] of cases) {
+    events = [];
+    gh.view = greenView({ statusCheckRollup: [], ...view });
+    deps = { ...deps, github: checkless(facts) };
+    clock.at = T0 + 10 * MIN;
+    const ci = follow();
+    for (let pass = 0; pass < 3; pass++) {
+      await ci.tick([pull({ checks: "none" })], emit, [], new Set());
+      clock.at += 10 * MIN;
+    }
+    expect(gh.merges).toEqual([]);
+    if (why === undefined) expect(lines("MERGE_STALLED")).toEqual([]);
+    else expect(lines("MERGE_STALLED")[0]).toContain(` ${why}`);
+  }
+});
+
+test("a repo fact that could not be read is read again on the next pass, and the PR is merged then", async () => {
+  gh.view = greenView({ statusCheckRollup: [] });
+  clock.at = T0 + 10 * MIN;
+  let readable = false;
+  const github = checkless({ outside: false });
+  deps = { ...deps, github: fakeGitHubApi({ ...github, hasActiveWorkflow: async () => readable ? { ok: true, value: false } : { ok: false, code: 124, error: "timeout" } }) };
+  const ci = follow();
+  await ci.tick([pull({ checks: "none" })], emit, [], new Set());
+  expect(gh.merges).toEqual([]);
+  readable = true;
+  await ci.tick([pull({ checks: "none" })], emit, [], new Set());
+  expect(gh.merges).toHaveLength(1);
+});
+
 test("a claimed PR the supervisor cannot merge (review BLOCKED, no checks) wakes the lead once as urgent MERGE_STALLED after mergeStallMin; pending CI never does", async () => {
   gh.view = greenView({ mergeStateStatus: "BLOCKED" });
   const ci = follow();
@@ -317,6 +411,8 @@ test("a claimed PR the supervisor cannot merge (review BLOCKED, no checks) wakes
   expect(gh.merges).toEqual([]);
 
   events = [];
+  gh.view = greenView({ statusCheckRollup: [] });
+  deps = { ...deps, github: checkless({ ci: true }) };
   const none = follow();
   await none.tick([pull({ checks: "none" })], emit);
   clock.at += 16 * MIN;

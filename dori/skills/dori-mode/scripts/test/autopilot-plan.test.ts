@@ -204,7 +204,11 @@ test("a repo without CI records ci false and its brief tells the lane an open PR
   const { contract, brief } = ready(plan(task(1), { repoFacts: facts({ hasCi: false }) }));
   expect(contract).toMatchObject({ base: "dev", ci: false });
   expect(brief).toContain("- 이 저장소에는 CI 워크플로가 없어 PR에 체크가 붙지 않는다.");
+  expect(brief).toContain("슈퍼바이저가 dev 브랜치에 머지한다");
+  expect(brief).not.toContain("오너가 머지한다");
   expect(brief).not.toContain("브랜치가 없어");
+  const mainOnly = ready(plan(task(1), { repoFacts: facts({ hasCi: false, hasMergeBase: false }) }));
+  expect(mainOnly.brief).toContain("슈퍼바이저는 dev 브랜치로 가는 PR만 머지하므로 이 PR은 오너가 머지한다.");
 });
 
 test("without repo facts the contract keeps the configured base and names no CI state", () => {

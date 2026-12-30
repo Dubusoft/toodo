@@ -27,6 +27,7 @@ import type { Pane } from "./panes.ts";
 import { mergePausedText, readMergePause } from "./merge-pause.ts";
 import { claimVersion, LANE_KEY, type Lane, statusOf, takesOwnerInput } from "./registry.ts";
 import { type ReviewGate, reviewEnabledFor } from "./review-gate.ts";
+import { readRepoHasCi } from "./repo-facts.ts";
 import { canLaunch } from "./routing.ts";
 import { postSandboxNotice, postSkippedNotices } from "./sandbox-notice.ts";
 import { parseSignal, splitDone } from "./signals.ts";
@@ -42,6 +43,8 @@ import { parseSignal, splitDone } from "./signals.ts";
  *   `--admin`, never into main); it reads the merge SHA back and reports a merge whose base lost the approved merge base
  *   (REVIEW_BASE_RACE);
  *   while `dori merge pause` is in force (merge-pause.ts) it runs that whole gate but makes no merge (MERGE_PAUSED);
+ * - no checks, in a repo with no active Actions workflow: merged like a green one, once the claim is LATE_CHECKS_MS old
+ *   and no outside service is expected to check it (uncheckedHold). In any other repo it waits for a check;
  * - conflicting: while the PR's own lane is live (laneDown) it gets one lane message asking it to rebase, and no merge
  *   lane starts; once that lane is closed, paused or dead, a new merge lane (its own detached worktree) resolves, pushes
  *   and claims done at the pushed head; the supervisor reviews and merges it like any lane PR (the merge lane's claim
@@ -89,6 +92,15 @@ export type CiIo = {
 export const MERGE_ATTEMPTS = 3;
 
 export { MERGEABILITY_PAUSE_MS, MERGEABILITY_READS };
+
+/**
+ * How long after its claim a PR with no checks, in a repo with no CI workflow, waits for the first check of an outside
+ * service. Such services (secret scanners, preview deploys) usually add theirs within seconds of the push.
+ */
+export const LATE_CHECKS_MS = 5 * 60_000;
+
+const NO_CHECKS = "no checks";
+const NO_CHECKS_HINT = "the supervisor merges only after a green check: add or run its checks, or merge it by hand";
 
 /** Consecutive attempts at one PR head that threw before the lead hears CI_FOLLOW_STUCK. */
 export const CI_FOLLOW_STUCK_POLLS = 3;
@@ -397,7 +409,7 @@ const githubFailure = (r: { readonly code: number; readonly status?: number }): 
 const CHECK_OK = new Set(["SUCCESS", "NEUTRAL", "SKIPPED"]);
 
 /** mergeGate `wait` reasons that no further CI run clears at the same head: a person has to act. */
-const stuckWait = (why: string): boolean => why === "no checks" || why === "draft" || why === "every check skipped or neutral" || why.startsWith("mergeable ");
+const stuckWait = (why: string): boolean => why === NO_CHECKS || why === "draft" || why === "every check skipped or neutral" || why.startsWith("mergeable ");
 
 /**
  * Whether a lane that has not claimed this PR at its head is stuck on its merge rather than still working: a lane told
@@ -420,9 +432,10 @@ const waitsOnMerge = (lane: Lane, pull: Pick<OpenPull, "repo" | "number">): bool
  * What a fresh read of the PR allows: `merge` only when it is open, into `base` (never main), still at `sha`, from a
  * branch of its own repo (never a fork), not a draft, every check finished green and GitHub calls it MERGEABLE and CLEAN; `conflict` when GitHub reports a
  * conflict; `wait` (with why) otherwise. Each check is judged by its newest run (check-rollup.ts). Green needs at least
- * one check that passed: a rollup of only SKIPPED or NEUTRAL checks is treated like no checks at all.
+ * one check that passed: a rollup of only SKIPPED or NEUTRAL checks is treated like no checks at all. `unchecked` lets a
+ * PR with no checks at all pass (CiFollowUp.uncheckedHold decides when); every other rule still holds.
  */
-export const mergeGate = (view: PrView, sha: string, base: string): { readonly verdict: "merge" | "conflict" | "wait"; readonly why: string } => {
+export const mergeGate = (view: PrView, sha: string, base: string, unchecked = false): { readonly verdict: "merge" | "conflict" | "wait"; readonly why: string } => {
   if (view.state !== "OPEN") return { verdict: "wait", why: `state ${view.state ?? "unknown"}` };
   if (view.baseRefName === "main" || view.baseRefName !== base) return { verdict: "wait", why: `base ${view.baseRefName ?? "unknown"} is not ${base}` };
   if (view.headRefOid !== sha) return { verdict: "wait", why: `head moved to ${short(view.headRefOid ?? "unknown")}` };
@@ -430,12 +443,12 @@ export const mergeGate = (view: PrView, sha: string, base: string): { readonly v
   if (view.isDraft) return { verdict: "wait", why: "draft" };
   if (view.mergeable === "CONFLICTING" || view.mergeStateStatus === "DIRTY") return { verdict: "conflict", why: `mergeable ${view.mergeable} state ${view.mergeStateStatus}` };
   const checks = latestChecks(view.statusCheckRollup ?? []);
-  if (!checks.length) return { verdict: "wait", why: "no checks" };
+  if (!checks.length && !unchecked) return { verdict: "wait", why: NO_CHECKS };
   const red = checks.filter((c) => c.__typename === "StatusContext" ? c.state !== "SUCCESS" : c.status !== "COMPLETED" || !CHECK_OK.has(c.conclusion ?? ""));
   if (red.length) return { verdict: "wait", why: `${red.length} check(s) not green` };
-  if (!checks.some((c) => c.__typename === "StatusContext" || c.conclusion === "SUCCESS")) return { verdict: "wait", why: "every check skipped or neutral" };
+  if (checks.length && !checks.some((c) => c.__typename === "StatusContext" || c.conclusion === "SUCCESS")) return { verdict: "wait", why: "every check skipped or neutral" };
   if (view.mergeable !== "MERGEABLE" || view.mergeStateStatus !== "CLEAN") return { verdict: "wait", why: `mergeable ${view.mergeable} state ${view.mergeStateStatus}` };
-  return { verdict: "merge", why: "green and clean" };
+  return { verdict: "merge", why: checks.length ? "green and clean" : "no checks expected and clean" };
 };
 
 /**
@@ -541,7 +554,7 @@ export class CiFollowUp {
     // Lowest number first (D4): a claim's PRs into one base are reviewed and merged one at a time, in order.
     const ordered = [...pulls].sort((a, b) => a.repo.toLowerCase().localeCompare(b.repo.toLowerCase()) || a.number - b.number);
     const failedNow = new Set<string>();
-    const green = new Set<string>();
+    const mergeable = new Set<string>();
     for (const pull of ordered) {
       const lane = owner.get(`${pull.repo.toLowerCase()}#${pull.number}`);
       if (!lane) continue;
@@ -560,9 +573,18 @@ export class CiFollowUp {
           requeueLaneMessage(this.messages, deps.clock.now(), { id: ciMessageId(pull), lane: lane.key, subject: subjectOf(pull), text: ciFailingText(pull, ciMessageId(pull)) });
         }
         if (pull.conflicting) await this.conflict(lane, pull, emit);
-        else if (pull.checks === "green") {
+        else if (pull.checks === "green" || pull.checks === "none") {
           const subject = subjectOf(pull);
-          green.add(subject);
+          if (pull.checks === "none") {
+            const fresh = (await deps.registry.read(lane.key)) ?? lane;
+            const { lane: claimed, claim } = await this.claimant(fresh, pull);
+            if (!claim.ok) continue;
+            if (deps.clock.now() - Date.parse(claimed.claim?.at ?? "") < LATE_CHECKS_MS) {
+              this.stall(fresh, pull, NO_CHECKS, NO_CHECKS_HINT, emit);
+              continue;
+            }
+          }
+          mergeable.add(subject);
           if (refreshed && !await this.needsGate(lane, pull, refreshed)) {
             const stall = this.stalls.get(subject);
             if (stall) this.stall(lane, pull, stall.why, stall.hint, emit);
@@ -574,10 +596,6 @@ export class CiFollowUp {
             continue;
           }
           await this.merge(lane, pull, emit);
-        }
-        else if (pull.checks === "none") {
-          const fresh = (await deps.registry.read(lane.key)) ?? lane;
-          if (claimGate(fresh, pull).ok) this.stall(fresh, pull, "no checks", "the supervisor merges only after a green check: add or run its checks, or merge it by hand", emit);
         }
       } catch (e) {
         if (e instanceof GitHubAuthError) {
@@ -592,7 +610,7 @@ export class CiFollowUp {
       }
     }
     for (const subject of this.failures.keys()) if (!failedNow.has(subject)) this.failures.delete(subject);
-    for (const subject of this.decisions.keys()) if (!green.has(subject)) {
+    for (const subject of this.decisions.keys()) if (!mergeable.has(subject)) {
       this.decisions.delete(subject);
       this.waitingForTurn.delete(subject);
     }
@@ -809,11 +827,25 @@ export class CiFollowUp {
       // Nothing merges while the owner has taken over the lane the merge rests on; a later pass merges after release.
       if (fresh.ownerTakeover || claimed.ownerTakeover) return;
       if (claim.ok) view = await this.computedView(pull, view);
-      const gate = mergeGate(view, pull.sha, base);
+      let gate = mergeGate(view, pull.sha, base);
+      if (gate.why === NO_CHECKS && claim.ok && pull.checks === "none") {
+        const hold = await this.uncheckedHold(pull, base);
+        if (hold) {
+          this.stall(fresh, pull, hold.why, hold.hint, emit);
+          return;
+        }
+        // Read again after the lookups above: a check that appeared meanwhile decides the merge.
+        view = await this.computedView(pull, await viewPull(deps, pull));
+        gate = mergeGate(view, pull.sha, base, true);
+      }
       if (gate.verdict === "conflict") return this.conflict(lane, pull, emit);
       if (gate.verdict === "wait") {
-        if (gate.why.startsWith("base ")) this.settled.add(target);
-        else if (claim.ok && stuckWait(gate.why)) this.stall(fresh, pull, gate.why, "claimed at this head, but the supervisor cannot merge it as it stands: fix its checks, review or draft state, or merge it by hand", emit);
+        // A check that came after the snapshot may finish with no GitHub event, so the next pass reads it again.
+        if (pull.checks === "none" && claim.ok && view.statusCheckRollup?.length) this.decisions.delete(target);
+        if (gate.why.startsWith("base ")) {
+          if (pull.checks === "none" && claim.ok) this.stall(fresh, pull, NO_CHECKS, NO_CHECKS_HINT, emit);
+          else this.settled.add(target);
+        } else if (claim.ok && stuckWait(gate.why)) this.stall(fresh, pull, gate.why, "claimed at this head, but the supervisor cannot merge it as it stands: fix its checks, review or draft state, or merge it by hand", emit);
         return;
       }
       if (!claim.ok) {
@@ -899,6 +931,26 @@ export class CiFollowUp {
     try { await this.review.recordBaseRace(claimant, pull, sha, emit); } catch (e) {
       console.error(`CI_FOLLOW_ERROR ${pull.repo}#${pull.number} base race check: ${e instanceof Error ? e.message : String(e)}`);
     }
+  }
+
+  /**
+   * Why a claimed PR with no checks must wait for one, or undefined when none is expected: its repo has no active
+   * Actions workflow, and no recent PR into `base` got a check from an outside service, which may still be on its way.
+   * A fact that cannot be read holds the merge, and the next pass reads it again.
+   */
+  private async uncheckedHold(pull: OpenPull, base: string): Promise<{ readonly why: string; readonly hint: string } | undefined> {
+    const unread = (what: string) => {
+      this.decisions.delete(subjectOf(pull));
+      return { why: `${NO_CHECKS} and ${what} could not be read`, hint: "the supervisor merges a PR without checks only when it knows none is expected: fix its GitHub access, or merge it by hand" };
+    };
+    const hasCi = await readRepoHasCi(pull.repo, this.deps.github);
+    if (hasCi === undefined) return unread("whether the repo has CI");
+    if (hasCi) return { why: NO_CHECKS, hint: NO_CHECKS_HINT };
+    const outside = await this.deps.github.hasOutsideChecks(pull.repo, base, pull.number);
+    if (!outside.ok) return unread("the checks of its recent PRs");
+    return outside.value
+      ? { why: NO_CHECKS, hint: "the repo has no CI workflow, but an outside service checked its recent PRs: see why it has not checked this one, or merge it by hand" }
+      : undefined;
   }
 
   /** `view` once GitHub has computed its mergeability, re-reading up to MERGEABILITY_READS times; the last read otherwise. */
