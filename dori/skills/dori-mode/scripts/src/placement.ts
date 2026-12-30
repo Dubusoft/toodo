@@ -205,6 +205,8 @@ export type MachineCheck = {
   readonly machine: string; readonly verdict: LaunchVerdict; readonly summary: string; readonly freeSlots?: number;
   /** Admission inputs from the same observation; absent for an unobservable or offline machine. */
   readonly paneCap?: number; readonly paneCount?: number; readonly paneIds?: readonly string[];
+  /** The names of its panes: a lane's pane has its key, also before the lane's record names the pane. */
+  readonly paneNames?: readonly string[];
   /** placement.maxLanes for this machine, for this host its cores when unset; absent: no lane cap. */
   readonly laneCap?: number;
   /**
@@ -270,6 +272,7 @@ export const checkMachine = async (ops: LaneOps, config: DoriConfig, machine: st
   }
   const s = seen.sample;
   const paneIds = seen.panes.map((p) => p.pane_id);
+  const paneNames = seen.panes.flatMap((p) => p.label ?? []);
   const waiting = waitingLanes(config.stateDir, machine, new Set(paneIds));
   const cap = config.placement.maxLanes?.[machine] ?? (machine === LOCAL_MACHINE ? availableParallelism() : undefined);
   const laneCap = cap === undefined ? {} : { laneCap: cap };
@@ -279,7 +282,7 @@ export const checkMachine = async (ops: LaneOps, config: DoriConfig, machine: st
     const reasons = [...canLaunch({ ...s, panes: held }, config.guard).reasons, ...(s.load1 > limit ? [`load ${s.load1.toFixed(1)} > ${limit} (${cores} cores x ${LOAD_PER_CORE_MAX})`] : [])];
     return {
       machine, verdict: { ok: reasons.length === 0, reasons }, summary: summaryOf(s.memFreePct, s.diskFreeGb, s.panes), ...freeSlots(held, config.guard),
-      paneCap: config.guard.panesMax, paneCount: s.panes, paneIds, ...laneCap, waiting, memoryShort: s.memFreePct < config.guard.memFreeMinPct,
+      paneCap: config.guard.panesMax, paneCount: s.panes, paneIds, paneNames, ...laneCap, waiting, memoryShort: s.memFreePct < config.guard.memFreeMinPct,
     };
   }
   const panes = s.panes >= 0 ? seen.panes.length : -1;
@@ -291,7 +294,7 @@ export const checkMachine = async (ops: LaneOps, config: DoriConfig, machine: st
   const held = panes < 0 ? panes : panes - waiting.length;
   return {
     machine, verdict: machineVerdict(result, held, guard, machine), summary: summaryOf(s.memFreePct, s.diskFreeGb, panes), ...freeSlots(held, guard),
-    paneCap: guard.panesMax, paneCount: panes, paneIds, ...laneCap, waiting, memoryShort: s.memFreePct !== -1 && s.memFreePct < guard.memFreeMinPct,
+    paneCap: guard.panesMax, paneCount: panes, paneIds, paneNames, ...laneCap, waiting, memoryShort: s.memFreePct !== -1 && s.memFreePct < guard.memFreeMinPct,
   };
 };
 

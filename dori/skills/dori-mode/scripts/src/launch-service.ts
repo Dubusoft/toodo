@@ -1,3 +1,5 @@
+import { join } from "node:path";
+
 import type { HostSummary } from "./autopilot.ts";
 import { endWait, type FlowDeps } from "./done-flow.ts";
 import { errLine } from "./line-text.ts";
@@ -16,6 +18,7 @@ import type { Lane } from "./registry.ts";
 import { dequeueLaunch, enqueueLaunch, type LaunchVerdict } from "./routing.ts";
 import { postSandboxNotice, postSkippedNotices } from "./sandbox-notice.ts";
 import { claimSlot, precheckSlots, releaseSlot } from "./launch-admission.ts";
+import { acquireStateLock, StateLockError } from "./state-lock.ts";
 import { installWorktree } from "./worktree-install.ts";
 
 /**
@@ -238,24 +241,35 @@ export const removeLaunchWorktree = async (deps: FlowDeps, input: LaunchInput, p
 };
 
 /**
- * Closes lanes on `check`'s machine that only wait for their owner's next message, the longest waiting first, until the
- * claimed launch `key` fits beside the panes and lanes there. The machine is read again after each close, so launches
- * that run at once each close the lanes they need. A lane that does not close (its owner just wrote to it) is passed
- * over.
+ * Closes lanes on `placed`'s machine that only wait for their owner's next message, the longest waiting first, until the
+ * claimed launch `key` fits beside the panes and lanes there. One launch at a time makes room on a machine, for every
+ * launch claimed there, and reads the machine again after each close, so launches at once close no lane too many. A lane
+ * that does not close (its owner just wrote to it) is passed over.
  */
 const makeRoom = async (deps: FlowDeps, placed: MachineCheck, key: string): Promise<LaunchVerdict> => {
-  const passed = new Set<string>();
-  for (let check = placed; ; check = await checkMachine(deps.ops, deps.config, placed.machine)) {
-    if (check.paneCap === undefined) return check.verdict;
-    if (!precheckSlots(deps.config.stateDir, check, deps.clock.now(), key).over) return { ok: true, reasons: [] };
-    const next = check.waiting?.find((lane) => !passed.has(lane));
-    if (next === undefined) return { ok: false, reasons: [`no free slot on machine ${check.machine}: its lanes that wait for their owner did not close`] };
-    passed.add(next);
-    const lane = await deps.registry.read(next);
-    try {
-      if (lane && await endWait(deps, lane)) console.error(`LANE_WAIT_ENDED ${next} closed to make room for ${key} on ${check.machine}`);
-    } catch (e) { console.error(`LANE_WAIT_NOT_ENDED ${next}: ${errLine(e)}`); }
+  const { stateDir } = deps.config;
+  const short = (check: MachineCheck) => precheckSlots(stateDir, check, deps.clock.now(), key).over > 0;
+  if (!short(placed)) return { ok: true, reasons: [] };
+  let release: () => void;
+  try { release = await acquireStateLock(join(stateDir, `launch-room-${placed.machine}.lock.sqlite`)); } catch (e) {
+    if (!(e instanceof StateLockError)) throw e;
+    return { ok: false, reasons: [`another launch is still making room on machine ${placed.machine}`] };
   }
+  try {
+    const passed = new Set<string>();
+    for (;;) {
+      const check = await checkMachine(deps.ops, deps.config, placed.machine);
+      if (check.paneCap === undefined) return check.verdict;
+      if (!short(check)) return { ok: true, reasons: [] };
+      const next = check.waiting?.find((lane) => !passed.has(lane));
+      if (next === undefined) return { ok: false, reasons: [`no free slot on machine ${check.machine}: its lanes that wait for their owner did not close`] };
+      passed.add(next);
+      const lane = await deps.registry.read(next);
+      try {
+        if (lane && await endWait(deps, lane)) console.error(`LANE_WAIT_ENDED ${next} closed to make room for ${key} on ${check.machine}`);
+      } catch (e) { console.error(`LANE_WAIT_NOT_ENDED ${next}: ${errLine(e)}`); }
+    }
+  } finally { release(); }
 };
 
 export type LaunchOutcome =

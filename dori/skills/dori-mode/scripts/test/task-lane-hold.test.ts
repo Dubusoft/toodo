@@ -11,6 +11,7 @@ import { eventClass } from "../src/event-policy.ts";
 import { sendOwnerText } from "../src/lane-continue.ts";
 import { endLane } from "../src/lane-end.ts";
 import { laneOutputDir } from "../src/lane-files.ts";
+import type { LaneOps } from "../src/lane-ops.ts";
 import { postInConversation } from "../src/lane-toodo.ts";
 import { admitLaunch, hostSummary, placeLaunch } from "../src/launch-service.ts";
 import { openOperations, plan, settleOperation } from "../src/operations.ts";
@@ -212,6 +213,7 @@ test("the owner's end of a waiting task lane closes it as done; an answer it is 
     expect(statusOf(lane)).toBe("closed");
     expect(cancellationOf(lane)?.by).toBe(asked ? "owner" : undefined);
     await h.run(5);
+    if (!asked) expect(h.lines().at(-1)).toStartWith(`LANE_CLOSED ${KEY} closed seen-claim toodo=handed-over`);
     expect([h.task.status, h.writes]).toEqual(["done", wrote]);
     expect(h.urgent()).toEqual([]);
   }
@@ -239,6 +241,61 @@ test("a failed check after the claim is objected to and a cancelled lane fails i
   expect(late).toMatchObject({ closed: true });
   expect(late.lines.some((line) => line.startsWith("AUTOPILOT_LANE_FAILED "))).toBe(false);
   expect([waiting.task.status, waiting.attempt().outcome]).toEqual(["done", "done"]);
+});
+
+/** Lane KEY and lanes `ids` wait for their owner, KEY the shortest, beside `busy` lanes at work, on `cap` slots. */
+const crowded = async (cap: number, ids: readonly number[], busy: number) => {
+  const h = await setup(cap);
+  await finish(h);
+  const { claim } = await h.read();
+  for (const [i, id] of ids.entries()) {
+    const key = `ap-${id}-1`;
+    await h.lane(key, id, {
+      done: "pr acme/app autopilot/7", status: "done-claimed", finished: { at: new Date(T0).toISOString(), claim: key },
+      claim: { ...claim!, id: key, at: new Date(T0 - (20 - i) * MIN).toISOString() },
+    });
+  }
+  for (let i = 0; i < busy; i++) await h.lane(`ap-5${i}-1`, 50 + i, {}, "working");
+  const launch = async (id: number, ops: Partial<LaneOps> = {}) => {
+    const deps: FlowDeps = { ...h.deps, ops: { ...h.deps.ops, ...ops } };
+    const input = taskInput({ key: `ap-${id}-1`, title: "Next", task: id, done: "closed acme/app#1", briefText: "Do the task.\n" });
+    return (await admitLaunch(deps, input, await placeLaunch({ ...deps, workspaceLookup: async () => undefined }, input), () => {})).kind;
+  };
+  const waiting = async () => (await h.base.registry.open()).filter((lane) => lane.finished).map(({ key }) => key).sort();
+  return { h, launch, waiting };
+};
+
+test("a launch does not close a lane for the terminal of another start that is not recorded yet", async () => {
+  const { h, launch, waiting } = await crowded(6, [31, 32], 2);
+  const { start } = h.deps.ops;
+  let during: Promise<string> | undefined;
+  await launch(41, { start: async (...args) => {
+    const started = await start(...args);
+    Object.assign(h.world.panes.at(-1)!, { label: args[0].key });
+    during = launch(42);
+    await during;
+    return started;
+  } });
+  expect(await during).toBe("launched");
+  expect(await waiting()).toEqual(["ap-32-1", KEY]);
+});
+
+test("a launch that finds the last waiting lane closing for another start waits for it", async () => {
+  const { h, launch, waiting } = await crowded(5, [31], 3);
+  const { close, observeMachine } = h.deps.ops;
+  const looked = Promise.withResolvers<void>();
+  let second: Promise<string> | undefined;
+  const first = await launch(41, { close: async (...args) => {
+    second ??= launch(42, { observeMachine: async (...asked) => {
+      const seen = await observeMachine(...asked);
+      looked.resolve();
+      return seen;
+    } });
+    await looked.promise;
+    return close(...args);
+  } });
+  expect([first, await second]).toEqual(["launched", "launched"]);
+  expect(await waiting()).toEqual([]);
 });
 
 test("launches at once close as many of the longest waiting lanes as they need, and none goes to another machine", async () => {

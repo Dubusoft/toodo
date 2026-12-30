@@ -14,7 +14,8 @@ import { openOwnerDecisions } from "./owner-decisions.ts";
 import { latestChecks, type RollupCheck } from "./check-rollup.ts";
 import type { FlowDeps, Emit } from "./done-flow.ts";
 import { EVENT_TEXT_MAX, eventText, machineClose, claimWaitsForLead, claimEventId, blockingWait, objectDone, unpushedIn } from "./done-claim.ts";
-import { closedEvent, CLOSE_ACTION, closeId, closeLane, noPrClose, type NoPrClose, resumeOperations, laneMeta, settleSkipped } from "./done-close.ts";
+import { acquireStateLock } from "./state-lock.ts";
+import { closedEvent, CLOSE_ACTION, closeId, closeLane, closeLockPath, noPrClose, type NoPrClose, resumeOperations, laneMeta, settleSkipped } from "./done-close.ts";
 import { showStalledClaim, pushClaimClose, finishClosedTask, finishOpenLane, finishSupervisorClose, laneMerges, mergeConfirmed } from "./done-finish.ts";
 import { heldUntil } from "./continuation-end.ts";
 import { postsInConversation } from "./conversation-posts.ts";
@@ -309,24 +310,30 @@ const settle = async (deps: FlowDeps, lane: Lane, evidence: string, start: numbe
 /**
  * Closes lane `lane`, which waits for its owner's next message (heldUntil), before that wait ends: its owner ended it,
  * or its terminal is gone. It closes as the end of the wait would, and the next sweep hands its result over
- * (resumeOperations). False when it did not close: its claim is not ready to close on, or a PR it bound is not merged,
- * and nothing is objected to.
+ * (resumeOperations), the supervisor's also when another process ends the wait. One whose close runs already is waited
+ * for. False when it did not close: its claim is not ready to close on, or a PR it bound is not merged, and nothing is
+ * objected to.
  */
 export const endWait = async (deps: FlowDeps, lane: Lane): Promise<boolean> => {
-  if (heldUntil(deps, lane) === undefined || !lane.claim) return false;
-  const judged = await judge(deps, lane, Date.parse(lane.claim.at));
-  if (!("checks" in judged) || (lane.claim.pulls?.length && "why" in (await laneMerges(deps, lane)))) return false;
-  await closeJudged(deps, lane, lane.claim.evidence, judged);
+  if (statusOf(lane) === "verified-done" && lane.claim?.settled) (await acquireStateLock(closeLockPath(deps, lane.key)))();
+  else {
+    if (heldUntil(deps, lane) === undefined || !lane.claim) return false;
+    const judged = await judge(deps, lane, Date.parse(lane.claim.at));
+    if (!("checks" in judged) || (lane.claim.pulls?.length && "why" in (await laneMerges(deps, lane)))) return false;
+    await closeJudged(deps, lane, lane.claim.evidence, judged, true);
+  }
   const after = await deps.registry.read(lane.key);
   return after !== null && statusOf(after) === "closed";
 };
 
-/** Closes the lane on its judged claim, unless the claim moved meanwhile. */
-const closeJudged = async (deps: FlowDeps, lane: Lane, evidence: string, { checks, noPr }: Extract<Judged, { readonly checks: unknown }>): Promise<Settled> => {
+/** Closes the lane on its judged claim, unless it moved meanwhile; `finishTask` leaves a follow-up to the supervisor. */
+const closeJudged = async (
+  deps: FlowDeps, lane: Lane, evidence: string, { checks, noPr }: Extract<Judged, { readonly checks: unknown }>, finishTask = Boolean(deps.finishTask),
+): Promise<Settled> => {
   // The close's intent is durable before the lane reads verified-done: a crash from here on resumes it.
   await withOperations(deps, async (store) => {
     const prior = store.get(closeId(lane.key));
-    const data = JSON.stringify({ note: `Done: ${evidence}`, force: false, verifiedClaim: claimVersion(lane.claim), ...noPr, ...(deps.finishTask ? { finishTask: true } : {}) });
+    const data = JSON.stringify({ note: `Done: ${evidence}`, force: false, verifiedClaim: claimVersion(lane.claim), ...noPr, ...(finishTask ? { finishTask } : {}) });
     if (!prior) plan(store, deps.clock.now(), { lane: lane.key, action: CLOSE_ACTION, target: lane.key, data });
     else if (prior.state !== "planned") store.put({ ...prior, state: "planned", detail: "close planned", data, updatedAt: deps.clock.now() });
   });
@@ -343,7 +350,7 @@ const closeJudged = async (deps: FlowDeps, lane: Lane, evidence: string, { check
     await withOperations(deps, async (store) => settleOperation(store, deps.clock.now(), closeId(lane.key), "failed", `superseded: lane is ${superseded.status}`));
     return { line: settleSkipped(lane.key, superseded.status) };
   }
-  const result = await closeLane(deps, verified, `Done: ${evidence}`, { pre: { checks }, ...noPr, finishTask: Boolean(deps.finishTask) });
+  const result = await closeLane(deps, verified, `Done: ${evidence}`, { pre: { checks }, ...noPr, finishTask });
   if (!result.closed) {
     if (result.githubAuth) throw new GitHubAuthError(result.githubAuth);
     if (result.held) return "held";

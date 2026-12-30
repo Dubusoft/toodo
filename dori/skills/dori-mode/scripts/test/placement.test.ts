@@ -75,7 +75,7 @@ test("checkMachine local asks the local runner and applies canLaunch to its samp
   expect(asked).toEqual([undefined]);
   expect(c).toEqual({
     machine: "local", verdict: { ok: false, reasons: [`panes ${T.panesMax} >= ${T.panesMax}`] }, summary: `memory free 50%, disk free 100 GB, panes ${T.panesMax}`, freeSlots: 0,
-    paneCap: T.panesMax, paneCount: T.panesMax, paneIds: listed(T.panesMax).map((p) => p.pane_id), laneCap: availableParallelism(), waiting: [], memoryShort: false,
+    paneCap: T.panesMax, paneCount: T.panesMax, paneIds: listed(T.panesMax).map((p) => p.pane_id), laneCap: availableParallelism(), paneNames: [], waiting: [], memoryShort: false,
   });
 });
 
@@ -85,7 +85,7 @@ test("checkMachine remote asks that machine's runner and counts the panes it lis
   expect(asked).toEqual(["big"]);
   expect(c).toEqual({
     machine: "big", verdict: { ok: true, reasons: [] }, summary: "memory free 60%, disk free 200 GB, panes 2", freeSlots: cfg.guard.panesMax - 2,
-    paneCap: cfg.guard.panesMax, paneCount: 2, paneIds: ["p0", "p1"], waiting: [], memoryShort: false,
+    paneCap: cfg.guard.panesMax, paneCount: 2, paneIds: ["p0", "p1"], paneNames: [], waiting: [], memoryShort: false,
   });
 });
 

@@ -52,11 +52,16 @@ const openLanes = (stateDir: string, machine: string): Lane[] => {
 };
 
 /**
+ * Whether `lane` gives its slot to a new one: it only waits for its owner's next message, or closes after such a wait.
+ */
+const givesSlot = (lane: Lane): boolean => awaitsOwner(lane) || (statusOf(lane) === "verified-done" && lane.claim?.settled === true);
+
+/**
  * Keys of the lanes on `machine` that only wait for their owner's next message in one of `panes`, the longest waiting
  * first.
  */
 export const waitingLanes = (stateDir: string, machine: string, panes: ReadonlySet<string>): string[] =>
-  openLanes(stateDir, machine).filter((lane) => awaitsOwner(lane) && lane.pane !== undefined && panes.has(lane.pane))
+  openLanes(stateDir, machine).filter((lane) => givesSlot(lane) && lane.pane !== undefined && panes.has(lane.pane))
     .sort((a, b) => Date.parse(a.claim!.at) - Date.parse(b.claim!.at)).map((lane) => lane.key);
 
 /**
@@ -70,7 +75,7 @@ const inspect = (stateDir: string, check: MachineCheck, now: number, key?: strin
     const slots = before.filter((slot) => {
       const lane = readLane(join(stateDir, "lanes", `${slot.key}.json`)) ?? readLane(join(stateDir, "lanes-archive", `${slot.key}.json`));
       if (lane && statusOf(lane) === "closed") return false;
-      if (slot.machine === check.machine && lane?.pane && panes.has(lane.pane)) return false;
+      if (slot.machine === check.machine && ((lane?.pane && panes.has(lane.pane)) || check.paneNames?.includes(slot.key))) return false;
       return now - slot.at <= LAUNCH_SLOT_TTL_MS;
     });
     const pending = slots.filter((s) => s.machine === check.machine && s.key !== key);
