@@ -12,6 +12,7 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
 
+import { claudeSignInEnds } from "./claude-sign-in-end.ts";
 import type { Runner } from "./run.ts";
 
 /** How omo signs a provider in (src/lib/machines.ts ProviderAuthType). */
@@ -26,6 +27,8 @@ export type SignIn = { readonly url: string | null; readonly ask: string | null;
 export type SignedInAccount = {
   readonly name: string; readonly displayName: string | null; readonly email: string | null; readonly plan: string | null;
   readonly state: "ready" | "needs-sign-in" | "limited"; readonly environment: boolean;
+  /** When the sign-in ends for good (epoch ms); absent while unknown and from a runner that does not read it. */
+  readonly endsAt?: number;
 };
 /** One provider omo lists on a host (src/lib/machines.ts MachineAccount). */
 export type ProviderAccount = Provider & {
@@ -490,6 +493,7 @@ export const parseAuthCheck = (out: string): { readonly authType: string | null;
 };
 
 const CHATGPT = "chatgpt-subscription";
+const CLAUDE = "anthropic-subscription";
 const EMAIL = /^[^\s@]+@[^\s@]+$/;
 
 /** The email in the profile claim of a ChatGPT access token; null when it has none or cannot be read. */
@@ -525,6 +529,15 @@ const withChatGptEmails = async (signedIn: readonly SignedInAccount[], agentDir:
   return signedIn.map((a) => a.environment ? a : { ...a, email: a.email ?? emails.get(a.name) ?? null });
 };
 
+/** `signedIn` with when each Claude sign-in ends, where this host can tell. */
+const withSignInEnds = async (signedIn: readonly SignedInAccount[], run: Runner, agentDir: string): Promise<readonly SignedInAccount[]> => {
+  const ends = await claudeSignInEnds(run, agentDir);
+  return signedIn.map((a) => {
+    const endsAt = a.environment ? undefined : ends.get(a.name);
+    return endsAt === undefined ? a : { ...a, endsAt };
+  });
+};
+
 /**
  * The providers omo on this host signs in, as `get_auth_providers` lists them, each signed-in one with its
  * accounts from `omo auth check` and whether one more can be added; null when omo cannot be asked (not installed, or no
@@ -543,7 +556,9 @@ export const readProviderAccounts = async (
     const r = await run(["omo", "auth", "check", "--provider", id, "--json", "--no-refresh"], { timeoutMs: AUTH_CHECK_TIMEOUT_MS })
       .catch(() => undefined);
     const check = r === undefined ? undefined : parseAuthCheck(r.out);
-    return [id, check && id === CHATGPT ? { ...check, signedIn: await withChatGptEmails(check.signedIn, agentDir) } : check] as const;
+    if (check && id === CHATGPT) return [id, { ...check, signedIn: await withChatGptEmails(check.signedIn, agentDir) }] as const;
+    if (check && id === CLAUDE) return [id, { ...check, signedIn: await withSignInEnds(check.signedIn, run, agentDir) }] as const;
+    return [id, check] as const;
   })));
   return rows.map((row) => {
     const check = row.configured ? checks.get(row.id) : undefined;

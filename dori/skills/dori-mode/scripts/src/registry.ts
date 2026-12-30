@@ -3,6 +3,7 @@ import { join } from "node:path";
 
 import { acquireStateLock } from "./state-lock.ts";
 import { replaceFileDurable, syncDir } from "./durable-write.ts";
+import type { ModelStop } from "./runner/model-stop.ts";
 import type { LaneFileRun } from "./runner/protocol.ts";
 import type { ResultBrief } from "./lane-result.ts";
 
@@ -223,6 +224,12 @@ export type Lane = {
   readonly lastFreshnessNote?: string;
   /** The owning runner raised a question and can tell us when it disappears. */
   readonly asking?: true;
+  /**
+   * The failed model call the lane's session stopped on, as its runner reads it from omo (runner/model-stop.ts), and
+   * since when (`at`); gone once a call works again. `triedWith`: the usable accounts the lane was last set going with
+   * (ai-account-alerts.ts), so that happens once per sign-in.
+   */
+  readonly modelStop?: ModelStop & { readonly at: number; readonly triedWith?: string };
   readonly recoveryAttempts?: number;
   readonly lastRecoveryAt?: number;
   /** A paused lane whose pane read working on the previous freshness tick (two in a row is reported, never a resume). */
@@ -276,7 +283,7 @@ export const withStatus = (lane: Lane, status: LaneStatus, note: string, at: str
   ...lane,
   ...patch,
   status,
-  ...(status === "closed" ? { asking: undefined } : {}),
+  ...(status === "closed" ? { asking: undefined, modelStop: undefined } : {}),
   history: [...(lane.history ?? []), { at, status, note }],
 });
 

@@ -62,6 +62,9 @@ const cmd = <const S extends Shape>(shape: S) => ({ cmdId: req("string"), ...sha
 const laneKey = { key: req("string") } satisfies Shape;
 
 const BODY_REF = { sha256: req("string"), bytes: req("int"), truncated: req("bool") } satisfies Shape;
+const MODEL_STOP = {
+  cause: req({ enum: ["login", "limit", "other", "none"] }), provider: opt("string"), accounts: opt("string[]"),
+} satisfies Shape;
 const INVENTORY = { key: req("string"), pane: req("string"), tab: req("string"), session: opt("string") } satisfies Shape;
 const WORKSPACE = { repo: req("string"), path: req("string") } satisfies Shape;
 // Lane file transfer (since proto 5). Structure only: limits, digests, base64, names and ordering are checked by the
@@ -106,11 +109,13 @@ export const EVENT_SCHEMAS = {
    * question tool call the lane reported that closed in omo (dismissed, or answered there). `questionTimedOut`, only to
    * a supervisor whose `hello.ok` said `questionTimedOut`: the same for a call omo closed because nobody answered in
    * time; any other supervisor gets its texts as `questionClosed`. `omoSession`, only to a supervisor whose `hello.ok`
-   * said `laneSession`: the omo session id the runner newly saw the lane's agent run.
+   * said `laneSession`: the omo session id the runner newly saw the lane's agent run. `modelStop`, only to a supervisor
+   * whose `hello.ok` said `modelStop`: the failed model call the lane's session stopped on (runner/model-stop.ts), or
+   * `none` once its calls work again.
    */
   "lane.progress": {
     key: req("string"), reportHash: opt("string"), text: opt("string"), askingCleared: opt("bool"), questionClosed: opt("string[]"),
-    questionTimedOut: opt("string[]"), omoSession: opt("string"),
+    questionTimedOut: opt("string[]"), omoSession: opt("string"), modelStop: opt({ object: MODEL_STOP }),
   },
   /** The lane confirmed the supervisor's lane message `id` (`dori report ack <id>`, since proto 3). */
   "lane.ack": { key: req("string"), id: req("string") },
@@ -394,13 +399,15 @@ export const SUPERVISOR_CONTROL_SCHEMAS = {
    * `questionClosed` goes only to a runner announcing LANE_QUESTION_CLOSED_FEATURE: the supervisor takes
    * `lane.progress` `questionClosed`. `questionTimedOut` goes only to a runner announcing
    * LANE_QUESTION_TIMEOUT_FEATURE: the supervisor takes `lane.progress` `questionTimedOut`. `laneSession` goes only to
-   * a runner announcing LANE_SESSION_FEATURE: the supervisor takes `lane.progress` `omoSession`. `toodoContext` goes
-   * only to a runner announcing TOODO_CONTEXT_FEATURE: the supervisor takes the `context` and `document` ops and the
-   * `offset` of `toodo.read`.
+   * a runner announcing LANE_SESSION_FEATURE: the supervisor takes `lane.progress` `omoSession`. `modelStop` goes only
+   * to a runner announcing LANE_MODEL_STOP_FEATURE: the supervisor takes `lane.progress` `modelStop`. `toodoContext`
+   * goes only to a runner announcing TOODO_CONTEXT_FEATURE: the supervisor takes the `context` and `document` ops and
+   * the `offset` of `toodo.read`.
    */
   "hello.ok": {
     proto: req("int"), epoch: req("int"), eventAck: req("int"), trackAsking: opt("bool"), trackActivity: opt("bool"),
     questionClosed: opt("bool"), laneSession: opt("bool"), questionTimedOut: opt("bool"), toodoContext: opt("bool"),
+    modelStop: opt("bool"),
   },
   "hello.reject": {
     code: req({ enum: ["RUNNER_PROTO_MISMATCH", "RUNNER_CONFLICT", "RUNNER_REVOKED", "RUNNER_AUTH_FAILED", "RUNNER_ENROLL_REFUSED"] }),

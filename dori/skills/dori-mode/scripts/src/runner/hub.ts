@@ -5,7 +5,7 @@ import type { EventMeta } from "../supervise-journal.ts";
 import { decideHello, recordHello, resetGen, type StoredRunner } from "./fencing.ts";
 import {
   LANE_ACTIVITY_FEATURE, LANE_ASKING_FEATURE, LANE_QUESTION_CLOSED_FEATURE, LANE_QUESTION_TIMEOUT_FEATURE,
-  LANE_SESSION_FEATURE, PROTO, TOODO_CONTEXT_FEATURE, checkProto, journalId, supervisorControl,
+  LANE_MODEL_STOP_FEATURE, LANE_SESSION_FEATURE, PROTO, TOODO_CONTEXT_FEATURE, checkProto, journalId, supervisorControl,
   type AnyRunnerEvent, type RunnerControl, type RunnerEventBodies, type RunnerFrame, type SupervisorControl, type SupervisorFrame,
   type WorkspaceEntry,
 } from "./protocol.ts";
@@ -350,6 +350,7 @@ export class RunnerHub {
         ...(body.features?.includes(LANE_QUESTION_CLOSED_FEATURE) ? { questionClosed: true } : {}),
         ...(body.features?.includes(LANE_QUESTION_TIMEOUT_FEATURE) ? { questionTimedOut: true } : {}),
         ...(body.features?.includes(LANE_SESSION_FEATURE) ? { laneSession: true } : {}),
+        ...(body.features?.includes(LANE_MODEL_STOP_FEATURE) ? { modelStop: true } : {}),
         ...(body.features?.includes(TOODO_CONTEXT_FEATURE) ? { toodoContext: true } : {}),
       }),
     };

@@ -167,6 +167,7 @@ const isLane = (value: unknown): boolean =>
   isReport(value.report) &&
   isOptionalLink(value.prUrl) &&
   (value.webManual === undefined || value.webManual === true) &&
+  (value.modelStop === undefined || value.modelStop === "login" || value.modelStop === "limit" || value.modelStop === "other") &&
   (value.workspace === undefined || Number.isSafeInteger(value.workspace)) &&
   (value.recordedTasks === undefined ||
     (Array.isArray(value.recordedTasks) && value.recordedTasks.every(Number.isSafeInteger))) &&

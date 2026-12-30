@@ -48,7 +48,7 @@ const setup = async () => {
       publish: (type, body) => { passEvents.push([type, body]); },
       watch: {
         activity: () => undefined, questions: () => calls, release: () => {},
-        takeClosed: () => { const taken = new Map(closed); closed.clear(); return taken; },
+        modelStop: () => undefined, takeClosed: () => { const taken = new Map(closed); closed.clear(); return taken; },
       },
     });
     return { lanes, pass };

@@ -25,6 +25,8 @@ const URGENT_KINDS = [
   // A lane waiting on its agent's on-screen question instead of dori report (ask-user.ts).
   "LANE_ASKING",
   "DEAD_PANE", "UNRECOGNISED_PANE",
+  // A failed model call stopped a lane and omo does not go on by itself (runner/model-stop.ts).
+  "LANE_MODEL_STOPPED",
   // An idle lane silent idleEscalateMin (freshness.ts), then again after twice the previous wait each time.
   "IDLE-ESCALATE",
   // A working lane that drifted: its PR failing CI again and again (drift.ts). No periodic summaries.

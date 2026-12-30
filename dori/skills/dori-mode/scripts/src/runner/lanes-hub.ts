@@ -7,6 +7,7 @@ import { markClosedInLane, markTimedOutInLane } from "../decision-store.ts";
 import { ackLaneMessage, LaneMessageError, type LaneMessageStore, openLaneMessages } from "../lane-messages.ts";
 import { queueSteering } from "../lane-steering.ts";
 import { LANE_QUESTION_TOOL_DOC } from "./decision-text.ts";
+import type { ModelStop } from "./model-stop.ts";
 import { laneGeneration, type LaneReportStore } from "../lane-report-store.ts";
 import type { RecoveryLane } from "../recover.ts";
 import { type Observation, settleAttempted, type SupervisorReadback } from "./durability.ts";
@@ -302,6 +303,31 @@ const setOmoSession = async (deps: LaneHubDeps, label: string, key: string, omoS
     lane && !lane.closedAt && lane.runner === label && lane.omoSession !== omoSession ? { ...lane, omoSession } : undefined);
 };
 
+/** What the lead reads of a lane whose model calls stopped it, by cause. */
+const MODEL_STOP_TEXT = {
+  login: "its AI sign-in ended or was refused: the supervisor tells the owner which account must sign in again and tells the lane to go on once one works; do not relaunch it",
+  limit: "it hit a usage limit and nothing continues it: send it a message to go on once the limit resets",
+  other: "its last model call failed and omo does not retry it: read its conversation, then send it a message to go on",
+} as const satisfies Record<ModelStop["cause"], string>;
+
+/** Records the failed model call a lane stopped on, or that its calls work again; the lead hears once of a stop. */
+const setModelStop = async (deps: LaneHubDeps, label: string, frame: LaneEventFrame<"lane.progress">, key: string): Promise<void> => {
+  if (!frame.body.modelStop) return;
+  const { cause, ...rest } = frame.body.modelStop;
+  let stopped: Lane | undefined;
+  await deps.registry.update(key, (lane) => {
+    if (!lane || lane.closedAt || lane.runner !== label) return undefined;
+    if (cause === "none") return lane.modelStop ? { ...lane, modelStop: undefined } : undefined;
+    if (lane.modelStop?.cause === cause && lane.modelStop.provider === rest.provider) return undefined;
+    stopped = lane;
+    return { ...lane, modelStop: { cause, ...rest, at: deps.now() } };
+  });
+  // The owner drives a web-manual lane and sees its state there.
+  if (!stopped || stopped.webManual || cause === "none") return;
+  deps.emit(`lane-model-stopped:${label}:${frame.seq}`,
+    `LANE_MODEL_STOPPED ${key} runner=${label} cause=${cause}${rest.provider ? ` provider=${rest.provider}` : ""} ${MODEL_STOP_TEXT[cause]}`);
+};
+
 /** How the lead answers a LANE_ASKING prompt without typing into the lane's pane. */
 const answerHint = (key: string): string => `answer: dori lane answer ${key} --option N (from 1) or --text TEXT`;
 
@@ -423,6 +449,7 @@ export const acceptLaneEvent = async (deps: LaneHubDeps, label: string, frame: A
         markTimedOutInLane(deps.stateDir, lane, frame.body.questionTimedOut, LANE_QUESTION_TOOL_DOC, deps.now());
       }
       if (frame.body.omoSession) await setOmoSession(deps, label, key, frame.body.omoSession);
+      await setModelStop(deps, label, frame, key);
       return;
     case "lane.ack": return onAck(deps, label, frame, key);
     case "lane.report": return onReport(deps, label, frame, lane, key);

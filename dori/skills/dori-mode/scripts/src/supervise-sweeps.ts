@@ -15,6 +15,7 @@ import { sweepSessionRecords } from "./session-record.ts";
 import { memorySizeTrigger, memorySweep } from "./memory-check.ts";
 import { receiptSweep } from "./memory-receipts.ts";
 import { alertReasons, type GuardState, guardTick, type HostSample, memIsLow } from "./host-guard.ts";
+import { type AiAccountDeps, aiAccountSweep } from "./ai-account-alerts.ts";
 import { AutoUpdate, releaseUpdates } from "./auto-update.ts";
 import { releaseInstallOf } from "./update.ts";
 import { type GuardMachine, listGuardMachines, loadMachineGuardState, machineGuardTick, saveMachineGuardState } from "./remote-guard.ts";
@@ -58,6 +59,7 @@ export const supervisorSweeps = (
   openPulls: () => readonly OpenPull[] = () => [],
   ownerAlert: (text: string) => void = () => undefined,
   onAutoUpdate: (autoUpdate: AutoUpdate) => void = () => undefined,
+  announce: AiAccountDeps["announce"] = () => undefined,
 ): readonly Sweep[] => {
   const guard: GuardState = { alerting: false };
   const critical = new Map<string, boolean>();
@@ -71,6 +73,7 @@ export const supervisorSweeps = (
   let view: SweepView = passthroughView(deps.ops);
   let lastArchive = -Infinity;
   const pendingCleanup = newPendingCleanup();
+  const aiAccounts = aiAccountSweep(deps, { announce, admitted: (machine) => admitted(machine) });
   // The lead's calls before this supervisor started are never warned; each call is warned (and logged) once.
   const leadCommandsSince = deps.clock.now();
   const leadCommandsWarned = new Set<string>();
@@ -180,6 +183,9 @@ export const supervisorSweeps = (
       }
       return [];
     }],
+    // Each machine's AI accounts: the owner hears once of one that must sign in again or soon will, and the lanes a
+    // refused sign-in stopped go on once one works.
+    ["ai-accounts", aiAccounts],
     // Each worker machine with an enrolled runner is judged from its runner's guard sample; nothing is sampled over ssh.
     ["machine-guard", async (emit) => {
       const now = deps.clock.now();

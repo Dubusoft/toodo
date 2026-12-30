@@ -187,6 +187,12 @@ export type SupervisorLane = {
    * once the writer detaches. Absent on every other lane, and from an older supervisor.
    */
   readonly takeover?: true;
+  /**
+   * Why a failed model call stopped the lane while its `status` still reads working: `login` until an AI account of its
+   * machine signs in again, `limit` for a usage limit, `other` for any other failure omo does not retry. Absent while
+   * its model calls work, and from an older supervisor or runner.
+   */
+  readonly modelStop?: "login" | "limit" | "other";
   /** The lane's omo session id: absent until its runner reported it, and from an older supervisor. */
   readonly omoSession?: string;
   /**

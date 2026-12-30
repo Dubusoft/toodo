@@ -16,15 +16,23 @@ export const laneTones: Record<SupervisorLaneStatus, Tone> = {
 /** The status a snapshot gives a lane; one from an older supervisor names working lanes only. */
 export const laneStatus = (lane: SupervisorLane): SupervisorLaneStatus => lane.status ?? "working";
 
+/** Whether the lane works: open and under way, and not stopped by a failed model call. */
+export const laneRuns = (lane: SupervisorLane): boolean => laneStatus(lane) === "working" && lane.modelStop === undefined;
+
 export function LaneStatusBadge({ lane, className }: { lane: SupervisorLane; className?: string }) {
   const t = useMessages().app.machines;
   const status = laneStatus(lane);
+  const stop = status === "working" ? lane.modelStop : undefined;
+  const [tone, label, hint] =
+    stop === undefined
+      ? [laneTones[status], t.laneStatus[status], t.laneStatusHint[status]] as const
+      : ["danger", t.modelStop[stop], t.modelStopHint[stop]] as const;
   // The badge shows a short label and its title the full meaning. Badge's props omit `title` and a
   // string label becomes the badge's own title, which would cover the wrapper's on hover, so the
   // label goes in as an element and the wrapper, the flex item, carries the title.
   return (
-    <span title={t.laneStatusHint[status]} className={className}>
-      <Badge data-lane-status={status} variant={toneBadges[laneTones[status]]} label={<>{t.laneStatus[status]}</>} />
+    <span title={hint} className={className}>
+      <Badge data-lane-status={status} data-model-stop={stop} variant={toneBadges[tone]} label={<>{label}</>} />
     </span>
   );
 }

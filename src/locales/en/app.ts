@@ -365,6 +365,16 @@ export const app = {
       "not-done": "Not done",
       closed: "Closed",
     },
+    modelStop: {
+      login: "Sign-in needed",
+      limit: "Usage limit",
+      other: "Model error",
+    },
+    modelStopHint: {
+      login: "Its AI sign-in ended. Sign in again under Settings > Dori and it goes on.",
+      limit: "The lane stopped at its AI account's usage limit.",
+      other: "The lane stopped because its last AI model call failed.",
+    },
     laneStatusHint: {
       working: "The lane is working on its task.",
       paused: "The lane is paused and will not continue until resumed.",

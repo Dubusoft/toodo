@@ -166,6 +166,8 @@ export class RunnerClient {
   private questionTimedOut = false;
   /** Whether this connection's `hello.ok` said `laneSession` (LANE_SESSION_FEATURE): only then is `omoSession` sent. */
   private laneSession = false;
+  /** Whether this connection's `hello.ok` said `modelStop` (LANE_MODEL_STOP_FEATURE): only then is `modelStop` sent. */
+  private modelStop = false;
   /** Whether the `hello.ok` said `toodoContext` (TOODO_CONTEXT_FEATURE): only then those reads are sent. */
   private toodoContext = false;
   private activitySender?: (body: RunnerControlBodies["lane.activity"]) => boolean;
@@ -207,6 +209,10 @@ export class RunnerClient {
     // The stripped frame still goes out: it holds a journaled seq the supervisor acknowledges in order.
     if (!this.laneSession && frame.type === "lane.progress" && frame.body.omoSession !== undefined) {
       const { omoSession: _, ...body } = frame.body;
+      frame = { ...frame, body };
+    }
+    if (!this.modelStop && frame.type === "lane.progress" && frame.body.modelStop !== undefined) {
+      const { modelStop: _, ...body } = frame.body;
       frame = { ...frame, body };
     }
     const line = encodeFrame(this.session ? this.session.seal(frame) : frame);
@@ -547,6 +553,7 @@ export class RunnerClient {
         this.questionClosed = frame.body.questionClosed === true;
         this.questionTimedOut = frame.body.questionTimedOut === true;
         this.laneSession = frame.body.laneSession === true;
+        this.modelStop = frame.body.modelStop === true;
         this.toodoContext = frame.body.toodoContext === true;
         this.activitySender = frame.body.trackActivity === true ? (body) => this.control("lane.activity", body) : undefined;
         this.deps.state.observeEpoch(frame.body.epoch);

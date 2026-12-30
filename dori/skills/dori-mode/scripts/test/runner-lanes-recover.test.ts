@@ -17,7 +17,7 @@ import { RunnerClient } from "../src/runner/client.ts";
 import { Outbox } from "../src/runner/outbox.ts";
 import { RunnerState } from "../src/runner/state.ts";
 import {
-  decodeFrame, encodeFrame, LANE_ASKING_FEATURE, LANE_QUESTION_TIMEOUT_FEATURE, LANE_SESSION_FEATURE, PROTO,
+  decodeFrame, encodeFrame, LANE_ASKING_FEATURE, LANE_QUESTION_TIMEOUT_FEATURE, LANE_MODEL_STOP_FEATURE, LANE_SESSION_FEATURE, PROTO,
   type RunnerEventType, runnerEvent, supervisorControl, type TurnEvidence,
 } from "../src/runner/protocol.ts";
 import { STARTUP_GRACE_MS } from "../src/runner/serve.ts";
@@ -340,7 +340,12 @@ test.each([false, true])("live and replayed clears require supervisor opt-in: %s
   }
 });
 
-test.each([false, true])("omoSession goes out only to a supervisor whose hello.ok said laneSession: %s", async (supported) => {
+test.each([
+  [LANE_SESSION_FEATURE, { laneSession: true }, { omoSession: "s1" }, true],
+  [LANE_SESSION_FEATURE, { laneSession: true }, { omoSession: "s1" }, false],
+  [LANE_MODEL_STOP_FEATURE, { modelStop: true }, { modelStop: { cause: "login" as const, provider: "claude" } }, true],
+  [LANE_MODEL_STOP_FEATURE, { modelStop: true }, { modelStop: { cause: "login" as const, provider: "claude" } }, false],
+])("%s: %j lets %j through: %s", async (feature, accepts, field, supported) => {
   const { runnerDir } = setup();
   const clock = fakeClock(T0);
   const state = new RunnerState(runnerDir, clock);
@@ -352,14 +357,14 @@ test.each([false, true])("omoSession goes out only to a supervisor whose hello.o
   pair.supervisor.onLine((line) => {
     const frame = decodeFrame(line, "runner");
     if (frame.type === "hello") {
-      expect(frame.body.features).toContain(LANE_SESSION_FEATURE);
+      expect(frame.body.features).toContain(feature);
       pair.supervisor.send(encodeFrame(supervisorControl({ runner: "box", gen: 1, epoch: 1 }, "hello.ok", {
-        proto: PROTO, epoch: 1, eventAck: 0, ...(supported ? { laneSession: true } : {}),
+        proto: PROTO, epoch: 1, eventAck: 0, ...(supported ? accepts : {}),
       })));
     } else if ("seq" in frame) received.push([frame.seq, frame.type, frame.body]);
   });
   try {
-    const session = { key: "lane-a", omoSession: "s1" };
+    const session = { key: "lane-a", ...field };
     client.publish("lane.progress", session);
     const connected = client.connectOnce();
     await Promise.resolve();

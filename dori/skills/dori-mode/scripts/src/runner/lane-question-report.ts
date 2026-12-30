@@ -44,10 +44,11 @@ const callReport = (questions: readonly OmoQuestion[]): string | undefined => {
  * Pin the sessions of live lanes for questions even without an activity subscriber. A lane is live while the lead's
  * notice is "working" or "not-done" (back at work after an objection); a paused, done-claimed, verified or closed
  * lane is not watched. Only sending lines needs hub opt-in. Each session id newly resolved for a lane goes out once
- * as a journaled `lane.progress` `omoSession`, so the supervisor's registry names the session the lane runs.
+ * as a journaled `lane.progress` `omoSession`, so the supervisor's registry names the session the lane runs, and so
+ * does each change of the failed model call that stopped it (`modelStop`).
  */
 export const laneActivityPass = (deps: {
-  readonly watch: Pick<OmoWatch, "activity" | "release" | "questions" | "takeClosed">;
+  readonly watch: Pick<OmoWatch, "activity" | "release" | "questions" | "takeClosed" | "modelStop">;
   readonly client: Pick<RunnerClient, "activity" | "connected">;
   readonly lanes: Pick<RunnerLanes, "records" | "activitySessions" | "sampleQuestions">;
   readonly publish: RunnerLanesDeps["publish"];
@@ -58,6 +59,8 @@ export const laneActivityPass = (deps: {
   const sent = new Map<string, string>();
   /** The session id last published per lane: a lane paused and resumed on the same session is not published again. */
   const published = new Map<string, string>();
+  /** The model stop last published per lane, as JSON (`null`: none). */
+  const stops = new Map<string, string>();
   let sender: RunnerClient["activity"];
   let checkAt = -Infinity;
   let resolving = false;
@@ -72,6 +75,12 @@ export const laneActivityPass = (deps: {
     deps.lanes.sampleQuestions(record.key, {
       id, record, calls: deps.watch.questions(id), closed: deps.watch.takeClosed(id),
     });
+    const stop = deps.watch.modelStop(id);
+    const line = JSON.stringify(stop);
+    if (stop !== undefined && stops.get(record.key) !== line) {
+      deps.publish("lane.progress", { key: record.key, modelStop: stop ?? { cause: "none" } });
+      stops.set(record.key, line);
+    }
     return item;
   };
   return async () => {
@@ -103,7 +112,7 @@ export const laneActivityPass = (deps: {
       if (deps.signal.aborted) return;
       checkAt = deps.now() + 10_000;
       const current = deps.lanes.records();
-      for (const key of published.keys()) if (!current[key]) published.delete(key);
+      for (const seen of [published, stops]) for (const key of seen.keys()) if (!current[key]) seen.delete(key);
       for (const { key, tokenHash } of active) {
         const record = current[key];
         if (!record || record.tokenHash !== tokenHash || !live(record)) continue;
