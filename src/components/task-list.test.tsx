@@ -440,6 +440,26 @@ describe("TaskList of a workspace", () => {
     await waitFor(() => expect(within(files).queryByText("shot.png")).not.toBeInTheDocument());
   });
 
+  it("leaves a report stored as a document out of the files and their count", async () => {
+    const file = (id: number, name: string) => ({ id, name, contentType: "text/markdown", size: 10 });
+    mocked.listTaskAttachments
+      .mockResolvedValueOnce(ok([{ ...file(7, "report.md"), storedAsDocument: true }, file(8, "report.md"), file(9, "notes.md")]))
+      .mockResolvedValue(ok([{ ...file(7, "report.md"), storedAsDocument: true }]));
+    mocked.removeTaskAttachment.mockResolvedValue(ok(null));
+    renderTasks(app, [task(4, app, "Draft chapter", { status: "in_progress" })]);
+
+    const details = await openDetails("Draft chapter");
+    const files = await within(details).findByRole("list", { name: "Files of #4" });
+    expect(within(files).getAllByRole("listitem").map((item) => item.textContent)).toEqual(["report.md10 B", "notes.md10 B"]);
+    expect(within(details).getByRole("region", { name: "Files (2)" })).toBeInTheDocument();
+
+    fireEvent.click(within(files).getByRole("button", { name: "Remove report.md" }));
+    fireEvent.click(within(files).getByRole("button", { name: "Remove" }));
+    expect(await within(details).findByRole("region", { name: "Files" })).toBeInTheDocument();
+    expect(mocked.removeTaskAttachment).toHaveBeenCalledWith(4, 8);
+    expect(within(details).queryByRole("list", { name: "Files of #4" })).not.toBeInTheDocument();
+  });
+
   it("opens a Markdown file of a task in the viewer, which Escape closes without the details", async () => {
     mocked.listTaskAttachments.mockResolvedValue(ok([{ id: 7, name: "report.md", contentType: "text/markdown", size: 2048 }]));
     vi.mocked(apiRequest).mockImplementation(async () => new Response("| Check | Result |\n| --- | --- |\n| Typecheck | Passed |"));

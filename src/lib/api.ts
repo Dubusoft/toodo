@@ -109,12 +109,12 @@ export function makeCommands(invoke: Invoke) {
 		 *  The files attached to a task, in the order they were uploaded; people's apps read each
 		 *  at `/api/chat/attachments/<id>`.
 		 */
-		listTaskAttachments: (taskId: TaskId) => typedError<ChatAttachment[], CommandError>(invoke("list_task_attachments", { taskId })),
+		listTaskAttachments: (taskId: TaskId) => typedError<TaskAttachment[], CommandError>(invoke("list_task_attachments", { taskId })),
 		/**
 		 *  Attaches files uploaded for it (`POST /api/chat/attachments`) to a task, which keeps
 		 *  them apart from the chat; returns the task's files.
 		 */
-		attachToTask: (taskId: TaskId, attachments: ChatAttachmentId[]) => typedError<ChatAttachment[], CommandError>(invoke("attach_to_task", { taskId, attachments })),
+		attachToTask: (taskId: TaskId, attachments: ChatAttachmentId[]) => typedError<TaskAttachment[], CommandError>(invoke("attach_to_task", { taskId, attachments })),
 		/**  Removes a file from a task and deletes it. */
 		removeTaskAttachment: (taskId: TaskId, attachmentId: ChatAttachmentId) => typedError<null, CommandError>(invoke("remove_task_attachment", { taskId, attachmentId })),
 		/**  Creates a `planned` task without dependencies, with its completion criteria. */
@@ -472,6 +472,15 @@ export type ChatAttachment = {
 };
 
 export type ChatAttachmentId = number;
+
+/** A file attached to a task. */
+export type TaskAttachment = ChatAttachment & {
+	/**
+	 *  Set when the agent attached a text that the task also has as a document of the same name; the app
+	 *  lists it there only. Unset for every other file, and by servers older than the field.
+	 */
+	storedAsDocument?: boolean,
+};
 
 /**  Who wrote a chat message: a person in the app, the agent connected over MCP, or Toodo. */
 export type ChatAuthor = "user" | "agent" | "system";

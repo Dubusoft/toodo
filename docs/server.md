@@ -952,6 +952,12 @@ details list, open, and remove them (`list_task_attachments`, `remove_task_attac
 file is on a message or on a task, never both, and is not dropped as an unsent upload; a
 purged task's files are.
 
+Dori attaches a lane's report and also stores it as a document. `list_task_attachments` sets
+`storedAsDocument` on a file the agent attached when a document of the task has its name and
+exactly its text. The task details leave such a file out of the files and their count: its
+document shows the whole text and downloads it. A file without such a document, and any file
+a person attached, stays in the list.
+
 On start the server copies the Markdown and plain text attachments of tasks (`.md`,
 `.markdown`, `.txt`, or a text type and no file extension) into
 [documents](agents.md#closing-out), whose text can be searched. The attachments stay, and
