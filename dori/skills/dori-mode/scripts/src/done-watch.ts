@@ -354,13 +354,16 @@ const watchLane = async (deps: FlowDeps, listed: Lane, push: Emit): Promise<void
   if (!claim.emitted) {
     // Enqueued before the emitted mark is saved: a crash in between repeats the announcement instead of losing it
     // (under the same id, so the supervisor journals it once).
-    const event = !machine ? claimEventId(lane.key, claim) : undefined;
     // A claim that wakes the lead is read once first: a mechanical failure is objected to without waking the lead for it.
     const pre = machine ? undefined : await preverifyClaim(deps, lane);
     if (pre?.reasons.length) {
       await push(await objectDone(deps, lane, pre.reasons), undefined, laneMeta(lane));
       return;
     }
+    // A lane that continues a closed one and needs no pull request answered the owner itself: its claim is not
+    // announced, and its close tells the lead only of a missing answer (continuation-end.ts).
+    const silent = lane.continues !== undefined && (await noPrConfirmed(deps, lane)) !== undefined;
+    const event = machine || silent ? undefined : claimEventId(lane.key, claim);
     // A clean claim the supervisor reported to the owner itself reaches the lead as digest; a failed post is said first,
     // and the claim then wakes the lead as before.
     const auto = pre ? await autoReportClaim(deps, lane, claim, pre.clean) : undefined;
@@ -370,7 +373,7 @@ const watchLane = async (deps: FlowDeps, listed: Lane, push: Emit): Promise<void
     const final = auto !== undefined && "final" in auto;
     const kind = machine ? "LANE_AUTO_CLAIMED" : reported || final ? "LANE_DONE_AUTO_REPORTED" : "LANE_DONE_CLAIMED";
     const marker = reported ? ` report=${reported}` : final ? ` report=${FINAL_REPORT_MARK}` : "";
-    await push(claimLine(kind, lane, claim.evidence, pre && `${pre.snapshot}${marker}`), event, laneMeta(lane));
+    if (!silent) await push(claimLine(kind, lane, claim.evidence, pre && `${pre.snapshot}${marker}`), event, laneMeta(lane));
     const announced = { emitted: true, ...(event ? { event } : {}), ...(reported ? { autoReported: reported } : {}), ...(final ? { finalReport: "owed" as const } : {}) };
     claim = { ...claim, ...announced };
     lane = { ...lane, claim };

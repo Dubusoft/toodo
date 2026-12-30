@@ -1,0 +1,87 @@
+/**
+ * How a lane that continues a closed one for the owner (lane-continue.ts) ends when it opened no pull request. Its
+ * answer is the message it wrote in its conversation, where the owner reads it, so the lead owes no report of it: its
+ * claim and close are not announced and open no report obligation (lane-outcomes.ts). Only an answer that is not there
+ * reaches the lead, once, as LANE_ANSWER_MISSING. One that merged a pull request is announced as any lane is.
+ */
+import { readFile } from "node:fs/promises";
+
+import { cancellationOf, laneMeta, receiptPath } from "./done-close.ts";
+import type { FlowDeps } from "./done-flow.ts";
+import { laneReportFile } from "./lane-files.ts";
+import { pendingReported, publishedUnreported, recordReported } from "./lane-outcomes.ts";
+import { errLine } from "./line-text.ts";
+import { type Lane, statusOf } from "./registry.ts";
+import { laneTranscript } from "./session-transcript.ts";
+import { doneRepos } from "./signals.ts";
+import type { EventMeta } from "./supervise-journal.ts";
+
+type Push = (line: string, id: string, meta: EventMeta) => Promise<unknown>;
+
+/** How long an open obligation waits for the lane's machine to connect before the lead is told without a check. */
+const MACHINE_WAIT_MS = 24 * 60 * 60_000;
+
+/**
+ * The share of its report's words a lane must have used in the conversation for the answer to be there. An answer in
+ * the lane's own words shares about a third or more; the notes it writes while it works share under a tenth.
+ */
+const ANSWER_SHARE = 0.2;
+
+const wordsOf = (text: string): Set<string> => new Set(text.toLowerCase().match(/[\p{L}\p{N}]{2,}/gu));
+
+/** The file closed lane `lane` ended on, when it continued a lane and opened no pull request; else undefined. */
+const endedOn = (deps: Pick<FlowDeps, "config">, lane: Lane): string | undefined => {
+  if (lane.continues === undefined || statusOf(lane) !== "closed" || cancellationOf(lane) || lane.claim?.pulls?.length) return undefined;
+  return receiptPath(lane, "notAdopted", "conclusion") ?? receiptPath(lane, "reported", "report")
+    ?? (doneRepos(lane.done).length ? undefined : laneReportFile(deps.config.stateDir, lane.key));
+};
+
+/** Why the answer in `file` is not in `lane`'s conversation, else undefined. Throws when either cannot be read. */
+const answerMissing = async (deps: Pick<FlowDeps, "ops">, lane: Lane, file: string): Promise<string | undefined> => {
+  const visits = await deps.ops.sessions(lane);
+  const transcript = await laneTranscript(deps.ops, lane, visits);
+  // A lane with no list of its sessions may be a fork, which begins with what the lane it continues said.
+  const opened = visits.length ? -Infinity : Date.parse(lane.openedAt);
+  const entries = transcript.entries.filter((entry) => (entry.at ?? -Infinity) >= opened);
+  const asked = entries.findLastIndex(({ kind }) => kind === "U" || kind === "Q");
+  if (!entries.slice(asked + 1).some(({ kind }) => kind === "A")) return "it wrote nothing there after the owner's last message";
+  const said = wordsOf(entries.flatMap(({ kind, text }) => (kind === "A" ? [text] : [])).join("\n"));
+  const answer = [...wordsOf(await readFile(file, "utf8"))];
+  return answer.filter((word) => said.has(word)).length < answer.length * ANSWER_SHARE ? "what it wrote there does not hold the answer" : undefined;
+};
+
+/**
+ * Takes the place of closed lane `lane`'s LANE_CLOSED when it continued a lane and opened no pull request: tells the
+ * lead only of an answer that is missing, or that cannot be read. False for any other lane, whose close is announced.
+ */
+export const endContinuation = async (deps: Pick<FlowDeps, "config" | "ops">, lane: Lane, push: Push): Promise<boolean> => {
+  const file = endedOn(deps, lane);
+  if (file === undefined) return false;
+  let why: string | undefined;
+  try { why = await answerMissing(deps, lane, file); } catch (e) { why = `its answer could not be checked (${errLine(e)})`; }
+  if (why === undefined) console.log(`LANE_CONTINUATION_ENDED ${lane.key} answered in its conversation`);
+  else {
+    await push(`LANE_ANSWER_MISSING ${lane.key} closed with no pull request and ${why}: read ${file} and tell the owner the answer; no dori reported is owed`,
+      `answer-missing:${lane.key}`, laneMeta(lane));
+  }
+  return true;
+};
+
+/**
+ * Settles the report obligations still open for lanes `endContinuation` covers, which a claim announced before the lane
+ * was known to need no pull request, or an older dori, opened. While the lane's machine is not `admitted` (its runner
+ * has no admitted connection) the obligation stays open for a later pass, up to MACHINE_WAIT_MS after the close.
+ */
+export const settleContinuations = async (
+  deps: Pick<FlowDeps, "config" | "ops" | "registry" | "clock">, push: Push, admitted: (machine?: string) => Promise<boolean>,
+): Promise<void> => {
+  const { stateDir } = deps.config;
+  const settled = new Set(pendingReported(stateDir).map((receipt) => receipt.lane));
+  for (const { lane: key } of publishedUnreported(stateDir)) {
+    if (settled.has(key)) continue;
+    const lane = await deps.registry.read(key);
+    if (!lane || endedOn(deps, lane) === undefined) continue;
+    if (!(await admitted(lane.machine)) && deps.clock.now() - Date.parse(lane.closedAt ?? lane.openedAt) < MACHINE_WAIT_MS) continue;
+    if (await endContinuation(deps, lane, push)) recordReported(stateDir, key, deps.clock.now(), "a continuing lane with no pull request owes no report");
+  }
+};

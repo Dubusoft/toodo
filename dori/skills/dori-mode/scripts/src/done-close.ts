@@ -368,7 +368,7 @@ const closeNote = (lane: Lane): string | undefined => {
 };
 
 /** How a closed lane's receipt says it was cancelled (`dori close --cancelled`) or ended (lane-end.ts), else undefined. */
-const cancellationOf = (lane: Lane): Cancellation | undefined => {
+export const cancellationOf = (lane: Lane): Cancellation | undefined => {
   const receipt = lane.receipt;
   if (typeof receipt !== "object" || receipt === null || !("cancelled" in receipt)) return undefined;
   const cancelled = receipt.cancelled;

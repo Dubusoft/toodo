@@ -4,7 +4,7 @@ import { machineRunner } from "./lane-ops.ts";
 import { LOCAL_RUNNER } from "./runner/serve.ts";
 import { join } from "node:path";
 import { deadPaneTick, newDeadPaneState } from "./dead-panes.ts";
-import { type Emit, watchTick, type FlowDeps } from "./done-flow.ts";
+import { type Emit, settleContinuations, watchTick, type FlowDeps } from "./done-flow.ts";
 import { newPendingCleanup } from "./closed-cleanup.ts";
 import { resumeAnsweredGoals } from "./decision-resume.ts";
 import { freshnessTick, sweepActLine } from "./freshness.ts";
@@ -113,6 +113,7 @@ export const supervisorSweeps = (
       // The archive's lanes are local: their pass waits for the local runner, so it runs right after its hello.
       const archived = deps.clock.now() - lastArchive >= ARCHIVE_SWEEP_MS && await admitted(undefined);
       await watchTick(deps, emit, archived, admitted, pendingCleanup);
+      await settleContinuations(deps, emit, admitted);
       if (archived) lastArchive = deps.clock.now();
       return [];
     }],
