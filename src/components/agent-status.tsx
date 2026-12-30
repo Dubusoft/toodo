@@ -19,7 +19,7 @@ import { TaskRow } from "@/components/task-row";
 import type { ChatThread, Task, TaskId, WorkspaceId } from "@/lib/bindings";
 import { useI18n, useMessages } from "@/lib/i18n";
 import { laneScreenRequest, settleLaneScreenRequest } from "@/lib/lane-screen";
-import { useChatThreads, useTasks, useWorkspaces } from "@/lib/queries";
+import { useChatThreads, useRelatedIds, useTasks, useWorkspaces } from "@/lib/queries";
 import type {
   SupervisorLane,
   SupervisorMachine,
@@ -461,9 +461,14 @@ export function AgentStatus({
   const listed = lanes === null ? [] : [...lanes.open.map(({ lane }) => lane), ...lanes.finished];
   // A lane's task, or the one a link or a request to show a lane opens, may be older than the loaded pages.
   const requested = laneKey === null ? null : (laneScreenRequest(laneKey)?.task ?? null);
+  const openedLane = listed.find((lane) => lane.key === laneKey);
+  // The task whose details show, on its own or in the lane's view.
+  const detailed = laneKey === null ? selectedTask : ((openedLane === undefined ? null : namingTask(openedLane)) ?? requested);
+  const related = useRelatedIds(detailed);
   const tasks = useTasks([
     selectedTask,
     requested,
+    ...related,
     ...listed.flatMap((lane) => [lane.task, ...(lane.recordedTasks ?? [])] as (TaskId | null)[]),
   ]);
   const context = taskContext(tasks.data, workspaces.data, m);

@@ -1,5 +1,5 @@
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import {
   chooseAction,
   chooseOption,
@@ -8,11 +8,12 @@ import {
   isDisabled,
   mocked,
   openDetails,
-  openOptions,
+  pickTask,
   renderApp,
   renderWorkspace,
   row,
   setUpApp,
+  suggestedNumbers,
   task,
   taskList,
   toodo,
@@ -144,13 +145,12 @@ describe("App: creating and editing tasks", () => {
 
     const details = await openDetails("Add UI");
     const add = within(details).getByRole("combobox", { name: "Add dependency to #2" });
-    expect(within(openOptions(add)).getByRole("option", { name: "#1 Add storage" })).toBeInTheDocument();
-    expect(within(openOptions(add)).queryByRole("option", { name: "#2 Add UI" })).not.toBeInTheDocument();
+    expect(suggestedNumbers(add, "add")).toEqual([1]);
     mocked.listTasks.mockResolvedValue({
       status: "ok",
       data: [storage, { ...ui, status: "planned", dependsOn: [1] }],
     });
-    chooseOption(add, "#1 Add storage");
+    pickTask(add, 1);
 
     const remove = await within(details).findByRole("button", { name: "Remove dependency #1 from #2" });
     expect(mocked.addDependency).toHaveBeenCalledWith(2, 1, false);
@@ -184,14 +184,68 @@ describe("App: creating and editing tasks", () => {
 
     const details = await openDetails("Add storage");
     const add = within(details).getByRole("combobox", { name: "Add dependency to #1" });
-    expect(within(openOptions(add)).queryByRole("option", { name: "#2 Add UI" })).not.toBeInTheDocument();
-    expect(within(openOptions(add)).queryByRole("option", { name: "#3 Add docs" })).not.toBeInTheDocument();
+    // Neither itself nor the tasks that wait on it, also by their number.
+    expect(suggestedNumbers(add, "add")).toEqual([4]);
+    expect(suggestedNumbers(add, "#3")).toEqual([]);
+    expect(within(details).getByText("No matching tasks")).toBeInTheDocument();
     // The server checks the whole DAG, also edges the app has not loaded yet.
-    chooseOption(add, "#4 Add search");
+    pickTask(add, 4);
 
     expect(await findAlert()).toHaveTextContent("would create a cycle");
     expect(mocked.addDependency).toHaveBeenCalledWith(1, 4, false);
     expect(screen.queryByRole("combobox", { name: "Add dependency to #2" })).not.toBeInTheDocument();
+  });
+
+  it("finds a task that is not loaded by its whole number, unless it would close a cycle", async () => {
+    const older = [
+      task(12, 1, "Old storage", { status: "done", resolution: "completed" }),
+      // Concluded while they still waited, #31 on the open #90 and #32 through #31.
+      task(31, 1, "Old cache", { status: "done", resolution: "not_adopted", dependsOn: [90] }),
+      task(32, 1, "Old index", { status: "done", resolution: "not_adopted", dependsOn: [31] }),
+    ];
+    const loaded = [task(90, 1, "Add UI"), task(120, 1, "Add docs")];
+    mocked.listWorkspaces.mockResolvedValue({ status: "ok", data: [toodo] });
+    mocked.listTasks.mockImplementation(async (filter) => ({
+      status: "ok",
+      data: filter?.ids == null ? loaded : older.filter((task) => filter.ids!.includes(task.id)),
+    }));
+    mocked.addDependency.mockResolvedValue({ status: "ok", data: "added" });
+    await renderWorkspace();
+    const details = await openDetails("Add UI");
+    const add = within(details).getByRole("combobox", { name: "Add dependency to #90" });
+
+    vi.useFakeTimers();
+    onTestFinished(() => void vi.useRealTimers());
+    // The typed number rests, then the server is asked.
+    const answer = async () => {
+      await act(() => vi.advanceTimersByTimeAsync(300));
+      await act(() => vi.advanceTimersByTimeAsync(0));
+    };
+    // Until the server answers, Enter does not take the longer number for the one typed.
+    expect(suggestedNumbers(add, "12")).toEqual([]);
+    fireEvent.keyDown(add, { key: "Enter" });
+    expect(mocked.addDependency).not.toHaveBeenCalled();
+    await answer();
+    expect(suggestedNumbers(add, "#12")).toEqual([12, 120]);
+    for (const number of ["31", "32"]) {
+      suggestedNumbers(add, number);
+      await answer();
+      expect(within(details).getByText("No matching tasks")).toBeInTheDocument();
+    }
+
+    suggestedNumbers(add, "12");
+    await answer();
+    // Escape closes the list alone and keeps the text, and an arrow key opens it again.
+    fireEvent.keyDown(add, { key: "Escape" });
+    expect(add).toHaveAttribute("aria-expanded", "false");
+    expect(add).toHaveValue("12");
+    expect(details).toBeInTheDocument();
+    fireEvent.keyDown(add, { key: "ArrowDown" });
+    expect(add).toHaveAttribute("aria-expanded", "true");
+    pickTask(add, 12);
+    await answer();
+    expect(mocked.addDependency).toHaveBeenCalledWith(90, 12, false);
+    expect(add).toHaveValue("");
   });
 
   it("edits the type, title, and description of a task", async () => {
@@ -501,7 +555,7 @@ describe("App: creating and editing tasks", () => {
     expect(
       within(details).queryByRole("list", { name: "Related tasks of #3" }),
     ).not.toBeInTheDocument();
-    chooseOption(within(details).getByRole("combobox", { name: "Add related task to #3" }), "#1 Add storage");
+    pickTask(within(details).getByRole("combobox", { name: "Add related task to #3" }), 1);
     await waitFor(() =>
       expect(mocked.addTaskRelation).toHaveBeenCalledWith(3, 1),
     );

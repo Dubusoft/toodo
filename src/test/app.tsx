@@ -273,6 +273,22 @@ export function chooseOption(combobox: HTMLElement, name: string | RegExp) {
   fireEvent.click(within(openOptions(combobox)).getByRole("option", { name }));
 }
 
+/** Types `query` into a `TaskPicker` and returns the numbers of the tasks it suggests, in order. */
+export function suggestedNumbers(picker: HTMLElement, query: string) {
+  fireEvent.change(picker, { target: { value: query } });
+  const listbox = picker.getAttribute("aria-controls");
+  if (listbox === null) return [];
+  return within(document.getElementById(listbox)!)
+    .getAllByRole("option")
+    .map((option) => Number(/#(\d+)/.exec(option.textContent)![1]));
+}
+
+/** Finds task `id` by its number in a `TaskPicker` and picks it with Enter. */
+export function pickTask(picker: HTMLElement, id: number) {
+  expect(suggestedNumbers(picker, String(id))[0]).toBe(id);
+  fireEvent.keyDown(picker, { key: "Enter" });
+}
+
 /** The app's one alert; Astryx keeps an assertive live region of its own in the page, left out here. */
 export function findAlert() {
   return waitFor(() => {

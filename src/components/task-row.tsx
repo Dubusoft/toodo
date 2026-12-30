@@ -4,7 +4,6 @@ import { serverText } from "@/lib/server-text";
 import { createContext, lazy, memo, Suspense, useContext, useRef, useState } from "react";
 import { AlarmClock, AlarmClockOff, Check, CircleSlash, FileText, Flag, GitMerge, Hourglass, PanelRight, Pause, Pencil, Play, RotateCcw, StickyNote, Trash2, X } from "lucide-react";
 import { Badge } from "@astryxdesign/core/Badge";
-import { Selector } from "@astryxdesign/core/Selector";
 import { Button, IconButton } from "@/components/button";
 import { PrerequisiteConfirmation } from "@/components/prerequisite-confirmation";
 import { escapeCloses } from "@/components/workspace-list";
@@ -59,6 +58,7 @@ import {
   Markdown,
 } from "@/components/task-common";
 import { TaskEditForm } from "@/components/task-edit-form";
+import { TaskPicker } from "@/components/task-picker";
 import { ConcludeForm, ReopenForm, OutcomeForm, ShippedByForm, CompletionNote } from "@/components/task-outcome-forms";
 import { WaitForm, waitLabel } from "@/components/task-wait";
 import { breakAtHyphens } from "@/components/break-at-hyphens";
@@ -228,19 +228,12 @@ export const TaskRow = memo(function TaskRow({
     addDependency.error ??
     removeDependency.error;
   const showDetails = onShowDetails && (() => onShowDetails(task.id));
-  // Tasks that would close a cycle are not offered. Only the details sheet offers them, and the
-  // check walks the whole graph for each task, so list rows skip it.
-  const candidates = detailed ? tasks.filter((other) => canAddDependency(tasks, other.id, task.id)) : [];
-  // Candidates grouped by workspace, the task's own workspace first.
-  const candidateGroups = candidates.length === 0 ? [] : [...new Set([task.workspaceId, ...candidates.map((other) => other.workspaceId)])]
-    .map((workspaceId) => ({
-      workspaceId,
-      tasks: candidates.filter((other) => other.workspaceId === workspaceId),
-    }))
-    .filter((group) => group.tasks.length > 0);
-  const prerequisitesShown = task.dependsOn.length > 0 || (dependenciesEditable && candidates.length > 0);
+  const othersExist = detailed && tasks.some((other) => other.id !== task.id);
+  // Only the details offer prerequisites to add, not the list rows.
+  const canAddPrerequisite = dependenciesEditable && othersExist;
+  const prerequisitesShown = task.dependsOn.length > 0 || canAddPrerequisite;
   // Related links can be added to any other task, so they show whenever another task exists.
-  const relatedShown = detailed && tasks.some((other) => other.id !== task.id);
+  const relatedShown = othersExist;
   const linkedShown =
     confirmingPrerequisite !== null || prerequisitesShown || showRoots || dependents.length > 0 || relatedShown;
 
@@ -538,66 +531,55 @@ export const TaskRow = memo(function TaskRow({
         <>
         {prerequisitesShown && (
           <DetailField label={m.tasks.dependsOn}>
-            <ul aria-label={m.tasks.prerequisitesOf(task.id)} className="flex flex-wrap items-center gap-1 max-md:gap-2">
-              {task.dependsOn.map((id) => (
-                <LinkedTask
-                  key={id}
-                  id={id}
-                  of={task.workspaceId}
-                  context={context}
-                  navigation={navigation}
-                  openLabel={m.tasks.openLinkedTask}
-                >
-                  {dependenciesEditable && (
-                    <IconButton
-                      size="sm"
-                      variant="ghost"
-                      label={m.tasks.removeTaskDependency(id, task.id)}
-                      tooltip={m.tasks.removeDependency}
-                      icon={<X />}
-                      className="max-md:min-h-11 max-md:min-w-11"
-                      isDisabled={changingDependencies || serverDown}
-                      onClick={() => removeDependency.mutate({ id: task.id, dependsOn: id })}
-                    />
-                  )}
-                </LinkedTask>
-              ))}
-              {dependenciesEditable && candidates.length > 0 && (
-                <li className="inline-flex">
-                  <Selector
-                    label={m.tasks.addTaskDependency(task.id)}
-                    isLabelHidden
-                    size="sm"
-                    width={192}
-                    controlClassName="max-md:min-h-11"
-                    // The list grows to its longest label; a capped label keeps it inside the sheet.
-                    renderOption={(option) => (
-                      <span className="block max-w-72 truncate" title={option.label}>
-                        {option.label}
-                      </span>
+            {task.dependsOn.length > 0 && (
+              <ul aria-label={m.tasks.prerequisitesOf(task.id)} className="flex flex-wrap items-center gap-1 max-md:gap-2">
+                {task.dependsOn.map((id) => (
+                  <LinkedTask
+                    key={id}
+                    id={id}
+                    of={task.workspaceId}
+                    context={context}
+                    navigation={navigation}
+                    openLabel={m.tasks.openLinkedTask}
+                  >
+                    {dependenciesEditable && (
+                      <IconButton
+                        size="sm"
+                        variant="ghost"
+                        label={m.tasks.removeTaskDependency(id, task.id)}
+                        tooltip={m.tasks.removeDependency}
+                        icon={<X />}
+                        className="max-md:min-h-11 max-md:min-w-11"
+                        isDisabled={changingDependencies || serverDown}
+                        onClick={() => removeDependency.mutate({ id: task.id, dependsOn: id })}
+                      />
                     )}
-                    placeholder={m.tasks.addDependency}
-                    // Nothing stays chosen: picking a task adds it and the picker resets.
-                    value=""
-                    isDisabled={changingDependencies || serverDown}
-                    options={candidateGroups.map((group) => ({
-                      type: "section" as const,
-                      title: context.workspaceName(group.workspaceId),
-                      options: group.tasks.map((other) => ({ value: String(other.id), label: `#${other.id} ${other.title}` })),
-                    }))}
-                    onChange={(value) => {
-                      const prerequisite = Number(value);
-                      // The server tells whether it pauses this started task; then the user confirms it first.
-                      addDependency.mutate(
-                        { id: task.id, dependsOn: prerequisite, confirmPause: false },
-                        { onSuccess: (outcome) => outcome === "confirm_pause" && setConfirmingPrerequisite(prerequisite) },
-                      );
-                    }}
-                  />
-                </li>
-              )}
-            </ul>
-            {dependenciesEditable && candidates.length > 0 && task.status === "in_progress" && (
+                  </LinkedTask>
+                ))}
+              </ul>
+            )}
+            {canAddPrerequisite && (
+              <TaskPicker
+                label={m.tasks.addTaskDependency(task.id)}
+                placeholder={m.tasks.addDependency}
+                tasks={tasks}
+                of={task.workspaceId}
+                context={context}
+                isDisabled={serverDown}
+                isReadOnly={changingDependencies}
+                // Tasks that would close a cycle are not offered.
+                checksPrerequisites
+                accepts={(other, known) => canAddDependency(known, other.id, task.id)}
+                // The server tells whether it pauses this started task; then the user confirms it first.
+                onPick={(other) =>
+                  addDependency.mutate(
+                    { id: task.id, dependsOn: other.id, confirmPause: false },
+                    { onSuccess: (outcome) => outcome === "confirm_pause" && setConfirmingPrerequisite(other.id) },
+                  )
+                }
+              />
+            )}
+            {canAddPrerequisite && task.status === "in_progress" && (
               // Said before the pick, so the confirmation that follows is no surprise.
               <p className="text-xs text-muted-foreground">{m.tasks.dependencyPauses}</p>
             )}

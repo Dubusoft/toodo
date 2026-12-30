@@ -7,6 +7,7 @@ import { Button, IconButton } from "@/components/button";
 import type { SheetNavigation } from "./navigation";
 import type { Task, TaskEvent, TaskId, TaskRelation, Timestamp } from "@/lib/bindings";
 import {
+  relatedIds,
   useAddRelation,
   useMoveTask,
   useRemoveRelation,
@@ -19,6 +20,7 @@ import { When } from "@/components/when";
 import { formatEstimate } from "@/lib/plan";
 import { type TaskContext, DueDate, DetailField, DetailFold, LinkedTask, TaskLabels, useServerDown } from "@/components/task-common";
 import { PullRequestLink } from "@/components/pull-request-link";
+import { TaskPicker } from "@/components/task-picker";
 import { openUrl } from "@/web/opener";
 import { useDoriConnected } from "@/components/dori-config-panel";
 import { breakAtHyphens } from "@/components/break-at-hyphens";
@@ -220,7 +222,7 @@ export function TaskTimeline({ task }: { task: Task }) {
 
 /**
  * An option of a picker in the sheet with its label cut short: the list grows to its longest
- * label, and a capped label keeps it inside the sheet, as in the prerequisites' picker.
+ * label, and a capped label keeps it inside the sheet.
  */
 function cappedOption(option: SelectorOptionData) {
   return (
@@ -232,9 +234,7 @@ function cappedOption(option: SelectorOptionData) {
 
 /** The known tasks linked to task `id`, from either end of the link. */
 function relatedTo(id: TaskId, relations: readonly TaskRelation[], context: TaskContext): TaskId[] {
-  return relations
-    .flatMap(({ taskId, relatedId }) => (taskId === id ? [relatedId] : relatedId === id ? [taskId] : []))
-    .filter((other) => context.byId.has(other));
+  return relatedIds(id, relations).filter((other) => context.byId.has(other));
 }
 
 /** How many tasks of each kind are linked to `task`, which sums up their fold. */
@@ -270,40 +270,27 @@ export function RelatedTasks({
   const addRelation = useAddRelation();
   const removeRelation = useRemoveRelation();
   const related = relatedTo(task.id, relations.data ?? [], context);
-  const candidates = tasks.filter((other) => other.id !== task.id && !related.includes(other.id));
-  const groups = [...new Set([task.workspaceId, ...candidates.map((other) => other.workspaceId)])]
-    .map((workspaceId) => ({ workspaceId, tasks: candidates.filter((other) => other.workspaceId === workspaceId) }))
-    .filter((group) => group.tasks.length > 0);
+  const othersExist = tasks.some((other) => other.id !== task.id);
   const serverDown = useServerDown();
-  const busy = addRelation.isPending || removeRelation.isPending || serverDown;
+  const saving = addRelation.isPending || removeRelation.isPending;
   const failure = addRelation.error ?? removeRelation.error ?? relations.error;
   // Before the links are read, an empty group would claim there are none.
-  if (relations.isPending || (related.length === 0 && groups.length === 0)) {
+  if (relations.isPending || (related.length === 0 && !othersExist)) {
     return null;
   }
+  const linked = relatedIds(task.id, relations.data ?? []);
   // Like the prerequisites' picker, it is offered only beside known links, so it never lists a task linked already.
-  const picker = relations.data !== undefined && groups.length > 0 && (
-    <Selector
+  const picker = relations.data !== undefined && othersExist && (
+    <TaskPicker
       label={m.details.fields.addRelated(task.id)}
-      isLabelHidden
-      size="sm"
-      width={192}
-      controlClassName="max-md:min-h-11"
-      renderOption={cappedOption}
       placeholder={m.details.fields.addRelatedHint}
-      // Always shows the placeholder: picking a task adds it instead of keeping a value.
-      value=""
-      isDisabled={busy}
-      options={groups.map((group) => ({
-        type: "section" as const,
-        title: context.workspaceName(group.workspaceId),
-        options: group.tasks.map((other) => ({ value: String(other.id), label: `#${other.id} ${other.title}` })),
-      }))}
-      onChange={(value) => {
-        if (value) {
-          addRelation.mutate({ taskId: task.id, relatedId: Number(value) });
-        }
-      }}
+      tasks={tasks}
+      of={task.workspaceId}
+      context={context}
+      isDisabled={serverDown}
+      isReadOnly={saving}
+      accepts={(other) => other.id !== task.id && !linked.includes(other.id)}
+      onPick={(other) => addRelation.mutate({ taskId: task.id, relatedId: other.id })}
     />
   );
   const error = failure && (
@@ -339,13 +326,13 @@ export function RelatedTasks({
               tooltip={m.details.fields.removeRelatedHint}
               icon={<X />}
               className="max-md:min-h-11 max-md:min-w-11"
-              isDisabled={busy}
+              isDisabled={saving || serverDown}
               onClick={() => removeRelation.mutate({ taskId: task.id, relatedId: id })}
             />
           </LinkedTask>
         ))}
-        {picker}
       </ul>
+      {picker}
       <p className="text-xs text-muted-foreground">{m.details.fields.relatedHint}</p>
       {error}
     </DetailField>

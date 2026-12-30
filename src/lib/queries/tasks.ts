@@ -17,6 +17,7 @@ import {
   type TaskEdit,
   type TaskId,
   type TaskListFilter,
+  type TaskRelation,
   type TaskResolution,
   type TaskStatus,
   type Timestamp,
@@ -224,6 +225,42 @@ export function useTaskSearch(query: string) {
     placeholderData: searched === "" ? undefined : keepPreviousData,
   });
   return { ...search, searching: trimmed !== "" && (searched !== trimmed || (search.isFetching && !search.isFetched)) };
+}
+
+/** The tasks `ids` with every task they wait on, directly or through others. */
+async function listWithPrerequisites(ids: TaskId[]): Promise<Task[]> {
+  const listed = new Map<TaskId, Task>();
+  for (let next = ids; next.length > 0; ) {
+    const found = await listTasks({ ids: next });
+    for (const task of found) listed.set(task.id, task);
+    next = [...new Set(found.flatMap((task) => task.dependsOn))].filter((id) => !listed.has(id));
+  }
+  return [...listed.values()];
+}
+
+const noTasks: Task[] = [];
+
+/**
+ * The task numbered `id`, asked of the server once `id` has rested for `searchDelay`, and with
+ * `withPrerequisites` also those it waits on; no tasks for null. `searching` is set until the
+ * server answers; a failed read finds nothing.
+ */
+export function useNumberedTask(id: TaskId | null, withPrerequisites: boolean): { found: Task[]; searching: boolean } {
+  const [rested, setRested] = useState<TaskId | null>(null);
+  useEffect(() => {
+    const timer = setTimeout(() => setRested(id), searchDelay);
+    return () => clearTimeout(timer);
+  }, [id]);
+  const ids = id === null || rested !== id ? [] : [id];
+  const numbered = useQuery({
+    // Under the pages' key, so whatever refreshes the pages refreshes these too.
+    queryKey: [...queryKeys.tasks, "numbered", ids, withPrerequisites],
+    queryFn: () => (withPrerequisites ? listWithPrerequisites(ids) : listTasks({ ids })),
+    enabled: ids.length > 0,
+    staleTime: tasksStaleTime,
+    retry: false,
+  });
+  return { found: numbered.data ?? noTasks, searching: id !== null && (rested !== id || numbered.isLoading) };
 }
 
 /** The mutation key of task `id`'s Starts (`useStartTask`), which its details read (`TaskWithLane`). */
@@ -454,11 +491,23 @@ export function useRemoveDependency() {
 }
 
 /** Every related link between tasks of any workspaces. */
-export function useTaskRelations() {
+export function useTaskRelations({ enabled = true } = {}) {
   return useQuery({
     queryKey: queryKeys.taskRelations,
     queryFn: () => unwrap(commands.listTaskRelations()),
+    enabled,
   });
+}
+
+/** The tasks `relations` link to task `id`, from either end of the link. */
+export function relatedIds(id: TaskId, relations: readonly TaskRelation[]): TaskId[] {
+  return relations.flatMap(({ taskId, relatedId }) => (taskId === id ? [relatedId] : relatedId === id ? [taskId] : []));
+}
+
+/** The tasks linked to the one whose details show, for `useTasks` to load those its pages do not hold; none for null. */
+export function useRelatedIds(id: TaskId | null): TaskId[] {
+  const relations = useTaskRelations({ enabled: id !== null }).data;
+  return id === null || relations === undefined ? [] : relatedIds(id, relations);
 }
 
 /** The link between `taskId` and `relatedId`, which may belong to another workspace. */
