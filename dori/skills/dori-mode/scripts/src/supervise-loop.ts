@@ -312,7 +312,7 @@ const autopilotTask = (deps: FlowDeps, ops: OperationStore, registry: EventSourc
     resumeLanes: async () => {
       const reader = new ToodoClient(deps.tunables.toodoEvents);
       await resumeWaitingLaneTasks(await deps.registry.open(), reader, new ToodoWriter(deps.tunables.toodoWriter));
-      await resumeRequestedTasks(deps, reader);
+      await resumeRequestedTasks(deps, reader, ledgerRows(ops));
     },
     // Toodo is read only for the tasks of lanes closed past the window; each lane it names is marked so it is named once.
     unfinished: async () => {

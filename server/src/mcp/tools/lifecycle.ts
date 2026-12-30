@@ -12,15 +12,15 @@ import { describeLinks, Links, receipt, taskDetails, type TaskLink } from "./que
 import type * as R from "./requests.ts";
 import { liveWorkspace, storedTask } from "./workspaces.ts";
 
-/** Pauses an `in_progress` or `in_review` task as the app's Pause does and records the
- * reason in its status history. References and criteria stay. */
+/** Pauses an `in_progress` or `in_review` task, or one waiting to be resumed, as the app's Pause does and records
+ * the reason in its status history. References and criteria stay. */
 export function pauseTask(storage: Storage, request: ReturnType<typeof R.pauseTask>): B.Task {
   const reason = trim(request.reason);
   if (reason === "") {
     throw invalidInput('reason must say why the work stops, e.g. {"id": 5, "reason": "Waiting for the API design"}');
   }
   const current = storedTask(storage, request.id);
-  if (current.status === "planned") {
+  if (current.status === "planned" && current.resumeRequestedAt === null) {
     throw rejected(
       `task ${current.id} is planned, so nobody works on it; call resume_task for a paused task or start_task to start it`,
     );

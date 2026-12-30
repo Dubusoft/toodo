@@ -251,13 +251,16 @@ export const closeNote: Command<"closeNote"> = command((storage, task_, noteId, 
   return task(storedTask(storage, task_));
 });
 
-/** Pauses an `in_progress` or `in_review` task by returning it to `planned`. */
+/** Pauses an `in_progress` or `in_review` task by returning it to `planned`, or a paused one waiting to be resumed by
+ * dropping that request. */
 export const pauseTask: Command<"pauseTask"> = command((storage, id) => pause(storage, id, null));
 
 /** [`pauseTask`], recording `reason`, why the work stops, in the task's status history. */
 export function pause(storage: Storage, id: number, reason: string | null): B.Task {
   const current = storedTask(storage, id);
-  if (current.status === "planned") throw rejected(`task ${current.id} is not being worked on`);
+  if (current.status === "planned" && current.resumeRequestedAt === null) {
+    throw rejected(`task ${current.id} is not being worked on`);
+  }
   return task(storage.pauseTask(current.id, reason));
 }
 

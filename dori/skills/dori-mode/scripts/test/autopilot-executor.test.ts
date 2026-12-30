@@ -4,9 +4,9 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
-import { autopilotLaneKey, DEFAULT_AUTOPILOT, ledgerRows, ledgerState, markOwnerEnd, settleLaneOutcome, type ToodoTask } from "../src/autopilot.ts";
+import { autopilotLaneKey, DEFAULT_AUTOPILOT, ledgerRows, ledgerState, markOwnerEnd, settleLaneOutcome, spentResume, type ToodoTask } from "../src/autopilot.ts";
 import {
-  type ExecutorDeps, type ExecutorResult, LAUNCH_READBACK_GRACE_MS, liveExecutorDeps, reconcileExecutions, runExecutor, SANDBOX_RETRY_DELAY_MS, SANDBOX_START_ATTEMPTS,
+  type ExecutorDeps, type ExecutorResult, LAUNCH_READBACK_GRACE_MS, liveExecutorDeps, reconcileExecutions, runExecutor, START_RETRY_DELAY_MS, START_ATTEMPTS,
 } from "../src/autopilot-executor.ts";
 import { REPO_MISMATCH_FIX } from "../src/autopilot-plan.ts";
 import { AutopilotTick } from "../src/autopilot-tick.ts";
@@ -941,23 +941,67 @@ test("a sandbox refusal proves no startup and records a blocker; uncertain start
 const sandboxTimeout = new SandboxRefusal("SANDBOX_UNAVAILABLE", KEY,
   "machine mac-mini refused the sandboxed start (lane.start RUNNER_CMD_FAILED RUNNER_CMD_REJECTED sandbox-unavailable timed out after 30000 ms: lane-sandbox --check)");
 
-test("a start refused by a timed-out sandbox check is admitted again by the same execution once SANDBOX_RETRY_DELAY_MS has passed", async () => {
+test("a start refused by a timed-out sandbox check is admitted again by the same execution once START_RETRY_DELAY_MS has passed", async () => {
   const h = harness(); h.failAdmission(sandboxTimeout);
   expect((await runExecutor(h.fresh(), [12]))[0]?.kind).toBe("held");
   expect((await reconcileExecutions(h.fresh()))[0]?.kind).toBe("held");
   expect(h.calls.admit).toBe(1);
   h.failAdmission(undefined);
-  expect((await reconcileExecutions({ ...h.fresh(), now: () => T0 + SANDBOX_RETRY_DELAY_MS }))[0]?.kind).toBe("launched");
+  expect((await reconcileExecutions({ ...h.fresh(), now: () => T0 + START_RETRY_DELAY_MS }))[0]?.kind).toBe("launched");
   expect([h.calls.start, h.calls.admit, h.calls.launch, h.calls.blocker]).toEqual([1, 2, 1, 0]);
   expect(ledgerRows(store)[0]?.state).toBe("verified");
 });
 
-test("a sandbox check that keeps timing out fails the attempt with a blocker after SANDBOX_START_ATTEMPTS starts", async () => {
+test("a start_task toodo-server keeps refusing fails the attempt after START_ATTEMPTS and tells the lead once, even while Toodo takes no blocker", async () => {
+  const h = harness();
+  let starts = 0;
+  let refusing = true;
+  const deps = (now: number): ExecutorDeps => {
+    const base = h.fresh();
+    return { ...base, now: () => now, writer: {
+      ...base.writer,
+      startTask: async () => { starts++; throw new Error("start_task refused"); },
+      reportBlocker: async (id, note) => { if (refusing) throw new Error("report_blocker refused"); return base.writer.reportBlocker(id, note); },
+    } };
+  };
+  expect((await runExecutor(deps(T0), [12]))[0]?.kind).toBe("held");
+  expect((await reconcileExecutions(deps(T0)))[0]?.kind).toBe("held");
+  expect(starts).toBe(1);
+  for (let i = 1; i < 6; i++) await reconcileExecutions(deps(T0 + i * START_RETRY_DELAY_MS));
+  expect(starts).toBe(START_ATTEMPTS);
+  expect([...h.notices.values()]).toEqual([expect.stringMatching(/^AUTOPILOT_EXECUTOR_FAILED #12 lane=ap-12-1 start-task: .*start_task refused/)]);
+  refusing = false;
+  await reconcileExecutions(deps(T0 + 6 * START_RETRY_DELAY_MS));
+  expect([starts, h.calls.blocker, h.calls.notify, h.calls.launch]).toEqual([START_ATTEMPTS, 1, 1, 0]);
+  expect([row("execute").state, ledgerRows(store)[0]?.state]).toEqual(["failed", "failed"]);
+});
+
+test("a task whose resume failed before its start runs once more, as attempt 2, only when Resume is pressed again", async () => {
+  const asked = task({ pausedAt: T0 / 1000 - 120, resumeRequestedAt: T0 / 1000 - 60 });
+  const h = harness(asked);
+  const base = h.fresh();
+  const changing = { ...base, toodo: () => ({ ...base.toodo(), task: async (id: number) => {
+    if (ledgerRows(store).length > 0) h.task({ title: "Renamed meanwhile" });
+    return base.toodo().task(id);
+  } }) };
+  expect((await runExecutor(changing, [12]))[0]?.kind).toBe("review");
+  expect(h.calls.notify).toBe(1);
+  expect((await runExecutor(h.fresh(), [12]))[0]?.kind).toBe("review");
+  expect(spentResume(ledgerRows(store), asked, new Set())?.target).toBe("1");
+
+  const again = harness({ ...asked, resumeRequestedAt: T0 / 1000 + 60 }, 2);
+  const later = { ...again.fresh(), now: () => T0 + 120_000 };
+  expect(await runExecutor(later, [12])).toEqual([{ taskId: 12, laneKey: "ap-12-2", kind: "launched" }]);
+  await runExecutor(later, [12]);
+  expect([again.calls.start, again.calls.launch, ledgerRows(store).length]).toEqual([1, 1, 2]);
+});
+
+test("a sandbox check that keeps timing out fails the attempt with a blocker after START_ATTEMPTS starts", async () => {
   const h = harness(); h.failAdmission(sandboxTimeout);
   const results: (string | undefined)[] = [(await runExecutor(h.fresh(), [12]))[0]?.kind];
-  for (let i = 1; i < SANDBOX_START_ATTEMPTS; i++) results.push((await reconcileExecutions({ ...h.fresh(), now: () => T0 + i * SANDBOX_RETRY_DELAY_MS }))[0]?.kind);
-  expect(results).toEqual([...Array<string>(SANDBOX_START_ATTEMPTS - 1).fill("held"), "failed"]);
-  expect([h.calls.admit, h.calls.blocker, h.calls.pause]).toEqual([SANDBOX_START_ATTEMPTS, 1, 1]);
+  for (let i = 1; i < START_ATTEMPTS; i++) results.push((await reconcileExecutions({ ...h.fresh(), now: () => T0 + i * START_RETRY_DELAY_MS }))[0]?.kind);
+  expect(results).toEqual([...Array<string>(START_ATTEMPTS - 1).fill("held"), "failed"]);
+  expect([h.calls.admit, h.calls.blocker, h.calls.pause]).toEqual([START_ATTEMPTS, 1, 1]);
   expect((await h.fresh().writer.read(12)).status).toBe("planned");
   expect(ledgerRows(store)[0]?.state).toBe("failed");
 });

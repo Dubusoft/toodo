@@ -143,6 +143,14 @@ export function setTaskStatus(storage: Storage, id: TaskId, status: TaskStatus):
   return changeTaskStatus(storage, id, status, null);
 }
 
+/** Pauses task `id`. One waiting for autopilot to resume it is paused again: its history gets `reason`, and the
+ * answered request goes, so Resume can be asked for anew. */
 export function pauseTask(storage: Storage, id: TaskId, reason: string | null): Task {
-  return changeTaskStatus(storage, id, "planned", reason);
+  const { db } = storage;
+  if (requireTask(db, id).resumeRequestedAt === null) return changeTaskStatus(storage, id, "planned", reason);
+  const at = storage.now();
+  return storage.transaction(() => {
+    recordEvent(db, { task: id, status: "planned", at, reason });
+    return requireTask(db, id);
+  }, "deferred");
 }

@@ -348,6 +348,8 @@ test("a contract change after AUTO_RETRY_LIMIT attempts since the last re-arm re
   expect(outcome(ctx([fixed], { ledger: at }), 12)).toEqual(["REFUSE", ["retry-limit", "paused"]]);
   expect(outcome(ctx([{ ...fixed, pausedAt: null }], { ledger: at }), 12)).toEqual(["REFUSE", ["already-attempted", "retry-limit"]]);
   expect(ledgerState(at, 12, new Set(), fixed)).toEqual({ attempts: 3, last: 3, through: 0, ambiguous: false, live: false, signal: "paused", retryLimit: true });
+  // The owner's Resume after the last attempt runs it past the limit.
+  expect(outcome(ctx([{ ...fixed, resumeRequestedAt: SEC + 7200 }], { ledger: at }), 12)).toEqual(["LAUNCH", []]);
   // Unchanged at the limit: no retry-limit, the task holds paused as before.
   expect(outcome(ctx([task(12, supervisorPaused)], { ledger: at }), 12)).toEqual(["HOLD", ["paused"]]);
   // After the owner's re-arm of 1-3, attempt 4 failed: a contract change releases it again.

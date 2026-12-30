@@ -4,7 +4,7 @@ import type { Storage } from "../storage/storage.ts";
 import { finish, memoryStorage, newTask, stored, workspace } from "../storage/storage-fixtures.ts";
 import { commandFailure } from "./command-fixtures.ts";
 import {
-  closeNote, pauseTask, reopenTask, requestResume, searchTasks, setCompletionNote, setTaskOutcome, startTask, updateTask, waitTask,
+  closeNote, pause, pauseTask, reopenTask, requestResume, searchTasks, setCompletionNote, setTaskOutcome, startTask, updateTask, waitTask,
 } from "./tasks.ts";
 import { task } from "./types.ts";
 
@@ -74,6 +74,18 @@ test("A wait or taking the task off autopilot drops its resume request", () => {
   expect(waitTask(storage, id, 9_000, null).resumeRequestedAt).toBeNull();
   requestResume(storage, id);
   expect(updateTask(storage, { ...edit(id, "Renamed"), autopilot: false }).resumeRequestedAt).toBeNull();
+});
+
+test("Pausing a task that waits to be resumed drops the request with its reason, so it can be asked for again", () => {
+  const [storage, id] = pausedAutopilotTask();
+  requestResume(storage, id);
+  storage.setClock(() => 500);
+  const paused = pause(storage, id, "Autopilot ap-1-1 did not start: contract-changed");
+  expect(paused).toMatchObject({ status: "planned", resumeRequestedAt: null, milestones: { pausedAt: 500 } });
+  expect(paused.timeline.at(-1)).toMatchObject({ status: "planned", reason: "Autopilot ap-1-1 did not start: contract-changed" });
+  expect(commandFailure(() => pauseTask(storage, id)).code).toBe("rejected");
+  storage.setClock(() => 600);
+  expect(requestResume(storage, id).resumeRequestedAt).toBe(600);
 });
 
 test("Only a started autopilot task whose prerequisites are done can be asked to resume", () => {
