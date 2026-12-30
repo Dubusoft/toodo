@@ -120,23 +120,23 @@ test("the report names stale Open items by closed lane and merged PR, reads only
 const AGREEMENTS = `---
 description: Agreements
 ---
-- \`dori reported\` no longer has --final/--thread
-- Post the last report with dori reported <key> --final --thread <id>(the close button).
-- Report with dori reported <key> --append TEXT --owner none --next none
+- \`dori resolved\` no longer has --final/--thread
+- Settle the last event with dori resolved <id> --final --thread <id>(the close button).
+- Settle an event with dori resolved <id> --note TEXT
 `;
 
 test("system/*.md lines naming flags dori no longer takes are STALE_FLAG, said once, not again when the line moves", async () => {
   const { deps, memory } = await setup("## Open\n");
   await commit(memory, { "system/agreements.md": AGREEMENTS });
   const report = await checkMemory(deps, "/home/test");
-  expect(report.staleFlags).toEqual([{ file: "system/agreements.md", line: 5, command: "reported", flags: ["final", "thread"] }]);
+  expect(report.staleFlags).toEqual([{ file: "system/agreements.md", line: 5, command: "resolved", flags: ["final", "thread"] }]);
   expect(needsAction(report)).toBe(true);
-  expect(renderMemoryReport(report)).toContain("STALE_FLAG system/agreements.md:5 dori reported --final --thread: not a flag of dori reported (see dori reported --help); fix or delete the line");
+  expect(renderMemoryReport(report)).toContain("STALE_FLAG system/agreements.md:5 dori resolved --final --thread: not a flag of dori resolved (see dori resolved --help); fix or delete the line");
   const daily = (n: number): Promise<string[]> => memorySweep({ ...deps, clock: fakeClock(T0 + n * MEMORY_CHECK_EVERY_MS) }, "/home/test");
   const first = await daily(0);
   expect(first).toHaveLength(1);
-  expect(first[0]).toContain("1 memory line(s) name flags dori no longer takes: system/agreements.md:5 dori reported --final --thread");
-  writeFileSync(join(memory, "system", "agreements.md"), AGREEMENTS.replace("- Post", "- a new line above\n- Post"));
+  expect(first[0]).toContain("1 memory line(s) name flags dori no longer takes: system/agreements.md:5 dori resolved --final --thread");
+  writeFileSync(join(memory, "system", "agreements.md"), AGREEMENTS.replace("- Settle the last", "- a new line above\n- Settle the last"));
   expect(await daily(1)).toEqual([]);
   writeFileSync(join(memory, "system", "agreements.md"), `${AGREEMENTS}- dori close <key> --forse\n`);
   expect((await daily(2))[0]).toContain("system/agreements.md:7 dori close --forse");

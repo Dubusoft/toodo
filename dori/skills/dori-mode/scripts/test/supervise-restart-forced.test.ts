@@ -7,7 +7,6 @@ import { Waits } from "../src/waits.ts";
 import { pendingLeadRestart, requestLeadRestart } from "../src/lead-restart.ts";
 import { readJournal } from "./fakes.ts";
 import { POINTER_PREFIX } from "../src/supervise-push.ts";
-import { recordReported } from "../src/lane-outcomes.ts";
 import { fixture, isLaunch, isTyped, restartStarts, TAKE_FIRST, taken, lifecycle, restarted, quiet } from "./supervise-fixture.ts";
 
 test("a forced restart takes a warm idle lead without traffic and applies model and thinking", async () => {
@@ -70,14 +69,13 @@ test.each([false, true])("a durable wait wakes a cold=%s lead through normal del
   expect(restartStarts(f)).toHaveLength(cold ? 1 : 0);
 });
 
-test.each([false, true])("a close after a taken and reported claim wakes the lead at once, restart=%s between them", async (restart) => {
+test.each([false, true])("a close after a taken claim wakes the lead at once, restart=%s between them", async (restart) => {
   const f = fixture();
   const pointers = () => f.calls.filter((call) => isTyped(call) && (call[5] ?? "").startsWith(POINTER_PREFIX)).length;
   let supervisor = new Supervisor(f.deps);
   supervisor.enqueue("done-claim:alpha:1", "LANE_DONE_CLAIMED alpha w:p1 proof");
   await supervisor.flush();
   expect(taken(f)).toEqual(["done-claim:alpha:1\tLANE_DONE_CLAIMED alpha w:p1 proof"]);
-  recordReported(f.state.dir, "alpha", f.clock.now());
   const before = pointers();
   if (restart) supervisor = new Supervisor(f.deps);
   // No other traffic: only the close can wake the lead (the lead's Toodo cleanup waits on it).

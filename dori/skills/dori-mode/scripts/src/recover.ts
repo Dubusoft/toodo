@@ -5,7 +5,7 @@ import { Database, SQLiteError } from "bun:sqlite";
 import { laneModel } from "./config.ts";
 import { laneOutcomeEventId } from "./autopilot.ts";
 import { GitHubAuthError } from "./github-types.ts";
-import { closeLane, closeRunning, endContinuation, finishSupervisorClose, type FlowDeps, finishedReason } from "./done-flow.ts";
+import { closeLane, closeRunning, endContinuation, finishSupervisorClose, type FlowDeps, finishedReason, pushFollowUps } from "./done-flow.ts";
 import { LaunchError, launchLane, prepareLeadLaneBrief, recoveryFields, restoreFileProposal, SandboxRefusal, startupLine } from "./launch.ts";
 import { runnerJournalHead } from "./runner/lanes-hub.ts";
 import { resumeArgv } from "./runner/lane-control.ts";
@@ -314,7 +314,8 @@ const recoverOne = async (deps: FlowDeps, lane: Lane, enqueue: RecoveryEnqueue |
       await skipped();
       await endContinuation(deps, ended, emit);
       for (const line of outcomes) await emit(line, laneOutcomeEventId(lane.key));
-      for (const line of finish?.lines ?? []) await emit(line, `task-finish:${lane.key}:${lane.openedAt}`);
+      for (const [i, line] of (finish?.lines ?? []).entries()) await emit(line, `task-finish:${lane.key}:${lane.openedAt}${i ? `:${i}` : ""}`);
+      await pushFollowUps(deps, emit, ended, finish);
     });
     return events;
   }

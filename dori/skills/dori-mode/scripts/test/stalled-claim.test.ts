@@ -2,10 +2,10 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { autoReportPost, autoReportPoster, writtenIn } from "../src/auto-report.ts";
-import { pendingReported } from "../src/lane-outcomes.ts";
-import { attachLaneOutput } from "../src/lane-toodo.ts";
-import { fixedNext, renderOwnerPost } from "../src/owner-post.ts";
+import { conversationPosts } from "../src/conversation-posts.ts";
+import { attachLaneOutput, OwnerPostRefused } from "../src/lane-toodo.ts";
+import { renderOwnerPost } from "../src/owner-post.ts";
+import { stalledClaim, stalledClaimPost } from "../src/stalled-claim.ts";
 import type { Claim, Lane } from "../src/registry.ts";
 import { depsFor, fakeClock, newWorld, withState } from "./fakes.ts";
 
@@ -24,25 +24,11 @@ const lane: Lane = {
   openedAt: new Date(T0).toISOString(), status: "done-claimed", claim,
 };
 
-test("a done text counts as the owner's language by the share of its letters in that script, links and code aside", () => {
-  expect(writtenIn("로그인 버그를 고친 PR을 열었고 CI가 통과했습니다 https://github.com/acme/app/pull/1", "Korean")).toBe(true);
-  expect(writtenIn("Fixed the login bug; PR https://github.com/acme/app/pull/1 is green", "Korean")).toBe(false);
-  expect(writtenIn("https://github.com/acme/app/pull/1 `abc1234`", "Korean")).toBe(false);
-  expect(writtenIn("Fixed the login bug", undefined)).toBe(true);
-  expect(writtenIn("로그인 버그를 고쳤습니다", "English")).toBe(false);
-  expect(writtenIn("ログインのバグを直しました", "Japanese")).toBe(true);
-  expect(writtenIn("修复了登录错误", "Japanese")).toBe(false);
-  expect(writtenIn("修复了登录错误", "Chinese")).toBe(true);
-});
-
-test("the auto report is built from the claim's verified facts: the task as its subject, its PRs as links, nothing for the owner, and never the claim text", () => {
-  expect(autoReportPost(lane, claim, "passed", "Korean")).toEqual({
-    subject: "로그인 버그", form: "title", state: { stage: "pr-open", checks: "passed", task: "open" },
-    links: [PR1, PR9], owner: null, next: { by: "auto", what: fixedNext("autoMerge", "Korean") },
-  });
+test("a stalled claim's post is built from the claim's verified facts: the task as its subject, its PRs as links, and never the claim text", () => {
+  expect(stalledClaimPost(lane, claim, "Korean")).toEqual({ subject: "로그인 버그", stage: "pr-open", links: [PR1, PR9] });
   // A title not in the owner's language gives way to the task number.
-  expect(autoReportPost(lane, claim, "passed", "English")).toMatchObject({ subject: "Task #12", next: { by: "auto", what: fixedNext("autoMerge", "English") } });
-  const rendered = renderOwnerPost(autoReportPost(lane, claim, "passed", "Korean"), "Korean");
+  expect(stalledClaimPost(lane, claim, "English").subject).toBe("Task #12");
+  const rendered = renderOwnerPost(stalledClaimPost(lane, claim, "Korean"), "Korean");
   expect(rendered).toBe([
     "로그인 버그: 수정안이 자동 검사를 통과했습니다. 아직 병합 전입니다.",
     "리뷰와 병합 조건이 맞으면 수퍼바이저가 병합합니다.",
@@ -51,22 +37,21 @@ test("the auto report is built from the claim's verified facts: the task as its 
   expect(rendered).not.toContain(claim.text ?? "");
 });
 
-test("the auto report carries the lane's follow-up suggestions when it made any, and none when the list is empty", () => {
+test("a stalled claim's post carries the lane's follow-up suggestions when it made any, and none when the list is empty", () => {
   const followUps = [{ what: "로그아웃 화면도 같은 방식으로 고칩니다", why: "같은 오류가 날 수 있습니다" }];
-  expect(autoReportPost(lane, claim, "passed", "Korean", undefined, followUps).followUps).toEqual(followUps);
-  expect(autoReportPost(lane, claim, "passed", "Korean", undefined, [])).not.toHaveProperty("followUps");
+  expect(stalledClaimPost(lane, claim, "Korean", undefined, followUps).followUps).toEqual(followUps);
+  expect(stalledClaimPost(lane, claim, "Korean", undefined, [])).not.toHaveProperty("followUps");
 });
 
 type Rpc = { id: unknown; method: string; params?: { name?: string; arguments?: Record<string, unknown> } };
 
 /**
- * A fake toodo-server for task 12 (thread 7): `tools/list` advertises effect keys unless `effectKey` is false,
- * `reply_in_chat` records each post (or fails with HTTP 503 when `replyFails`), uploads are numbered in order (an
+ * A fake toodo-server for task 12 (thread 7): `reply_in_chat` records each post, uploads are numbered in order (an
  * upload named in `tooLarge` is refused 413), and the task lists `attachments` until attach_to_task adds more. With
  * `documents` it has put_task_document, which records each call in `puts` and keeps one body per name and source, listed
  * by the task; `"refused"` refuses every one.
  */
-const fakeToodo = (dir: string, opts: { readonly effectKey?: boolean; readonly replyFails?: boolean; readonly attachments?: unknown[]; readonly tooLarge?: string; readonly documents?: true | "refused" } = {}) => {
+const fakeToodo = (dir: string, opts: { readonly attachments?: unknown[]; readonly tooLarge?: string; readonly documents?: true | "refused" } = {}) => {
   const tokenFile = join(dir, "mcp-token");
   writeFileSync(tokenFile, "mcp-1\n");
   const posts: Record<string, unknown>[] = [];
@@ -90,14 +75,13 @@ const fakeToodo = (dir: string, opts: { readonly effectKey?: boolean; readonly r
     }
     const rpc = await req.json() as Rpc;
     if (rpc.method === "tools/list") {
-      const reply = opts.effectKey === false ? tool("reply_in_chat", "thread_id", "body") : tool("reply_in_chat", "thread_id", "body", "effect_key");
+      const reply = tool("reply_in_chat", "thread_id", "body", "effect_key");
       return Response.json({ jsonrpc: "2.0", id: rpc.id, result: { tools: [reply, ...(opts.documents ? [tool("put_task_document", "task_id")] : [])] } });
     }
     const args = rpc.params?.arguments ?? {};
     switch (rpc.params?.name) {
       case "list_threads": return answer(rpc.id, [{ id: 7, taskId: 12, status: "open" }]);
       case "reply_in_chat":
-        if (opts.replyFails) return new Response("unavailable", { status: 503 });
         posts.push(args);
         return answer(rpc.id, { id: 31, channelId: 1, threadId: args.thread_id, author: "agent", body: args.body, attachments: [] });
       case "get_task": return answer(rpc.id, {
@@ -123,73 +107,28 @@ const fakeToodo = (dir: string, opts: { readonly effectKey?: boolean; readonly r
   return { toodoWriter: { url: server.url.href, tokenFile }, posts, uploads, attached, puts, documents };
 };
 
-/** The supervisor's poster over a fresh state dir holding `lane`, talking to `toodo`, in Korean. */
-const posterFor = async (stateDir: string, toodo: ReturnType<typeof fakeToodo>, subject: Lane = lane) => {
-  const deps = depsFor(newWorld(), fakeClock(T0), stateDir, { toodoWriter: toodo.toodoWriter, ownerLanguage: "Korean" });
-  await deps.registry.write(subject);
-  return autoReportPoster(deps);
-};
-
-test("an auto report is posted keyed into the lane's Toodo task thread and records its receipt for the claim it answered", async () => {
+test("a lane that continues a closed one says in its conversation, once per claim, that its PR is open, with what the lane wrote", async () => {
   const state = withState();
   cleanups.push(state.done);
-  const toodo = fakeToodo(state.dir);
-  expect(await (await posterFor(state.dir, toodo))(lane, claim)).toBe("toodo:31");
-  expect(toodo.posts).toEqual([{
-    thread_id: 7, handles: [], body: renderOwnerPost(autoReportPost(lane, claim, "passed", "Korean"), "Korean"),
-    effect_key: "owner-post:7:ap-12-1:pr-open:passed:open:claim-1",
-  }]);
-  expect(pendingReported(state.dir)).toMatchObject([{
-    lane: "ap-12-1", message: "toodo:31", target: "toodo:thread/7", note: "auto-reported by the supervisor", claim: "claim-1",
-  }]);
-});
-
-test("an auto report carries the summary lines the lane wrote in summary.md", async () => {
-  const state = withState();
-  cleanups.push(state.done);
+  const { task: _none, ...rest } = lane;
+  const continued: Lane = { ...rest, continues: "ap-11-1" };
   const stateDir = join(state.dir, "state"), out = join(state.dir, "research", lane.key);
   mkdirSync(stateDir);
   mkdirSync(out, { recursive: true });
   const summary = { what: "로그인 버그를 고쳤습니다", how: "세션 만료 처리를 바꾸고 다시 로그인해 봤습니다", result: "만료 후에도 다시 로그인되는 것을 확인했습니다" };
   writeFileSync(join(out, "summary.md"), `what: ${summary.what}\nhow: ${summary.how}\nresult: ${summary.result}\n`);
   const toodo = fakeToodo(state.dir);
-  expect(await (await posterFor(stateDir, toodo))(lane, claim)).toBe("toodo:31");
-  expect(toodo.posts).toEqual([expect.objectContaining({ body: renderOwnerPost(autoReportPost(lane, claim, "passed", "Korean", summary), "Korean") })]);
-  expect(String(toodo.posts[0]?.body).split("\n").slice(1, 2)).toEqual([`${summary.result}. ${summary.what}. ${summary.how}.`]);
-});
-
-test("a server that cannot dedupe posts gets no auto report: nothing is posted or recorded, and the claim goes to the lead", async () => {
-  const state = withState();
-  cleanups.push(state.done);
-  const toodo = fakeToodo(state.dir, { effectKey: false });
-  expect(await (await posterFor(state.dir, toodo))(lane, claim)).toBeUndefined();
-  expect(toodo.posts).toEqual([]);
-  expect(pendingReported(state.dir)).toEqual([]);
-});
-
-test("an auto report the contract refuses posts nothing and leaves the claim to the lead", async () => {
-  const state = withState();
-  cleanups.push(state.done);
-  const toodo = fakeToodo(state.dir);
-  // A lane with no Toodo task has no thread to post in.
-  const { task: _none, ...untasked } = lane;
-  expect(await (await posterFor(state.dir, toodo, untasked))(untasked, claim)).toBeUndefined();
+  const show = stalledClaim(depsFor(newWorld(), fakeClock(T0), stateDir, { toodoWriter: toodo.toodoWriter, ownerLanguage: "Korean" }));
+  await show(continued, claim);
+  await show(continued, claim);
+  expect(conversationPosts(stateDir, lane.key)).toEqual([{ fact: "pr-open:claim-1", text: renderOwnerPost(stalledClaimPost(continued, claim, "Korean", summary), "Korean"), at: T0 }]);
   // A PR link that is not one https link is refused by the check.
-  const badLink: Claim = { ...claim, pulls: [{ repo: "acme/app pull", number: 1, sha: "abc1234567890" }] };
-  expect(await (await posterFor(state.dir, toodo))(lane, badLink)).toBeUndefined();
-  expect(toodo.posts).toEqual([]);
-  expect(pendingReported(state.dir)).toEqual([]);
+  await expect(show(continued, { ...claim, id: "claim-2", pulls: [{ repo: "acme/app pull", number: 1, sha: "abc1234567890" }] })).rejects.toThrow(OwnerPostRefused);
+  expect(conversationPosts(stateDir, lane.key)).toHaveLength(1);
+  expect([toodo.posts, toodo.uploads]).toEqual([[], []]);
 });
 
-test("an auto report whose post fails throws and records nothing", async () => {
-  const state = withState();
-  cleanups.push(state.done);
-  const toodo = fakeToodo(state.dir, { replyFails: true });
-  await expect((await posterFor(state.dir, toodo))(lane, claim)).rejects.toThrow();
-  expect(pendingReported(state.dir)).toEqual([]);
-});
-
-test("the auto report attaches lane review files, leaves out any file the Toodo server rejects, and gives the task the outputs it lacks", async () => {
+test("a stalled claim of a lane with a task posts nothing and gives the task the outputs it lacks, leaving out a file the server rejects", async () => {
   const state = withState();
   cleanups.push(state.done);
   const stateDir = join(state.dir, "state"), out = join(state.dir, "research", lane.key);
@@ -201,13 +140,11 @@ test("the auto report attaches lane review files, leaves out any file the Toodo 
   writeFileSync(join(out, "app-password"), "secret");
   writeFileSync(join(out, "huge.mp4"), "too large");
   const toodo = fakeToodo(state.dir, { tooLarge: "huge.mp4", attachments: [{ id: 90, name: "sheet.webp", contentType: "image/webp", size: 4 }] });
-  expect(await (await posterFor(stateDir, toodo))(lane, claim)).toBe("toodo:31");
-  // The thread gets the review files; the task, which has sheet.webp already, gets the report and the rest.
-  expect(toodo.uploads).toEqual(["huge.mp4", "sheet.webp", "preview.gif", "huge.mp4", "report.md", "preview.gif"]);
-  expect(toodo.posts).toEqual([expect.objectContaining({ thread_id: 7, attachments: [2, 3] })]);
-  expect(toodo.attached).toEqual([{ task_id: 12, attachments: [5, 6] }]);
-  // The secret beside them is never uploaded.
-  expect(toodo.uploads).not.toContain("app-password");
+  await stalledClaim(depsFor(newWorld(), fakeClock(T0), stateDir, { toodoWriter: toodo.toodoWriter }))(lane, claim);
+  expect(toodo.posts).toEqual([]);
+  expect(conversationPosts(stateDir, lane.key)).toEqual([]);
+  expect(toodo.uploads).toEqual(["huge.mp4", "report.md", "preview.gif"]);
+  expect(toodo.attached).toEqual([{ task_id: 12, attachments: [2, 3] }]);
 });
 
 test("attaching a lane's outputs again, as a merge or not-adopted close does after its claim, adds nothing the task has already", async () => {
@@ -252,7 +189,7 @@ test("a lane's reports are stored as documents of its task, one per lane run, an
     { task_id: 12, name: "report.md", source: "lane:ap-12-1:run-1", body: "# report" },
   ]);
   expect(toodo.uploads).toEqual(["shot.png"]);
-  // The close sends again what the auto report did: the same documents, no attachment.
+  // The close sends again what a stalled claim did: the same documents, no attachment.
   await attachLaneOutput(deps, runOf("run-1"));
   expect(toodo.documents.size).toBe(2);
   expect(toodo.uploads).toHaveLength(1);

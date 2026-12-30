@@ -3,7 +3,6 @@ import { closeSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, st
 import { join } from "node:path";
 
 import { firstMentionAt, toodoReadSince } from "./lead-wakes.ts";
-import { outcomeLane } from "./lane-outcomes.ts";
 import { toodoChatEventId } from "./messenger/toodo-chat.ts";
 import { dropFile, publishReceipt, receiptPaths, writeDurable } from "./receipts.ts";
 import { type Lane, statusOf } from "./registry.ts";
@@ -457,29 +456,4 @@ export const pausedLaneNotices = (events: readonly { readonly line: string }[], 
     }
   }
   return notices;
-};
-
-/**
- * The one-line checklist for a taken batch that mixes owner chat (INBOUND) with lane outcome obligations (an
- * outcome event, a REPORT_OPEN listing, or an UNREPORTED warning): `checklist:<first id>\tCHECKLIST this batch owes: ...`, in the same
- * id<TAB>line shape as the other lines. `lines` are id<TAB>line texts (events plus reminders). Undefined unless both
- * kinds are present.
- */
-export const checklistLine = (lines: readonly string[]): string | undefined => {
-  const owners = new Set<string>();
-  const lanes: string[] = [];
-  let firstId: string | undefined;
-  for (const text of lines) {
-    const tab = text.indexOf("\t");
-    if (tab < 0) continue;
-    const id = text.slice(0, tab);
-    const line = text.slice(tab + 1);
-    firstId ??= id;
-    if (OWNER_LINE.test(line)) owners.add(id);
-    const lane = outcomeLane(line) ?? (line.startsWith("UNREPORTED ") || line.startsWith("REPORT_OPEN ") ? line.split(" ")[1] : undefined);
-    if (lane && !lanes.includes(lane)) lanes.push(lane);
-  }
-  const owner = owners.size;
-  if (!owner || !lanes.length || firstId === undefined) return undefined;
-  return `checklist:${firstId}\tCHECKLIST this batch owes: reply to ${owner} owner message(s); report lane ${lanes.join(", ")} (dori reported <key> --text SUBJECT --owner ... --next ...)`;
 };

@@ -43,9 +43,9 @@ export class Supervisor {
     this.eventLog = this.core.eventLog;
     const enqueue = (id: string, line: string): void => { this.enqueue(id, line); };
     this.outbox = new AnnouncementOutbox(this.core, hooks);
-    this.outcomes = new OutcomeTracking(this.core, enqueue);
+    this.outcomes = new OutcomeTracking(this.core);
     this.decisions = new DecisionTracking(this.core, enqueue);
-    this.lead = new LeadLifecycle(this.core, this.outbox, hooks, enqueue, () => { this.outcomes.publish(); this.decisions.publish(); });
+    this.lead = new LeadLifecycle(this.core, this.outbox, hooks, enqueue, () => { this.decisions.publish(); });
     this.delivery = new Delivery(this.core, this.outbox, this.lead, this.outcomes, new LaunchPromiseTracking(this.core, enqueue));
     const { tail, cursor } = this.core.recoverLog();
     this.core.initInbox();
@@ -53,7 +53,6 @@ export class Supervisor {
     if (cursor !== this.core.store.logCursor()) this.core.store.recordDeliveries(tail, cursor, deps.clock.now());
     // Announcements a previous run could not post (or crashed before posting) go out now.
     this.outbox.drainOutbox();
-    this.outcomes.publish();
     this.decisions.publish();
   }
 
@@ -104,8 +103,10 @@ export class Supervisor {
   /** Event `id` is journaled, or was and left a dedupe tombstone: a scheduled run's read-back. */
   journaled(id: string): boolean { return this.core.known(id); }
 
-  /** Consumes `dori reported` receipts and enqueues UNREPORTED for finished lanes the owner was not told about in time. */
-  reportTick(): Promise<void> {
+  /**
+   * Keeps the journal: consumed takes, retention, due announcements, and the lanes' finish records (lane-outcomes.ts).
+   */
+  journalTick(): Promise<void> {
     // Due outbox lines (a retried announcement) go out on this pass too, even while lead delivery is backing off.
     this.core.consumeTakes();
     this.core.retain(this.core.deps.clock.now());
@@ -113,7 +114,7 @@ export class Supervisor {
     this.core.store.sync();
     this.lead.refreshCarried();
     this.outbox.drainOutbox();
-    return this.outcomes.tick(this.core.deps.registry);
+    return this.outcomes.prune(this.core.deps.registry);
   }
 
   /** Consumes `dori resolved` receipts and enqueues UNRESOLVED for decision events the lead left open past resolveTimeoutMin. */

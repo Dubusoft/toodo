@@ -59,7 +59,7 @@ bash -c "$(curl -fsSL https://raw.githubusercontent.com/Dubusoft/toodo/main/dori
 2. **安装 hc**,然后运行上面的一行安装命令。
 3. **检查安装**:`dori doctor` 逐项显示 OK、WARN 或 FAIL,失败的项目会给出具体的修复方法。
 4. **开启**:在 `dori-lead` 窗格里启动编程智能体，说一句 "Dori mode"。Dori 会问你怎么称呼它，在 Toodo 聊天里跟你打招呼，并提议做 onboarding。
-5. **交给它一件工作**:在 Toodo 聊天里写，比如 "修一下 acme/app README 里的错别字并开个 PR"。它会在 hc 里开一条 lane,在任务帖子里汇报进度，PR 合并后关闭这条 lane。
+5. **交给它一件工作**:在 Toodo 聊天里写，比如 "修一下 acme/app README 里的错别字并开个 PR"。它会在 hc 里开一条 lane,在应用里显示进度，PR 合并后把结果留在任务上并关闭这条 lane。
 
 包括监控和开机自启在内的完整设置说明见 [`references/setup.md`](skills/dori-mode/references/setup.md)。
 

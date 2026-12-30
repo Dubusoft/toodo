@@ -181,7 +181,7 @@ const panelMachine = (runner: RunnerView): SupervisorMachine => {
  */
 const publicReport = (
   lane: Partial<Pick<StatusLane, "report" | "publicStatus">>, language: string | undefined,
-): { report?: { kind: string; text: string; at: number; state?: { stage: string; checks?: string } } } => {
+): { report?: { kind: string; text: string; at: number; state?: { stage: string } } } => {
   const held = lane.publicStatus;
   if (held) return { report: { kind: held.kind, text: held.text, at: held.at, ...(held.state ? { state: held.state } : {}) } };
   const kind = lane.report?.kind;

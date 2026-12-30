@@ -359,7 +359,7 @@ test("status splits wakes into owner, lane and noise by their triggers; a wake a
   const at = NOW - 60 * 60_000;
   writeJournal(f.dir, { events: [{ id: "a", line: "HOST_GUARD OFFLINE mac", at }] });
   writeWakes(f.dir, [
-    ["INBOUND", "HOST_GUARD OFFLINE"], ["INBOUND"], ["LANE_REPORT", "HOST_GUARD OFFLINE"], ["GH_PR * closed"], ["UNREPORTED"],
+    ["INBOUND", "HOST_GUARD OFFLINE"], ["INBOUND"], ["LANE_REPORT", "HOST_GUARD OFFLINE"], ["GH_PR * closed"], ["UNRESOLVED"],
     ["HOST_GUARD OFFLINE"], ["HOST_GUARD OFFLINE"], ["RUNNER_FORGED_EVENT"],
   ].map((trigger, i) => ({ at: at + i, session: "s", trigger, kinds: {} })));
   const s = await collectStatus(f.deps);

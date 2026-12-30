@@ -70,7 +70,7 @@ function finishedAt(lane: SupervisorLane): number {
 }
 
 /** The result stages that end a lane's work, so their line still reads right beside a finished badge. */
-const finalStages: ReadonlySet<string> = new Set(["merged", "report", "review-failed", "not-adopted", "cancelled"]);
+const finalStages: ReadonlySet<string> = new Set(["merged", "report", "review-failed", "not-adopted"]);
 
 /**
  * The line a finished lane's card shows: its report's line when that report is a result with a final stage, else a

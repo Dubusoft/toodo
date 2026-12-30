@@ -1,4 +1,4 @@
-/** Finishing a closed lane (done-flow.ts): its close handoff, final report release, merges, and task follow-up. */
+/** Finishing a closed lane (done-flow.ts): its close handoff, follow-up suggestions, merges, and task follow-up. */
 import { existsSync } from "node:fs";
 
 import { type Claim, claimVersion, type Lane, ownerWithdrew, statusOf } from "./registry.ts";
@@ -7,61 +7,63 @@ import { tryStateLock } from "./state-lock.ts";
 import { doneRepos } from "./signals.ts";
 import { readBindings, readBranchBindings } from "./branch-cleanup.ts";
 import { MERGE_VERIFY } from "./ci-follow.ts";
-import { finishedOutcome, type LaneMerge, type LaneMergeRead, notCompletedLine, taskCompleted, type TaskFinish } from "./task-finish.ts";
+import { finishedOutcome, type LaneMerge, type LaneMergeRead, notCompletedLine, resultNotPostedId, resultNotPostedLine, taskCompleted, type TaskFinish } from "./task-finish.ts";
 import { laneReportFile } from "./lane-files.ts";
 import { readLane, withOperations } from "./flow-io.ts";
 import { isLaneOutcomeLine, laneAttempt, markLaneToodo, settledDoneOutcome, toodoMarkOf } from "./autopilot.ts";
-import { reportRule } from "./lane-outcomes.ts";
+import { laneFollowUps } from "./lane-toodo.ts";
+import { errLine } from "./line-text.ts";
+import { postsInConversation } from "./conversation-posts.ts";
 import type { FlowDeps, Emit } from "./done-flow.ts";
-import { eventText, machineClose } from "./done-claim.ts";
+import type { EventMeta } from "./supervise-journal.ts";
+import { machineClose } from "./done-claim.ts";
 import { cwdWorktree, closeId, closePlan, pendingTaskFinish, closeLockPath, taskLane, receiptPath, autopilotOutcome, pushOutcomes, laneMeta } from "./done-close.ts";
 import { viewPull } from "./done-watch.ts";
 import { endContinuation } from "./continuation-end.ts";
 
 /**
- * autoReport `final`: the merged post claim `claim` was waiting for is not coming soon (`why`: the merge stalled, a review
- * holds it), so the supervisor posts the claim-time auto report (auto-report.ts, the post `all` makes at the claim)
- * now, under the same effect key, so a pass repeated after a crash replays it instead of posting twice. Either way the
- * claim is marked `released`: a post wrote its report receipt; one that failed (urgent LANE_AUTO_REPORT_FAILED) or
- * posted nothing leaves the claim's report obligation to the lead, as for any claim (lane-outcomes.ts).
+ * Shows the owner a verified claim whose PR does not merge soon (stalled-claim.ts); a conversation that did not take
+ * the post is told to the lead once per claim. Shown on every pass that finds it so: showing it again adds nothing.
  */
-export const releaseFinalReport = async (deps: FlowDeps, push: Emit, lane: Lane, claim: Claim, why: string): Promise<void> => {
-  if (claim.finalReport !== "owed") return;
-  let message: string | undefined;
-  try {
-    message = await deps.autoReport?.(lane, claim);
-  } catch (e) {
-    const error = eventText((e instanceof Error ? e.message : String(e)).replace(/\s+/g, " "), 200);
-    await push(`LANE_AUTO_REPORT_FAILED ${lane.key} ${error}: the claim was not reported to the owner; ${reportRule(lane.key)}`, `auto-report-failed:${lane.key}:${claim.at}`, laneMeta(lane));
+export const showStalledClaim = async (deps: FlowDeps, push: Emit, lane: Lane, claim: Claim): Promise<void> => {
+  if (!claim.verified) return;
+  try { await deps.stalledClaim?.(lane, claim); } catch (e) {
+    await push(resultNotPostedLine(lane, errLine(e)), `stalled-claim-not-posted:${lane.key}:${claimVersion(claim)}`, laneMeta(lane));
   }
-  const version = claimVersion(claim);
-  await deps.registry.patch(lane.key, (current) => (claimVersion(current.claim) === version && current.claim?.finalReport === "owed"
-    ? { claim: { ...current.claim, finalReport: "released" as const, ...(message !== undefined ? { autoReported: message } : {}) } }
-    : undefined));
-  console.error(`LANE_FINAL_REPORT_RELEASED ${lane.key}: ${why}; ${message !== undefined ? `the claim-time report ${message} was posted` : `nothing was posted, so ${reportRule(lane.key)}`}`);
 };
 
 /**
- * A closed lane whose claim still waited for the supervisor's final post no longer does: the close's merged follow-up
- * was made (its receipt is written already) or never will be, so the claim's report obligation runs as for any claim.
+ * Hands the lead the follow-up work closed lane `lane` suggested (lane-toodo.ts laneFollowUps), once per claim: the
+ * owner decides whether each becomes a task, and only the lead can ask. A lane whose claim was withdrawn suggests it
+ * again.
  */
-export const releaseClosedFinalReport = (deps: Pick<FlowDeps, "registry">, key: string): Promise<unknown> =>
-  deps.registry.patch(key, (current) => (current.claim?.finalReport === "owed" ? { claim: { ...current.claim, finalReport: "released" as const } } : undefined));
+export const pushFollowUps = async (
+  deps: Pick<FlowDeps, "config">, push: (line: string, id: string, meta: EventMeta) => Promise<unknown>, lane: Lane, finish: TaskFinish | undefined,
+): Promise<void> => {
+  if (finish?.held) return;
+  const { stateDir, ownerLanguage, ownerBannedTerms } = deps.config;
+  const followUps = laneFollowUps(stateDir, lane.key, ownerLanguage, { shas: (lane.claim?.pulls ?? []).map((p) => p.sha), bannedTerms: ownerBannedTerms });
+  if (!followUps.length) return;
+  const works = followUps.map((f, i) => `${i + 1}. ${f.what} (${f.why})`).join(" ");
+  await push(`LANE_FOLLOW_UPS ${lane.key}${lane.task !== undefined ? ` #${lane.task}` : ""} ${works}: ask the owner in a plain chat message with dori send whether to create each one, and create nothing before the owner says so`,
+    `follow-ups:${lane.key}:${claimVersion(lane.claim) ?? lane.openedAt}`, laneMeta(lane));
+};
 
 export const pushClaimClose = async (
   deps: FlowDeps, push: Emit, lane: Lane, line: string, finish: TaskFinish | undefined, outcomes: readonly string[],
 ): Promise<void> => {
-  // A close whose claim announcement already reached the lead, or whose claim the supervisor reported to the owner (or
-  // owned the final report of), is marked seen-claim. It wakes the lead unless the supervisor finished the lane's task
-  // itself or it has none (`seen-claim toodo=done` / `toodo=no-task`, digest).
+  // A close whose claim announcement already reached the lead, or whose claim the supervisor verified, is marked
+  // seen-claim. It wakes the lead unless the supervisor finished the lane's task itself or it has none (`seen-claim
+  // toodo=done` / `toodo=no-task`, digest).
   const event = lane.claim?.event;
-  const seen = lane.claim?.autoReported !== undefined || lane.claim?.finalReport !== undefined || (event !== undefined && (!deps.leadDelivered || deps.leadDelivered(event)));
+  const seen = lane.claim?.verified || (event !== undefined && (!deps.leadDelivered || deps.leadDelivered(event)));
   const marked = seen ? line.replace(/^(LANE_CLOSED \S+ closed)(?= |$)/, "$1 seen-claim") : line;
   const closed = finish ? marked.replace(/^(LANE_CLOSED \S+ closed(?: seen-claim)?)(?= |$)/, `$1 toodo=${finish.tag}`) : marked;
   if (!(await endContinuation(deps, lane, push))) {
     await push(machineClose(lane) ? `LANE_AUTO_CLOSED ${closed.slice("LANE_CLOSED ".length)}` : closed, finish ? `lane-closed:${lane.key}` : undefined, laneMeta(lane));
   }
-  for (const extra of finish?.lines ?? []) await push(extra, undefined, laneMeta(lane));
+  for (const extra of finish?.lines ?? []) await push(extra, resultNotPostedId(lane, extra), laneMeta(lane));
+  await pushFollowUps(deps, push, lane, finish);
   await pushOutcomes(push, lane, outcomes);
 };
 
@@ -83,7 +85,6 @@ export const finishSupervisorClose = async (
     const op = await withOperations(deps, async (store) => store.get(id));
     if (!pendingTaskFinish(op)) {
       if (!closePlan(op).finishTask) await handoff(closed, undefined, lines.filter(isLaneOutcomeLine));
-      await releaseClosedFinalReport(deps, lane.key);
       return;
     }
     // A standalone watcher can replay the mechanical close, but it cannot consume the supervisor's task intent.
@@ -95,8 +96,6 @@ export const finishSupervisorClose = async (
     });
     const finish = await finishClosedTask(deps, closed);
     await handoff(closed, finish, outcomes.map((line) => finishedOutcome(line, finish)));
-    // The task follow-up posted the merged result (and wrote its receipt) or could not: the obligation is no longer deferred.
-    await releaseClosedFinalReport(deps, lane.key);
     await withOperations(deps, async (store) => settleOperation(store, deps.clock.now(), id, "verified", "lane recorded closed; task follow-up handed over"));
   } finally { release(); }
 };
@@ -166,11 +165,12 @@ export const finishClosedTask = async (deps: FlowDeps, lane: Lane): Promise<Task
   const task = lane.task ?? (attempt ? Number(attempt.lane.slice("toodo:".length)) : undefined);
   if (task !== undefined && !Number.isSafeInteger(task)) return { tag: "no-task", lines: [] };
   if (task === undefined) {
-    // No task to finish: a merged lane's report still gets the merge fact line (task-finish.ts).
+    // No task to finish: a merge is still told, and shown in the conversation of a lane that continues one
+    // (task-finish.ts).
     try {
       return await deps.finishTask(lane, undefined, await laneMerges(deps, lane));
     } catch (e) {
-      return { tag: "no-task", lines: [`MERGE_FACT ${lane.key}; report not appended: ${e instanceof Error ? e.message : String(e)}`] };
+      return { tag: "no-task", lines: [postsInConversation(lane) ? resultNotPostedLine(lane, errLine(e)) : `MERGE_FACT ${lane.key} unread: ${errLine(e)}`] };
     }
   }
   // Finished at an earlier close of the lane (a resumed close): nothing is written or told again.

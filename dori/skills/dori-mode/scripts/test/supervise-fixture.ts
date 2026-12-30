@@ -206,7 +206,7 @@ export const taken = (f: ReturnType<typeof fixture>): string[] => leadTake(f.sta
  * reminders. The startup prompt itself carries no event line (asserted here too). Takes, so call it once per handoff.
  */
 export const handed = (f: ReturnType<typeof fixture>): string => {
-  expect(f.prompt()?.split("\n").filter((line) => line.startsWith("{") || /^(UNRESOLVED|UNREPORTED|LAUNCH_QUEUE) /.test(line))).toEqual([]);
+  expect(f.prompt()?.split("\n").filter((line) => line.startsWith("{") || /^(UNRESOLVED|LAUNCH_QUEUE) /.test(line))).toEqual([]);
   return [...taken(f), ...takeCarriedReminders(f.state.dir)].join("\n");
 };
 

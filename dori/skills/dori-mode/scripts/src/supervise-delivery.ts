@@ -30,7 +30,7 @@ export class Delivery {
 
   constructor(private readonly core: JournalCore, private readonly outbox: AnnouncementOutbox, private readonly lead: LeadLifecycle, private readonly outcomes: OutcomeTracking,
     private readonly promises: LaunchPromiseTracking) {
-    this.push = new PushDelivery(core, lead, outcomes);
+    this.push = new PushDelivery(core, lead);
   }
 
   private get deps(): FlowDeps { return this.core.deps; }
@@ -45,17 +45,15 @@ export class Delivery {
 
   private async deliver(): Promise<void> {
     this.outbox.drainOutbox();
-    // Reuse this pass's pane observation for reporting, delivery, and push. A restart invalidates it.
+    // Reuse this pass's pane observation for delivery and push. A restart invalidates it.
     let paneSample: Promise<Pane | undefined> | undefined;
     const readPane = () => paneSample ??= paneRow(this.deps.run, this.deps.config.leadPane);
     // One pass starts at most one lead turn: a later batch or pointer in it joins the turn the first one started.
     let woke = false;
-    this.outcomes.markDelivered();
     const leadStatus = async () => {
       const pane = await readPane();
       return pane?.agent ? pane.agent_status : undefined;
     };
-    await this.outcomes.tick(this.deps.registry, leadStatus);
     // A launch promised in an owner message, with the turn over and no launch or wait since, wakes the lead in this pass.
     await this.promises.tick(leadStatus);
     for (;;) {
@@ -63,7 +61,6 @@ export class Delivery {
         await this.lead.restart(this.journal.restart);
         woke = true;
         paneSample = undefined;
-        this.outcomes.markDelivered();
         continue;
       }
       const policy = this.deps.tunables.eventPolicy;
@@ -100,7 +97,6 @@ export class Delivery {
       // Blocked/unknown is not idle. Do not terminate an approval dialog or an unclassified agent.
       if (pane.agent_status === "working" || (pane.agent && pane.agent_status !== "idle" && pane.agent_status !== "done")) {
         this.core.appendDelivered(pending);
-        this.outcomes.markDelivered();
         continue;
       }
       const cwd = pane.cwd ?? this.deps.config.leadCwd;
@@ -111,7 +107,6 @@ export class Delivery {
       // A lead waiting on its own children takes the events in place: a cold start would kill them (bounded deferral).
       if (!cold || (pane.agent && await this.lead.deferForChildren(cwd, cold.kind, cold.detail))) {
         this.core.appendDelivered(pending);
-        this.outcomes.markDelivered();
         if (!woke) this.core.wakes.record(this.lead.warmSession, pending, urgent.length ? urgent : pending.filter(overdue));
         woke = true;
         continue;

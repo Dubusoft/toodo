@@ -2,11 +2,11 @@ import { guardText } from "./messenger/http.ts";
 import { fileSecretKind, secretKind, type SecretKind } from "./redact.ts";
 
 /*
- * The owner post contract: every result and status text Dori shows the owner about a lane (its task thread's result
- * posts and status line, the status panel) is an OwnerPost, checked by checkOwnerPost and drawn by renderOwnerPost. The
- * state is never the writer's word: lane-state.ts derives it from the lane's records. A post that fails the check is
- * not shown; the writer gets the problems back. Plain conversation (an answer to an owner message) is free text and
- * passes leakProblems, claimProblems and toneProblems.
+ * The owner post contract: how a lane ended, as Dori shows it to the owner (the completion note of its task, or a post
+ * in the conversation of a lane that continues a closed one), is an OwnerPost drawn by renderOwnerPost. Its stage comes
+ * from the lane's records, never from the lane's words, and a post for a conversation passes checkOwnerPost first.
+ * Plain conversation (an answer to an owner message) is free text and passes leakProblems, claimProblems and
+ * toneProblems.
  */
 
 /** The languages Dori writes fixed text in. */
@@ -21,28 +21,8 @@ export const factLanguage = (language: string | undefined): Language => {
   return "en";
 };
 
-export type Stage =
-  | "working" | "paused" | "claimed" | "pr-open" | "merged" | "report" | "review-failed" | "not-adopted" | "cancelled" | "unknown";
-export type Checks = "pending" | "passed" | "failed";
-export type TaskState = "open" | "done" | "unknown";
-
-/** What the lane's records show, as lane-state.ts reads them. */
-export type PostState = {
-  readonly stage: Stage;
-  /** For `pr-open`: the checks of the claimed PRs. */
-  readonly checks?: Checks;
-  readonly task: TaskState;
-  /** For `cancelled`: a claimed PR still reads open. */
-  readonly openPr?: boolean;
-  /** For `report` and `review-failed`: the task has the report, as a document or an attachment (read back). */
-  readonly reportOnTask?: boolean;
-};
-
-/** The stages that report an outcome or a done claim (even without a PR), and can settle its report obligation. */
-const RESULT_STAGES: ReadonlySet<Stage> = new Set<Stage>(["claimed", "pr-open", "merged", "report", "review-failed", "not-adopted", "cancelled"]);
-export const isResultStage = (stage: Stage): boolean => RESULT_STAGES.has(stage);
-
-export type NextBy = "lead" | "lane" | "auto";
+/** What the lane's close (or, for `pr-open`, its verified claim) shows of a lane. */
+export type Stage = "pr-open" | "merged" | "report" | "review-failed" | "not-adopted";
 
 /** The three plain lines of a result: what was done, how, and the conclusion with its evidence. */
 export type PostSummary = { readonly what: string; readonly how: string; readonly result: string };
@@ -53,21 +33,14 @@ export type FollowUp = { readonly what: string; readonly why: string };
 export const FOLLOW_UPS_MAX = 3;
 
 export type OwnerPost = {
-  /** What changes for the owner: one sentence, or the task's title (`form: "title"`). */
+  /** The task's title, as the owner or the task's writer named it (taskSubject). */
   readonly subject: string;
-  readonly form: "sentence" | "title";
-  readonly state: PostState;
-  /** One short line of grounds. */
-  readonly reason?: string;
+  readonly stage: Stage;
   /** https links, shown after the text (at most MAX_LINKS, then "and N more"). */
   readonly links: readonly string[];
-  /** What the owner must do; null is nothing, and the post shows no owner to-do line. */
-  readonly owner: string | null;
-  /** What happens next and who does it; null is nothing, and the post shows no next to-do line. */
-  readonly next: { readonly by: NextBy; readonly what: string } | null;
   /** What was done, how, and the conclusion: shown right after the first line as one line of sentences (result, what, how), without labels. */
   readonly summary?: PostSummary;
-  /** Suggested follow-up work, each for the owner to approve as a new task: shown after the owner and next steps. */
+  /** Suggested follow-up work, each for the owner to approve as a new task. */
   readonly followUps?: readonly FollowUp[];
 };
 
@@ -79,7 +52,7 @@ const MAX_LINKS = 3;
 
 export type ProblemCode =
   | "EMPTY" | "MULTILINE" | "TOO_LONG" | "ESCAPED" | "LABEL_FORGED" | "EXEC_DETAIL" | "URL_IN_TEXT" | "BAD_LINK" | "DEPLOY_CLAIM"
-  | "STATE_UNKNOWN" | "TOO_MANY" | "UNSUPPORTED_CLAIM" | "BANNED_TERM" | "DEFERRED_DECISION" | "SECRET";
+  | "TOO_MANY" | "UNSUPPORTED_CLAIM" | "BANNED_TERM" | "DEFERRED_DECISION" | "SECRET";
 export type Problem = { readonly slot: string; readonly code: ProblemCode; readonly detail: string };
 
 /**
@@ -327,11 +300,11 @@ const checkSlot = (slot: string, text: string, ctx: CheckContext, opts: { readon
   if (posted.length > max) problems.push({ slot, code: "TOO_LONG", detail: `${posted.length} characters, at most ${max}` });
   const label = LABELS.find((l) => posted.includes(`${l}:`));
   if (label) problems.push({ slot, code: "LABEL_FORGED", detail: `it holds the line label "${label}:"` });
-  if (/https?:\/\/|\bwww\./i.test(posted)) problems.push({ slot, code: "URL_IN_TEXT", detail: "links go in --link, not in the text" });
+  if (/https?:\/\/|\bwww\./i.test(posted)) problems.push({ slot, code: "URL_IN_TEXT", detail: "leave links out of the text" });
   const details = execDetails(posted, ctx);
   if (details.length) problems.push({ slot, code: "EXEC_DETAIL", detail: `${details.join(", ")}; say what changed in plain words` });
   const claim = deployClaim(posted);
-  if (claim) problems.push({ slot, code: "DEPLOY_CLAIM", detail: `"${claim}" claims a deployment Dori has not verified; say what was verified (the state line says the rest)` });
+  if (claim) problems.push({ slot, code: "DEPLOY_CLAIM", detail: `"${claim}" claims a deployment Dori has not verified; say what was verified` });
   return problems;
 };
 
@@ -345,12 +318,8 @@ const slotProblems = (text: string, ctx: CheckContext = {}): Problem[] => checkS
 /** Every problem of `post`; empty means it may be shown. */
 export const checkOwnerPost = (post: OwnerPost, ctx: CheckContext = {}): Problem[] => {
   const problems: Problem[] = [];
-  if (post.state.stage === "unknown") problems.push({ slot: "state", code: "STATE_UNKNOWN", detail: "the lane's records do not show where it stands" });
-  // A title-form subject is the task's own title, as the owner or the task's writer named it: not Dori's words.
-  problems.push(...(post.form === "title" ? checkSlot : postSlot)("subject", post.subject, ctx));
-  if (post.reason !== undefined) problems.push(...postSlot("reason", post.reason, ctx));
-  if (post.owner !== null) problems.push(...postSlot("owner", post.owner, ctx));
-  if (post.next !== null) problems.push(...postSlot("next", post.next.what, ctx));
+  // The subject is the task's own title, not Dori's words: no tone check.
+  problems.push(...checkSlot("subject", post.subject, ctx));
   if (post.summary !== undefined) {
     for (const k of SUMMARY_KEYS) problems.push(...postSlot(`summary.${k}`, post.summary[k], ctx, { max: SUMMARY_MAX }));
   }
@@ -368,18 +337,14 @@ export const checkNote = (text: string, ctx: CheckContext = {}): Problem[] => ch
 export const problemText = (problems: readonly Problem[]): string => problems.map((p) => `${p.slot} ${p.code}: ${p.detail}`).join("; ");
 
 type Sentences = {
-  readonly stage: Readonly<Record<Exclude<Stage, "pr-open">, string>>;
-  readonly pr: Readonly<Record<Checks, string>>;
-  readonly taskUnknown: string;
-  readonly openPr: string;
-  readonly reportOnTask: string;
+  readonly stage: Readonly<Record<Stage, string>>;
+  /** What happens next to a `pr-open` lane. */
+  readonly autoMerge: string;
   /** The terminal mark a sentence gets when it lacks one, and what joins sentences on a line. */
   readonly mark: string;
   readonly join: string;
-  /** The lead-in of the owner's step. */
-  readonly ownerLead: string;
-  /** The lead-in of a next step a person or lane takes (an automatic one has none). */
-  readonly takes: Readonly<Record<Exclude<NextBy, "auto">, string>>;
+  /** The lead-in of a step the lead takes. */
+  readonly leadTakes: string;
   readonly more: (n: number) => string;
   readonly kinds: Readonly<Record<StatusKind, string>>;
   /** The line that introduces the follow-up suggestions. */
@@ -392,86 +357,51 @@ export type StatusKind = "progress" | "milestone" | "blocked" | "done";
 const SENTENCES: Readonly<Record<Language, Sentences>> = {
   ko: {
     stage: {
-      working: "작업 중입니다.", paused: "잠시 멈췄습니다.", claimed: "완료 확인 중입니다.",
-      merged: "병합했습니다.", report: "조사를 마쳤습니다.",
-      "review-failed": "검토 결과가 통과하지 못했습니다.", "not-adopted": "채택하지 않기로 했습니다.", cancelled: "작업을 취소했습니다.",
-      unknown: "상태를 확인하지 못했습니다.",
+      "pr-open": "수정안이 자동 검사를 통과했습니다. 아직 병합 전입니다.", merged: "병합했습니다.", report: "조사를 마쳤습니다.",
+      "review-failed": "검토 결과가 통과하지 못했습니다.", "not-adopted": "채택하지 않기로 했습니다.",
     },
-    pr: { pending: "수정안을 올렸고 자동 검사 중입니다. 아직 병합 전입니다.", passed: "수정안이 자동 검사를 통과했습니다. 아직 병합 전입니다.", failed: "수정안의 자동 검사가 실패했습니다." },
-    taskUnknown: "작업 완료 기록은 확인하지 못했습니다.",
-    openPr: "수정안은 닫히지 않은 채 남아 있습니다.", reportOnTask: "보고서는 작업에서 볼 수 있습니다.",
-    mark: ".", join: " ", ownerLead: "부탁드릴 일이 있습니다.",
-    takes: { lead: "이어서 리드가 맡습니다.", lane: "이어서 작업 담당이 맡습니다." }, more: (n) => `외 ${n}건`,
+    autoMerge: "리뷰와 병합 조건이 맞으면 수퍼바이저가 병합합니다.",
+    mark: ".", join: " ", leadTakes: "이어서 리드가 맡습니다.", more: (n) => `외 ${n}건`,
     kinds: { progress: "작업 중", milestone: "진행 단계 갱신", blocked: "리드 확인 중", done: "완료 확인 대기" },
     followUps: "이어서 하면 좋을 일을 제안합니다.",
   },
   ja: {
     stage: {
-      working: "作業中です。", paused: "一時停止しています。", claimed: "完了を確認しています。",
-      merged: "マージしました。", report: "調査を終えました。",
-      "review-failed": "レビューは通りませんでした。", "not-adopted": "採用しないことにしました。", cancelled: "作業を取り消しました。",
-      unknown: "状態を確認できませんでした。",
+      "pr-open": "修正案は自動チェックを通りました。まだマージしていません。", merged: "マージしました。", report: "調査を終えました。",
+      "review-failed": "レビューは通りませんでした。", "not-adopted": "採用しないことにしました。",
     },
-    pr: { pending: "修正案を出し、自動チェック中です。まだマージしていません。", passed: "修正案は自動チェックを通りました。まだマージしていません。", failed: "修正案の自動チェックが失敗しました。" },
-    taskUnknown: "タスクの完了記録は確認できませんでした。",
-    openPr: "修正案は閉じられずに残っています。", reportOnTask: "報告書はタスクで確認できます。",
-    mark: "。", join: "", ownerLead: "お願いしたいことがあります。",
-    takes: { lead: "この後はリードが引き継ぎます。", lane: "この後は担当が引き継ぎます。" }, more: (n) => `ほか${n}件`,
+    autoMerge: "レビューとマージ条件がそろえばスーパーバイザーがマージします。",
+    mark: "。", join: "", leadTakes: "この後はリードが引き継ぎます。", more: (n) => `ほか${n}件`,
     kinds: { progress: "作業中", milestone: "進捗を更新", blocked: "リードが確認中", done: "完了確認待ち" },
     followUps: "続けて取り組むとよい作業を提案します。",
   },
   zh: {
     stage: {
-      working: "正在进行。", paused: "已暂停。", claimed: "正在确认完成。",
-      merged: "已合并。", report: "调查已完成。",
-      "review-failed": "审查未通过。", "not-adopted": "决定不采纳。", cancelled: "工作已取消。",
-      unknown: "无法确认状态。",
+      "pr-open": "修改已通过自动检查。尚未合并。", merged: "已合并。", report: "调查已完成。",
+      "review-failed": "审查未通过。", "not-adopted": "决定不采纳。",
     },
-    pr: { pending: "已提交修改，自动检查进行中。尚未合并。", passed: "修改已通过自动检查。尚未合并。", failed: "修改的自动检查失败了。" },
-    taskUnknown: "无法确认任务的完成记录。",
-    openPr: "修改仍处于打开状态。", reportOnTask: "报告可在任务中查看。",
-    mark: "。", join: "", ownerLead: "有一件事需要您处理。",
-    takes: { lead: "接下来由负责人跟进。", lane: "接下来由执行者跟进。" }, more: (n) => `等${n}项`,
+    autoMerge: "审查和合并条件满足后由监督程序合并。",
+    mark: "。", join: "", leadTakes: "接下来由负责人跟进。", more: (n) => `等${n}项`,
     kinds: { progress: "进行中", milestone: "进度已更新", blocked: "负责人确认中", done: "等待完成确认" },
     followUps: "建议接下来做这些工作。",
   },
   en: {
     stage: {
-      working: "Work is in progress.", paused: "It is paused.", claimed: "Completion is being checked.",
-      merged: "Merged.", report: "The investigation is finished.",
-      "review-failed": "The review did not pass.", "not-adopted": "It was not adopted.", cancelled: "The work was cancelled.",
-      unknown: "Its state could not be read.",
+      "pr-open": "The fix passed its checks. Not merged yet.", merged: "Merged.", report: "The investigation is finished.",
+      "review-failed": "The review did not pass.", "not-adopted": "It was not adopted.",
     },
-    pr: { pending: "The fix is up and its checks are running. Not merged yet.", passed: "The fix passed its checks. Not merged yet.", failed: "The fix failed its checks." },
-    taskUnknown: "The task's completion could not be read back.",
-    openPr: "Its pull request is still open.", reportOnTask: "The report is on the task.",
-    mark: ".", join: " ", ownerLead: "There is one thing for you to do.",
-    takes: { lead: "The lead takes it from here.", lane: "The lane takes it from here." }, more: (n) => `and ${n} more`,
+    autoMerge: "The supervisor merges it once its review and merge conditions hold.",
+    mark: ".", join: " ", leadTakes: "The lead takes it from here.", more: (n) => `and ${n} more`,
     kinds: { progress: "Working", milestone: "Progress updated", blocked: "Lead is checking", done: "Waiting for completion check" },
     followUps: "Here is follow-up work worth doing next.",
   },
 };
 
-/** The sentence `state` reads as, in `language`. */
-export const stateSentence = (state: PostState, language: string | undefined): string => {
-  const s = SENTENCES[factLanguage(language)];
-  const head = state.stage === "pr-open" ? s.pr[state.checks ?? "pending"] : s.stage[state.stage];
-  const extra = [
-    ...(state.stage === "cancelled" && state.openPr ? [s.openPr] : []),
-    ...((state.stage === "report" || state.stage === "review-failed") && state.reportOnTask ? [s.reportOnTask] : []),
-    ...(state.task === "unknown" && isResultStage(state.stage) ? [s.taskUnknown] : []),
-  ];
-  return [head, ...extra].join(" ");
-};
+/** What `stage` reads as, in `language`. */
+export const stageText = (stage: Stage, language: string | undefined): string => SENTENCES[factLanguage(language)].stage[stage];
 
 /** The fixed status line of report kind `kind` in `language`: never the lane's text. */
 export const kindStatusText = (kind: StatusKind, language: string | undefined): string => SENTENCES[factLanguage(language)].kinds[kind];
-
-/** The status line a published post leaves on its thread: its state sentence's first sentence. */
-export const postStatusText = (state: PostState, language: string | undefined): string => {
-  const sentence = stateSentence(state, language);
-  return sentence.split(/(?<=[.。])\s*/)[0] ?? sentence;
-};
 
 /**
  * The summary lane `ctx`'s summary.md gives (LANE_SUMMARY_NAME): its `what:`, `how:` and `result:` lines (keys in any
@@ -532,33 +462,20 @@ const asSentence = (text: string, s: Sentences): string => {
   return /[.。!?！？]$/.test(t) ? t : `${t}${s.mark}`;
 };
 
-/** A lead-in and the sentence it introduces, as one line. */
-const lead = (leadIn: string, text: string, s: Sentences): string => `${leadIn}${s.join}${asSentence(text, s)}`;
-
-/** The next step by `by` as one line: a lead or lane step names who takes it, an automatic one already does. */
-const nextLine = (by: NextBy, text: string, s: Sentences): string => (by === "auto" ? asSentence(text, s) : lead(s.takes[by], text, s));
-
 /**
- * `post` as the owner reads it, in sentences with no slot labels: the conclusion (subject and state) first, the summary
- * as one line (result, what, how) when given, a reason line when given, the owner's step only when the owner has one,
- * the next step only when there is one (a lead or lane step says who takes it), the suggested follow-up work under an
- * intro line when given, then a line of links. A part whose value would be "nothing" is left out. Call checkOwnerPost
- * first.
+ * `post` as the owner reads it, in sentences with no slot labels: the conclusion (subject and stage) first, the summary
+ * as one line (result, what, how) when given, what happens next when its PR is still open, the suggested follow-up work
+ * under an intro line when given, then a line of links.
  */
 export const renderOwnerPost = (post: OwnerPost, language: string | undefined): string => {
   const s = SENTENCES[factLanguage(language)];
-  const state = stateSentence(post.state, language);
-  const subject = post.subject.trim();
-  const first = post.form === "title" ? `${subject}: ${state}` : `${subject}${/[.。!?！？]$/.test(subject) ? "" : "."} ${state}`;
   const links = post.links.slice(0, MAX_LINKS);
   const rest = post.links.length - links.length;
   const summary = post.summary;
   return [
-    first,
+    `${post.subject.trim()}: ${s.stage[post.stage]}`,
     ...(summary ? [(["result", "what", "how"] as const).map((k) => asSentence(summary[k], s)).join(s.join)] : []),
-    ...(post.reason ? [post.reason.trim()] : []),
-    ...(post.owner?.trim() ? [lead(s.ownerLead, post.owner, s)] : []),
-    ...(post.next?.what.trim() ? [nextLine(post.next.by, post.next.what, s)] : []),
+    ...(post.stage === "pr-open" ? [s.autoMerge] : []),
     ...(post.followUps?.length ? [s.followUps, ...post.followUps.map((f, i) => `${i + 1}. ${asSentence(f.what, s)}${s.join}${asSentence(f.why, s)}`)] : []),
     ...(links.length ? [`${links.join(" ")}${rest > 0 ? ` ${s.more(rest)}` : ""}`] : []),
   ].join("\n");
@@ -595,7 +512,7 @@ const TASK_NAME: Readonly<Record<Language, (task: number | undefined) => string>
 
 /**
  * The subject of a post the supervisor writes about lane `lane`: its title when the title passes the public checks and
- * reads in the owner's language, else "Task #N" (its task number) in that language. Always a title-form subject.
+ * reads in the owner's language, else "Task #N" (its task number) in that language.
  */
 export const taskSubject = (lane: { readonly key: string; readonly title?: string; readonly task?: number }, language: string | undefined): string => {
   const title = (lane.title ?? "").trim();
@@ -604,16 +521,6 @@ export const taskSubject = (lane: { readonly key: string; readonly title?: strin
 };
 
 /** The supervisor's fixed next steps, in the owner's language. */
-type FixedNext = "autoMerge" | "checkTask";
-const NEXT: Readonly<Record<Language, Readonly<Record<FixedNext, string>>>> = {
-  ko: { autoMerge: "리뷰와 병합 조건이 맞으면 수퍼바이저가 병합합니다.", checkTask: "작업 완료 기록을 확인합니다." },
-  ja: { autoMerge: "レビューとマージ条件がそろえばスーパーバイザーがマージします。", checkTask: "タスクの完了記録を確認します。" },
-  zh: { autoMerge: "审查和合并条件满足后由监督程序合并。", checkTask: "确认任务的完成记录。" },
-  en: { autoMerge: "The supervisor merges it once its review and merge conditions hold.", checkTask: "Check the task's completion record." },
-};
-export const fixedNext = (next: FixedNext, language: string | undefined): string => NEXT[factLanguage(language)][next];
-
-
 /** The two sandbox facts a lane's thread shows: the lane runs without isolation, or it did not start. */
 type SandboxNotice = "unsandboxed" | "refused";
 const SANDBOX: Readonly<Record<Language, Readonly<Record<SandboxNotice, { readonly text: string; readonly lead: string }>>>> = {
@@ -623,9 +530,9 @@ const SANDBOX: Readonly<Record<Language, Readonly<Record<SandboxNotice, { readon
   en: { unsandboxed: { text: "This work is running without isolation.", lead: "Check that running it without isolation is fine." }, refused: { text: "This work did not start: its isolation could not be prepared.", lead: "Check the run environment." } },
 };
 
-/** A sandbox notice as the owner reads it: the fact first, then the lead's step as a lead next step reads. */
+/** A sandbox notice as the owner reads it: the fact first, then the lead's step. */
 export const sandboxNoticeText = (notice: SandboxNotice, language: string | undefined): string => {
   const lang = factLanguage(language);
   const s = SENTENCES[lang];
-  return [SANDBOX[lang][notice].text, nextLine("lead", SANDBOX[lang][notice].lead, s)].join("\n");
+  return [SANDBOX[lang][notice].text, `${s.leadTakes}${s.join}${asSentence(SANDBOX[lang][notice].lead, s)}`].join("\n");
 };

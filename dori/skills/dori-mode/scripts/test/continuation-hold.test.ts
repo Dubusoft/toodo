@@ -3,18 +3,18 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
-import { autoReportPoster } from "../src/auto-report.ts";
 import { conversationPosts } from "../src/conversation-posts.ts";
-import { claimDone, type FlowDeps, heldUntil, settleContinuations, watchTick } from "../src/done-flow.ts";
+import { claimDone, type FlowDeps, heldUntil, postLateResults, watchTick } from "../src/done-flow.ts";
 import { laneLinks, runContinuation, sendOwnerText, sendToClosedLane } from "../src/lane-continue.ts";
 import { endLane } from "../src/lane-end.ts";
 import { laneOutputDir } from "../src/lane-files.ts";
 import { type LaneOps, LaneOpsError, type StartInput } from "../src/lane-ops.ts";
-import { appendOwnerPost } from "../src/lane-toodo.ts";
+import { postInConversation } from "../src/lane-toodo.ts";
 import { cancellationOf } from "../src/done-close.ts";
 import { type Lane, statusOf } from "../src/registry.ts";
 import { closedLanesOf } from "../src/runner/cleanup.ts";
 import { HUB_FILE } from "../src/runner/hub.ts";
+import { stalledClaim } from "../src/stalled-claim.ts";
 import { Supervisor } from "../src/supervise.ts";
 import { taskFinisher, type TaskFinisherDeps } from "../src/task-finish.ts";
 import { depsFor, fakeClock, fakePull, newWorld, readJournal, storePath, withState } from "./fakes.ts";
@@ -46,7 +46,7 @@ const setup = async (maxLanes = 20) => {
   const world = newWorld(), clock = fakeClock(T0);
   world.sessionFork = true;
   world.prList = [];
-  const base = depsFor(world, clock, state.dir, { placement: { defaultMachine: "local", fallback: [], maxLanes: { local: maxLanes } }, autoReport: "final" });
+  const base = depsFor(world, clock, state.dir, { placement: { defaultMachine: "local", fallback: [], maxLanes: { local: maxLanes } } });
   const ops: LaneOps = {
     ...base.ops, exists: async (_machine, paths) => paths.map(() => false), connected: async () => true, sessions: async () => [],
     conversation: async () => ({
@@ -58,8 +58,8 @@ const setup = async (maxLanes = 20) => {
   const revision = { at: 0 };
   /** The deps of a supervisor that just started: it remembers no claim check. */
   const boot = (): FlowDeps => ({
-    ...base, ops, claimChecks: new Map(), claimRevision: () => String(revision.at), autoReport: autoReportPoster(base),
-    finishTask: taskFinisher({ writer, append: (posted, post, anchor) => appendOwnerPost(base, posted, post, anchor) }),
+    ...base, ops, claimChecks: new Map(), claimRevision: () => String(revision.at), stalledClaim: stalledClaim(base),
+    finishTask: taskFinisher({ writer, showOutcome: async () => {}, postInConversation: (posted, post, anchor) => { postInConversation(base, posted, post, anchor); } }),
   });
   const h = { deps: boot() };
   const closed: Lane = {
@@ -81,8 +81,8 @@ const setup = async (maxLanes = 20) => {
   const emit = async (line: string, id?: string, meta?: Parameters<Supervisor["enqueue"]>[2]) => { supervisor.enqueue(id ?? `event-${++n}`, line, meta); };
   const sweep = async () => {
     await watchTick(h.deps, emit);
-    await settleContinuations(h.deps, emit, async () => true);
-    await supervisor.reportTick();
+    await postLateResults(h.deps, emit);
+    await supervisor.journalTick();
   };
   /** The owner's text; a lane that is to continue it is only recorded, as `runContinuation` starts it. */
   const send = (to: Lane, text: string, id: string, deps = h.deps) => sendOwnerText(deps, to, text, id, () => {});
@@ -98,7 +98,6 @@ const setup = async (maxLanes = 20) => {
     await idle();
   };
   const kinds = () => (readJournal(state.dir).events as { line: string }[]).map(({ line }) => line.split(" ", 1)[0]);
-  const owed = () => (readJournal(state.dir).outcomes as { reportedAt?: number }[] | undefined ?? []).filter((o) => o.reportedAt === undefined).length;
   const starts = () => world.ops.filter((o) => o.op === "start").map((o) => (o.args as StartInput).key);
   const typed = (text: string) => world.ops.filter((o) => o.op === "send" && (o.args as { text: string }).text === text).length;
   const pull = (number: number, patch: object = {}) =>
@@ -107,7 +106,7 @@ const setup = async (maxLanes = 20) => {
   const merged = (number: number) => pull(number, { state: "MERGED", mergeCommit: { oid: `${number}f`.repeat(20) } });
   /** Shows GitHub's PRs as `pulls`, as the supervisor's PR follow hears of a change. */
   const github = (...pulls: ReturnType<typeof pull>[]) => { world.prList = pulls; revision.at++; };
-  return Object.assign(h, { state, world, clock, closed, boot, idle, send, run, read, answer, kinds, owed, starts, typed, pull, merged, github });
+  return Object.assign(h, { state, world, clock, closed, boot, idle, send, run, read, answer, kinds, starts, typed, pull, merged, github });
 };
 
 test("one lane answers every text until its owner has written nothing for 30 minutes after its last claim, also over a restart", async () => {
@@ -147,9 +146,8 @@ test("a waiting lane's pull requests merge as before, its answers in between sta
   await h.run(1);
   expect(statusOf(await h.read())).toBe("done-claimed");
   expect(conversationPosts(h.state.dir, KEY).map(({ text }) => text)).toEqual([expect.stringContaining("/pull/3")]);
-  expect(h.owed()).toBe(0);
   const heard = h.kinds();
-  expect(heard).toEqual(["LANE_DONE_AUTO_REPORTED"]);
+  expect(heard).toEqual(["LANE_DONE_VERIFIED"]);
 
   await h.send(await h.read(), "What changed?", "t2");
   await h.run(1);
@@ -167,8 +165,7 @@ test("a waiting lane's pull requests merge as before, its answers in between sta
   await h.run(1);
   expect(statusOf(await h.read())).toBe("closed");
   await h.run(180);
-  expect(h.kinds().filter((kind) => kind === "LANE_DONE_CLAIMED" || kind === "LANE_NOT_DONE" || kind === "UNREPORTED")).toEqual([]);
-  expect(h.owed()).toBe(0);
+  expect(h.kinds().filter((kind) => kind === "LANE_DONE_CLAIMED" || kind === "LANE_NOT_DONE")).toEqual([]);
   expect(conversationPosts(h.state.dir, KEY).at(-1)?.text).toContain("/pull/4");
 });
 

@@ -42,7 +42,6 @@
     "mergeBase": "dev",
     "tickSec": 300
   },
-  "autoReport": "final",
   "guardMachines": {},
   "hooks": {
     "threadReply": [

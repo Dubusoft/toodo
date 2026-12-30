@@ -386,25 +386,17 @@ export const app = {
     showLane: (key: string) => `Show lane ${key}`,
     /**
      * A lane's status line, in the words Dori writes it in (owner-post.ts SENTENCES): by the kind of its latest
-     * report, by the stage of its result post, and for an open pull request by its checks.
+     * report, or by how the lane ended. `paused` and `claimed` are the app's own lines for a lane in that status.
      */
     laneReport: {
       kinds: { progress: "Working", milestone: "Progress updated", blocked: "Lead is checking", done: "Waiting for completion check" },
       stages: {
-        working: "Work is in progress.",
         paused: "It is paused.",
         claimed: "Completion is being checked.",
         merged: "Merged.",
         report: "The investigation is finished.",
         "review-failed": "The review did not pass.",
         "not-adopted": "It was not adopted.",
-        cancelled: "The work was cancelled.",
-        unknown: "Its state could not be read.",
-      },
-      checks: {
-        pending: "The fix is up and its checks are running.",
-        passed: "The fix passed its checks.",
-        failed: "The fix failed its checks.",
       },
     },
     stale: "Dori has not reported for a while; these states may be old.",

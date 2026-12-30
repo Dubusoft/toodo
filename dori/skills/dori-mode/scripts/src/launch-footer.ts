@@ -77,7 +77,7 @@ const claimRules = (lane: Lane): string[] => [
   ...(hasMergedSignal(lane.done) ? [`  ${MERGED_NOTE}`] : []),
   ...(hasPrSignal(lane.done) ? [`  ${PR_NOTE}`, `  ${NO_CHANGE_NOTE}`] : []),
   // The owner post contract (owner-post.ts): a lane's words never reach the owner as written.
-  "  Your done `--text` and every report go to the lead, never to the owner as written: the owner sees the thread's status line and a result post Dori builds from verified facts (the task, its PR and checks). Write the done text in one or two plain lines in the owner's language anyway (what landed and anything left for the owner): the lead reads it to report for you.",
+  "  Your done `--text` and every report go to the lead, never to the owner as written: the owner sees the lane's status, and its result on the task once the lane closes (the completion note, the report and the review files). Write the done text in one or two plain lines in the owner's language anyway (what landed and anything left for the owner): the lead reads it when it checks your claim.",
   `  ${SUMMARY_RULE.slice(2)}`,
 ];
 

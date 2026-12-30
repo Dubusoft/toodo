@@ -244,14 +244,6 @@ export type DoriConfig = {
    */
   readonly review?: ReviewConfig;
   /**
-   * Whose clean done claims the supervisor reports to the owner itself (done-flow.ts, auto-report.ts): `final` (the
-   * default) every lane but review lanes, with one post once the PR merges (the merged follow-up) and the claim-time post
-   * only as a fallback when the merge stalls, a review holds it, or no merged post could be made; `all` every lane but
-   * review lanes, posted at the claim and again at the merge; `autopilot` as `all` for the lanes an autopilot launch
-   * attempt names only; `off` none, so every claim wakes the lead as LANE_DONE_CLAIMED and the lead reports it.
-   */
-  readonly autoReport: AutoReportScope;
-  /**
    * Lane key patterns (`*` matches any run of characters) whose lanes, launched while the Toodo server and the lane's runner support
    * it, answer the owner's messages in their task threads themselves (`lane.conversation`, lane-conversation.ts). Read
    * only at launch: editing it never changes a running lane. Absent or empty: none.
@@ -271,8 +263,6 @@ export type DoriConfig = {
 
 export type ReviewConfig = { readonly repos?: readonly string[] };
 
-export const AUTO_REPORT_SCOPES = ["off", "autopilot", "all", "final"] as const;
-export type AutoReportScope = (typeof AUTO_REPORT_SCOPES)[number];
 
 /** Tools the lead never uses; with `leadDiet` they are excluded from its omo session (`--exclude-tools`). */
 export const LEAD_DIET_EXCLUDED_TOOLS: readonly string[] = [
@@ -337,7 +327,6 @@ export const defaultConfig = (home = homedir(), root: Pick<ToodoRoot, "state" | 
   placement: { defaultMachine: "local", fallback: [] },
   drift: DEFAULT_DRIFT,
   autopilot: DEFAULT_AUTOPILOT,
-  autoReport: "final",
   laneConversation: [],
   ownerBannedTerms: DEFAULT_OWNER_BANNED_TERMS,
   laneQuestionAckMs: 120_000,
@@ -373,14 +362,6 @@ const reviewConfig = (raw: unknown): ReviewConfig => {
   if (raw.repos == null) return {};
   if (!Array.isArray(raw.repos) || raw.repos.some((repo) => typeof repo !== "string" || !/^[^/\s]+\/[^/\s]+$/.test(repo.trim()))) throw bad;
   return { repos: (raw.repos as string[]).map((repo) => repo.trim()) };
-};
-
-/** The config's `autoReport`, trimmed; absent is `final`. Throws TypeError unless it is one of AUTO_REPORT_SCOPES. */
-const autoReport = (raw: unknown): AutoReportScope => {
-  if (raw == null) return "final";
-  const value = typeof raw === "string" ? raw.trim() : raw;
-  if (!AUTO_REPORT_SCOPES.some((scope) => scope === value)) throw new TypeError(`autoReport must be one of ${AUTO_REPORT_SCOPES.join("|")}, not ${JSON.stringify(raw)}`);
-  return value as AutoReportScope;
 };
 
 /** The config's `ownerBannedTerms`, trimmed; absent is DEFAULT_OWNER_BANNED_TERMS. Throws TypeError on a non-string, blank or uncompilable entry. */
@@ -571,7 +552,7 @@ export const CONFIG_FILE_KEYS = [
   "stateDir", "leadCwd", "worktreeRoot", "agentCommand", "defaultModel", "leadModel", "leadThinking",
   "leadArgs", "githubIssueAuthors", "ownerLanguage", "displayTimeZone", "laneRules", "laneSandbox", "guardMachines",
   "runners", "secretCommands", "placement", "hooks", "ciMergeBase", "ignorePanes", "autopilot", "review",
-  "memoryLimits", "autoReport", "laneConversation", "laneQuestionAckMs", "laneQuestionAnswerMs",
+  "memoryLimits", "laneConversation", "laneQuestionAckMs", "laneQuestionAnswerMs",
   "ownerBannedTerms",
 ] as const;
 
@@ -641,7 +622,6 @@ export const loadConfig = async (path = configPath(), home = homedir()): Promise
     ...merged,
     laneRules: laneRules(raw.laneRules),
     review: reviewConfig(raw.review),
-    autoReport: autoReport(raw.autoReport),
     laneConversation: laneKeyPatterns("laneConversation", raw.laneConversation),
     ownerBannedTerms: ownerBannedTerms(raw.ownerBannedTerms),
     laneQuestionAckMs: positiveMs("laneQuestionAckMs", raw.laneQuestionAckMs, base.laneQuestionAckMs),

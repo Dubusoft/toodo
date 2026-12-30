@@ -1,7 +1,7 @@
 import { parseArgs } from "node:util";
 
 import { realClock } from "../run.ts";
-import { checklistLine, InboxError, ownerMessages, pausedLaneNotices, pendPlacesShown, placesShown, take, takeCarriedReminders, takeOutput, unackedOwnerMessages } from "../inbox.ts";
+import { InboxError, ownerMessages, pausedLaneNotices, pendPlacesShown, placesShown, take, takeCarriedReminders, takeOutput, unackedOwnerMessages } from "../inbox.ts";
 import { BUILT_IN } from "../tunables.ts";
 import { type CliCommand, die } from "./context.ts";
 
@@ -65,20 +65,17 @@ export const inboxCommand: CliCommand = {
         }
       }
       if (result.token && shown.length) pendPlacesShown(config.stateDir, result.token, shown);
-      // What the last cold start carried over, finished lanes still owed to the owner and open decisions are listed every
+      // What the last cold start carried over and open decisions are listed every
       // time, before the INBOX_MORE / INBOX_END / INBOX_EMPTY sentinel, which stays the very last line.
-      const { takeReminders } = await import("../lane-outcomes.ts");
       const { opensObligation, takeDecisionReminders } = await import("../decision-obligations.ts");
       const lines = takeOutput(result, (line) => opensObligation(line, deps.tunables));
       const sentinel = /^INBOX_(MORE|END|EMPTY)\b/.test(lines.at(-1) ?? "") ? lines.splice(-1) : [];
-      const reminders = [...takeCarriedReminders(config.stateDir), ...takeReminders(config.stateDir), ...takeDecisionReminders(config.stateDir)];
-      // Owner chat mixed with lane outcomes: one checklist line first, so answering the chat cannot hide the report owed.
-      const checklist = checklistLine([...result.events.map((event) => `${event.id}\t${event.line}`), ...reminders]);
+      const reminders = [...takeCarriedReminders(config.stateDir), ...takeDecisionReminders(config.stateDir)];
       const { takeOwnerDecisionLines } = await import("../owner-decisions.ts");
       const decisionLines = takeOwnerDecisionLines(config.stateDir, realClock.now());
       // Owner chat in a paused lane's thread: say so next to it, so "go on" is answered by resuming the lane.
       const pausedNotices = pausedLaneNotices(result.events, await deps.registry.open());
-      for (const line of [...(checklist ? [checklist] : []), ...pausedNotices, ...work, ...history, ...lines, ...reminders, ...decisionLines, ...sentinel]) console.log(line);
+      for (const line of [...pausedNotices, ...work, ...history, ...lines, ...reminders, ...decisionLines, ...sentinel]) console.log(line);
     } catch (e) {
       if (e instanceof InboxError) die(e.message, 2);
       throw e;

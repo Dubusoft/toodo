@@ -83,8 +83,6 @@ export type Status = {
     readonly issueRepos: readonly string[];
   };
   readonly gateway: GatewayView;
-  /** Finished lanes (LANE_CLOSED, CI_MERGED) the lead has not reported to the owner with dori reported, oldest first. */
-  readonly unreported?: readonly { readonly lane: string; readonly since: string }[];
   /** Owner decisions not yet closed, including answered decisions awaiting lead action. */
   readonly decisions?: readonly { readonly id: string; readonly state: string; readonly blocking: boolean; readonly lane?: string; readonly task?: number; readonly since: string }[];
   readonly events: EventStats;
@@ -383,19 +381,6 @@ const readModelOverride = (stateDir: string): readonly LeadModel[] | undefined =
   },
 });
 
-const readUnreported = (stateDir: string): NonNullable<Status["unreported"]> => {
-  const owed = (outcomes: unknown) => (Array.isArray(outcomes) ? outcomes : [])
-    .filter((entry: { lane?: unknown; since?: unknown; reportedAt?: unknown }) => typeof entry?.lane === "string" && typeof entry.since === "number" && entry.reportedAt === undefined)
-    .map((entry: { lane: string; since: number }) => ({ lane: entry.lane, since: new Date(entry.since).toISOString() }))
-    .sort((a, b) => a.since.localeCompare(b.since));
-  return readStoreView(stateDir, {
-    sqlite: (db) => {
-      const row = db.query("SELECT outcomes FROM lead_state").get() as { outcomes?: string | null } | null;
-      return owed(row?.outcomes ? JSON.parse(row.outcomes) : []);
-    },
-  }) ?? [];
-};
-
 /**
  * Cheap, offline guess at a lane's repo (owner/name from a gh -R in its Done signal, else the worktree directory) and PR
  * number; the first PR of its done claim wins, since that is the PR the lane opened.
@@ -482,7 +467,6 @@ export const collectStatus = async (d: StatusDeps): Promise<Status> => {
       issueRepos: gh.issueRepos,
     },
     gateway: gatewayView(heartbeat, now),
-    unreported: readUnreported(d.config.stateDir),
     decisions: decisions.map((decision) => ({
       id: decision.id, state: decision.state, blocking: decision.blocking,
       ...(decision.lane ? { lane: decision.lane } : {}),
@@ -650,13 +634,6 @@ const problems = (s: Status, now: number): Problem[] => {
   if (g.failures.length) out.push({ label: "GitHub 폴링 실패", line: `GitHub 폴링 실패: ${list(g.failures.map((f) => `${f.repo} ${ago(f.at, now)}`), 4, 200)}` });
   if (!g.issueAuthors.length) out.push({ label: "신뢰 이슈 작성자 없음", line: "신뢰하는 이슈 작성자 없음 (githubIssueAuthors): 새 이슈가 리드를 깨우지 않음" });
   if (s.lead.state === "missing" || s.lead.state === "unknown") out.push({ label: `리드 ${LEAD_WORDS[s.lead.state]}`, line: "" });
-  const owed = s.unreported ?? [];
-  if (owed.length) {
-    out.push({
-      label: `미보고 레인 ${owed.length}`,
-      line: `끝났지만 오너에게 아직 보고 안 한 레인 (dori reported <key> --text SUBJECT --owner ... --next ...): ${list(owed.map((o) => `${o.lane} ${ago(o.since, now)}`), 6, 300)}`,
-    });
-  }
   const decisions = s.decisions ?? [];
   const waiting = decisions.filter((decision) => decision.state === "open");
   if (waiting.length) out.push({

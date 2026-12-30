@@ -27,8 +27,6 @@ const ENTRIES = [
   entry("laneRules", "Keep PRs small", { kind: "list" }),
   entry("secretCommands", "deploy", { kind: "json", access: "masked" }),
   entry("review", "", { kind: "json", restart: true }),
-  // Left out of the panel, whose lists the tests give in full.
-  entry("autoReport", "all", { kind: "enum", values: ["off", "autopilot", "all"] }),
   entry("unknownKey", "", { kind: "json" }),
 ];
 

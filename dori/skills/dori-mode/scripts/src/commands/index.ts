@@ -85,7 +85,6 @@ export const COMMANDS: Readonly<Record<string, CliCommand>> = {
   resolved: resolvedCommand,
   confirm: confirmCommand,
   ack: messageCommand,
-  reported: messageCommand,
   handled: messageCommand,
   send: messageCommand,
   typing: messageCommand,

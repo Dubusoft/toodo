@@ -36,7 +36,7 @@ const URGENT_KINDS = [
   "HOST_GUARD ALERT", "HOST_GUARD CLEAR", "HOST_GUARD OFFLINE", "LAUNCH_READY", "WORKING-WHILE-PAUSED",
   // The supervisor killed or paused something because memory ran critically low; the lead relays it to the owner.
   "HOST_GUARD CRITICAL",
-  "WAIT_DONE", "WAIT_TIMEOUT", "SUPERVISOR_STUCK", "UNREPORTED", "UNRESOLVED",
+  "WAIT_DONE", "WAIT_TIMEOUT", "SUPERVISOR_STUCK", "UNRESOLVED",
   // The lead promised the owner a launch in prose and its turn ended with no dori launch or dori wait (launch-promise.ts).
   "LAUNCH_PROMISE_UNKEPT",
   "LANE_RECOVERY_EXHAUSTED",
@@ -68,17 +68,19 @@ const URGENT_KINDS = [
   "LANE_MESSAGE_UNCONFIRMED", "CI_CONFLICT",
   // The lane closed before confirming an owner message; the lead takes it over.
   "OWNER_MESSAGE_UNDELIVERED",
-  // A lane that continued a closed one ended without its answer in the conversation (continuation-end.ts).
-  "LANE_ANSWER_MISSING",
+  // A lane that continued a closed one ended without its answer in the conversation (continuation-end.ts), or its
+  // conversation did not take the result of its pull request (task-finish.ts resultNotPostedLine).
+  "LANE_ANSWER_MISSING", "LANE_RESULT_NOT_POSTED",
+  // A closed lane suggested follow-up work (done-finish.ts pushFollowUps): only the lead can ask the owner about it.
+  "LANE_FOLLOW_UPS",
   "OWNER_QUESTION_HANDOVER", "OWNER_QUESTION_STUCK", "OWNER_MESSAGE_HANDOVER",
   // A merged lane PR whose merge the supervisor could not read back, an open one it has been unable to merge, and an open
   // one whose follow-up keeps throwing (GitHub access, the state store).
   "MERGE_UNVERIFIED", "MERGE_STALLED", "CI_FOLLOW_STUCK",
   // A lane's done claim wakes the lead when the lane finishes; its window then starts at that delivery (done-flow.ts).
-  // A clean claim the supervisor reports to the owner itself is digest LANE_DONE_AUTO_REPORTED (below); a failed auto
-  // report wakes the lead, with the claim, so it reports the lane itself.
-  "LANE_DONE_CLAIMED", "LANE_AUTO_REPORT_FAILED",
-  // A lane that ended is news the lead acts on: report to the owner, free the slot, finish its Toodo task. That holds for
+  // A clean claim the supervisor settles itself is digest LANE_DONE_VERIFIED (below).
+  "LANE_DONE_CLAIMED",
+  // A lane that ended is news the lead acts on: free the slot, finish its Toodo task. That holds for
   // a close after a claim the lead already received (`LANE_CLOSED <key> closed seen-claim`) too: the lead's task cleanup
   // waits on the close itself, so it must not sit in the digest. Only a seen-claim close with no task left to finish
   // (`toodo=done`, `toodo=not-adopted` or `toodo=no-task`, below) is digest; a task it could not finish is TOODO_TASK_NOT_COMPLETED.
@@ -154,16 +156,14 @@ const DIGEST_KINDS = [
   "WAIT_DONE_DIGEST",
   // The automatic `dori update --dev` finished (update.ts AutoUpdate).
   "AUTO_UPDATE_DONE",
-  // A close after a claim the lead already took, whose Toodo task the supervisor completed and whose report it appended
-  // the merge to (task-finish.ts), or whose lane has no Toodo task: nothing is left for the lead. The report the claim
-  // opened is still owed and comes back as urgent UNREPORTED (lane-outcomes.ts).
+  // A close after a claim the lead already took, whose Toodo task the supervisor completed (task-finish.ts), or
+  // whose lane has no Toodo task: nothing is left for the lead.
   "LANE_CLOSED * closed seen-claim toodo=done", "LANE_CLOSED * closed seen-claim toodo=no-task", "TOODO_TASK_COMPLETED",
   // The same for an autopilot lane that found nothing to change: its task concluded not adopted and read back.
   "LANE_CLOSED * closed seen-claim toodo=not-adopted", "TOODO_TASK_NOT_ADOPTED",
-  // A clean done claim the supervisor posted to the owner as the lane's report (config autoReport, auto-report.ts): the
-  // lead checks it at its next wake and corrects it with dori reported --append or dori object-done if it must. With
-  // `report=final` (autoReport final) nothing is posted yet: the supervisor posts the result once the PR merges.
-  "LANE_DONE_AUTO_REPORTED",
+  // A clean done claim the supervisor settles itself (done-watch.ts settledAlone): it merges the PR, closes the lane
+  // and finishes the task. The lead objects with dori object-done if it must.
+  "LANE_DONE_VERIFIED",
   // An autopilot lane's done outcome whose task the supervisor completed and read back (task-finish.ts finishedOutcome).
   "AUTOPILOT_LANE_DONE * * * toodo=done:", "AUTOPILOT_LANE_DONE * * * toodo=not-adopted:",
   // Review gate progress the supervisor settles itself (review-gate.ts): a review started, held, passed or went stale,

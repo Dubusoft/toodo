@@ -145,7 +145,7 @@ test("an invalid save is refused with the reason and leaves the file and its bac
   const before = f.text();
   const refusals: [string, string, number, string][] = [
     ["autopilot", "{not json", 400, "autopilot must be JSON"],
-    ["autoReport", "sometimes", 400, "autoReport must be one of"],
+    ["autoReport", "final", 400, "autoReport is not a dori config key"],
     ["displayTimeZone", "Mars/Olympus", 400, "displayTimeZone must be an IANA time zone"],
     ["agentCommand", "sh,-c,id", 403, "changed only on the host"],
     ["secretCommands", "{}", 403, "changed only on the host"],

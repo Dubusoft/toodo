@@ -15,7 +15,7 @@ import type { LaneOps, PaneRef } from "./lane-ops.ts";
 import type { TaskBlocker, TaskFinisher } from "./task-finish.ts";
 import type { WorkspaceEntry } from "./runner/protocol.ts";
 import type { Tunables } from "./tunables.ts";
-import type { AutoReportPost } from "./auto-report.ts";
+import type { StalledClaim } from "./stalled-claim.ts";
 import type { LaneTaskWriter } from "./lane-toodo.ts";
 import type { ToodoCapabilities } from "./toodo-client.ts";
 
@@ -24,8 +24,8 @@ export { closedEvent, CLOSE_ACTION, closeRunning, closeLane, cancelledReason, re
 export type { CloseOptions } from "./done-close.ts";
 export { endWait, readClaimedPulls, watchTick } from "./done-watch.ts";
 export type { ClaimedPullRead } from "./done-watch.ts";
-export { finishSupervisorClose, laneMerges, closedLaneRead, finishClosedTask, mergeConfirmed, finishedReason } from "./done-finish.ts";
-export { endContinuation, heldUntil, resultPending, settleContinuations } from "./continuation-end.ts";
+export { finishSupervisorClose, laneMerges, closedLaneRead, finishClosedTask, mergeConfirmed, finishedReason, pushFollowUps } from "./done-finish.ts";
+export { endContinuation, heldUntil, postLateResults, resultPending } from "./continuation-end.ts";
 
 export type FlowDeps = {
   /** Hears of each lane that ended (lane-end.ts); the supervisor worker tells the core, which pauses the lane's task. */
@@ -94,12 +94,8 @@ export type FlowDeps = {
   /** Supervisor only: the claim checks already made and the PR and review observations that invalidate them. */
   readonly claimChecks?: Map<string, string>;
   readonly claimRevision?: (lane: Lane) => string;
-  /**
-   * The supervisor's auto report of a clean done claim of a lane config `autoReport` covers (auto-report.ts): the claim is
-   * posted to the owner and handed to the lead as digest LANE_DONE_AUTO_REPORTED instead of urgent LANE_DONE_CLAIMED.
-   * Absent (`dori watch`), every claim goes to the lead.
-   */
-  readonly autoReport?: AutoReportPost;
+  /** Supervisor only: shows the owner a verified claim whose PR does not merge soon (stalled-claim.ts). */
+  readonly stalledClaim?: StalledClaim;
 };
 
 /**

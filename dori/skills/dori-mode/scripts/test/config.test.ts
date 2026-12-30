@@ -113,17 +113,15 @@ test("laneConversation takes lane key patterns like reportQuietLanes; the questi
   }
 });
 
-test("autoReport defaults to final, takes off|autopilot|all|final trimmed, and refuses anything else", async () => {
+test("a retired autoReport loads with any value, is not read, and leaves the file as it is", async () => {
   const path = join(state.dir, "auto-report.json");
-  await Bun.write(path, JSON.stringify({}));
-  expect((await loadConfig(path, "/home/ana")).autoReport).toBe("final");
-  for (const scope of ["off", " autopilot ", "all", " final"]) {
-    await Bun.write(path, JSON.stringify({ autoReport: scope }));
-    expect((await loadConfig(path, "/home/ana")).autoReport).toBe(scope.trim() as "off" | "autopilot" | "all" | "final");
-  }
-  for (const bad of ["none", true, ["all"]]) {
-    await Bun.write(path, JSON.stringify({ autoReport: bad }));
-    await expect(loadConfig(path, "/home/ana")).rejects.toThrow("autoReport must be one of off|autopilot|all|final");
+  for (const value of ["off", "autopilot", "all", "final", "none", true, ["all"]]) {
+    const text = JSON.stringify({ autoReport: value, defaultModel: "a/b" });
+    await Bun.write(path, text);
+    const loaded = await loadConfig(path, "/home/ana");
+    expect(loaded.defaultModel).toBe("a/b");
+    expect("autoReport" in loaded).toBe(false);
+    expect(await Bun.file(path).text()).toBe(text);
   }
 });
 
@@ -139,8 +137,8 @@ test("a retired githubApp loads with any value, is not read, leaves the file as 
     expect(c.ciMergeBase).toBe("release");
     expect(await Bun.file(path).text()).toBe(text);
   }
-  await Bun.write(path, JSON.stringify({ githubApp: true, autoReport: "sometimes" }));
-  await expect(loadConfig(path, "/home/ana")).rejects.toThrow("autoReport must be one of off|autopilot|all|final");
+  await Bun.write(path, JSON.stringify({ githubApp: true, laneConversation: "all" }));
+  await expect(loadConfig(path, "/home/ana")).rejects.toThrow("laneConversation must be an array of lane key patterns");
 });
 
 test("ownerBannedTerms defaults to the built-in list, a list replaces it, and a bad entry is refused", async () => {
