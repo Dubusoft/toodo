@@ -16,12 +16,16 @@ const T0 = 1_800_000_000_000;
 type Posted = { readonly id: number; readonly channelId: number; readonly threadId: number | null; readonly author: "user" | "agent"; readonly body: string };
 
 /**
- * A toodo-server MCP stand-in that records every tool call with its arguments, answers ack and typing, and lists `chat`
- * (oldest first) as list_chat does.
+ * A toodo-server stand-in that records every MCP tool call with its arguments, answers ack and typing, lists `chat`
+ * (oldest first) as list_chat does, and answers list_tasks over RPC with the `tasks` of the asked statuses.
  */
-const toodoServer = (chat: readonly Posted[] = []) => {
+const toodoServer = (chat: readonly Posted[] = [], tasks: readonly { readonly id: number; readonly status: string; readonly [field: string]: unknown }[] = []) => {
   const calls: { name: string; args: Record<string, unknown> }[] = [];
   const server = Bun.serve({ port: 0, hostname: "127.0.0.1", async fetch(req) {
+    if (new URL(req.url).pathname === "/api/rpc/list_tasks") {
+      const { filter } = await req.json() as { filter: { statuses: string[] } };
+      return Response.json(tasks.filter((t) => filter.statuses.includes(t.status)));
+    }
     const { id, params } = await req.json() as { id: number; params: { name: string; arguments: Record<string, unknown> } };
     calls.push({ name: params.name, args: params.arguments });
     if (params.name === "list_chat") {
@@ -45,7 +49,7 @@ const lead = (url: string, lines: readonly { id: string; line: string }[]) => {
   const tokenFile = join(state.dir, "mcp-token");
   writeFileSync(tokenFile, "tok\n");
   const base = depsFor(newWorld(), fakeClock(T0), state.dir, {});
-  const deps = { ...base, tunables: { ...base.tunables, toodoWriter: { url, tokenFile } } };
+  const deps = { ...base, tunables: { ...base.tunables, toodoWriter: { url, tokenFile }, toodoEvents: { ...base.tunables.toodoEvents, url, tokenFile } } };
   const deliver = (line: { id: string; line: string }) => { appendFileSync(join(state.dir, EVENT_LOG), `${JSON.stringify(line)}\n`); };
   const run = async (...rest: string[]) => {
     const out: string[] = [];
@@ -113,6 +117,28 @@ test("a peek acks nothing", async () => {
 const post = (id: number, author: Posted["author"], body: string, threadId: number | null = null): Posted => ({ id, channelId: 1, threadId, author, body });
 const inbound = (id: number, body: string, ref = "toodo:channel/1") => ({ id: `toodo-chat:${id}`, line: `INBOUND ${ref} ${id} owner ${body}` });
 
+test("a session's first take with events prints the current work above them, once its take is confirmed never again", async () => {
+  const f = lead(toodoServer([], [{ id: 3, workspaceId: 1, title: "Cache", description: "", status: "in_progress" }]).url, []);
+  const work = async (session: string): Promise<{ readonly work: string[]; readonly token: string }> => {
+    const before = process.env.PI_SESSION_ID;
+    process.env.PI_SESSION_ID = session;
+    try {
+      const { out } = await f.run();
+      return { work: out.filter((l) => l.startsWith("WORK #")), token: out.at(-1)?.split(" ").at(-1) ?? "" };
+    } finally { if (before === undefined) delete process.env.PI_SESSION_ID; else process.env.PI_SESSION_ID = before; }
+  };
+  const line = ["WORK #3 (in_progress, workspace 1) Cache"];
+  expect((await work("a")).work).toEqual([]);
+  f.deliver({ id: "wait:1", line: "WAIT_DONE ci green" });
+  expect((await work("a")).work).toEqual(line);
+  const reprint = await work("a");
+  expect(reprint.work).toEqual(line);
+  confirmTake(f.dir, reprint.token);
+  f.deliver({ id: "wait:2", line: "WAIT_DONE deploy" });
+  expect((await work("a")).work).toEqual([]);
+  expect((await work("b")).work).toEqual(line);
+});
+
 test("a new session gets the conversation before the owner's message in its place once its take is confirmed, and only once", async () => {
   const chat = [post(1, "user", "it is slow"), post(2, "agent", "Which first?\n1. lists\n2. images"), post(3, "agent", "another thread's question", 4), post(5, "user", "1")];
   const f = lead(toodoServer(chat).url, [inbound(5, "1")]);
@@ -149,8 +175,9 @@ test("an ack Toodo refuses keeps the take, warns with the dori ack to run, and l
   // Nothing listens on this port.
   const f = lead("http://127.0.0.1:1", EVENTS);
   const taken = await f.run();
-  expect(taken.err).toHaveLength(2);
-  expect(taken.err[1]).toStartWith("HISTORY_FAILED toodo: ");
+  expect(taken.err).toHaveLength(3);
+  expect(taken.err[1]).toStartWith("WORK_FAILED toodo: ");
+  expect(taken.err[2]).toStartWith("HISTORY_FAILED toodo: ");
   expect(taken.err[0]).toStartWith("ACK_FAILED toodo: ");
   expect(taken.err[0]).toEndWith("run dori ack toodo:channel/1 7 toodo:thread/4 8 yourself");
   expect(taken.out.filter((l) => l.startsWith("ACKED "))).toEqual([]);

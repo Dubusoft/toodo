@@ -135,11 +135,13 @@ export type ToodoTask = {
   readonly waitSetAt: number | null;
   /** Seconds: the latest completion (`milestones.completedAt`), unless the task was reopened after it; absent when none. */
   readonly completedAt?: number;
+  /** What a finished task concluded; absent when it records nothing. */
+  readonly completionNote?: string;
   /**
    * The task's notes, oldest first; absent when it has none. The lane brief carries the `decision` ones but those
-   * `closed`: replaced or withdrawn.
+   * `closed`: replaced or withdrawn. `byOwner`: the owner made the decision.
    */
-  readonly notes?: readonly { readonly kind: string; readonly body: string; readonly closed?: true }[];
+  readonly notes?: readonly { readonly kind: string; readonly body: string; readonly closed?: true; readonly byOwner?: true }[];
 };
 
 // ---------------------------------------------------------------------------------------------------------------------
