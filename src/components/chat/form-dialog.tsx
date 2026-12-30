@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useContext, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { Circle, CircleAlert, CircleCheck, Clock, Lock } from "lucide-react";
 import { Badge } from "@astryxdesign/core/Badge";
 import { RadioList, RadioListItem } from "@astryxdesign/core/RadioList";
@@ -6,6 +6,7 @@ import { Tab, TabList } from "@astryxdesign/core/TabList";
 import { TextArea } from "@astryxdesign/core/TextArea";
 import { breakAtHyphens } from "@/components/break-at-hyphens";
 import { Button } from "@/components/button";
+import { AnswerFiles, FormFilesLane, withPath } from "@/components/lane-conversation/lane-files";
 import { toneBadges } from "@/components/task-common";
 import { When } from "@/components/when";
 import type { ChatForm, ChatFormAnswer, ChatFormItem, ChatFormState, ChatMessage } from "@/lib/bindings";
@@ -88,7 +89,9 @@ function OptionLabel({ item, choice }: { item: ChatFormItem; choice: number }) {
  * One item of the form: its question, the details that explain it, and its options with the suggested one marked and
  * each one's description, when it has one, under it, then, when the item takes one, a text in the person's own words.
  * Choosing an option clears the text and writing a text clears the option, so an item has one answer. Read-only, it
- * shows the text field only for a text answer. An item with no options, which takes only a text, shows no option list.
+ * shows the text field only for a text answer. An item with no options, which takes only a text, shows no option list;
+ * in an open lane's conversation (`FormFilesLane`) it takes files too, unless it asks for a one-time value: each goes to
+ * the lane's machine at once, and its path there into the text.
  * Dori's decision card asks its one question with it too (`DecisionPanel`), the card's text in the question's place.
  */
 export function ItemPanel({
@@ -112,6 +115,14 @@ export function ItemPanel({
   const t = useMessages().chat.form;
   const choice = answer?.choice ?? null;
   const text = answer !== undefined && choice === null ? (answer.text ?? "") : "";
+  const filesLane = useContext(FormFilesLane);
+  // Files are added while the owner types on, so a path joins the text as it is by then.
+  const latest = useRef(text);
+  latest.current = text;
+  const addPath = (path: string) => {
+    latest.current = withPath(latest.current, path);
+    onAnswer({ item: item.id, choice: null, text: latest.current });
+  };
   return (
     <div className="flex flex-col gap-4 break-words-keep">
       {question ?? <h3 className="text-base font-medium whitespace-pre-wrap break-words-keep">{breakAtHyphens(item.question)}</h3>}
@@ -167,6 +178,9 @@ export function ItemPanel({
           isReadOnly={readOnly}
           onChange={(value) => onAnswer(value === "" ? null : { item: item.id, choice: null, text: value })}
         />
+      )}
+      {filesLane !== null && item.allowText && !readOnly && item.options.length === 0 && !item.oneTime && (
+        <AnswerFiles laneKey={filesLane} onPath={addPath} />
       )}
     </div>
   );

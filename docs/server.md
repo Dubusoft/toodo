@@ -1365,8 +1365,9 @@ Settings > Account & devices shows them under GitHub, with the button that insta
   `{ "label", "blocked" }`. `blocked` is `null` or `{ "code", "detail" }`, the code `disconnected`, `no-repository`,
   `no-worktree-root`, or `no-room`. It starts nothing.
 - `POST /api/supervisor/lanes/{key}/files?name=<file name>`: puts a file of at most 256 KB, sent as the body, on the
-  machine of an open lane without a task and answers `{ "ok": true, "path" }`, its path there, which the app writes into
-  the message. The app makes larger images smaller first. A read-only device is refused.
+  machine of an open lane and answers `{ "ok": true, "path" }`, its path there, which the app writes into the message to
+  a lane without a task, or into the answer to a lane's question that has no options. A lane started for a task that its
+  owner drives in the web terminal takes none. The app makes larger images smaller first. A read-only device is refused.
 - `POST /api/tasks/{id}/manual-start`, `POST /api/lanes/{key}/end`, and `/api/lanes/{key}/terminal`
   (`server/src/http/lane-terminal.ts`): lanes' web terminals. Start in the web app opens a lane whose agent waits for
   the owner (web-manual, `wm-<task>-<hex10>`), in its own worktree of the workspace's repository when the workspace

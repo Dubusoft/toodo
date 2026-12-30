@@ -2555,6 +2555,45 @@ describe("LaneConversation with the task's thread", () => {
     expect(sent.map((call) => call.name)).not.toContain("mark_chat_read");
   });
 
+  it("puts a file attached to a question without options on the lane's machine and its path into the answer", async () => {
+    serve(windowOf(brief));
+    const item = { question: "Question", details: [], recommend: null, allowText: true };
+    const sent = serveThread([
+      report(2, "", 40, {
+        form: {
+          form: {
+            title: "Sample data",
+            items: [
+              { ...item, id: "Q1", options: [] },
+              { ...item, id: "Q2", options: [], oneTime: true },
+              { ...item, id: "Q3", options: ["Here"] },
+            ],
+          },
+          draft: [], draftAt: null, submitted: null,
+        },
+      }),
+    ]);
+    const other = globalThis.fetch;
+    const files: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (path: string, init?: RequestInit) => {
+      if (!path.startsWith("/api/supervisor/lanes/ap-7-1/files?")) return other(path, init);
+      files.push(path);
+      return Response.json({ ok: true, path: "/r/briefs/a0001/data.csv" });
+    }));
+    renderConversation({ thread: taskThread() });
+    const picker = await screen.findByLabelText(t.attach, { selector: "input" });
+    const field = screen.getByRole("textbox", { name: en.chat.form.ownAnswer });
+    fireEvent.change(field, { target: { value: "Use this one" } });
+    fireEvent.change(picker, { target: { files: [new File(["a,b"], "data.csv", { type: "text/csv" })] } });
+    await waitFor(() => expect(field).toHaveValue("Use this one\n/r/briefs/a0001/data.csv\n"));
+    expect(files).toEqual(["/api/supervisor/lanes/ap-7-1/files?name=data.csv"]);
+    expect(sent.map((call) => call.name)).not.toContain("submit_chat_form");
+    for (const tab of [/^2\/3/, /^3\/3/]) {
+      fireEvent.click(screen.getByRole("tab", { name: tab }));
+      expect(screen.queryByLabelText(t.attach, { selector: "input" })).toBeNull();
+    }
+  });
+
   it("shows a form as its dialog's content in place, items named 1/2 and 2/2, and submits it there to stay at its review", async () => {
     serve(windowOf(brief));
     const sent = serveThread([interview]);

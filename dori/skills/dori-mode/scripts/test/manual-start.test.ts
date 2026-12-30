@@ -221,8 +221,14 @@ test("a lane without a task takes its owner's words, answers and files, and noth
   await answerLane(deps, lane, { question: "q", option: 0 }, "lead");
   expect(await attachOwnerFile(deps, { laneKey: key, name: "my shot.png", base64: "AP+A" })).toEqual({ ok: true, path: "/r/briefs/a0001/my_shot.png" });
   expect(await attachOwnerFile(deps, { laneKey: tasked.key, name: "a.png", base64: "AP+A" })).toMatchObject({ ok: false, code: "unsupported" });
+  // A lane that runs a task takes the file with the owner's answer to its question.
+  await deps.registry.patch(tasked.key, { webManual: undefined });
+  expect(await attachOwnerFile(deps, { laneKey: tasked.key, name: "a.png", base64: "AP+A" })).toEqual({ ok: true, path: "/r/briefs/a0001/a.png" });
   // The runner refuses an answer that is not marked the owner's (runner/lane-send.ts).
-  expect(sent).toEqual([[key, "Fix the header", true], [key, "answer", true], [key, "answer", undefined], [key, ["my_shot.png"], true]]);
+  expect(sent).toEqual([
+    [key, "Fix the header", true], [key, "answer", true], [key, "answer", undefined], [key, ["my_shot.png"], true],
+    [tasked.key, ["a.png"], undefined],
+  ]);
 });
 
 test("a file name the owner's machine allows becomes one every runner takes, its extension kept", () => {

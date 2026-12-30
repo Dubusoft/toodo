@@ -127,7 +127,7 @@ The supervisor never splits a message. When any of these holds, the full message
 - a number out of range, a decision id that is unknown, closed or not the lane's, or a target that is not exactly one open question;
 - unnamed text.
 
-An answer with files goes to the lead because its files are saved only on the supervisor's host, under the state directory (`toodo-attachments/`), which lanes cannot read. To hand a lane such a file, on any machine, copy it under the research root, run `dori attach <key> <path>`, and name the lane's path it prints in a `dori lane send` that names the question's `d<ID>`.
+A file the owner attaches in a question form without options goes straight to the lane's machine, and the answer holds its path there (`owner-file.ts`). A chat message with files goes to the lead because its files are saved only on the supervisor's host, under the state directory (`toodo-attachments/`), which lanes cannot read. To hand a lane such a file, on any machine, copy it under the research root, run `dori attach <key> <path>`, and name the lane's path it prints in a `dori lane send` that names the question's `d<ID>`.
 
 ### Routed once
 

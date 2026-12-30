@@ -29,6 +29,7 @@ import { decisionOf, ownWordsOf, requestOf } from "@/components/chat/decision-pa
 import { ConversationMessage } from "@/components/chat/messages";
 import { Composer, type OpenLane } from "@/components/lane-conversation/composer";
 import { isCopyOf, OpenLaneButton, type Sent, SentMessage, useLaneSends } from "@/components/lane-conversation/sends";
+import { FormFilesLane } from "@/components/lane-conversation/lane-files";
 import { LaneTodos } from "@/components/lane-conversation/todos";
 import { NEAR_END_PX, ToolCall, toolHeader, toolStatus } from "@/components/lane-conversation/tool-call";
 import { LaneSessionStatusLine } from "@/components/lane-session-status";
@@ -954,7 +955,7 @@ export function LaneConversation(
       // A decision card takes its answers itself (`DecisionPanel`), while the lane is open or, in a closed lane, its
       // task's thread still is.
       return (
-        <Fragment key={`message:${card.id}`}>
+        <FormFilesLane.Provider key={`message:${card.id}`} value={lane === null ? null : laneKey}>
           {[card, ...answers].map((message) => (
             <ConversationMessage
               key={message.id}
@@ -967,7 +968,7 @@ export function LaneConversation(
               onShowTask={showTask ?? undefined}
             />
           ))}
-        </Fragment>
+        </FormFilesLane.Provider>
       );
     }
     const { entry, index } = row;

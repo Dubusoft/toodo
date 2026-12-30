@@ -57,8 +57,8 @@ own, its approval buttons included, and ask only for a code that arrives solely 
 screen ready for it. For a one-time code, ask one question with no options and the header exactly `one-time`. The form
 tells the owner the value is not kept, and it reaches you exactly as typed. Drafts, chat text, events and task notes
 never hold it, and it is erased once the question closes, so use it at once and keep it out of reports, task notes, the
-repo and other threads. For a file, ask the owner to attach it to a message in the same conversation and then answer
-the form: the Dori adds it to your files and tells you its path. Never ask for a long-lived secret (password, API key,
+repo and other threads. For a file, ask one question with no options: the owner attaches it in the form
+(at most 256 KB), it lands on your machine, and the answer holds its path there. Never ask for a long-lived secret (password, API key,
 token): use only secrets the owner stored (`dori secret names`) through `dori secret exec -- <command>`, which never
 prints them; if the one you need isn't stored, report `blocked` naming it. A check the work does not wait on (a real
 device or real account after the merge) is no question: note it in your report.
