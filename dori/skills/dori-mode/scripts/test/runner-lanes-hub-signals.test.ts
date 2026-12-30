@@ -484,12 +484,24 @@ test("P2: the owner's lane.asking raises urgent LANE_ASKING, as a local lane's q
   expect(eventClass(t.emitted[0]?.[1] ?? "")).toBe("lead-urgent");
 });
 
-test("P7: a failed lane.recover result raises one urgent RUNNER_RECOVER_FAILED; a verified one raises nothing", async () => {
+test("P7: a failed lane.recover result raises one urgent RUNNER_RECOVER_FAILED; a verified one, or a lane unknown to its runner, raises nothing", async () => {
   const t = await setup();
   await acceptLaneEvent(t.hub, "worker-a", t.event("cmd.result", { cmdId: "recover:lane-a:5", cmdSeq: 2, state: "verified", detail: "recovered" }));
   await acceptLaneEvent(t.hub, "worker-a", t.event("cmd.result", { cmdId: "recover:lane-a:6", cmdSeq: 3, state: "failed", detail: "RUNNER_LANE_UNKNOWN\nlane-a" }));
-  expect(t.emitted).toEqual([["runner-recover-failed:worker-a:2", expect.stringMatching(/^RUNNER_RECOVER_FAILED lane-a runner=worker-a RUNNER_LANE_UNKNOWN lane-a; /)]]);
+  // The recovery sweep starts a lane its runner does not know again.
+  expect(t.emitted).toEqual([]);
+  await acceptLaneEvent(t.hub, "worker-a", t.event("cmd.result", { cmdId: "recover:lane-a:7", cmdSeq: 4, state: "failed", detail: "RUNNER_LANE_UNREADABLE lane-a" }));
+  expect(t.emitted).toEqual([["runner-recover-failed:worker-a:3", expect.stringMatching(/^RUNNER_RECOVER_FAILED lane-a runner=worker-a RUNNER_LANE_UNREADABLE lane-a; /)]]);
   expect(eventClass(t.emitted[0]?.[1] ?? "")).toBe("lead-urgent");
+});
+
+test.each([
+  ["paused", { status: "paused" }],
+  ["given up by recovery", { recoveryPending: true, recoveryExhausted: true }],
+] as [string, Partial<RecoveryLane>][])("a lane unknown to its runner that is %s is started again by nobody, so the lead still hears of it", async (_name, extra) => {
+  const t = await setup(extra);
+  await acceptLaneEvent(t.hub, "worker-a", t.event("cmd.result", { cmdId: "recover:lane-a:6", cmdSeq: 1, state: "failed", detail: "RUNNER_LANE_UNKNOWN lane-a" }));
+  expect(t.emitted).toEqual([["runner-recover-failed:worker-a:1", expect.stringMatching(/^RUNNER_RECOVER_FAILED lane-a runner=worker-a RUNNER_LANE_UNKNOWN lane-a; /)]]);
 });
 
 test("P8: a replayed old lane.started does not overwrite the pane a newer inventory set", async () => {

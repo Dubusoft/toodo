@@ -22,7 +22,7 @@ import { installLaneReports, validateLaneOutput, checkLaneReportText } from "../
 import { snapshotRefusal } from "../lane-result.ts";
 import { invalidFiles, LaneFileError, checkLaneFilesBody } from "../lane-file-contract.ts";
 import { RunnerUnavailable } from "./call.ts";
-import { recoveryFields, type ProfileRefusal } from "../launch.ts";
+import { recoveryFields, startAgainFailedNotice, type ProfileRefusal } from "../launch.ts";
 import { profileRecoveryNotice, runnerProfileRefusal } from "../launch-profile.ts";
 import { isAutopilotLane } from "../autopilot.ts";
 
@@ -55,6 +55,7 @@ import { isAutopilotLane } from "../autopilot.ts";
  * `lane.started` clears it), its `lane.asking` is urgent `LANE_ASKING` (the line
  * ask-user.ts raises for a local lane's on-screen question), and a failed `lane.start` or `lane.recover` result is urgent
  * `RUNNER_LAUNCH_FAILED` or `RUNNER_RECOVER_FAILED`; each under a stable id from the runner label and the event's seq.
+ * A `lane.recover` for a lane its runner does not know says nothing while recovery starts that lane again (recover.ts).
  *
  * Inventory (the hello): a lane the runner owns that its inventory lacks is marked `recoveryPending` and sent
  * `lane.recover` (a lane with no pane yet is skipped: it still waits for its queued `lane.start`); the owner's next
@@ -154,6 +155,9 @@ const LANE_START_CMD = /^lane-start:([^:]+):\d+$/;
 /** The cmdId prefix supervise-loop.ts gives a `lane.recover`: `recover:<key>:<ms>`. */
 const RECOVER_CMD = /^recover:([^:]+):\d+$/;
 
+/** Whether a runner's failure says it holds no lane of that key. */
+export const laneUnknown = (detail: string): boolean => /\bRUNNER_LANE_UNKNOWN\b/.test(detail);
+
 const oneLine = (text: string): string => {
   const flat = text.replace(/\s+/g, " ");
   return /\bLANE_[A-Z_]+\b/.test(flat) ? flat : flat.slice(0, 200);
@@ -231,8 +235,12 @@ const onCmdResult = async (deps: LaneHubDeps, label: string, frame: LaneEventFra
     const lane = await deps.registry.read(recoverKey);
     if (!lane || lane.closedAt || lane.runner !== label) return;
     const refusal = runnerProfileRefusal(lane, b.detail);
+    const ownAttempt = b.cmdId === `recover:${recoverKey}:${lane.lastRecoveryAt}`;
     // A replayed result of an earlier attempt must not stop a lane recovered since.
-    if (refusal && b.cmdId === `recover:${recoverKey}:${lane.lastRecoveryAt}`) return stopRecovery(deps, lane, refusal);
+    if (refusal && ownAttempt) return stopRecovery(deps, lane, refusal);
+    // Recovery starts the lane again: at once after its own attempt, at its next sweep after a hello's lane.recover.
+    // The sweep takes only working lanes it has not given up. A start that fails too is reported on its own.
+    if (laneUnknown(b.detail) && (ownAttempt || (statusOf(lane) === "working" && !(lane as RecoveryLane).recoveryExhausted))) return;
     deps.emit(`runner-recover-failed:${label}:${frame.seq}`, `RUNNER_RECOVER_FAILED ${recoverKey} runner=${label} ${oneLine(b.detail)}; the lane was not recovered: fix the runner and let it reconnect, or dori close ${recoverKey} --cancelled --reason TEXT and launch again`);
     return;
   }
@@ -241,7 +249,12 @@ const onCmdResult = async (deps: LaneHubDeps, label: string, frame: LaneEventFra
   const lane = await deps.registry.read(key);
   if (!lane || lane.closedAt || lane.runner !== label || (lane.pane && !retired)) return;
   const refusal = runnerProfileRefusal(lane, b.detail);
-  if (refusal && retired && lane.lastRecoveryAt !== undefined) return stopRecovery(deps, lane, refusal);
+  if (retired && lane.lastRecoveryAt !== undefined) {
+    if (refusal) return stopRecovery(deps, lane, refusal);
+    const { id, line } = startAgainFailedNotice(lane, b.detail);
+    deps.emit(id, line);
+    return;
+  }
   // The autopilot execution still waiting on this start reports the refusal itself, also after a crash.
   if (refusal && isAutopilotLane(lane) && lane.launchReservation && !lane.launchUnconfirmed) return;
   deps.emit(`runner-launch-failed:${label}:${frame.seq}`, `RUNNER_LAUNCH_FAILED ${key} runner=${label} ${oneLine(b.detail)}; the lane has no agent: ${refusal?.fix ?? "fix the runner"}, dori close ${key} --cancelled --reason TEXT and launch again`);
@@ -575,7 +588,7 @@ export type LaneStartReadbackDeps = {
  * happened there; anything else, a known lane whose pane is gone among them, is `unknown`.
  */
 const observationOf = (answer: { readonly state: string; readonly detail: string }): Observation =>
-  answer.state === "verified" ? "present" : answer.state === "failed" && /\bRUNNER_LANE_UNKNOWN\b/.test(answer.detail) ? "absent" : "unknown";
+  answer.state === "verified" ? "present" : answer.state === "failed" && laneUnknown(answer.detail) ? "absent" : "unknown";
 
 /**
  * After a supervisor restart, at a runner's hello: reads back each `lane.start` an earlier run sent to it and never saw
