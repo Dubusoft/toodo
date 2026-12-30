@@ -209,6 +209,12 @@ export const LANE_QUESTION_TIMEOUT_FEATURE = "lane-question-timeout-v1";
  */
 export const LANE_SESSION_FEATURE = "lane-session-v1";
 /**
+ * The hello feature of a runner that reports the failed model call a lane's omo session stopped on (a `lane.progress`
+ * `modelStop`). A supervisor that takes it answers `hello.ok` with `modelStop`, and only then does the runner send the
+ * field: an older supervisor refuses a body with an unknown field.
+ */
+export const LANE_MODEL_STOP_FEATURE = "lane-model-stop-v1";
+/**
  * The hello feature of a runner that picks how a `lane.start` / `lane.recover` session is resumed by where its omo
  * session file lies: `--session` for one of the lane's cwd, `--fork` (a new session with its messages) for one of
  * another cwd, a fresh start when no file holds it. A supervisor that sees it may send a closed lane's omo session to
@@ -253,7 +259,7 @@ export const RUNNER_FEATURES: readonly string[] = [
   LANE_QUESTION_RESPONSE_FEATURE, LANE_QUESTION_DISMISS_FEATURE, LANE_QUESTION_CLOSED_FEATURE,
   LANE_QUESTION_TIMEOUT_FEATURE, LANE_SESSION_FEATURE, LANE_SESSION_FORK_FEATURE,
   LANE_KEEP_OUTPUT_FEATURE, LANE_OWNER_INPUT_FEATURE, LANE_COMMANDS_FEATURE, LANE_OUTPUTS_FEATURE,
-  TOODO_CONTEXT_FEATURE,
+  TOODO_CONTEXT_FEATURE, LANE_MODEL_STOP_FEATURE,
 ];
 /** The first protocol version with the secret frames (`secret.get`, `secret.value`, `secret.run`, `secret.run.result`). */
 export const SECRET_PROTO = 6;

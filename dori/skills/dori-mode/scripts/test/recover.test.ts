@@ -838,3 +838,11 @@ test("missing GitHub access holds recovery without spending a relaunch attempt",
   expect(control.next).toBe(0);
   expect(await deps.registry.read(lane.key)).toEqual(before);
 });
+
+test("a failed call the lane's session already told of is not reported again from its screen", async () => {
+  const { deps, world, lane } = await fixture();
+  await deps.registry.patch(lane.key, { modelStop: { cause: "login", provider: "claude", at: 0 } });
+  stopped(world);
+  world.turn = turn({ cause: "provider-failed" });
+  expect(await recoverLanes(deps)).toEqual([]);
+});

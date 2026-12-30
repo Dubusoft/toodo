@@ -8,7 +8,7 @@ export type FailedCalls = { readonly since: number; readonly last: number; reado
 
 /** Failures a new lead process meets again: only time (a usage limit) or a person (a sign-in) ends them. */
 const LIMIT = /usage limit|rate limit|quota|too many requests|\b429\b|credit balance/i;
-const LOGIN = /No API key|token (?:has )?expired|sign-in expired|401 Unauthorized|authentication_error|not logged in|please (?:run \/)?log ?in/i;
+const LOGIN = /No API key|token (?:has )?expired|sign-in expired|401 Unauthorized|authentication_(?:error|failed)|not logged in|please (?:run \/)?log ?in/i;
 
 /** What stops the calls: `limit` and `login` outlast a restart, `other` may be the process itself. */
 export type FailureCause = "limit" | "login" | "other";

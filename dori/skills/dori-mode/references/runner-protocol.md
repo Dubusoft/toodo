@@ -53,6 +53,9 @@ fencing rules in [Fencing](#fencing).
 
 A runner advertising `lane-asking-v1` gets `trackAsking: true` in `hello.ok` from a supporting supervisor.
 It sends `lane.asking` as usual and clears the prompt with `lane.progress` (`askingCleared: true`).
+A runner announcing `lane-model-stop-v1` reports the failed model call a lane's session stopped on with `lane.progress`
+(`modelStop: {cause, provider?, accounts?}`, `cause` `none` once a call works again), only to a supervisor whose `hello.ok` said
+`modelStop`.
 Without that opt-in it omits the field, even on replay. Older runners need a watched screen for `asking`.
 
 A runner advertising `lane-activity-v1` in `hello.features` sends `lane.activity` only after receiving
@@ -127,7 +130,7 @@ all, and an answer whose connection has closed is dropped: the caller times out 
 | `q.process` | `{qid, pane}` | `{info?, error?}`: hc's process info |
 | `q.stat` | `{qid, paths}` | `{exists}`, one boolean per path |
 | `q.lane.inspect` | `{qid, key, cwd?, git?, roots?, branches?, done?, doneCwd?, session?, sessionsDir?}` | `{status, pane?, process?, cwd, cwdExists, git?, done?, session?}` |
-| `q.machine.observe` | `{qid, tools?}` | `{os, sampledAt, sample, panes, guard?, profiles?}`; with `tools`, also `tools {hc, omo}` (`null`: not installed), and `toolJobs: true`, `windowsToolJobs: true` (it runs them on Windows too; a Windows runner without it refuses them) and `accounts` (the providers omo lists, each `{id, name, authType, configured, source, envName, accounts, needsSignIn, signedIn, canAdd, blocked}`, `signedIn` its accounts `{name, displayName, email, plan, state, environment}`, `canAdd` whether `tool.job` `add` can add another, absent while its accounts are not known; `null` when omo cannot be asked) from a runner that carries out `tool.job` |
+| `q.machine.observe` | `{qid, tools?}` | `{os, sampledAt, sample, panes, guard?, profiles?}`; with `tools`, also `tools {hc, omo}` (`null`: not installed), and `toolJobs: true`, `windowsToolJobs: true` (it runs them on Windows too; a Windows runner without it refuses them) and `accounts` (the providers omo lists, each `{id, name, authType, configured, source, envName, accounts, needsSignIn, signedIn, canAdd, blocked}`, `signedIn` its accounts `{name, displayName, email, plan, state, environment, endsAt?}` (`endsAt`: when the sign-in ends for good, where the host can tell), `canAdd` whether `tool.job` `add` can add another, absent while its accounts are not known; `null` when omo cannot be asked) from a runner that carries out `tool.job` |
 | `q.lane.dag` | `{qid, key}` | `{dag?}`: lane `key`'s workflow runs as its DAG bridge last wrote them (`~/.cache/dori/lane-dag/<key>.json`, `src/lane-dag.ts`), since protocol 14; absent when the lane has no readable file |
 | `q.lane.sessions` | `{qid, key}` | `{sessions}`: the omo sessions lane `key` had open, each `{session, at}`, oldest first (`~/.cache/dori/lane-dag/<key>.json.sessions`, `src/lane-sessions.ts`), from a runner that announces `lane-sessions-v1` |
 | `q.lane.outputs` | `{qid, key, path?}` | `{list}`: the files of lane `key`'s output folder (`files`: `path`, `bytes`, `unsafe` for a link or a file not the lane's own; `more` when there are more than listed), or with `path` that `{file}` (`path`, `bytes`, `sha256`, `base64`), from a runner that announces `lane-outputs-v1` |

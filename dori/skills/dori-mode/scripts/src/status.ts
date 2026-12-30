@@ -12,6 +12,7 @@ import { githubSummary } from "./github-events.ts";
 import { gatewayView, readGatewayStatus, type GatewayView } from "./gateway-status.ts";
 import { type LaneReport, latestLaneReports } from "./lane-report-store.ts";
 import { readMachineNames } from "./machine-names.ts";
+import type { ModelStop } from "./runner/model-stop.ts";
 import { pendingLeadRestart, type LeadRestartRequest } from "./lead-restart.ts";
 import { WAKE_SOURCES, wakeSource, type WakeSource } from "./lead-wakes.ts";
 import { paneRow } from "./panes.ts";
@@ -119,6 +120,8 @@ export type StatusLane = {
   readonly workspace?: number;
   /** The owner took the lane over in its web terminal (Lane.ownerTakeover): no automatic input reaches it. Absent otherwise. */
   readonly takeover?: true;
+  /** Why a failed model call stopped the lane (Lane.modelStop): it is open but does not work. Absent otherwise. */
+  readonly modelStop?: ModelStop["cause"];
   /** The omo session id the lane's runner saw its agent run (Lane.omoSession); absent until the runner reported one. */
   readonly omoSession?: string;
 };
@@ -437,6 +440,7 @@ export const collectStatus = async (d: StatusDeps): Promise<Status> => {
     ...(l.workspace !== undefined ? { workspace: l.workspace } : {}),
     ...(l.ownerTakeover ? { takeover: true as const } : {}),
     ...(l.asking ? { asking: true as const } : {}),
+    ...(l.modelStop ? { modelStop: l.modelStop.cause } : {}),
     ...(l.omoSession ? { omoSession: l.omoSession } : {}),
     // The same owner rule as runnerLaneCount: the owning runner, else the unowned lane's machine, else local.
     machine: l.runner ?? (l.machine || LOCAL_RUNNER),
@@ -631,6 +635,9 @@ const modelList = (models: readonly LeadModel[]): string => models.map((m) => m.
 
 const LEAD_WORDS: Readonly<Record<LeadState["state"], string>> = { warm: "활동 중", cold: "쉬는 중", missing: "없음", unknown: "알 수 없음" };
 
+/** Why a failed model call stopped a lane, in the owner's wording. */
+const MODEL_STOP_WORDS = { login: "로그인 필요", limit: "사용량 한도", other: "모델 호출 실패" } as const satisfies Record<ModelStop["cause"], string>;
+
 type Problem = { readonly label: string; readonly line: string };
 const problems = (s: Status, now: number): Problem[] => {
   const out: Problem[] = [];
@@ -664,6 +671,13 @@ const problems = (s: Status, now: number): Problem[] => {
   const pending = recovering("pending");
   if (exhausted.length) out.push({ label: `복구 포기 ${exhausted.length}`, line: `레인 복구 포기 (재실행·넛지 안 함): ${list(exhausted, 10, 300)}` });
   if (pending.length) out.push({ label: `복구 대기 ${pending.length}`, line: `레인 복구 대기 (넛지 안 함): ${list(pending, 10, 300)}` });
+  for (const cause of ["login", "limit", "other"] as const) {
+    const stopped = s.lanes.filter((lane) => lane.modelStop === cause);
+    if (stopped.length) out.push({
+      label: `${MODEL_STOP_WORDS[cause]} 레인 ${stopped.length}`,
+      line: `${MODEL_STOP_WORDS[cause]} (레인이 멈춰 있음): ${list(stopped.map((lane) => `${lane.key}${machineMark(s, lane.machine)}`), 10, 300)}`,
+    });
+  }
   for (const r of s.runners ?? []) {
     const m = r.machine;
     if (!m || m.level === "ok") continue;
@@ -728,12 +742,13 @@ export const STATUS_MAX_CHARS = 1900;
 type Lanes = Status["lanes"];
 /**
  * "- ops (27 min · opus-5-5 · dori-mode #55 · task #949): Full run" in the owner's wording; a lane in recovery starts
- * with the recovery-abandoned or recovery-pending mark.
+ * with the recovery-abandoned or recovery-pending mark, one a failed model call stopped with why.
  */
 const laneLine = (lane: Lanes[number], progress: number): string => {
   const where = [lane.repo, lane.pr !== undefined ? `#${lane.pr}` : ""].filter(Boolean).join(" ");
   const facts = [dur(lane.ageMin), lane.model ? shortModel(lane.model) : "", where, lane.task !== undefined ? `태스크 #${lane.task}` : ""].filter(Boolean).join(" · ");
-  const flag = (lane.recovery ? `[복구 ${lane.recovery === "exhausted" ? "포기" : "대기"}] ` : "") + (lane.takeover ? "[주인 직접 조작] " : "");
+  const flag = (lane.recovery ? `[복구 ${lane.recovery === "exhausted" ? "포기" : "대기"}] ` : "") + (lane.takeover ? "[주인 직접 조작] " : "")
+    + (lane.modelStop ? `[${MODEL_STOP_WORDS[lane.modelStop]}] ` : "");
   return `- ${flag}${lane.key} (${facts})${lane.progress ? `: ${clip(lane.progress, progress)}` : ""}`;
 };
 
@@ -765,7 +780,7 @@ const plainMore: More = (hidden) => `외 ${hidden}개`;
 const build = (s: Status, lim: Limits, more: More = plainMore): string => {
   const now = Date.parse(s.at);
   const probs = problems(s, now);
-  const counts = `작업 중 레인 ${s.lanes.length}개 · ${s.waits.length ? `대기 ${s.waits.length}개` : "대기 없음"}`;
+  const counts = `작업 중 레인 ${s.lanes.filter((lane) => !lane.modelStop).length}개 · ${s.waits.length ? `대기 ${s.waits.length}개` : "대기 없음"}`;
   const lines = [
     `도리 상태 · ${time(s, now)}`,
     probs.length ? `⚠️ 확인 필요: ${probs.slice(0, 3).map((p) => p.label).join(", ")}${probs.length > 3 ? ` 외 ${probs.length - 3}건` : ""} · ${counts}` : `✅ 모두 정상 · ${counts}`,

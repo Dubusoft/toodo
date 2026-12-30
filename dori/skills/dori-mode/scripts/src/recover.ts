@@ -54,7 +54,8 @@ const EXPLAINED_HOLDS: ReadonlySet<string> = new Set(["goal-paused", "goal-compl
  * (after its pane was seen working, or never read yet) its runner's record of the last stopped turn is read
  * (`lane.observe`); a turn that was aborted (by the user, the system or a failed provider call) with no continuation
  * pending and no hold that explains it is `LANE_TURN_INTERRUPTED`, once per stop, so the lead sees it before any
- * recovery. A finished turn, a goal continuation or watch on duty, and a runner that records no turns say nothing.
+ * recovery. A failed call the lane's session already told of (LANE_MODEL_STOPPED), a finished turn, a goal
+ * continuation or watch on duty, and a runner that records no turns say nothing.
  */
 const turnInterrupted = async (deps: FlowDeps, lane: RecoveryLane, pane: Pane, enqueue: RecoveryEnqueue | undefined): Promise<string[]> => {
   if (pane.agent_status === "working") {
@@ -69,7 +70,8 @@ const turnInterrupted = async (deps: FlowDeps, lane: RecoveryLane, pane: Pane, e
     if (!(error instanceof LaneOpsError) || runnerDown(error)) throw error;
   }
   const id = turn ? `${turn.gen}:${turn.stop}` : "-";
-  const event = turn && turn.cause !== "finished" && !turn.continuation && !EXPLAINED_HOLDS.has(turn.hold) && id !== lane.turnStopRead
+  const event = turn && turn.cause !== "finished" && !turn.continuation && !EXPLAINED_HOLDS.has(turn.hold)
+    && !(lane.modelStop && turn.cause === "provider-failed") && id !== lane.turnStopRead
     ? `LANE_TURN_INTERRUPTED ${lane.key} ${pane.pane_id} gen=${turn.gen} stop=${turn.stop} cause=${turn.cause} hold=${turn.hold} its agent is alive but its last turn stopped with nothing pending to continue it; not relaunched or retried: read its pane, then send it a message to continue, or dori pause and dori resume ${lane.key} (resume confirms a turn runs)`
     : undefined;
   // Enqueued before the read is saved: a crash retries the same durable journal id.

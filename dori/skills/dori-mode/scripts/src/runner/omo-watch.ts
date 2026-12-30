@@ -16,6 +16,7 @@ import { redactSecrets } from "../redact.ts";
 import { DECISION_OPTION_DESCRIPTION_MAX, DECISION_OPTION_MAX, DECISION_OPTIONS_MAX, DECISION_QUESTION_MAX, ONE_TIME_HEADER } from "./decision-text.ts";
 import { activityStep, laneLineText, toolDoing } from "../lead-activity.ts";
 import { itemOf, type LiveMessages, type OmoItem, textOf, titleOf } from "./omo-read.ts";
+import { callOutcome, callStanding, mayHaveFailed, type ModelStop } from "./model-stop.ts";
 import type { OmoSendResult } from "./omo-send.ts";
 import { realTimers, type Timers } from "./call.ts";
 import { LineSplitter } from "./protocol.ts";
@@ -320,6 +321,16 @@ class Session {
   private readonly results = new Map<string, OmoItem>();
   private busy = false;
   private step: string | null = null;
+  /** How the newest model call seen under this subscription ended; undefined until one did or the history was read. */
+  private lastCall?: ModelStop | "ok";
+  /** Whether the session's history is being fetched for how its last call ended; one fetch at a time. */
+  private readingCall = false;
+  /**
+   * The failed model call the session stopped on, null when it runs or ended well, undefined until a status read told.
+   * Kept while a new call is under way and across reconnects, so an active goal that keeps failing reads as one stop;
+   * only a call that ends well clears it.
+   */
+  modelStop?: ModelStop | null;
   /**
    * Unlike the lead's busy indicator, the newest conversation item survives the end of a turn. Its kind is always one
    * the chat's activity names, so the lead's activity can show it under its own label.
@@ -445,6 +456,7 @@ class Session {
       this.resetAgent(false, false);
       // The next subscription replays nothing: what ends meanwhile is in the file alone.
       this.ended = [];
+      this.lastCall = undefined;
       this.path = undefined;
       for (const cancel of this.pendingReads) cancel();
       this.timers.clear(this.statusTimer);
@@ -606,6 +618,7 @@ class Session {
       if (this.stopped || this.path !== path) return;
       if (data?.sessionId === this.id) {
         this.confirmQuestions(data, read);
+        this.readStop(data.lifecycle);
         const status = sessionStatusOf(data, this.deps.home ?? homedir(), this.status?.goal);
         const json = JSON.stringify(status);
         if (json !== this.statusJson) {
@@ -621,6 +634,33 @@ class Session {
       } else {
         this.statusTimer = this.timers.set(() => this.readStatus(), STATUS_POLL_MS);
       }
+    });
+  }
+
+  /**
+   * Settles `modelStop` from the session's `lifecycle` and how its last call ended. A call omo tries again by itself
+   * is no stop, except one refused for its sign-in, which no retry mends. A watch that joined after the call ended
+   * reads it from the session's history, once.
+   */
+  private readStop(lifecycle: unknown): void {
+    const standing = callStanding(lifecycle);
+    if (standing === "running") return;
+    const call = this.lastCall;
+    if (call === undefined && mayHaveFailed(lifecycle)) return this.readLastCall();
+    if (call === undefined || call === "ok") this.modelStop = null;
+    else if (standing === "stopped" || call.cause === "login") this.modelStop = call;
+    else this.modelStop ??= null;
+  }
+
+  private readLastCall(): void {
+    if (this.readingCall) return;
+    this.readingCall = true;
+    const path = this.path;
+    void this.messages().then((messages) => {
+      this.readingCall = false;
+      if (this.stopped || this.path !== path || messages === undefined || this.lastCall !== undefined) return;
+      this.lastCall = messages.map(callOutcome).findLast((outcome) => outcome !== undefined) ?? "ok";
+      this.readStatus();
     });
   }
 
@@ -807,6 +847,8 @@ class Session {
       } else if (row.type === "message_end" || row.type === "turn_end") {
         if (row.type === "message_end" && isRecord(row.message)) {
           this.keep(row.message);
+          this.lastCall = callOutcome(row.message) ?? this.lastCall;
+          if (this.lastCall === "ok") this.modelStop = null;
           if (row.message.role === "assistant") {
             this.line = "";
             this.reply(textOf(row.message.content));
@@ -1065,6 +1107,11 @@ export class OmoWatch {
   /** The question calls of watched session `id` that closed since the last take (`Session.takeClosed`). */
   takeClosed(id: string): ReadonlyMap<string, ClosedCall> {
     return this.sessions.get(id)?.takeClosed() ?? new Map();
+  }
+
+  /** The failed model call watched session `id` stopped on (`Session.modelStop`). */
+  modelStop(id: string): ModelStop | null | undefined {
+    return this.sessions.get(id)?.modelStop;
   }
 
   /** A live view for a pinned lane, so a steer need not wait for the next activity sample. */

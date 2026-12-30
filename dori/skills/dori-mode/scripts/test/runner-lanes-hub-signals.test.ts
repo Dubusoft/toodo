@@ -9,7 +9,7 @@ import { type Lane, withStatus } from "../src/registry.ts";
 import { RunnerHub } from "../src/runner/hub.ts";
 import { openRunnerJournal } from "../src/runner/serve.ts";
 import { laneEventReader } from "../src/supervise-hub.ts";
-import { collectStatus } from "../src/status.ts";
+import { collectStatus, statusPages } from "../src/status.ts";
 import { queueLaneMessage, openLaneMessages } from "../src/lane-messages.ts";
 import { acceptLaneEvent, LaneActivities, type LaneHubDeps, reconcileInventory } from "../src/runner/lanes-hub.ts";
 import { laneActivityPass } from "../src/runner/lanes.ts";
@@ -72,7 +72,10 @@ test("only an opted-in connection gets changed lines and a paused lane releases 
       activitySessions: async () => new Map([[key, "session"]]),
       sampleQuestions: () => {},
     },
-    watch: { activity: () => latest, questions: () => new Map(), takeClosed: () => new Map(), release: (id) => { released.push(id); } },
+    watch: {
+      activity: () => latest, questions: () => new Map(), takeClosed: () => new Map(), modelStop: () => undefined,
+      release: (id) => { released.push(id); },
+    },
   });
   await pass();
   await pass();
@@ -560,4 +563,24 @@ test("S-04: a lane.started for an unconfirmed launch reservation releases it and
   await acceptLaneEvent(u.hub, "worker-a", u.event("lane.started", { key: "lane-a", pane: "p2", tab: "t2", session: "" }));
   expect(await u.read()).toMatchObject({ pane: "p2", status: "paused", launchReservation: "tok" });
   expect(u.emitted).toEqual([]);
+});
+
+test("a lane its model calls stopped reads so in the status until a call works, and the lead hears of the stop once", async () => {
+  const t = await setup();
+  const report = (modelStop: object) => acceptLaneEvent(t.hub, "worker-a", t.event("lane.progress", { key: "lane-a", modelStop }));
+  await report({ cause: "none" });
+  expect(t.emitted).toEqual([]);
+  await report({ cause: "login", provider: "claude", accounts: ["one"] });
+  // A restarted runner reports the same stop again.
+  await report({ cause: "login", provider: "claude", accounts: ["one"] });
+  expect(t.emitted.map(([, line]) => line)).toEqual([expect.stringMatching(/^LANE_MODEL_STOPPED lane-a runner=worker-a cause=login provider=claude /)]);
+  expect(t.emitted.map(([, line]) => eventClass(line))).toEqual(["lead-urgent"]);
+  expect((await t.read())?.modelStop).toEqual({ cause: "login", provider: "claude", accounts: ["one"], at: T0 });
+  const stopped = statusPages(await collectStatus(t.deps))[0];
+  expect(stopped).toContain("작업 중 레인 0개");
+  expect(stopped).toContain("[로그인 필요] lane-a");
+  await report({ cause: "none" });
+  expect((await t.read())?.modelStop).toBeUndefined();
+  expect(statusPages(await collectStatus(t.deps))[0]).toContain("작업 중 레인 1개");
+  expect(t.emitted).toHaveLength(1);
 });

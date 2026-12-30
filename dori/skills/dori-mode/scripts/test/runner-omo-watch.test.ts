@@ -258,6 +258,11 @@ const questionWatch = async () => {
   peer.reply("l", { sessions: [{ sessionId: id }] });
   peer.reply("s", { snapshot: [{ sessionId: id }] });
   const emit = (row: object) => peer.emit("data", JSON.stringify({ sessionId: id, ...row }) + "\n");
+  /** Answers status read `at` with omo's `lifecycle`. */
+  const status = async (at: number, lifecycle: object) => {
+    (await peerAt(at)).reply("st", { sessionId: id, lifecycle });
+    await settled();
+  };
   const ask = (call: string, text: string, waitForAnswer = true) => emit({
     type: "tool_execution_start", toolName: "ask_user_question", toolCallId: call,
     args: { waitForAnswer, questions: [{ question: text, options: [{ label: "Yes" }, { label: "No" }] }] },
@@ -267,7 +272,7 @@ const questionWatch = async () => {
     type: "tool_execution_end", toolName: "ask_user_question", toolCallId: call, isError: false,
     result: status === undefined ? {} : { content: [], details: { status } },
   });
-  return { watch, waitingOn, emit, ask, end, calls: watch.questions(id) };
+  return { watch, waitingOn, status, peerAt, emit, ask, end, calls: watch.questions(id) };
 };
 
 const shipQuestion = { question: "Ship?", options: ["Yes", "No"], truncated: false };
@@ -1402,4 +1407,48 @@ test("a call that ended in an error is kept as failed from either row, and a suc
     snapshot = next;
   }
   expect(snapshot.failed).toEqual(new Set(["call-bash", "call-edit"]));
+});
+
+/** An assistant message as omo ends it after a call the provider refused with `category`. */
+const failedCall = (category: string, errorMessage = "400: refused") => ({
+  role: "assistant", content: [], provider: "claude", stopReason: "error", errorMessage, providerDiagnostic: { category },
+});
+const answered = { role: "assistant", content: [{ type: "text", text: "Done" }], stopReason: "stop" };
+const retrying = { state: "waiting_background", waitingOn: { background: [{ source: "provider-retry", activeCount: 1 }] } };
+
+test("a failed call stops the session only when omo does not go on by itself, but a refused sign-in also while a goal retries it", async () => {
+  const { watch, status, emit } = await questionWatch();
+  await status(1, { state: "running" });
+  expect(watch.modelStop(id)).toBeUndefined();
+  emit({ type: "message_end", message: failedCall("provider_unavailable") });
+  await status(2, { state: "running" });
+  expect(watch.modelStop(id)).toBeUndefined();
+  emit({ type: "agent_end" });
+  await status(3, retrying);
+  expect(watch.modelStop(id)).toBeNull();
+  emit({ type: "agent_end" });
+  await status(4, { state: "failed", failure: { reason: "provider_error" } });
+  expect(watch.modelStop(id)).toEqual({ cause: "other", provider: "claude" });
+  emit({ type: "message_end", message: answered });
+  expect(watch.modelStop(id)).toBeNull();
+  emit({ type: "message_end", message: { ...failedCall("auth"), providerDiagnostic: { category: "auth", accountPool: { accounts: [{ name: "one" }] } } } });
+  await status(5, retrying);
+  await status(6, { state: "waiting_human", waitingOn: { human: [{ kind: "goal_blocked", requestId: "goal:1" }] } });
+  const refused = { cause: "login" as const, provider: "claude", accounts: ["one"] };
+  expect(watch.modelStop(id)).toEqual(refused);
+  // The goal's next try is under way: still the same stop, until a call ends well.
+  emit({ type: "agent_start" });
+  emit({ type: "turn_end" });
+  await status(7, { state: "running" });
+  expect(watch.modelStop(id)).toEqual(refused);
+  emit({ type: "message_end", message: answered });
+  expect(watch.modelStop(id)).toBeNull();
+});
+
+test("a watch that joins after the call failed reads it from the session's history", async () => {
+  const { watch, status, peerAt } = await questionWatch();
+  await status(1, { state: "failed", failure: { reason: "provider_error" } });
+  (await peerAt(2)).reply("m", { messages: [answered, { role: "user", content: "go on" }, failedCall("unknown", "Failed to authenticate (authentication_failed)")] });
+  await status(3, { state: "failed", failure: { reason: "provider_error" } });
+  expect(watch.modelStop(id)).toEqual({ cause: "login", provider: "claude" });
 });
