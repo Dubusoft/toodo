@@ -150,9 +150,10 @@ by itself once its prerequisites are done.
 In the web app, Resume on a paused task marked for autopilot asks Dori to run it again
 instead of changing its status. The task stays `planned` and shows "Waiting to start"
 (`resumeRequestedAt`) until its open lane goes on or, when it has none, autopilot starts a
-new one; a full machine or spent usage only delays that. The request resolves the task's
-open blockers, as a start does. Any status change, a wait, or
-taking the task off autopilot drops the request.
+new one; a full machine or spent usage only delays that. When that start fails before the
+task is in progress, Dori pauses the task again with the reason, and Resume can be pressed
+anew. The request resolves the task's open blockers, as a start does. Any status change, a
+wait, or taking the task off autopilot drops the request.
 
 Pause in the web app also stops the task's agent: Dori pauses the goal and the running turn
 of every open lane that works on the task, and only then is the task paused. The lanes and

@@ -67,12 +67,12 @@ type Terminal = "launched" | "review" | "failed" | "ambiguous";
 export const LAUNCH_READBACK_GRACE_MS = 10 * 60_000;
 
 /**
- * Starts of one execution, SANDBOX_RETRY_DELAY_MS apart, that a runner's sandbox check timing out may take. The check
- * runs under the runner's own 30 s limit, which a loaded host overruns; nothing started, so the execution is kept
- * open and admitted again instead of failing the task's attempt.
+ * Starts of one execution, START_RETRY_DELAY_MS apart, that may fail with nothing started before the execution fails the
+ * task's attempt: a start_task toodo-server did not apply, or a runner's sandbox check timing out (it runs under the
+ * runner's own 30 s limit, which a loaded host overruns). Until then the execution stays open and tries again.
  */
-export const SANDBOX_START_ATTEMPTS = 3;
-export const SANDBOX_RETRY_DELAY_MS = 2 * 60_000;
+export const START_ATTEMPTS = 3;
+export const START_RETRY_DELAY_MS = 2 * 60_000;
 
 const sandboxTimedOut = (e: SandboxRefusal): boolean => e.code === "SANDBOX_UNAVAILABLE" && /timed out/.test(e.message);
 
@@ -144,8 +144,8 @@ type Execution = {
   readonly notStarted?: boolean;
   /** Binding admission returned HOLD after placement passed; no launch effect happened. */
   readonly heldAdmission?: true;
-  /** A start refused by a timed-out sandbox check is admitted again no earlier than this. */
-  readonly sandboxRetryAt?: number;
+  /** A start that failed with nothing started is tried again no earlier than this (START_ATTEMPTS). */
+  readonly startRetryAt?: number;
   /** The runner a step found disconnected before anything started; the execution waits for it to reconnect. */
   readonly runnerWait?: string;
   readonly notified?: boolean;
@@ -256,6 +256,15 @@ const finish = async (deps: ExecutorDeps, row: Operation): Promise<ExecutorResul
       async () => deps.queue().some((q) => q.key === data.laneKey) ? "not-done" : "done");
     if (dropped.op.state !== "verified") return resultOf(data, outcome);
   }
+  // The lead hears of it before the writes to Toodo, which may be what fails.
+  // The journal enqueue is idempotent by id. A lost receipt may enqueue the same id, never a second notification.
+  const id = stepId(row, "notice");
+  const notified = await perform(deps.store, deps.now, step(row, "notice", { laneKey: data.laneKey, outcome, detail }), async () => {
+    deps.notify(id, `AUTOPILOT_EXECUTOR_${outcome.toUpperCase()} #${data.taskId} lane=${data.laneKey} ${detail}`);
+    save(deps, row, { notified: true });
+    return { ok: true, detail: "journaled" };
+  }, async () => dataOf(deps.store.get(row.id)!).notified ? "done" : "not-done");
+  if (notified.op.state !== "verified") return resultOf(data, outcome);
   if (outcome === "failed") {
     const note = `${notStartedReason(data.laneKey)}${detail}`;
     const blocked = await perform(deps.store, deps.now, step(row, "blocker", { taskId: data.taskId, note }),
@@ -273,15 +282,6 @@ const finish = async (deps: ExecutorDeps, row: Operation): Promise<ExecutorResul
       if (paused.op.state !== "verified") return resultOf(data, outcome);
     }
   }
-  const notice = step(row, "notice", { laneKey: data.laneKey, outcome, detail });
-  // The journal enqueue is idempotent by id. A lost receipt may enqueue the same id, never a second notification.
-  const id = stepId(row, "notice");
-  const notified = await perform(deps.store, deps.now, notice, async () => {
-    deps.notify(id, `AUTOPILOT_EXECUTOR_${outcome.toUpperCase()} #${data.taskId} lane=${data.laneKey} ${detail}`);
-    save(deps, row, { notified: true });
-    return { ok: true, detail: "journaled" };
-  }, async () => dataOf(deps.store.get(row.id)!).notified ? "done" : "not-done");
-  if (notified.op.state !== "verified") return resultOf(data, outcome);
   settleOperation(deps.store, deps.now(), row.id, state, detail);
   return resultOf(data, outcome);
 };
@@ -329,7 +329,7 @@ const waitForRunner = (deps: ExecutorDeps, row: Operation, label: string, why: s
 const resume = async (deps: ExecutorDeps, row: Operation, prepared = false): Promise<ExecutorResult> => {
   let data = dataOf(deps.store.get(row.id)!);
   if (data.outcome) return finish(deps, row);
-  if (data.sandboxRetryAt !== undefined && deps.now() < data.sandboxRetryAt) return resultOf(data, "held");
+  if (data.startRetryAt !== undefined && deps.now() < data.startRetryAt) return resultOf(data, "held");
   if (data.runnerWait !== undefined) {
     if (!(await deps.connected(data.runnerWait))) return { ...resultOf(data, "held"), reasons: [`runner ${data.runnerWait} is not connected`] };
     data = save(deps, row, { runnerWait: undefined });
@@ -392,7 +392,9 @@ const resume = async (deps: ExecutorDeps, row: Operation, prepared = false): Pro
     });
   if (started.op.state !== "verified") {
     if (started.op.state === "ambiguous") return stop(deps, row, "ambiguous", [`at start-task, before any lane launched: ${started.op.detail}`]);
-    return resultOf(data, "held");
+    if (started.op.attempts >= START_ATTEMPTS) return stop(deps, row, "failed", [`start-task: ${started.op.detail}`]);
+    save(deps, row, { startRetryAt: deps.now() + START_RETRY_DELAY_MS });
+    return { ...resultOf(data, "held"), reasons: [started.op.detail] };
   }
   // The lane launches from the rendered brief in memory with the policy from the task's refs; launchLane writes its
   // snapshot once the key is reserved. A resumed execution keeps the machine it was placed on.
@@ -473,9 +475,9 @@ const resume = async (deps: ExecutorDeps, row: Operation, prepared = false): Pro
       }
     }, () => launchReadback(deps, row));
   if (dataOf(deps.store.get(row.id)!).heldAdmission) return resultOf(data, "held");
-  if (sandboxBusy && admitted.op.state === "failed" && admitted.op.attempts < SANDBOX_START_ATTEMPTS) {
+  if (sandboxBusy && admitted.op.state === "failed" && admitted.op.attempts < START_ATTEMPTS) {
     deps.store.put({ ...admitted.op, state: "planned", updatedAt: deps.now() });
-    save(deps, row, { notStarted: undefined, sandboxRetryAt: deps.now() + SANDBOX_RETRY_DELAY_MS });
+    save(deps, row, { notStarted: undefined, startRetryAt: deps.now() + START_RETRY_DELAY_MS });
     return { ...resultOf(data, "held"), reasons: [admitted.op.detail] };
   }
   if (waitFor && admitted.op.state === "failed") {

@@ -286,7 +286,7 @@ const prerequisitePause = (task: ToodoTask, attempts: readonly Operation[]): boo
  * re-arm (`released` too when markedAgain or resumeRequested), present only when the task was given and it has one.
  * `changed` is set when that latest attempt failed and the task's contract changed since its reservation, so it counts
  * as covered (`through` is its number); `retryLimit` when the contract changed but AUTO_RETRY_LIMIT attempts were taken
- * since the last re-arm, so it stays uncovered.
+ * since the last re-arm and the owner released none of them, so it stays uncovered.
  */
 type LedgerState = {
   readonly attempts: number; readonly last: number; readonly through: number; readonly ambiguous: boolean; readonly live: boolean;
@@ -571,6 +571,13 @@ export const waitedTaskIds = (waits: readonly Pick<Wait, "key" | "note" | "outco
   return ids;
 };
 
+/** The latest attempt of `taskId` above its last re-arm; a released one (attemptReleased) does not count. */
+const latestAttempt = (rows: readonly Operation[], taskId: number): Operation | undefined => {
+  const rearmed = rearmedThrough(rows, taskId);
+  return rowsOf(rows, taskId).filter((op) => !attemptReleased(op) && Number(op.target) > rearmed)
+    .sort((a, b) => Number(b.target) - Number(a.target))[0];
+};
+
 /**
  * The ledger of `taskId`. With its Toodo `task`, the latest attempt is covered when it failed and the task's contract
  * changed since its reservation (below AUTO_RETRY_LIMIT attempts since the re-arm; this wins over the supervisor's own
@@ -585,24 +592,36 @@ export const ledgerState = (rows: readonly Operation[], taskId: number, openLane
   // A released attempt (attemptReleased) launched nothing: it is not counted or judged, but its number stays taken.
   const mine = all.filter((op) => !attemptReleased(op));
   const rearmed = rearmedThrough(rows, taskId);
-  const latest = mine.filter((op) => Number(op.target) > rearmed).sort((a, b) => Number(b.target) - Number(a.target))[0];
+  const latest = latestAttempt(rows, taskId);
   const endedAt = latest && ownerEndedAtOf(latest);
   const fingerprint = task && latest?.state === "failed" && endedAt === undefined ? fingerprintOf(latest) : undefined;
   const changed = fingerprint !== undefined && taskFingerprint(task!) !== fingerprint;
-  const retryLimit = changed && Number(latest!.target) - rearmed >= AUTO_RETRY_LIMIT;
-  const released = changed && !retryLimit;
+  const overLimit = changed && Number(latest!.target) - rearmed >= AUTO_RETRY_LIMIT;
+  const released = changed && !overLimit;
   const again = task !== undefined && endedAt !== undefined && markedAgain(task, endedAt);
   const since = latest?.at ?? Math.max((task?.autopilotAt ?? 0) * 1000, rearmedAt(rows, taskId));
   const requested = task !== undefined && resumeRequested(task, since);
   const judged = task && !released && (latest !== undefined || !prerequisitePause(task, all));
   const signal = again || requested ? "released" : judged ? ownerSignal(task, since) : undefined;
   const through = latest && (released || signal === "released") ? Number(latest.target) : rearmed;
+  const retryLimit = overLimit && signal !== "released";
   const counted = mine.filter((op) => Number(op.target) > through);
   return {
     attempts: counted.length, last: Math.max(through, ...all.map((op) => Number(op.target))), through,
     ambiguous: counted.some((op) => op.state === "ambiguous"), live: mine.some((op) => rowLive(op, openLanes)),
     ...(signal ? { signal } : {}), ...(released ? { changed: true } : {}), ...(retryLimit ? { retryLimit: true } : {}),
   };
+};
+
+/**
+ * The attempt that used up the owner's resume request on planned `task`: it ended before the task started, which would
+ * have cleared the request, so the request covers no attempt anymore and the judge never launches for it. Undefined
+ * without a request, and while the task still runs or launches by itself.
+ */
+export const spentResume = (rows: readonly Operation[], task: ToodoTask, openLanes: ReadonlySet<string>): Operation | undefined => {
+  if (task.resumeRequestedAt === undefined) return undefined;
+  const ledger = ledgerState(rows, task.id, openLanes, task);
+  return ledger.live || ledger.attempts === 0 ? undefined : latestAttempt(rows, task.id);
 };
 
 // ---------------------------------------------------------------------------------------------------------------------

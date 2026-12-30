@@ -48,7 +48,7 @@ export const startLaneTask = async (deps: LaneToodoDeps, lane: Lane, task: numbe
 };
 
 /** The ToodoWriter writes that record a lane's status on its task (FlowDeps.laneTaskWriter). */
-export type LaneTaskWriter = Pick<ToodoWriter, "review" | "pause" | "resume" | "backToInProgress" | "addProgressNote">;
+export type LaneTaskWriter = Pick<ToodoWriter, "review" | "pause" | "resume" | "withdrawResume" | "backToInProgress" | "addProgressNote">;
 
 /** A lane status change its task records, committed to the registry already. */
 type LaneTransition =

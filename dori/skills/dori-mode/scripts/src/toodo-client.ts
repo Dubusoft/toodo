@@ -439,6 +439,8 @@ export type ToodoTaskRecord = {
   readonly status: ToodoTask["status"];
   readonly resolution: ToodoTask["resolution"];
   readonly refs: readonly string[];
+  /** Whether the owner's Resume waits for a lane (`resumeRequestedAt`). */
+  readonly resumeRequested?: true;
   /** Oldest first; `kind` is `progress`, `decision` or `blocker`. */
   readonly notes: readonly { readonly kind: string; readonly body: string }[];
   /** `state` is `pending`, `met` or `failed`; `text` is empty when toodo sent none. */
@@ -482,6 +484,7 @@ const toTaskRecord = (reply: unknown): ToodoTaskRecord => {
     && (c.evidence === undefined || c.evidence === null || typeof c.evidence === "string"))) return bad(`unreadable criteria (#${id})`);
   return {
     id, status: raw.status as ToodoTask["status"], resolution: resolution as ToodoTask["resolution"], refs: refs as string[],
+    ...(typeof raw.resumeRequestedAt === "number" ? { resumeRequested: true as const } : {}),
     notes: (notes as Record<string, unknown>[]).map((n) => ({ kind: n.kind as string, body: n.body as string })),
     criteria: (criteria as Record<string, unknown>[]).map((c) => ({
       id: c.id as number, text: typeof c.text === "string" ? c.text : "", kind: c.kind as string, state: c.state as string, evidence: (c.evidence as string | null | undefined) ?? null,
@@ -756,6 +759,14 @@ export class ToodoWriter {
   /** Pauses the task: toodo-server moves an `in_progress` or `in_review` task to `planned`; already written when planned. */
   pause(id: number, reason: string): Promise<ToodoWrite> {
     return this.write(id, (t) => t.status === "planned", "pause_task", { id, reason: reason.trim() });
+  }
+
+  /**
+   * Pauses a paused task again whose Resume (`resumeRequestedAt`) could not be answered: toodo-server drops the request
+   * and records `reason`; already written when the task has none.
+   */
+  withdrawResume(id: number, reason: string): Promise<ToodoWrite> {
+    return this.write(id, (t) => !t.resumeRequested, "pause_task", { id, reason: reason.trim() });
   }
 
   /** Resumes a paused (started, `planned`) task: toodo-server starts it again (`in_progress`); already written when in progress. */
