@@ -12,7 +12,8 @@ import type { LaneOutputList } from "./runner/protocol.ts";
 import { type ToodoFile, ToodoWriter } from "./toodo-client.ts";
 
 /*
- * The result files of a closed web-manual lane, attached to the tasks its record was written to (session-record.ts).
+ * The result files of a closed web-manual lane, attached to the tasks its record was written to (session-record.ts); a
+ * report is stored as a document instead.
  * The lane's runner lists its output folder before the recording lane starts, the recording lane says which topic made
  * each file, and once the text is in Toodo the supervisor fetches the files one at a time and attaches them. What
  * became of each file is kept in the record, so a later try goes on with the files that are still open.
@@ -128,9 +129,9 @@ const leftNote = (language: Language, outputs: readonly RecordOutput[], missing:
 export type RecordedOutputs = { readonly outputs: readonly RecordOutput[]; readonly missing?: OutputsMissing; readonly tasks: readonly number[] };
 
 /**
- * Attaches each open file of `record` to the task of its topic, handing every change to `save`, then names those left
- * out in a note on their task. While a file could not be fetched or uploaded it throws, for another try later; on the
- * `last` try such a file is left out as well.
+ * Attaches each open file of `record` to the task of its topic, a report as a document (attachTaskFiles), handing every
+ * change to `save`, then names those left out in a note on their task. While a file could not be fetched or uploaded it
+ * throws, for another try later; on the `last` try such a file is left out as well.
  */
 export const attachOutputs = async (
   deps: FlowDeps, lane: Lane, { outputs, missing, tasks }: RecordedOutputs, last: boolean, save: (outputs: readonly RecordOutput[]) => void,

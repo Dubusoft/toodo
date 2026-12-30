@@ -1,14 +1,13 @@
 import { cancelledReason, closedLaneRead, type FlowDeps, readClaimedPulls } from "./done-flow.ts";
 import { withOperations } from "./flow-io.ts";
 import { laneAttempt } from "./autopilot.ts";
-import { isRecord } from "./guards.ts";
 import type { Checks, PostState, TaskState } from "./owner-post.ts";
 import { type Lane, statusOf } from "./registry.ts";
 import { failedVerdict } from "./task-finish.ts";
 import { digestOf, mergeAnchor } from "./owner-post-store.ts";
 import { claimVersion } from "./registry.ts";
-import { ToodoMcp, ToodoWriter, toAttachment } from "./toodo-client.ts";
-import { laneFollowUps, laneOutputFiles, laneSummary, OwnerPostRefused, type Published, publishOwnerPost } from "./lane-toodo.ts";
+import { ToodoWriter } from "./toodo-client.ts";
+import { laneFollowUps, laneOutputFiles, laneSummary, OwnerPostRefused, type Published, publishOwnerPost, taskReportPlace } from "./lane-toodo.ts";
 import { type FollowUp, type NextBy, type OwnerPost, type PostSummary, renderOwnerPost } from "./owner-post.ts";
 
 /** Where a lane stands, read from its records, with the links and commits a post about it may name. */
@@ -26,14 +25,9 @@ const readTaskState = async (deps: Pick<FlowDeps, "tunables">, lane: Lane, want?
   } catch { return "unknown"; }
 };
 
-/** Whether the lane's task has its report (report.md) attached, read back from toodo. */
-const reportAttached = async (deps: Pick<FlowDeps, "tunables">, lane: Lane): Promise<boolean> => {
-  if (lane.task === undefined) return false;
-  try {
-    const read = await new ToodoMcp(deps.tunables.toodoWriter).call("get_task", { id: lane.task });
-    const listed = isRecord(read) && Array.isArray(read.attachments) ? read.attachments : [];
-    return listed.some((raw) => toAttachment(raw)?.name === "report.md");
-  } catch { return false; }
+/** Whether the lane's task has its report (report.md), as a document or an attachment, read back from toodo. */
+const reportOnTask = async (deps: Pick<FlowDeps, "tunables">, lane: Lane): Promise<boolean> => {
+  try { return await taskReportPlace(deps, lane) !== undefined; } catch { return false; }
 };
 
 const checksOf = (words: readonly string[]): Checks =>
@@ -74,11 +68,11 @@ export const deriveLaneState = async (deps: FlowDeps, lane: Lane): Promise<LaneS
         : { state: { stage: "unknown", task }, links: [], shas: [], why: "the lane closed not adopted but its task is not concluded not adopted" };
     }
     if ("report" in read) {
-      const attached = await reportAttached(deps, lane);
-      if (failedVerdict(read.report)) return { state: { stage: "review-failed", task: await readTaskState(deps, lane), reportAttached: attached }, links: [], shas: [] };
+      const onTask = await reportOnTask(deps, lane);
+      if (failedVerdict(read.report)) return { state: { stage: "review-failed", task: await readTaskState(deps, lane), reportOnTask: onTask }, links: [], shas: [] };
       const task = await readTaskState(deps, lane, "completed");
       return task === "done"
-        ? { state: { stage: "report", task, reportAttached: attached }, links: [], shas: [] }
+        ? { state: { stage: "report", task, reportOnTask: onTask }, links: [], shas: [] }
         : { state: { stage: "unknown", task }, links: [], shas: [], why: "the lane closed on its report but its task is not completed" };
     }
     return { state: { stage: "unknown", task: await readTaskState(deps, lane) }, links: claimLinks, shas: claimShas, why: read.why };

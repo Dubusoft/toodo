@@ -314,7 +314,7 @@ test("a newer server gets the session's reports as documents and who took each d
   expect(h.record().state).toBe("recorded");
   const source = `lane:${KEY}:run-1`;
   expect(listed.documents).toEqual([{ name: "a-report.md", source, body: "one" }, { name: "b-report.md", source, body: "two" }]);
-  expect(listed.attachments.map((a) => a.name)).toEqual(["a-report.md", "b-report.md", "plan.md"]);
+  expect(listed.attachments.map((a) => a.name)).toEqual(["plan.md"]);
   expect(listed.notes.filter((n) => n.kind === "decision")).toEqual([0, 1].flatMap((index) => [
     { kind: "decision", decidedBy: "owner", key: `${source}:${index}:0`, body: "**Proposed by the agent, approved by the owner**: Keep the session in a cookie\n\nWhy: the conversation does not say" },
     { kind: "decision", decidedBy: "agent", key: `${source}:${index}:1`, body: "Rename login.ts\n\nWhy: The names are alike" },
