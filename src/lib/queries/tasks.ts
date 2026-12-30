@@ -364,7 +364,10 @@ function useTasksMutation<T>(mutationFn: (variables: T) => Promise<unknown>) {
   });
 }
 
-/** Pauses a started task: it becomes planned again. */
+/**
+ * Pauses a started task: its agent stops, then it becomes planned again. It fails when the agent did not stop, and the
+ * task stays started.
+ */
 export function usePauseTask() {
   return useTasksMutation((id: TaskId) => unwrap(commands.pauseTask(id)));
 }

@@ -2,7 +2,7 @@
 // and constants only: the Worker entry lives in dori/ and must not pull host code onto its thread.
 import type {
   LaneMachinesReply, LaneMachinesRequest, LaneTerminalOutput, LaneTerminalReply, LaneTerminalRequest, LaneEnd, LaneEndCause, LaneEnded, LaneEndReply, ManualLaneDiscard, ManualLaneDiscardReply, ManualLaneStage, ManualLaneStageReply,
-  ServerUpdateStatus,
+  ServerUpdateStatus, TaskLanesReply, TaskLanesRequest,
 } from "../../src/lib/api.ts";
 import type {
   LaneAnswerReply, LaneAnswerRequest, LaneCommandsReply, LaneCommandsRequest, LaneConversationReply, LaneConversationRequest, LaneDirReply, LaneDirRequest, LaneFileReply, LaneFileRequest,
@@ -50,6 +50,7 @@ export type LaneHostToWorker =
   | { readonly type: "lane-machines"; readonly id: number; readonly request: LaneMachinesRequest }
   | { readonly type: "manual-discard"; readonly id: number; readonly request: ManualLaneDiscard }
   | { readonly type: "lane-end"; readonly id: number; readonly request: LaneEnd }
+  | { readonly type: "task-lanes"; readonly id: number; readonly request: TaskLanesRequest }
   | { readonly type: "lane-terminal"; readonly id: number; readonly request: LaneTerminalRequest }
   | { readonly type: "lane-conversation"; readonly id: number; readonly request: LaneConversationRequest }
   | { readonly type: "lane-tool-output"; readonly id: number; readonly request: LaneToolOutputRequest }
@@ -78,6 +79,7 @@ export type WorkerToHost =
   | { readonly type: "lane-machines"; readonly id: number; readonly reply: LaneMachinesReply }
   | { readonly type: "manual-discard"; readonly id: number; readonly reply: ManualLaneDiscardReply }
   | { readonly type: "lane-end"; readonly id: number; readonly reply: LaneEndReply }
+  | { readonly type: "task-lanes"; readonly id: number; readonly reply: TaskLanesReply }
   | LaneEndedMessage
   | { readonly type: "lane-terminal"; readonly id: number; readonly reply: LaneTerminalReply }
   | { readonly type: "lane-conversation"; readonly id: number; readonly reply: LaneConversationReply }

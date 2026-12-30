@@ -28,8 +28,11 @@ export type OpenSpec = {
   readonly cwd: string;
 };
 
-/** The keys the runner presses: Enter and Escape, and the arrows and digits that answer a prompt (ask-user.ts). */
-export type PromptKey = "enter" | "escape" | "up" | "down" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9";
+/**
+ * The keys the runner presses: Enter and Escape, End to return a scrolled transcript to its latest lines, and the
+ * arrows and digits that answer a prompt (ask-user.ts).
+ */
+export type PromptKey = "enter" | "escape" | "end" | "up" | "down" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9";
 
 /**
  * What the runner does with a lane's terminal, in the shapes the lane code reads (`Pane`, `ProcessInfo`). Every call

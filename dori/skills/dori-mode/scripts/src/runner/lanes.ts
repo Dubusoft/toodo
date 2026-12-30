@@ -884,23 +884,23 @@ export class RunnerLanes {
     return send(this.ctx, key, text, verify, opts);
   }
 
-  /** `lane.pause` on the lane's pane (lane-control.ts `pause`). */
-  async pause(key: string, step: PauseStep = "both"): Promise<Effect<"lane.pause">> {
-    if (this.record(key).webManual) throw new Error(webManualRefusal(key, "pause"));
+  /** `lane.pause` on the lane's pane (lane-control.ts `pause`). Only its owner (`owner`) pauses a web-manual lane. */
+  async pause(key: string, step: PauseStep = "both", owner = false): Promise<Effect<"lane.pause">> {
+    if (this.record(key).webManual && !owner) throw new Error(webManualRefusal(key, "pause"));
     await this.requirePane(this.record(key));
     const result = await pause({ run: this.deps.run, clock: this.deps.clock }, this.record(key).pane, step);
     return { detail: `paused ${step} goal=${result.goal ?? "-"} working=${result.working ?? "-"} stopped=${result.stopped ?? "-"}`, result };
   }
 
-  /** `lane.resume` on the lane's pane (lane-control.ts `resume`). */
-  async resume(key: string, cmdId?: string): Promise<Effect<"lane.resume">> {
+  /** `lane.resume` on the lane's pane (lane-control.ts `resume`), for a web-manual lane only as `pause` is. */
+  async resume(key: string, cmdId?: string, owner = false): Promise<Effect<"lane.resume">> {
     const record = this.record(key);
-    if (record.webManual) throw new Error(webManualRefusal(key, "resume"));
+    if (record.webManual && !owner) throw new Error(webManualRefusal(key, "resume"));
     await this.requirePane(record);
     const release = requiresRpc(this.deps, record)
       ? async (text: string) => (await sendRpc(this.ctx, record, text, cmdId)).kind === "delivered"
       : undefined;
-    const result = await resume({ run: this.deps.run, clock: this.deps.clock }, record.pane, release);
+    const result = await resume({ run: this.deps.run, clock: this.deps.clock }, record.pane, release, record.webManual === true);
     return { detail: `resumed goal=${result.goal}`, result };
   }
 

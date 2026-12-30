@@ -1,6 +1,6 @@
 import type {
   LaneMachinesReply, LaneMachinesRequest, LaneTerminalOutput, LaneTerminalReply, LaneTerminalRequest, LaneEnd, LaneEndReply, ManualLaneDiscard, ManualLaneDiscardReply, ManualLaneStage, ManualLaneStageReply,
-  ServerUpdateStatus,
+  ServerUpdateStatus, TaskLanesReply, TaskLanesRequest,
 } from "../../src/lib/api.ts";
 import {
   LANE_CONVERSATION_WAIT_MS, type LaneAnswerReply, type LaneAnswerRequest, type LaneCommandsReply, type LaneCommandsRequest, type LaneConversationReply, type LaneConversationRequest, type LaneDirReply, type LaneDirRequest, type LaneFileReply, type LaneFileRequest, type LaneSendReply, type LaneSendRequest,
@@ -64,6 +64,8 @@ export type SupervisorTunables = {
   readonly manualDiscardTimeoutMs: number;
   /** A terminal operation may ask the runner (15 s) and verify the hc terminal. */
   readonly terminalTimeoutMs: number;
+  /** How long a pause or resume of a task's lanes may take: less than the 30 s the app waits, so it shows why. */
+  readonly taskLanesTimeoutMs: number;
   /** Starting the server update waits for its launcher (up to 60 s registering the Windows task) and a release's version. */
   readonly serverUpdateTimeoutMs: number;
 };
@@ -84,6 +86,7 @@ const DEFAULT_TUNABLES: SupervisorTunables = {
   manualStartTimeoutMs: 150_000,
   manualDiscardTimeoutMs: 90_000,
   terminalTimeoutMs: 20_000,
+  taskLanesTimeoutMs: 25_000,
   serverUpdateTimeoutMs: 90_000,
 };
 
@@ -203,6 +206,11 @@ export class SupervisorHost {
 
   endLane(request: LaneEnd): Promise<LaneEndReply> {
     return this.#request<LaneEndReply>((id) => ({ type: "lane-end", id, request }), this.#tune.manualDiscardTimeoutMs);
+  }
+
+  /** Has the running Worker pause or resume the open lanes of a task. */
+  taskLanes(request: TaskLanesRequest): Promise<TaskLanesReply> {
+    return this.#request<TaskLanesReply>((id) => ({ type: "task-lanes", id, request }), this.#tune.taskLanesTimeoutMs);
   }
 
   onLaneEnded(listener: (event: LaneEndedMessage) => void): () => void {
@@ -371,7 +379,7 @@ export class SupervisorHost {
     } else if (message.type === "stopped" && this.#stopping) {
       this.#stopping.finish(false);
     } else if (message.type === "schedules" || message.type === "review-summary" || message.type === "machines" || message.type === "manual-start" || message.type === "lane-machines"
-      || message.type === "manual-discard" || message.type === "lane-end" || message.type === "lane-terminal" || message.type === "lane-conversation"
+      || message.type === "manual-discard" || message.type === "lane-end" || message.type === "task-lanes" || message.type === "lane-terminal" || message.type === "lane-conversation"
       || message.type === "lane-tool-output" || message.type === "lane-dir" || message.type === "lane-commands" || message.type === "lane-file" || message.type === "lane-send" || message.type === "lane-answer" || message.type === "server-update") {
       const request = this.#requests.get(message.id);
       if (request === undefined) return;

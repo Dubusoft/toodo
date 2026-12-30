@@ -216,6 +216,28 @@ describe("App: task status and completion", () => {
     expect(starts).toEqual([]);
   });
 
+  it("keeps a task in progress and says why when its agent did not stop, and pauses it on the next try", async () => {
+    const working: Task = { ...lanePlanned, status: "in_progress", refs: ["lane:ap-1"] };
+    mocked.listWorkspaces.mockResolvedValue({ status: "ok", data: [toodo] });
+    mocked.listTasks.mockResolvedValue({ status: "ok", data: [working] });
+    mocked.pauseTask.mockResolvedValueOnce({ status: "error", error: { kind: "external", code: "laneUnreachable", message: "disconnected" } });
+    await renderWorkspace();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Add login" }));
+    const details = await screen.findByRole("complementary", { name: "Task details" });
+    const pause = () => within(details).getByRole("button", { name: "Pause #1" });
+    await waitFor(() => expect(isDisabled(pause())).toBe(false));
+    fireEvent.click(pause());
+    expect(await within(details).findByText(/^The machine the agent works on is not connected/)).toHaveAttribute("role", "alert");
+
+    mocked.pauseTask.mockResolvedValue({ status: "ok", data: { ...paused, refs: working.refs } });
+    mocked.listTasks.mockResolvedValue({ status: "ok", data: [{ ...paused, refs: working.refs }] });
+    await waitFor(() => expect(isDisabled(pause())).toBe(false));
+    fireEvent.click(pause());
+    expect((await screen.findAllByRole("button", { name: "Resume #1" })).length).toBeGreaterThan(0);
+    expect(within(details).queryByText(/^The machine the agent works on is not connected/)).toBeNull();
+  });
+
   it("starts only the status when the server runs no supervisor", async () => {
     mocked.listWorkspaces.mockResolvedValue({ status: "ok", data: [toodo] });
     mocked.listTasks.mockResolvedValue({ status: "ok", data: [lanePlanned] });

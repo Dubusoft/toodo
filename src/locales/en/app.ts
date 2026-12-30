@@ -249,6 +249,11 @@ export const app = {
     dependenciesNotDone: "This task cannot start yet: a task it depends on is not done. Finish or conclude its prerequisites first.",
     invalidTransition: "The task cannot move to that status from the one it is in now. Reload the page to see its current status.",
     notPermitted: "This connection may not make that change.",
+    laneUnavailable: "Dori is not running or did not answer, so it is not known whether the agent stopped or went on. The task was not changed. Try again once Dori runs.",
+    laneUnreachable: "The machine the agent works on is not connected, so the task was not changed. Try again once it is back.",
+    laneNotPaused: "The agent did not confirm that it stopped, so it may still be working. Pause again.",
+    laneNotResumed: "The agent did not go on, so the task stays paused. Resume again.",
+    laneFinished: "The agent finished its work and waits for its pull request to merge, so there is nothing to pause. To hold the merge, message the lane or end it.",
     chatMessageNotDeletable: "Only your own messages can be deleted, and not one that answered a question.",
   },
   /** Shown instead of the text of an error the app itself ran into, such as a reply it could not read. */

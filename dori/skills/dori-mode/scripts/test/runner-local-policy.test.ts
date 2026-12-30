@@ -305,6 +305,7 @@ test("the runner never steers a web-manual lane: send, pause and resume are refu
   expect((await t.lanes.send("wm-1", "hello", true, { owner: true })).result.refusal ?? "").not.toContain("RUNNER_WEB_MANUAL");
   await expect(t.lanes.pause("wm-1")).rejects.toThrow("RUNNER_WEB_MANUAL wm-1");
   await expect(t.lanes.resume("wm-1")).rejects.toThrow("RUNNER_WEB_MANUAL wm-1");
+  expect((await t.lanes.pause("wm-1", "stop", true)).result).toEqual({ working: false, stopped: true });
   const rule = "─".repeat(40);
   t.world.screen = [rule, "", " Permission required: external_directory", "", " Directory: /home/u/x", "", " Patterns:", "   - /home/u/x", "",
     " → Allow once", "   Allow always", "   Deny", "   Deny with feedback", "", " ↑↓ navigate  enter select  esc/ctrl+c cancel", "", rule, "~/repo"].join("\n");

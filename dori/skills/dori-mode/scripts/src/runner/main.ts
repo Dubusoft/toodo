@@ -141,8 +141,8 @@ export const runnerEffects = (deps: {
     ...(command.body.option !== undefined ? { option: command.body.option } : {}), ...(command.body.text !== undefined ? { text: command.body.text } : {}),
     ...(command.body.owner ? { owner: true as const } : {}),
   }),
-  "lane.pause": async (command) => deps.lanes.pause(command.body.key, command.body.step),
-  "lane.resume": async (command) => deps.lanes.resume(command.body.key, command.body.cmdId),
+  "lane.pause": async (command) => deps.lanes.pause(command.body.key, command.body.step, command.body.owner),
+  "lane.resume": async (command) => deps.lanes.resume(command.body.key, command.body.cmdId, command.body.owner),
   "lane.notify": async (command) => deps.lanes.notify(command.body),
   "lane.attach": async (command) => deps.lanes.attach(command.body),
   "lane.git": async (command) => laneGitEffect(
