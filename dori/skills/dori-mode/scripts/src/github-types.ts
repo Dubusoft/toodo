@@ -86,6 +86,11 @@ export type GitHubApi = {
   readonly defaultBranch: (repo: string) => Promise<GitHubResult<string>>;
   /** GET /repos/{repo}/actions/workflows: whether any workflow is active. */
   readonly hasActiveWorkflow: (repo: string) => Promise<GitHubResult<boolean>>;
+  /**
+   * Whether the head of a recent pull request into `base`, other than `except`, has a check that GitHub Actions did
+   * not make: a check run of another app, or a commit status.
+   */
+  readonly hasOutsideChecks: (repo: string, base: string, except: number) => Promise<GitHubResult<boolean>>;
   /** GET /repos/{repo}/git/matching-refs/heads/{ref}: whether exactly that branch exists. */
   readonly branchExists: (repo: string, ref: string) => Promise<GitHubResult<boolean>>;
   /** POST /repos/{repo}/pulls. */

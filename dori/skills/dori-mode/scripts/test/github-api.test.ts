@@ -365,6 +365,22 @@ test("hasActiveWorkflow and branchExists read repository facts", async () => {
   expect(await facts(null, {}).gh.branchExists(REPO, "x")).toMatchObject({ ok: false, code: 0 });
 });
 
+test("hasOutsideChecks finds another app's check run or a commit status on a recent PR, and ignores the PR itself and GitHub Actions", async () => {
+  const sha = (n: number) => String(n).repeat(40);
+  const item = (n: number) => ({ number: n, html_url: "u", state: "closed", head: { ref: "f", sha: sha(n) }, base: { ref: "dev" } });
+  const outside = (runs: Record<number, string>, statuses: readonly number[] = []) => api((req) => {
+    const n = [7, 6, 5].find((k) => req.url.includes(sha(k)));
+    if (n === undefined) return json([7, 6, 5].map(item));
+    return req.url.includes("/check-runs")
+      ? json({ check_runs: runs[n] ? [{ app: { slug: runs[n] } }] : [] })
+      : json({ statuses: statuses.includes(n) ? [{ context: "preview" }] : [] });
+  }).gh.hasOutsideChecks(REPO, "dev", 7);
+  expect(await outside({ 7: "scanner", 6: "github-actions" })).toEqual({ ok: true, value: false });
+  expect(await outside({ 5: "scanner" })).toEqual({ ok: true, value: true });
+  expect(await outside({}, [5])).toEqual({ ok: true, value: true });
+  expect(await api(() => json({})).gh.hasOutsideChecks(REPO, "dev", 7)).toMatchObject({ ok: false, code: 0 });
+});
+
 test("the new reads refuse a malformed repository, ref, sha or path before gh runs", async () => {
   const { gh, sent } = api(() => json({}));
   const answers = await Promise.all([

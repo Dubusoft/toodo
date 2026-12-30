@@ -14,6 +14,8 @@ const ORIGIN = "https://api.github.com";
 const DEFAULT_TIMEOUT_MS = 30_000;
 /** How many pages of check runs a head commit may have before the read gives up rather than loop on. */
 const MAX_PAGES = 20;
+/** How many recent pull requests hasOutsideChecks looks at. */
+const RECENT_PULLS = 5;
 const REPO = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const SHA = /^[0-9a-f]{40}$/i;
 /** A branch name as a request may carry it: no whitespace or control characters, and no `:` (git refuses it too). */
@@ -382,6 +384,30 @@ export const makeGitHubApi = (deps: { readonly run: Runner; readonly timeoutMs?:
       const workflows = obj(r.value)?.workflows;
       if (!Array.isArray(workflows)) return wrongShape("workflow list", r.value);
       return { ok: true, value: workflows.some((w) => obj(w)?.state === "active") };
+    },
+
+    hasOutsideChecks: async (repo, base, except) => {
+      const bad = badRepo(repo) ?? badRef(base) ?? badNumber(except);
+      if (bad) return bad;
+      const query = new URLSearchParams({ state: "all", base, sort: "created", direction: "desc", per_page: String(RECENT_PULLS + 1) });
+      const list = await read(repo, `pulls?${query}`);
+      if (!list.ok) return list;
+      if (!Array.isArray(list.value)) return wrongShape("pull request list", list.value);
+      const pulls = list.value.map(toPull);
+      for (const pull of pulls.filter((p) => p?.number !== except).slice(0, RECENT_PULLS)) {
+        if (!pull || badSha(pull.headRefOid)) return wrongShape("pull request list", list.value);
+        const r = await read(repo, `commits/${pull.headRefOid}/check-runs?per_page=100`);
+        if (!r.ok) return r;
+        const runs = obj(r.value)?.check_runs;
+        if (!Array.isArray(runs)) return wrongShape("check run list", r.value);
+        if (runs.some((run) => obj(obj(run)?.app)?.slug !== "github-actions")) return { ok: true, value: true };
+        const s = await read(repo, `commits/${pull.headRefOid}/status?per_page=1`);
+        if (!s.ok) return s;
+        const statuses = obj(s.value)?.statuses;
+        if (!Array.isArray(statuses)) return wrongShape("combined status", s.value);
+        if (statuses.length) return { ok: true, value: true };
+      }
+      return { ok: true, value: false };
     },
 
     branchExists: async (repo, ref) => {
