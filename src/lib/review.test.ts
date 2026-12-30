@@ -64,6 +64,7 @@ function entry(
       wait: null,
       autopilot: false,
       autopilotAt: null,
+      resumeRequestedAt: null,
       timeline: [],
       milestones: {
         plannedAt: null,

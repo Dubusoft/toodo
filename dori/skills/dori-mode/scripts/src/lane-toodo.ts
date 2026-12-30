@@ -94,7 +94,7 @@ export const recordLaneTransition = async (
 };
 
 /** The lane statuses of a lane at work: not paused by dori and with no done claim pending (`not-done` is a lane back at work after an objection). */
-const LIVE_LANE_STATUSES: ReadonlySet<LaneStatus> = new Set(["working", "not-done"]);
+export const LIVE_LANE_STATUSES: ReadonlySet<LaneStatus> = new Set(["working", "not-done"]);
 
 /** The reason toodo-server records when it pauses an in-progress task that gains an unfinished prerequisite (task-dependencies.ts). */
 const DEPENDENCY_PAUSE = "Waiting on ";

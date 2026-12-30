@@ -60,6 +60,7 @@ function task(id: number, title: string, overrides: Partial<Task>): Task {
     wait: null,
     autopilot: false,
     autopilotAt: null,
+    resumeRequestedAt: null,
     timeline: [],
     milestones: {
       plannedAt: null,

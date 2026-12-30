@@ -435,6 +435,18 @@ export const removeTaskRelation: Command<"removeTaskRelation"> = command((storag
   return null;
 });
 
+/** Asks autopilot to run a paused task marked for it again. A task that is already being worked on is left as it is, so a
+ * second request that arrives after the first was answered changes nothing. */
+export const requestResume: Command<"requestResume"> = command((storage, id) => {
+  const current = storedTask(storage, id);
+  if (current.status === "in_progress" || current.status === "in_review") return task(current);
+  if (current.autopilotAt === null) throw rejected(`task ${current.id} is not marked for autopilot; call start_task to start it`);
+  if (!current.timeline.some((event) => event.status === "in_progress")) {
+    throw rejected(`task ${current.id} was never started, so there is nothing to resume`);
+  }
+  return task(storage.requestResume(current.id));
+});
+
 /** Starts a ready task and records the supplied reason and references. */
 export const startTask: Command<"startTask"> = command((storage, id, rawReason, refs) => {
   const reason = rawReason === null ? null : trim(rawReason);

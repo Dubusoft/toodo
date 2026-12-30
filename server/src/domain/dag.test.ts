@@ -36,6 +36,7 @@ function task(
     criteria: [],
     wait: null,
     autopilotAt: null,
+    resumeRequestedAt: null,
   };
 }
 

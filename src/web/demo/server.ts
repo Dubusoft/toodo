@@ -322,6 +322,7 @@ function demoCommands(data: DemoData, now: () => Timestamp): Map<string, (args: 
         wait: null,
         autopilot: fields.autopilot ?? false,
         autopilotAt: fields.autopilot ? now() : null,
+        resumeRequestedAt: null,
       };
       data.tasks.push(created);
       return created;
@@ -364,6 +365,14 @@ function demoCommands(data: DemoData, now: () => Timestamp): Map<string, (args: 
       target.wait = null;
       addRefs(target, refs);
       return move(target, "in_progress", reason);
+    },
+    // The demo has no lanes, so a resumed autopilot task goes on at once.
+    request_resume: (args) => {
+      const target = task((args as { id: TaskId }).id);
+      expect(target, ["planned"], "resume");
+      if (!ready(target)) refuse("rejected", "dependenciesNotDone", `task ${target.id} waits on tasks that are not done`);
+      target.wait = null;
+      return move(target, "in_progress", null);
     },
     pause_task: (args) => {
       const target = task((args as { id: TaskId }).id);

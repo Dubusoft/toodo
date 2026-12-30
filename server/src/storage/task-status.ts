@@ -34,6 +34,20 @@ export function startTask(storage: Storage, id: TaskId, reason: string | null, r
   }, "deferred");
 }
 
+/** Asks autopilot to run paused task `id` again: it stays planned, no longer waiting, until a lane works on it. A task
+ * asked for already keeps its first time, so asking twice is one request. */
+export function requestResume(storage: Storage, id: TaskId): Task {
+  const { db } = storage;
+  const at = storage.now();
+  return storage.transaction(() => {
+    changeStatus(requireTask(db, id).status, "in_progress");
+    ensureTaskReady(db, id);
+    db.run(`UPDATE tasks SET resume_requested_at = COALESCE(resume_requested_at, ?2), wait_until = NULL, wait_status = NULL
+      WHERE id = ?1`, [id, at]);
+    return requireTask(db, id);
+  }, "deferred");
+}
+
 export function completeTask(storage: Storage, id: TaskId, note: string | null, refs: readonly string[]): Task {
   const { db } = storage;
   const at = storage.now();

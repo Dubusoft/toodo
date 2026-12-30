@@ -3,7 +3,9 @@ import type { Task as ModelTask, Workspace } from "../domain/model.ts";
 import type { Storage } from "../storage/storage.ts";
 import { finish, memoryStorage, newTask, stored, workspace } from "../storage/storage-fixtures.ts";
 import { commandFailure } from "./command-fixtures.ts";
-import { closeNote, reopenTask, searchTasks, setCompletionNote, setTaskOutcome, pauseTask, updateTask } from "./tasks.ts";
+import {
+  closeNote, pauseTask, reopenTask, requestResume, searchTasks, setCompletionNote, setTaskOutcome, startTask, updateTask, waitTask,
+} from "./tasks.ts";
 import { task } from "./types.ts";
 
 function storageWithTask(): [Storage, ModelTask, Workspace] {
@@ -35,6 +37,51 @@ test("Editing a task keeps its workflow fields", () => {
   expect(edited.taskType).toBe("fix");
   expect(edited.refs).toEqual(["branch:feat/add-commands-1"]);
   expect(task(stored(storage, original.id))).toEqual(edited);
+});
+
+/** A task marked for autopilot, started at 200 and paused at 300. */
+function pausedAutopilotTask(): [Storage, ModelTask["id"], Workspace] {
+  const [storage, { id, title }, ws] = storageWithTask();
+  updateTask(storage, { ...edit(id, title), autopilot: true });
+  storage.setClock(() => 200);
+  startTask(storage, id, null, null);
+  storage.setClock(() => 300);
+  pauseTask(storage, id);
+  storage.setClock(() => 400);
+  return [storage, id, ws];
+}
+
+test("A resume request keeps the task planned with its first time until its status moves", () => {
+  const [storage, id] = pausedAutopilotTask();
+  waitTask(storage, id, 9_000, null);
+  expect(requestResume(storage, id)).toMatchObject({ status: "planned", resumeRequestedAt: 400, wait: null });
+  storage.setClock(() => 500);
+  expect(requestResume(storage, id).resumeRequestedAt).toBe(400);
+
+  expect(startTask(storage, id, "Lane ap-1-1 resumed", null)).toMatchObject({ status: "in_progress", resumeRequestedAt: null });
+  // The other device's press comes after the lane went on.
+  expect(requestResume(storage, id)).toMatchObject({ status: "in_progress", resumeRequestedAt: null });
+  expect(pauseTask(storage, id).resumeRequestedAt).toBeNull();
+});
+
+test("A wait or taking the task off autopilot drops its resume request", () => {
+  const [storage, id] = pausedAutopilotTask();
+  requestResume(storage, id);
+  expect(updateTask(storage, edit(id, "Renamed")).resumeRequestedAt).toBe(400);
+  expect(waitTask(storage, id, 9_000, null).resumeRequestedAt).toBeNull();
+  requestResume(storage, id);
+  expect(updateTask(storage, { ...edit(id, "Renamed"), autopilot: false }).resumeRequestedAt).toBeNull();
+});
+
+test("Only a started autopilot task whose prerequisites are done can be asked to resume", () => {
+  const [storage, id, ws] = pausedAutopilotTask();
+  const fresh = storage.createTask({ ...newTask(ws, "Never started"), autopilot: true }).id;
+  expect(commandFailure(() => requestResume(storage, fresh)).code).toBe("rejected");
+  storage.addDependency(id, fresh);
+  expect(commandFailure(() => requestResume(storage, id)).code).toBe("dependenciesNotDone");
+  updateTask(storage, { ...edit(id, "Off"), autopilot: false });
+  expect(commandFailure(() => requestResume(storage, id)).code).toBe("rejected");
+  expect(stored(storage, id).resumeRequestedAt).toBeNull();
 });
 
 test("Closing a note resolves a blocker or withdraws a decision once, keeping what was written", () => {

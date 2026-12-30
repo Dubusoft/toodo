@@ -47,6 +47,7 @@ vi.mock("@/lib/bindings", () => ({
     addTaskRelation: vi.fn(),
     removeTaskRelation: vi.fn(),
     startTask: vi.fn(),
+    requestResume: vi.fn(),
     completeTask: vi.fn(),
     concludeTask: vi.fn(),
     reopenTask: vi.fn(),
@@ -149,6 +150,7 @@ export function task(id: number, workspaceId: number, title: string, overrides: 
     wait: null,
     autopilot: false,
     autopilotAt: null,
+    resumeRequestedAt: null,
     timeline: [],
     milestones: {
       plannedAt: null,

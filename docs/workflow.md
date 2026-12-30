@@ -143,6 +143,12 @@ isn't done is rejected, and the error names that prerequisite.
 `resume_task` continues a paused task the same way, with an optional note. `startedAt`
 stays the time of the first start.
 
+In the web app, Resume on a paused task marked for autopilot asks Dori to run it again
+instead of changing its status. The task stays `planned` and shows "Waiting to start"
+(`resumeRequestedAt`) until its open lane goes on or, when it has none, autopilot starts a
+new one; a full machine or spent usage only delays that. Any status change, a wait, or
+taking the task off autopilot drops the request.
+
 ### 4. Record progress
 
 While work goes on, the executor writes down what matters for later; what belongs in each kind of

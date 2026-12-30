@@ -26,6 +26,7 @@ function task(id: number, history: readonly (readonly [TaskStatus, number])[]): 
     criteria: [],
     wait: null,
     autopilotAt: null,
+    resumeRequestedAt: null,
   };
 }
 

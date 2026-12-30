@@ -110,6 +110,7 @@ export function task(t: Task): B.Task {
     wait: t.wait === null ? null : { until: t.wait.until, status: t.wait.status },
     autopilot: t.autopilotAt !== null,
     autopilotAt: t.autopilotAt,
+    resumeRequestedAt: t.resumeRequestedAt,
   };
 }
 

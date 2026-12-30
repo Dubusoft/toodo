@@ -596,6 +596,8 @@ export const MIGRATIONS: readonly string[] = [
   END;`).join("\n  ")}
   INSERT INTO task_search (rowid, title, conclusion, decisions, description, criteria, notes, refs)
     SELECT * FROM task_search_source;`,
+  // 94: when the owner asked, with Resume, that autopilot run a paused task again; null once its status moves.
+  `ALTER TABLE tasks ADD COLUMN resume_requested_at INTEGER;`,
 ];
 
 /** The schema version this server reads and writes. */

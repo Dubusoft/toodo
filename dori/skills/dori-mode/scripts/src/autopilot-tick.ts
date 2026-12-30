@@ -61,7 +61,7 @@ type AutopilotTickDeps = {
   readonly execute?: (ids: readonly number[]) => Promise<readonly { taskId: number; kind: string }[]>;
   /**
    * Resumes the tasks of running lanes that toodo-server paused for a prerequisite now done (lane-toodo.ts
-   * resumeWaitingLaneTasks). Called on every due pass, before judging and whatever a pause or the executor switch says;
+   * resumeWaitingLaneTasks), and the open lanes of tasks the owner asked to resume (resume-requests.ts). Called on every due pass, before judging and whatever a pause or the executor switch says;
    * a throw is logged and the tick goes on.
    */
   readonly resumeLanes?: () => Promise<void>;

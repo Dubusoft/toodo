@@ -95,6 +95,7 @@ function task(id: number, workspace: Workspace, title: string, overrides: Partia
     wait: null,
     autopilot: false,
     autopilotAt: null,
+    resumeRequestedAt: null,
     ...overrides,
   };
 }

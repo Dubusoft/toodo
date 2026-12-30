@@ -243,6 +243,19 @@ test("a pause and then a wait hold waiting while it runs; once it ends the task 
   expect(outcome(ctx([task(12, paused)], { ledger: [...ledger, second] }), 12)).toEqual(["REFUSE", ["already-attempted"]]);
 });
 
+test("a resume the owner asked for after the attempt launches attempt n+1 once, past the retry limit, and other holds still apply", () => {
+  const ledger = [1, 2, 3].map((n) => attempt(12, n, n === 3 ? "ambiguous" : "failed"));
+  const asked = { pausedAt: SEC + 3600, resumeRequestedAt: SEC + 7200 };
+  expect(outcome(ctx([task(12, asked)], { ledger }), 12)).toEqual(["LAUNCH", []]);
+  expect(ledgerState(ledger, 12, new Set(), task(12, asked))).toEqual({ attempts: 0, last: 3, through: 3, ambiguous: false, live: false, signal: "released" });
+  // The launch it asked for counts again, though the task still carries the request.
+  const next = { ...attempt(12, 4, "failed"), at: T0 + 3 * HOUR };
+  expect(outcome(ctx([task(12, asked)], { ledger: [...ledger, next] }), 12)).toEqual(["REFUSE", ["already-attempted", "ledger-ambiguous"]]);
+  expect(outcome(ctx([task(12, asked)], { ledger: [attempt(12, 1, "attempted")] }), 12)).toEqual(["HOLD", ["lane-live"]]);
+  expect(outcome(ctx([task(12, { ...asked, dependsOn: [11] }), task(11)], { ledger }), 12)).toEqual(["REFUSE", ["prerequisite-open"]]);
+  expect(outcome(ctx([task(12, { ...asked, autopilot: false })], { ledger }), 12)).toEqual(["REFUSE", ["not-flagged"]]);
+});
+
 test("without a pause after the attempt, a failed attempt still refuses already-attempted", () => {
   const ledger = [attempt(12, 1, "failed")];
   // Paused and waited before the attempt ran: the owner said nothing about it since.
