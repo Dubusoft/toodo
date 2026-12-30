@@ -5,7 +5,7 @@ import { join } from "node:path";
 
 import {
   AUTO_RETRY_LIMIT, autopilotLocalStateKey, candidatesJson, DEFAULT_AUTOPILOT, formatCandidates, type JudgeContext, judge, judgeAll, ledgerRows, ledgerState,
-  markFollowedUp, markLaneToodo, markOwnerEnd, ownerMessageWhy, ownerRefTarget, parseAutopilotConfig, reservedTaskOf, singleHost, taskFingerprint, settleLaneOutcome, type ToodoTask, unfinishedAttempts, waitedTaskIds,
+  markFollowedUp, markLaneToodo, markOwnerEnd, ownerMessageWhy, ownerRefTarget, parseAutopilotConfig, releaseAttempt, reservedTaskOf, singleHost, taskFingerprint, settleLaneOutcome, type ToodoTask, unfinishedAttempts, waitedTaskIds,
 } from "../src/autopilot.ts";
 import { SqliteOperations, type Operation, type OperationState } from "../src/operations.ts";
 import type { Wait } from "../src/waits.ts";
@@ -254,6 +254,36 @@ test("a resume the owner asked for after the attempt launches attempt n+1 once, 
   expect(outcome(ctx([task(12, asked)], { ledger: [attempt(12, 1, "attempted")] }), 12)).toEqual(["HOLD", ["lane-live"]]);
   expect(outcome(ctx([task(12, { ...asked, dependsOn: [11] }), task(11)], { ledger }), 12)).toEqual(["REFUSE", ["prerequisite-open"]]);
   expect(outcome(ctx([task(12, { ...asked, autopilot: false })], { ledger }), 12)).toEqual(["REFUSE", ["not-flagged"]]);
+});
+
+test("a task paused before autopilot ever ran it holds paused until Resume, a wait that ends, or a new mark or re-arm", () => {
+  const paused = { autopilotAt: SEC, pausedAt: SEC + 60 };
+  expect(outcome(ctx([task(12, paused)]), 12)).toEqual(["HOLD", ["paused"]]);
+  expect(outcome(ctx([task(12, { ...paused, resumeRequestedAt: SEC + 120 })]), 12)).toEqual(["LAUNCH", []]);
+  expect(outcome(ctx([task(12, { ...paused, waitSetAt: SEC + 90, wait: UNTIL })]), 12)).toEqual(["HOLD", ["waiting"]]);
+  expect(outcome(ctx([task(12, { ...paused, waitSetAt: SEC + 90 })]), 12)).toEqual(["LAUNCH", []]);
+  expect(outcome(ctx([task(12, { ...paused, autopilotAt: SEC + 120 })]), 12)).toEqual(["LAUNCH", []]);
+  // A re-arm covers the attempt before it; a pause holds only when it came after the re-arm.
+  const ledger = [attempt(12, 1, "failed"), { ...rearmed(12, 1), at: T0 + 120_000 }];
+  expect(outcome(ctx([task(12, paused)], { ledger }), 12)).toEqual(["LAUNCH", []]);
+  expect(outcome(ctx([task(12, { ...paused, pausedAt: SEC + 180 })], { ledger }), 12)).toEqual(["HOLD", ["paused"]]);
+});
+
+test("a pause that only waited for a prerequisite does not hold a task autopilot never ran", () => {
+  const added = {
+    autopilotAt: SEC, pausedAt: SEC + 60, pausedReason: "Waiting on #5 task 5 (in_progress)", dependsOn: [5],
+    notes: [{ kind: "blocker", body: "Paused: waiting on #5 task 5 (in_progress)" }],
+  };
+  expect(outcome(ctx([task(12, added), task(5)]), 12)).toEqual(["REFUSE", ["prerequisite-open"]]);
+  expect(outcome(ctx([task(12, added), merged(5)]), 12)).toEqual(["LAUNCH", []]);
+  // A person's reason that reads alike has no such blocker note.
+  expect(outcome(ctx([task(12, { ...added, notes: [] }), merged(5)]), 12)).toEqual(["HOLD", ["paused"]]);
+  // The executor's own pause of an attempt it released; a later pause by the owner still holds.
+  const released = attempt(12, 1, "failed", "ap-12-1");
+  const ledger = [{ ...released, data: releaseAttempt(released) }];
+  const stopped = { ...added, notes: [], pausedReason: "Autopilot ap-12-1 did not start: prerequisite-open:5" };
+  expect(outcome(ctx([task(12, stopped), merged(5)], { ledger }), 12)).toEqual(["LAUNCH", []]);
+  expect(outcome(ctx([task(12, { ...stopped, pausedReason: "not now" }), merged(5)], { ledger }), 12)).toEqual(["HOLD", ["paused"]]);
 });
 
 test("without a pause after the attempt, a failed attempt still refuses already-attempted", () => {

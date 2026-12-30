@@ -449,7 +449,7 @@ const launch = async (deps: AutopilotDeps, positionals: readonly string[], v: Re
 /** What each HOLD reason waits on, for the rearm verdict. */
 const HOLD_NEXT: Readonly<Partial<Record<Reason, string>>> = {
   waiting: "the task's wait has not ended (end_wait in Toodo, or it ends at its time)",
-  paused: "autopilot is paused (dori autopilot resume)",
+  paused: "the task is paused (Resume in the app)",
   "lane-live": "a lane for the task is still live",
   "quota-unreadable": "no account has a usable quota read",
   "quota-over-threshold": "every account is spent",

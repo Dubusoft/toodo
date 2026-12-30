@@ -143,6 +143,10 @@ isn't done is rejected, and the error names that prerequisite.
 `resume_task` continues a paused task the same way, with an optional note. `startedAt`
 stays the time of the first start.
 
+Autopilot leaves a task a person paused alone until they resume it, even when it never ran
+the task before. A task that paused only because an unfinished prerequisite was added starts
+by itself once its prerequisites are done.
+
 In the web app, Resume on a paused task marked for autopilot asks Dori to run it again
 instead of changing its status. The task stays `planned` and shows "Waiting to start"
 (`resumeRequestedAt`) until its open lane goes on or, when it has none, autopilot starts a
