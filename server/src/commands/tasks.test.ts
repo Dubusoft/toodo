@@ -54,7 +54,10 @@ function pausedAutopilotTask(): [Storage, ModelTask["id"], Workspace] {
 test("A resume request keeps the task planned with its first time until its status moves", () => {
   const [storage, id] = pausedAutopilotTask();
   waitTask(storage, id, 9_000, null);
-  expect(requestResume(storage, id)).toMatchObject({ status: "planned", resumeRequestedAt: 400, wait: null });
+  storage.writeTaskNote(id, { kind: "blocker", body: "The run ended early", author: "agent" });
+  const requested = requestResume(storage, id);
+  expect(requested).toMatchObject({ status: "planned", resumeRequestedAt: 400, wait: null });
+  expect(requested.notes.find((note) => note.kind === "blocker")?.closedAt).toBe(400);
   storage.setClock(() => 500);
   expect(requestResume(storage, id).resumeRequestedAt).toBe(400);
 

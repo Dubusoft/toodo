@@ -31,11 +31,13 @@ export function recordEvent(db: Database, event: {
   db.run("UPDATE tasks SET wait_until = NULL, wait_status = NULL WHERE id = ?1 AND wait_until IS NOT NULL",
     [event.task]);
   db.run("UPDATE tasks SET resume_requested_at = NULL WHERE id = ?1 AND resume_requested_at IS NOT NULL", [event.task]);
-  if (event.status === "in_progress" || event.status === "done") {
-    db.run("UPDATE task_notes SET closed_at = ? WHERE task_id = ? AND kind = 'blocker' AND closed_at IS NULL",
-      [event.at, event.task]);
-  }
+  if (event.status === "in_progress" || event.status === "done") closeBlockers(db, event.task, event.at);
   if (event.status === "done") closeDependencyBlockers(db, { prerequisite: event.task }, event.at);
+}
+
+/** Resolves the open blockers of `task`, whose work goes on or is over. */
+export function closeBlockers(db: Database, task: TaskId, at: number): void {
+  db.run("UPDATE task_notes SET closed_at = ? WHERE task_id = ? AND kind = 'blocker' AND closed_at IS NULL", [at, task]);
 }
 
 /** A server blocker records unmet prerequisites, including after a wait. For pre-92 notes require

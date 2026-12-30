@@ -146,7 +146,8 @@ stays the time of the first start.
 In the web app, Resume on a paused task marked for autopilot asks Dori to run it again
 instead of changing its status. The task stays `planned` and shows "Waiting to start"
 (`resumeRequestedAt`) until its open lane goes on or, when it has none, autopilot starts a
-new one; a full machine or spent usage only delays that. Any status change, a wait, or
+new one; a full machine or spent usage only delays that. The request resolves the task's
+open blockers, as a start does. Any status change, a wait, or
 taking the task off autopilot drops the request.
 
 ### 4. Record progress

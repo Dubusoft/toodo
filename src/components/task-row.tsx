@@ -237,10 +237,11 @@ export const TaskRow = memo(function TaskRow({
   const linkedShown =
     confirmingPrerequisite !== null || prerequisitesShown || showRoots || dependents.length > 0 || relatedShown;
 
-  // Actions in a fixed order; the first applicable of the main ones is the task's next action.
   const starting = startTask.isPending || requestResume.isPending;
-  // Resume was pressed and no agent works on the task yet: autopilot starts it once it can.
-  const waitingToStart = task.resumeRequestedAt !== null;
+  // Resume was pressed and no agent works on the task yet: autopilot starts it once it can. An older server sends no
+  // such field.
+  const waitingToStart = task.resumeRequestedAt != null;
+  // Actions in a fixed order; the first applicable of the main ones is the task's next action.
   const start: Action | null =
     task.status === "planned"
       ? {
