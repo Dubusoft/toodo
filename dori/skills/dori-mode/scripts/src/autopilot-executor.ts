@@ -3,7 +3,7 @@ import { basename, dirname, join } from "node:path";
 
 import {
   attemptReleased, autopilotLaneKey, depSatisfied, laneKeyOf, LAUNCH_ACTION, ledgerRows, ledgerState, OWNER_REF, OWNER_REF_UNVERIFIED_FIX,
-  ownerEndedAtOf, ownerRefFailureText, ownerWordUnverified, rearmedThrough, releaseAttempt,
+  notStartedReason, ownerEndedAtOf, ownerRefFailureText, ownerWordUnverified, rearmedThrough, releaseAttempt,
 } from "./autopilot.ts";
 import { isRecord } from "./guards.ts";
 import { blogCheck } from "./autopilot-blog.ts";
@@ -257,7 +257,7 @@ const finish = async (deps: ExecutorDeps, row: Operation): Promise<ExecutorResul
     if (dropped.op.state !== "verified") return resultOf(data, outcome);
   }
   if (outcome === "failed") {
-    const note = `Autopilot ${data.laneKey} did not start: ${detail}`;
+    const note = `${notStartedReason(data.laneKey)}${detail}`;
     const blocked = await perform(deps.store, deps.now, step(row, "blocker", { taskId: data.taskId, note }),
       async () => { await deps.writer.reportBlocker(data.taskId, note); return { ok: true, detail: note }; },
       async () => (await deps.writer.read(data.taskId)).notes.some((n) => n.kind === "blocker" && n.body === note) ? "done" : "not-done");
@@ -266,7 +266,7 @@ const finish = async (deps: ExecutorDeps, row: Operation): Promise<ExecutorResul
   if ((outcome === "review" || outcome === "failed") && deps.store.get(stepId(row, "start-task"))?.state === "verified") {
     const current = await deps.writer.read(data.taskId);
     if (current.status === "in_progress" && current.refs.includes(`lane:${data.laneKey}`)) {
-      const reason = `Autopilot ${data.laneKey} did not start: ${detail}`;
+      const reason = `${notStartedReason(data.laneKey)}${detail}`;
       const paused = await perform(deps.store, deps.now, step(row, "pause", { taskId: data.taskId, reason }),
         async () => { await deps.writer.pause(data.taskId, reason); return { ok: true, detail: reason }; },
         async () => (await deps.writer.read(data.taskId)).status === "planned" ? "done" : "not-done");

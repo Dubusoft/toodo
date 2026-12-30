@@ -135,7 +135,7 @@ const checkClose = async (kind: Kind, interruption: Interruption) => {
     expect(toodoMarkOf(laneAttempt(store, FIRST)!)).toBe("blocked");
 
     // Cancellation and rearm don't pause the task. Model the owner's explicit Toodo pause before relaunch.
-    const pause = () => { record.status = "planned"; record.pausedAt = T0 / 1000; };
+    const pause = () => { record.status = "planned"; record.pausedAt = now / 1000; };
     pause();
     now = T0 - 1000;
     await cli("rearm", String(TASK));
