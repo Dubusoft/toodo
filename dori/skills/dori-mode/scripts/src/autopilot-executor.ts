@@ -11,7 +11,7 @@ import { oracleCheck } from "./autopilot-oracle.ts";
 import { type AutopilotDeps, EXECUTE_ACTION as EXECUTE, autopilotLaunchLockPath, liveJudgeDeps, readPause, reserveAutopilot } from "./autopilot-cli.ts";
 import { type AutopilotContract, type LanePolicy, planTask, REPO_MISMATCH_FIX, taskRepo } from "./autopilot-plan.ts";
 import type { FlowDeps } from "./done-flow.ts";
-import { type LaunchInput, SandboxRefusal, type TaskLaunch, validateLaunch } from "./launch.ts";
+import { type LaunchInput, SandboxRefusal, StartRefusal, type TaskLaunch, validateLaunch } from "./launch.ts";
 import { laneReportFile, missingLaneFiles, prerequisitePlans } from "./lane-files.ts";
 import { admitLaunch, createLaunchWorktree, type LaunchOutcome, placeLaunch, type PlacedLaunch } from "./launch-service.ts";
 import { type Observed, type Operation, type OperationSpec, type OperationStore, perform, plan, reconcile, settleOperation } from "./operations.ts";
@@ -465,8 +465,8 @@ const resume = async (deps: ExecutorDeps, row: Operation, prepared = false): Pro
         else save(deps, row, { heldAdmission: true });
         return { ok: result.kind === "launched" && result.startup.startsWith("STARTUP_OK"), detail: result.kind === "held" ? "queued HOLD" : result.startup };
       } catch (e) {
-        if (e instanceof SandboxRefusal) {
-          sandboxBusy = sandboxTimedOut(e);
+        if (e instanceof StartRefusal) {
+          sandboxBusy = e instanceof SandboxRefusal && sandboxTimedOut(e);
           save(deps, row, { notStarted: true });
         }
         waitFor = disconnectedRunner(e);

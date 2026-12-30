@@ -6,7 +6,8 @@ import { laneModel } from "./config.ts";
 import { laneOutcomeEventId } from "./autopilot.ts";
 import { GitHubAuthError } from "./github-types.ts";
 import { closeLane, closeRunning, endContinuation, finishSupervisorClose, type FlowDeps, finishedReason, pushFollowUps } from "./done-flow.ts";
-import { LaunchError, launchLane, prepareLeadLaneBrief, recoveryFields, restoreFileProposal, SandboxRefusal, startupLine } from "./launch.ts";
+import { LaunchError, launchLane, prepareLeadLaneBrief, ProfileRefusal, recoveryFields, restoreFileProposal, SandboxRefusal, startupLine } from "./launch.ts";
+import { profileRecoveryNotice, runnerProfileRefusal } from "./launch-profile.ts";
 import { runnerJournalHead } from "./runner/lanes-hub.ts";
 import { resumeArgv } from "./runner/lane-control.ts";
 import { argvModel } from "./runner/lane-launch.ts";
@@ -259,7 +260,7 @@ const runnerRecover = async (deps: FlowDeps, lane: Lane, stored: RecoveryLane, s
   return { lane: next, startup, ok: r.startup?.verdict === "ok", resumed: r.resumed, notes: prepared.notes };
 };
 
-const recoverOne = async (deps: FlowDeps, lane: Lane, enqueue: RecoveryEnqueue | undefined, view: SweepView): Promise<string[]> => {
+const recoverOne = async (deps: FlowDeps, lane: Lane, enqueue: RecoveryEnqueue | undefined, view: SweepView, byKey: boolean): Promise<string[]> => {
   if (statusOf(lane) !== "working") return [];
   const old = lane.pane ? await view.find(lane) : undefined;
   let reason = "missing-pane";
@@ -321,6 +322,8 @@ const recoverOne = async (deps: FlowDeps, lane: Lane, enqueue: RecoveryEnqueue |
   }
   const noticeId = (kind: string, detail = ""): string =>
     `recovery:${JSON.stringify([lane.key, lane.openedAt, lane.pane, lane.model, current.recoveryAttempts ?? 0, current.lastRecoveryAt, kind, detail])}`;
+  // Stopped before its attempts ran out (stopOnMissingProfile): only a recovery asked for by key tries again.
+  if (current.recoveryExhausted && !byKey) return [];
   if ((current.recoveryAttempts ?? 0) >= RECOVERY_LIMIT) {
     // Freshness skips a recoveryPending lane, so this is the only word the lead gets: sent once, status/doctor keep showing it.
     if (current.recoveryExhausted) return [];
@@ -385,11 +388,26 @@ const runnerDown = (error: unknown): error is LaneOpsError =>
 const runnerHeld = (lane: Lane, runner: string): string =>
   `LANE_RECOVERY_HELD ${lane.key} runner=${runner.replace(/\s/g, "_")} is not connected; recovery resumes once it says hello`;
 
+/**
+ * A runner that lacks the lane's agent profile refuses every relaunch until its runner-config.json changes, so the first
+ * refusal ends the recovery. The lead hears of it once; the owner gets no sandbox notice. Any other error is rethrown.
+ */
+const stopOnMissingProfile = async (deps: FlowDeps, lane: Lane, enqueue: RecoveryEnqueue | undefined, error: unknown): Promise<string[]> => {
+  const refusal = error instanceof ProfileRefusal ? error : runnerProfileRefusal(lane, error);
+  const current = refusal && await deps.registry.read(lane.key);
+  if (!refusal || !current) throw error;
+  const { id, line } = profileRecoveryNotice(current, refusal);
+  // Enqueued before the flag is saved: a crash retries the same durable journal id.
+  if (enqueue) await enqueue(line, id);
+  await deps.registry.patch<RecoveryLane>(lane.key, { recoveryPending: true, recoveryExhausted: true });
+  return enqueue ? [] : [line];
+};
+
 const relaunchLane = async (deps: FlowDeps, lane: Lane, enqueue: RecoveryEnqueue | undefined, view: SweepView, byKey: boolean): Promise<string[]> =>
   withRecoveryLock(deps, lane.key, async () => {
     const current = await deps.registry.read(lane.key);
     if (!current || current.pane !== lane.pane || current.model !== lane.model) return [];
-    try { return await recoverOne(deps, current, enqueue, view); }
+    try { return await recoverOne(deps, current, enqueue, view, byKey).catch((error: unknown) => stopOnMissingProfile(deps, current, enqueue, error)); }
     catch (error) {
       // A runner that dropped mid-recovery is the liveness monitor's to report; the lane is tried again once it is back.
       if (runnerDown(error)) return byKey ? [runnerHeld(lane, error.label)] : [];

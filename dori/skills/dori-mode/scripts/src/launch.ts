@@ -29,6 +29,7 @@ import type { LaneBriefFiles } from "./runner/protocol.ts";
 import type { RecoveryLane } from "./recover.ts";
 import { footer } from "./launch-footer.ts";
 import { readRepoFacts, type RepoFacts } from "./repo-facts.ts";
+import { runnerProfileRefusal } from "./launch-profile.ts";
 import { checkLocalSandbox, runnerSandboxRefusal, sandboxChoice } from "./launch-sandbox.ts";
 
 // The startup check runs inside the runner's lane.start; re-exported for its callers.
@@ -190,9 +191,17 @@ export class LaunchError extends Error {}
 
 type SandboxRefusalCode = "SANDBOX_MISSING" | "SANDBOX_BROKEN" | "SANDBOX_UNAVAILABLE";
 
+/** A launch refused before anything started, so nothing of it is left to find. */
+export class StartRefusal extends LaunchError {}
+
 /** A launch refused because its lane would run without a working sandbox; the message starts `<code> <key>: `. */
-export class SandboxRefusal extends LaunchError {
+export class SandboxRefusal extends StartRefusal {
   constructor(readonly code: SandboxRefusalCode, key: string, detail: string) { super(`${code} ${key}: ${detail}`); }
+}
+
+/** A launch its runner refused because its runner-config `agents` lack the profile; `fix` says what to add where. */
+export class ProfileRefusal extends StartRefusal {
+  constructor(key: string, readonly profile: string, detail: string, readonly fix: string) { super(`AGENT_PROFILE_MISSING ${key}: ${detail}; ${fix}`); }
 }
 
 export const validateLaunch = async (deps: FlowDeps, input: LaunchInput): Promise<void> => {
@@ -524,8 +533,8 @@ const startFailure = async (deps: FlowDeps, input: LaunchInput, error: unknown, 
   if (leaf) throw new LaunchError(leaf);
   const grantHint = grantRefusal(input, error);
   if (grantHint) throw new LaunchError(grantHint);
-  // A sandbox refusal started nothing, whatever error shape carried it.
-  const refusal = runnerSandboxRefusal(input.key, input.machine, error);
+  // A profile or sandbox refusal started nothing, whatever error shape carried it.
+  const refusal = runnerProfileRefusal(draft, error) ?? runnerSandboxRefusal(input.key, input.machine, error);
   if (refusal) throw refusal;
   const message = error instanceof Error ? error.message : String(error);
   if (nothingStarted(error)) {

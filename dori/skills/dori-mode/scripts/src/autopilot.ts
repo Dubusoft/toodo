@@ -314,6 +314,10 @@ const rowsOf = (rows: readonly Operation[], taskId: number): Operation[] =>
 /** The lane key of a task's launch attempt: deterministic, so the reservation names its lane before it exists. */
 export const autopilotLaneKey = (taskId: number, attempt: number): string => `ap-${taskId}-${attempt}`;
 
+/** Whether an autopilot attempt launched the lane: its key is one of its own task's attempts. */
+export const isAutopilotLane = (lane: { readonly key: string; readonly task?: number }): boolean =>
+  lane.task !== undefined && new RegExp(`^ap-${lane.task}-\\d+$`).test(lane.key);
+
 export const laneKeyOf = (op: Operation): string | undefined => {
   try {
     const data = JSON.parse(op.data ?? "") as unknown;

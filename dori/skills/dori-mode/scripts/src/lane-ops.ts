@@ -299,6 +299,10 @@ export type LaneAnswerInput = { readonly question?: string; readonly owner?: tru
 const AGENT_PROFILE = "default";
 const SANDBOXED_PROFILE = "sandboxed";
 const REVIEW_PROFILE = "review";
+
+/** The runner-config agent profile a lane starts under. */
+export const agentProfileOf = (lane: { readonly review?: boolean; readonly sandbox?: boolean }): string =>
+  lane.review ? REVIEW_PROFILE : lane.sandbox ? SANDBOXED_PROFILE : AGENT_PROFILE;
 /** A failed send is logged at most this often per lane. */
 const SEND_LOG_EVERY_MS = 60_000;
 
@@ -791,7 +795,7 @@ export const laneOps = (call: RunnerCall, deps: { readonly now: () => number; re
     resume: (lane, owner) => effect(runnerOf(lane), "lane.resume", { key: lane.key, ...(owner ? { owner } : {}) }),
     start: (input) => effect(machineRunner(input.machine), "lane.start", {
       key: input.key, briefText: input.briefText, done: input.done, thread: input.thread, ...(input.cwd !== undefined ? { cwd: input.cwd } : {}),
-      agentProfile: input.review ? REVIEW_PROFILE : input.sandbox ? SANDBOXED_PROFILE : AGENT_PROFILE, mode: input.mode, model: input.model, sandbox: input.sandbox,
+      agentProfile: agentProfileOf(input), mode: input.mode, model: input.model, sandbox: input.sandbox,
       expectedLaneGen: 0,
       // A web-manual start types no keywords and resumes no session (the runner refuses either with the mark).
       ...(input.webManual ? { webManual: true } : { keywords: input.keywords, ...(input.session !== undefined ? { session: input.session } : {}) }),
