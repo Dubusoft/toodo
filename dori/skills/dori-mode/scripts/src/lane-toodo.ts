@@ -59,15 +59,15 @@ type LaneTransition =
 
 /**
  * Records a committed lane status change on the lane's Toodo task: a done claim puts it in review with a `pr:<url>` ref
- * per claimed PR and `lane:<key>`, a pause pauses it with the pause note as reason, a resume resumes it, and an objection
- * moves it back to in progress. Skipped for a lane with no task. A Toodo failure never fails the lane's operation: it is
- * logged as one TOODO_TASK_STATUS_FAILED line.
+ * per claimed PR and `lane:<key>`, a pause pauses it with the pause note as reason, a resume resumes it, and an
+ * objection moves it back to in progress. Skipped for a lane with no task, or whose task's result is handed over. A
+ * Toodo failure never fails the lane's operation: it is logged as one TOODO_TASK_STATUS_FAILED line.
  */
 export const recordLaneTransition = async (
   deps: Pick<FlowDeps, "tunables" | "laneTaskWriter">, lane: Lane, transition: LaneTransition,
 ): Promise<void> => {
   const task = lane.task;
-  if (task === undefined) return;
+  if (task === undefined || lane.finished) return;
   const writer = deps.laneTaskWriter ?? new ToodoWriter(deps.tunables.toodoWriter);
   try {
     switch (transition.kind) {
@@ -121,7 +121,7 @@ export const resumeWaitingLaneTasks = async (
 ): Promise<void> => {
   for (const lane of lanes) {
     const task = lane.task;
-    if (task === undefined || !LIVE_LANE_STATUSES.has(statusOf(lane))) continue;
+    if (task === undefined || lane.finished || !LIVE_LANE_STATUSES.has(statusOf(lane))) continue;
     try {
       if (!await dependencyPauseCleared(reader, task)) continue;
       await writer.resume(task, `Lane ${lane.key} is running and its prerequisites are done; resumed after a dependency pause`);

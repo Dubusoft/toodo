@@ -19,12 +19,18 @@ export const laneStatus = (lane: SupervisorLane): SupervisorLaneStatus => lane.s
 /** Whether the lane works: open and under way, and not stopped by a failed model call. */
 export const laneRuns = (lane: SupervisorLane): boolean => laneStatus(lane) === "working" && lane.modelStop === undefined;
 
+/** Whether the lane's work is done and it only stays open for the owner's next message, until `closesAt`. */
+export const laneWaits = (lane: SupervisorLane): lane is SupervisorLane & { readonly closesAt: number } =>
+  laneStatus(lane) === "done-claimed" && lane.closesAt !== undefined;
+
 export function LaneStatusBadge({ lane, className }: { lane: SupervisorLane; className?: string }) {
   const t = useMessages().app.machines;
   const status = laneStatus(lane);
   const stop = status === "working" ? lane.modelStop : undefined;
   const [tone, label, hint] =
-    stop === undefined
+    laneWaits(lane)
+      ? ["success", t.laneWaits, t.laneWaitsHint] as const
+      : stop === undefined
       ? [laneTones[status], t.laneStatus[status], t.laneStatusHint[status]] as const
       : ["danger", t.modelStop[stop], t.modelStopHint[stop]] as const;
   // The badge shows a short label and its title the full meaning. Badge's props omit `title` and a
@@ -32,7 +38,7 @@ export function LaneStatusBadge({ lane, className }: { lane: SupervisorLane; cla
   // label goes in as an element and the wrapper, the flex item, carries the title.
   return (
     <span title={hint} className={className}>
-      <Badge data-lane-status={status} data-model-stop={stop} variant={toneBadges[tone]} label={<>{label}</>} />
+      <Badge data-lane-status={status} data-lane-waits={laneWaits(lane) || undefined} data-model-stop={stop} variant={toneBadges[tone]} label={<>{label}</>} />
     </span>
   );
 }

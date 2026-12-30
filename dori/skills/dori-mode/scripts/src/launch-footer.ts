@@ -1,6 +1,6 @@
 import { languageInstruction } from "./config.ts";
 import { FILE_RULES, hostRules, INPUT_TEXT_RULE, JUDGEMENT_RULES, LANE_SKILL_PATH, laneSkillText, ownerDecisionRule, ownerInputRule, PERMISSION_RULE, remoteEffectRule, REPO_TEXT_RULE, SUMMARY_RULE, TASK_NAME_RULE, toolRules } from "./lane-skill.ts";
-import type { Lane } from "./registry.ts";
+import { type Lane, staysForOwner } from "./registry.ts";
 import { LANE_NOT_ADOPTED_NAME, LANE_REPORT_NAME } from "./lane-files.ts";
 import { type RepoFacts, repoBase } from "./repo-facts.ts";
 import { parseSignal, splitDone } from "./signals.ts";
@@ -157,6 +157,28 @@ const inlineSkill = (cli: string): string => laneSkillText().replaceAll("<dori>"
  */
 export const ULW_CONTEXT_RULE = "- Context: everything you read stays in this session, so keep wide reading out of it. This rule overrides ultrawork's instructions to over-collect context, to read every source yourself and to run all QA yourself. Before you open any code, run one search that lists only file names for the names the task gives, and count the files you would have to read to understand and make the change: callers, the other side of an API or a process, tests and docs count, also when the task names the function to change. More than three files, or files of more than one part of the repository (such as the server and Dori), means a survey: hand it over before you open them. When you are unsure of the count, or you did start yourself and need a fourth file, hand the rest over then. Hand over the internals of an outside tool (its source, bundles, logs or session records) and long QA (repeated runs, or long output to read through) the same way. Use a subagent (`task` tool, `category: \"unspecified-low\"`, `run_in_background: true`), one per separate question and two at most at a time. Give it the questions to answer, and ask for the conclusion with `file:line` for every claim in at most 60 lines, with no pasted source or raw output. While it runs, do not read the same files; when nothing else is left, end your turn and its result wakes you. Then read yourself only what you will change or must judge: the line ranges the summary names, by offset and limit, never a whole large file or the survey's sources again. Cut long command output down to the lines you need. Start no subagent for a small change: when at most three files of one part hold all you must read and change (the code, its test and its doc), do the work, its reading and its checks yourself.";
 
+/**
+ * What a lane that stays open after its done claim does each time its owner writes again: it reads the present code,
+ * and a change after its pull request merged is a new pull request from its `branch` into `base` (`origin/<name>`).
+ */
+export const ownerAgainRules = (repo: { readonly branch: string; readonly base: string } | undefined): string[] => repo
+  ? [
+    `- Other pull requests may have merged by then. Each time the owner writes, run \`git fetch\` first and read the files you speak of or edit at ${repo.base}; never answer about the current code from memory.`,
+    `- While your pull request is open, a further change goes to it. Once it has merged, a new change starts over from the latest ${repo.base}: make the branch ${repo.branch} again there (\`git switch -C ${repo.branch} ${repo.base}\`), push it with --force-with-lease and open a new pull request that holds only that change. The rule against a second pull request does not cover this one.`,
+  ]
+  : ["- What you read before may have changed by then: read it again before you answer from it."];
+
+/** What a task's lane is told of the time it stays open for its owner after its done claim. */
+const stayLines = (lane: Lane, repoFacts: readonly RepoFacts[] | undefined): string[] => {
+  if (lane.task === undefined || !staysForOwner(lane)) return [];
+  const pr = splitDone(lane.done).map((signal) => { try { return parseSignal(signal); } catch { return undefined; } }).find((s) => s?.kind === "pr");
+  const facts = pr?.kind === "pr" ? repoFacts?.find((f) => f.repo === pr.repo.toLowerCase()) : undefined;
+  return [
+    "- After your done claim is settled this lane stays open for a while, though its task is finished: the owner may read the result and write to you. Answer in this conversation, do any work asked for, and claim done again, also when nothing had to change. Leave the finished task and its result files as they are; for a new pull request, write summary.md anew for that change.",
+    ...ownerAgainRules(pr?.kind === "pr" ? { branch: pr.branch, base: `origin/${facts ? repoBase(facts) : "<the base branch of your pull request>"}` } : undefined),
+  ];
+};
+
 /** ULW_CONTEXT_RULE for a lane that opened with `ulw`; a web-manual lane opens on no keywords. */
 const contextLines = (lane: Lane): string[] => lane.webManual || lane.mode === "mass-ulw" ? [] : [ULW_CONTEXT_RULE];
 
@@ -180,6 +202,7 @@ const conversationFooter = (lane: Lane, ownerLanguage: string | undefined, laneR
     sandboxLine(lane),
     browserLine(browser),
     ...contextLines(lane),
+    ...stayLines(lane, repoFacts),
     ...(lane.grants?.length ? [grantLine(lane.grants)] : []),
     ...(lane.fileRun?.requiredReport ? ["- This lane declares deliverable: report. Write at least one regular report file in DORI_LANE_OUT before claiming done."] : []),
     ...(lane.machine ? [`- Runs on machine ${lane.machine} under its runner.`] : []),
@@ -214,6 +237,7 @@ export const footer = (lane: Lane, ownerLanguage?: string, laneRules?: readonly 
   sandboxLine(lane),
   browserLine(browser),
   ...contextLines(lane),
+  ...stayLines(lane, repoFacts),
   ...(lane.grants?.length ? [grantLine(lane.grants)] : []),
   ...(lane.fileRun?.requiredReport ? ["- This lane declares deliverable: report. Write at least one regular report file in DORI_LANE_OUT before claiming done."] : []),
   ...(lane.machine

@@ -334,7 +334,7 @@ const noPrYet = (check: Check): boolean => {
 export const taskLane = (lane: Lane): boolean => lane.task !== undefined && !lane.review && lane.parentTask === undefined;
 
 /** How a lane with no PR closes: not adopted on its conclusion, or completed on its report. */
-type NoPrClose = Pick<CloseOptions, "notAdopted" | "reported">;
+export type NoPrClose = Pick<CloseOptions, "notAdopted" | "reported">;
 
 /**
  * How the claim of an autopilot lane with no PR closes instead of being objected to, when the lane is an autopilot launch

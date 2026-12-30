@@ -1,5 +1,8 @@
+import { join } from "node:path";
+
 import type { HostSummary } from "./autopilot.ts";
-import type { FlowDeps } from "./done-flow.ts";
+import { endWait, type FlowDeps } from "./done-flow.ts";
+import { errLine } from "./line-text.ts";
 import { type LaunchInput, LaunchError, launchLane, launchReview, launchTask, SandboxRefusal } from "./launch.ts";
 import { machineRunner } from "./lane-ops.ts";
 import { workspaceRepo } from "./autopilot-plan.ts";
@@ -15,6 +18,7 @@ import type { Lane } from "./registry.ts";
 import { dequeueLaunch, enqueueLaunch, type LaunchVerdict } from "./routing.ts";
 import { postSandboxNotice, postSkippedNotices } from "./sandbox-notice.ts";
 import { claimSlot, precheckSlots, releaseSlot } from "./launch-admission.ts";
+import { acquireStateLock, StateLockError } from "./state-lock.ts";
 import { installWorktree } from "./worktree-install.ts";
 
 /**
@@ -236,6 +240,38 @@ export const removeLaunchWorktree = async (deps: FlowDeps, input: LaunchInput, p
   return removed.code === 0 ? `WORKTREE_REMOVED ${input.key} ${path} (the launch registered no lane)` : `WORKTREE_KEPT ${input.key} ${path}: ${(removed.err || removed.out).trim()}`;
 };
 
+/**
+ * Closes lanes on `placed`'s machine that only wait for their owner's next message, the longest waiting first, until the
+ * claimed launch `key` fits beside the panes and lanes there. One launch at a time makes room on a machine, for every
+ * launch claimed there, and reads the machine again after each close, so launches at once close no lane too many. A lane
+ * that does not close (its owner just wrote to it) is passed over.
+ */
+const makeRoom = async (deps: FlowDeps, placed: MachineCheck, key: string): Promise<LaunchVerdict> => {
+  const { stateDir } = deps.config;
+  const short = (check: MachineCheck) => precheckSlots(stateDir, check, deps.clock.now(), key).over > 0;
+  if (!short(placed)) return { ok: true, reasons: [] };
+  let release: () => void;
+  try { release = await acquireStateLock(join(stateDir, `launch-room-${placed.machine}.lock.sqlite`)); } catch (e) {
+    if (!(e instanceof StateLockError)) throw e;
+    return { ok: false, reasons: [`another launch is still making room on machine ${placed.machine}`] };
+  }
+  try {
+    const passed = new Set<string>();
+    for (;;) {
+      const check = await checkMachine(deps.ops, deps.config, placed.machine);
+      if (check.paneCap === undefined) return check.verdict;
+      if (!short(check)) return { ok: true, reasons: [] };
+      const next = check.waiting?.find((lane) => !passed.has(lane));
+      if (next === undefined) return { ok: false, reasons: [`no free slot on machine ${check.machine}: its lanes that wait for their owner did not close`] };
+      passed.add(next);
+      const lane = await deps.registry.read(next);
+      try {
+        if (lane && await endWait(deps, lane)) console.error(`LANE_WAIT_ENDED ${next} closed to make room for ${key} on ${check.machine}`);
+      } catch (e) { console.error(`LANE_WAIT_NOT_ENDED ${next}: ${errLine(e)}`); }
+    }
+  } finally { release(); }
+};
+
 export type LaunchOutcome =
   /** The machine held: the launch waits in launch-hold.json (`queued` launches wait there now). */
   | { readonly kind: "held"; readonly target: string; readonly verdict: LaunchVerdict; readonly queued: number }
@@ -243,18 +279,23 @@ export type LaunchOutcome =
   | { readonly kind: "launched"; readonly lane: Lane; readonly startup: string; readonly notes: readonly string[]; readonly notices: readonly string[] };
 
 /**
- * Admits a placed launch: a held machine queues it in launch-hold.json (a web-manual launch and one that continues a
- * closed lane are answered held and never queued, as the owner starts them again, and so is one that records a session,
- * which the supervisor starts again); otherwise it launches there and leaves
- * the queue. A held task lane keeps its task and flags, not a brief: `dori launch <key> --task <id>` renders it again
- * from the task when there is room. A held internal lane keeps its brief file, its parent task and its review profile.
- * A sandbox refusal reaches the owner (its notice lines go to `err`) before it is rethrown.
+ * Admits a placed launch, for which lanes that wait for their owner give up their slots (makeRoom): a held machine
+ * queues it in launch-hold.json (a web-manual launch and one that continues a closed lane are answered held and never
+ * queued, as the owner starts them again, and so is one that records a session, which the supervisor starts again);
+ * otherwise it launches there and leaves the queue. A held task lane keeps its task and flags, not a brief: `dori
+ * launch <key> --task <id>` renders it again from the task when there is room. A held internal lane keeps its brief
+ * file, its parent task and its review profile. A sandbox refusal reaches the owner (its notice lines go to `err`)
+ * before it is rethrown.
  */
 export const admitLaunch = async (deps: FlowDeps, input: LaunchInput, placed: PlacedLaunch, err: (line: string) => void): Promise<LaunchOutcome> => {
   const { stateDir } = deps.config;
-  const verdict = placed.plan.check.verdict.ok
+  let verdict = placed.plan.check.verdict.ok
     ? claimSlot(stateDir, placed.plan.check, input.key, deps.clock.now())
     : placed.plan.check.verdict;
+  if (verdict.ok) {
+    verdict = await makeRoom(deps, placed.plan.check, input.key);
+    if (!verdict.ok) releaseSlot(stateDir, input.key);
+  }
   if (!verdict.ok) {
     if (input.kind === "manual" || (input.kind === "internal" && (input.internal === "continue" || input.internal === "record"))) {
       return { kind: "held", target: placed.target, verdict, queued: 0 };

@@ -363,7 +363,7 @@ export const details = {
       continues: "Continues",
       continuedIn: "Continued in",
       // Over the composer of a lane that waits for the owner's next message, then one of the two closing times.
-      answerDone: "The answer is finished. You can keep writing here.",
+      answerDone: "This lane finished its work. You can keep writing here.",
       closesAt: (time: string) => `This lane closes around ${time}.`,
       closesSoon: "This lane closes soon.",
       // Why a closed lane was not continued, and what to do next.

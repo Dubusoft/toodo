@@ -84,6 +84,7 @@ test("status lists every lane that is not closed with its status, task and machi
   await f.registry.write(lane("alpha", { model: "m/one", lastProgressPost: "Write the tests" }));
   await f.registry.write(lane("beta", { status: "paused", task: 12, machine: "macbook" }));
   await f.registry.write(lane("delta", { status: "done-claimed", task: 13 }));
+  await f.registry.write(lane("echo", { status: "done-claimed", task: 14, claim: { at: new Date(f.deps.clock.now() - 10 * 60_000).toISOString(), evidence: "e", settled: true } }));
   await f.registry.write(lane("gamma", { closedAt: OPENED }));
   const s = await collectStatus(f.deps);
   expect(s.lanes).toEqual([{ key: "alpha", model: "m/one", ageMin: 90, progress: "Write the tests", machine: "local" }]);
@@ -91,6 +92,7 @@ test("status lists every lane that is not closed with its status, task and machi
   expect(text).toContain("\nlanes:\n  alpha working machine=local age=90m\n");
   expect(text).toContain("\n  beta paused task=#12 machine=macbook age=90m\n");
   expect(text).toContain("\n  delta done-claimed task=#13 machine=local age=90m\n");
+  expect(text).toMatch(/\n {2}echo waiting-for-owner task=#14 machine=local age=90m closes=.* \(in 20m\)\n/);
   expect(text).not.toContain("gamma");
 });
 

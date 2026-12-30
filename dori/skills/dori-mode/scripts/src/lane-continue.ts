@@ -16,6 +16,7 @@ import { continuedSession, type InternalLaunch } from "./launch.ts";
 import { admitLaunch, createLaunchWorktree, defaultWorktreeBase, type PlacedLaunch, placeLaunch, removeLaunchWorktree } from "./launch-service.ts";
 import { closingNow } from "./owner-withdrawal.ts";
 import { LOCAL_MACHINE, verdictLine } from "./placement.ts";
+import { ownerAgainRules } from "./launch-footer.ts";
 import { type Lane, statusOf } from "./registry.ts";
 import { doneRepos, doneSyntaxErrors, parseSignal, splitDone } from "./signals.ts";
 import { tryStateLock, withStateLockSync } from "./state-lock.ts";
@@ -295,12 +296,7 @@ const continueBrief = ({ closed, key, repo, branch, base, messages, digest, inst
     "",
     "## When the owner writes again",
     "- After your done claim the lane stays open for a while, and the owner may write again at any time. Answer in this conversation as before, write report.md anew for that answer, and claim done again, also when nothing had to change.",
-    ...(repo && base
-      ? [
-        `- Other pull requests may have merged by then. Each time the owner writes, run \`git fetch\` first and read the files you speak of or edit at ${base}; never answer about the current code from memory.`,
-        `- While your pull request is open, a further change goes to it. Once it has merged, a new change starts over from the latest ${base}: make the branch ${branch} again there (\`git switch -C ${branch} ${base}\`), push it with --force-with-lease and open a new pull request that holds only that change. The rule against a second pull request does not cover this one.`,
-      ]
-      : ["- What you read before may have changed by then: read it again before you answer from it."]),
+    ...ownerAgainRules(repo && base ? { branch, base } : undefined),
     "",
   ].join("\n");
 };
@@ -521,13 +517,13 @@ export const laneLinks = (stateDir: string, lane: Pick<Lane, "key" | "continues"
 };
 
 /**
- * `conversation` of continuing lane `lane` with what its session does not hold: the owner's texts its brief carried, which
- * are a file it read there, and the results posted to it (conversation-posts.ts). Each shows as a message of the
- * owner's or the lane's at its time, when the window or page spans that time.
+ * `conversation` of lane `lane` with what its session does not hold: the owner's texts the brief of one that continues
+ * a closed lane carried, which are a file it read there, and the results posted to it (conversation-posts.ts). Each
+ * shows as a message of the owner's or the lane's at its time, when the window or page spans that time.
  */
 export const withRecordedTexts = (stateDir: string, lane: Pick<Lane, "key" | "continues">, conversation: LaneConversation, page = false): LaneConversation => {
-  if (lane.continues === undefined) return conversation;
-  const briefed = readContinuation(stateDir, lane.continues)?.texts.filter((t) => t.state === "briefed") ?? [];
+  const briefed = lane.continues === undefined ? []
+    : readContinuation(stateDir, lane.continues)?.texts.filter((t) => t.state === "briefed") ?? [];
   const texts = [
     ...briefed.map(({ clientId, text, at }) => ({ kind: "user" as const, name: `owner\0${clientId}`, text, at })),
     ...conversationPosts(stateDir, lane.key).map(({ fact, text, at }) => ({ kind: "assistant" as const, name: `post\0${fact}`, text, at })),

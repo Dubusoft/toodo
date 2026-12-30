@@ -49,6 +49,6 @@ const resumeTaskLanes = async (deps: FlowDeps, lanes: readonly Lane[]): Promise<
 };
 
 export const moveTaskLanes = async (deps: FlowDeps, { op, task }: TaskLanesRequest): Promise<TaskLanesReply> => {
-  const lanes = (await deps.registry.open()).filter((lane) => lane.task === task && statusOf(lane) !== "closed");
+  const lanes = (await deps.registry.open()).filter((lane) => lane.task === task && statusOf(lane) !== "closed" && !lane.finished);
   return op === "pause" ? pauseTaskLanes(deps, lanes) : resumeTaskLanes(deps, lanes);
 };

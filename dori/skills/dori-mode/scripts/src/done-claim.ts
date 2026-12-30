@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { GitHubAuthError, type GitHubApi, type GitHubPull, type GitHubResult } from "./github-types.ts";
 import { githubTargets } from "./github-events.ts";
 import {
-  type Claim, type ClaimedPull, claimVersion, type Lane, ownerWithdrew, statusOf, withStatus, type Objection,
+  type Claim, type ClaimedPull, claimVersion, type Lane, ownerWithdrew, statusOf, staysForOwner, withStatus, type Objection,
 } from "./registry.ts";
 import { parseSignal, splitDone } from "./signals.ts";
 import { iso } from "./run.ts";
@@ -98,18 +98,20 @@ export const claimDone = async (
   const options = { now: deps.clock.now, checkCurrent: () => deps.registry.read(lane.key),
     emit: deps.fileNote ?? ((_id: string, line: string) => console.error(line)) };
   const active = await deps.registry.read(lane.key);
+  // Its task is finished, so the claim records no result for it and none is asked for.
+  if (active?.finished) lane = { ...lane, resultBrief: undefined };
   if ((lane.fileRun && !active?.fileRun) || (active?.fileRun && active.closedAt)) throw stale();
   if (active?.fileRun) {
-    lane = active;
+    lane = active.finished ? { ...active, resultBrief: undefined } : active;
     checkLaneReportText(lane.key, "", evidence);
     if (!fileReceipt) {
       const snapshot = await deps.ops.files(active);
-      if (active.resultBrief && (!snapshot || (snapshot.run.id === active.fileRun.id && !snapshot.tree.files.length))) {
+      if (lane.resultBrief && (!snapshot || (snapshot.run.id === active.fileRun.id && !snapshot.tree.files.length))) {
         return refuse(snapshotRefusal(active)!);
       }
       if (!snapshot) throw new LaneFileError("LANE_REPORT_FILES_MISSING", lane.key, "this managed lane's done report has no file snapshot; claim done again through its runner");
       validateLaneOutput(lane.key, snapshot, active.fileRun);
-      const refused = snapshotRefusal(active, snapshot);
+      const refused = snapshotRefusal(lane, snapshot);
       if (refused) return refuse(refused);
       fileReceipt = await installLaneReports(deps.config.stateDir, lane.key, snapshot, options);
     }
@@ -128,7 +130,7 @@ export const claimDone = async (
   const result = fileReceipt && lane.resultBrief && installedResult(deps.config.stateDir, lane, lane.resultBrief);
   if (result?.problems.length) return refuse(resultRefusal(lane, result.problems));
   if (recorded?.claim && (status === "done-claimed" || status === "verified-done") && recorded.claim.evidence === evidence
-    && recorded.claim.resultSha === result?.sha) {
+    && (recorded.finished || recorded.claim.resultSha === result?.sha)) {
     if (status === "done-claimed") await announceClaim(deps, recorded, recorded.claim);
     return `LANE_DONE_ALREADY_CLAIMED ${lane.key} ${recorded.claim.at} ${eventText(evidence)}`;
   }
@@ -199,7 +201,7 @@ const announceClaim = async (
     ? `as soon as its Done signals read back live when the supervisor settles this claim itself, or as soon as, with no PR, every Done signal reads back live and none is a pr signal, or its report.md or not-adopted.md is confirmed, else ${deps.tunables.closeAfterMin} minutes after the lead receives it,`
     : "as soon as its Done signals read back live";
   // The lane stays open for the owner's next message (continuation-end.ts heldUntil); its PR is merged all the same.
-  const closes = lane.continues === undefined
+  const closes = !staysForOwner(lane)
     ? `this lane closes automatically ${when} unless the lead objects with reasons; a PR the claim recorded is merged by the supervisor first`
     : `this lane stays open for the owner's next message, up to ${deps.tunables.continueHoldMin} minutes after this claim, then closes automatically; a PR the claim recorded is merged by the supervisor meanwhile`;
   await steerLane(deps, lane, "claim", `[system] done claim recorded for ${lane.key}: ${closes}. Stop here and stay idle: do not watch or wait for the merge. An objection arrives here as [system] not done. If you go back to work instead (the scope changed, the claim was premature), send a progress or milestone report saying so: it withdraws this claim, so the lane is not closed on it; claim done again when finished. A message from the user withdraws it too.`, Date.parse(at));

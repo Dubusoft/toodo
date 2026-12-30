@@ -52,9 +52,9 @@ export type LaneMerge = { readonly repo: string; readonly number: number; readon
  * What a close says about its task, as `toodo=<tag>` on the close line: `done` (completed and read back, or the task
  * already reads done and completed, with or without a merge read back), `failed` (not completed), `unmerged` (no merge
  * read back and the task not read done, so not completed), `no-task`, `not-adopted` (concluded not adopted and read
- * back, or it already read done).
+ * back, or it already read done), `handed-over` (told already while the lane was still open: LANE_FINISHED).
  */
-export type TaskFinishTag = "done" | "failed" | "unmerged" | "no-task" | "not-adopted";
+export type TaskFinishTag = "done" | "failed" | "unmerged" | "no-task" | "not-adopted" | "handed-over";
 export type TaskFinish = { readonly tag: TaskFinishTag; readonly lines: readonly string[]; readonly held?: boolean };
 
 export type TaskFinisherDeps = {

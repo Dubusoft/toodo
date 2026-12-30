@@ -4,17 +4,19 @@ import type { Event, Journal, JournalCore, LaneOutcome } from "./supervise-journ
 
 /**
  * Lane finish records: one lane result wakes the lead once. A lane claimed done (LANE_DONE_CLAIMED <key>, or
- * LANE_DONE_VERIFIED <key> when the supervisor settles the claim itself) or finished (LANE_CLOSED <key>, or CI_MERGED
- * ... lane=<key>) opens one record per lane key, which its later finish events join; a rejected claim (LANE_NOT_DONE,
- * or the lead's `dori object-done`) drops the record it opened while no real outcome has joined it.
+ * LANE_DONE_VERIFIED <key> when the supervisor settles the claim itself) or finished (LANE_CLOSED <key>, LANE_FINISHED
+ * <key> for one that stays open for its owner, or CI_MERGED ... lane=<key>) opens one record per lane key, which its
+ * later finish events join; a rejected claim (LANE_NOT_DONE, or the lead's `dori object-done`) drops the record it
+ * opened while no real outcome has joined it.
  *
  * A finish event that joins the record with nothing new for the lead is quiet and wakes no one (supervise-delivery.ts);
  * it rides along with the next delivery. That is a claimed lane's first CI_MERGED, or one at a PR head the record
  * already saw merged: the merge closes the lane at once (done-flow.ts mergeConfirmed). Once an event of the record has
  * woken the lead, a close whose Toodo task the supervisor finished (`toodo=done`, or `toodo=not-adopted` for a lane
- * closed not adopted; task-finish.ts) or that has none (`toodo=no-task`) and the lane's AUTOPILOT_LANE_DONE are quiet
- * too. A claim, a close the lead still has work on, and a merge at another PR head always wake; so do the failure lines
- * (LANE_NOT_DONE, TOODO_TASK_NOT_COMPLETED, AUTOPILOT_LANE_FAILED), which never join a record.
+ * closed not adopted; task-finish.ts), or that has none (`toodo=no-task`) or was told before (`toodo=handed-over`), and
+ * the lane's AUTOPILOT_LANE_DONE are quiet too. A claim, a close the lead still has work on, and a merge at another PR
+ * head always wake; so do the failure lines (LANE_NOT_DONE, TOODO_TASK_NOT_COMPLETED, AUTOPILOT_LANE_FAILED), which
+ * never join a record.
  */
 
 /** A record is kept this long after its last event, so a late outcome event of the same lane still joins it. */
@@ -26,8 +28,8 @@ const isClaim = (line: string): boolean => line.startsWith("LANE_DONE_CLAIMED ")
 const REJECTED = "LANE_NOT_DONE ";
 const MERGED = "CI_MERGED ";
 const AUTOPILOT_DONE = "AUTOPILOT_LANE_DONE ";
-/** A close after which nothing is left for the lead: the supervisor finished the lane's Toodo task, or it has none. */
-const FINISHED_CLOSE = /^LANE_CLOSED \S+ closed\b.* toodo=(?:done|not-adopted|no-task)(?= |$)/;
+/** An end after which nothing is left for the lead: the supervisor finished the lane's Toodo task, or it has none. */
+const FINISHED_CLOSE = /^LANE_(?:CLOSED|FINISHED) \S+ (?:closed|finished)\b.* toodo=(?:done|not-adopted|no-task|handed-over)(?= |$)/;
 
 /** The PR head a `CI_MERGED ... head=<sha> ...` line names. */
 const mergedHead = (line: string): string | undefined => (line.startsWith(MERGED) ? / head=(\S+)/.exec(line)?.[1] : undefined);
@@ -36,11 +38,11 @@ const keyOf = (lane: string | undefined): string | undefined => (lane && LANE_KE
 
 /**
  * The lane a record-opening event names: a done claim `LANE_DONE_CLAIMED <key> ...` (or `LANE_DONE_VERIFIED <key>
- * ...`), or a finished lane `LANE_CLOSED <key> ...` / `CI_MERGED ... lane=<key> ...`. A machine lane's
- * LANE_AUTO_CLAIMED names none.
+ * ...`), or a finished lane `LANE_CLOSED <key> ...` / `LANE_FINISHED <key> ...` / `CI_MERGED ... lane=<key> ...`. A
+ * machine lane's LANE_AUTO_CLAIMED names none.
  */
 const outcomeLane = (line: string): string | undefined =>
-  keyOf(line.startsWith("LANE_CLOSED ") || isClaim(line) ? line.split(" ")[1] : line.startsWith(MERGED) ? / lane=(\S+)/.exec(line)?.[1] : undefined);
+  keyOf(line.startsWith("LANE_CLOSED ") || line.startsWith("LANE_FINISHED ") || isClaim(line) ? line.split(" ")[1] : line.startsWith(MERGED) ? / lane=(\S+)/.exec(line)?.[1] : undefined);
 
 /**
  * The lane an autopilot lane's done outcome names (`AUTOPILOT_LANE_DONE #<task> lane=<key> ...`): it joins a record,

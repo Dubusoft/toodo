@@ -5,6 +5,7 @@ import { oracleCheck } from "./autopilot-oracle.ts";
 import { isRecord } from "./guards.ts";
 import { LAUNCH_ACTION, OPEN_STATES, type Operation, type OperationStore, REARM_ACTION, settleOperation } from "./operations.ts";
 import { redactSecrets } from "./redact.ts";
+import type { Lane } from "./registry.ts";
 import type { Wait } from "./waits.ts";
 import { QUOTA_PROVIDER_IDS } from "./quota-providers.ts";
 
@@ -331,6 +332,12 @@ export const reservedTaskOf = (rows: readonly Operation[], laneKey: string): num
   const id = op ? Number(op.lane.slice("toodo:".length)) : NaN;
   return Number.isSafeInteger(id) && id > 0 ? id : undefined;
 };
+
+/**
+ * The keys of `lanes` that still run for their task. One whose task's result is handed over only stays open for its
+ * owner: its task may run again meanwhile, and counts as any task whose lane ended.
+ */
+export const laneRuns = (lanes: readonly Lane[]): Set<string> => new Set(lanes.filter((l) => !l.finished).map((l) => l.key));
 
 /** A row still running: open (planned/attempted), or verified with its laneKey an open registry lane. */
 const rowLive = (op: Operation, openLanes: ReadonlySet<string>): boolean => {

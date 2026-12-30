@@ -61,6 +61,13 @@ test("a lane whose machine is away is not paused, and one lost after its goal pa
   expect(await ask("pause")).toMatchObject({ reply: { outcome: "done" }, statuses: { "ap-12-1": "paused" } });
 });
 
+test("a lane that only stays open for its owner after the task's result was handed over neither stops nor is paused with the task's next lane", async () => {
+  const before: Lane = { ...lane, status: "done-claimed", finished: { at: new Date(T0).toISOString(), claim: "c" } };
+  expect(await ask("pause", [before, { ...lane, key: "ap-12-2", pane: "hc:t8" }])).toMatchObject({
+    reply: { outcome: "done" }, statuses: { "ap-12-1": "done-claimed", "ap-12-2": "paused" },
+  });
+});
+
 test("a lane that claimed done is not paused, and one still starting is tried again", async () => {
   expect(await ask("pause", [{ ...lane, status: "done-claimed" }])).toMatchObject({ reply: { outcome: "finished", laneKey: "ap-12-1" }, statuses: { "ap-12-1": "done-claimed" } });
   expect((await ask("pause", [{ ...lane, status: "paused", launchReservation: "r" }])).reply).toMatchObject({ outcome: "failed", cause: "unconfirmed" });

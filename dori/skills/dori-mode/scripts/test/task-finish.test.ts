@@ -214,13 +214,17 @@ for (const verdict of ["PASS", "FAIL"]) {
   });
 }
 
+/** `lane` as a crash leaves it between finishing its task and marking that done. */
+const unmarked = (lane: Lane): Lane => ({ ...lane, finished: undefined, claim: { ...lane.claim!, settled: undefined } });
+
 test("unverified IDs override report citations and retries never duplicate checks or decisions", async () => {
   const task = inProgress([manual(1), manual(2)]);
   const subject = resultLane(task, { ...structured, criteria: [structured.criteria[0], { id: 2, unverified: "No phone" }] },
     { "report.md": "- criterion 2 holds: passed" });
   const { lines, calls, lane: closed, finishing } = await settleNoPr(task, undefined, undefined, subject);
   expect(lines.join()).toContain("#2 unverified");
-  expect((await finishClosedTask(finishing(T0), closed!))?.lines.join()).toContain("#2 unverified");
+  await at(T0).registry.write(unmarked(closed!));
+  expect((await watchTick(finishing(T0))).join()).toContain("#2 unverified");
   expect(calls.filter((c) => c.name !== "get_task").map((c) => c.name)).toEqual(["add_progress_note", "check_criterion"]);
   expect(task.status).toBe("in_progress");
   expect(task.criteria[1]).toEqual(manual(2));
@@ -234,7 +238,8 @@ test("a server with keyed decisions gets who decided apart from the text, once p
   const subject = resultLane(task, { ...structured, decisions, criteria: [structured.criteria[0], { id: 2, unverified: "No phone" }] },
     { "report.md": "# Report" });
   const { calls, lane: closed, finishing } = await settleNoPr(task, undefined, undefined, subject, undefined, { keyed: true, dropped: ["add_progress_note"] });
-  await finishClosedTask(finishing(T0), closed!);
+  await at(T0).registry.write(unmarked(closed!));
+  await watchTick(finishing(T0));
   const run = `lane:demo-lane:${subject.fileRun!.id}`;
   expect(calls.filter((c) => c.name === "add_progress_note").map((c) => c.args.effect_key)).toEqual([`${run}:0`, `${run}:0`, `${run}:1`, `${run}:0`, `${run}:1`]);
   expect(task.notes.slice(1)).toEqual([
@@ -330,7 +335,7 @@ test("an adopted task lane admits its claim without files but leaves completion 
   });
   expect(adopted.fileRun).toBeUndefined();
   const { lines, calls } = await closeMerged(adopted, task);
-  expect(lines.join()).toContain("LANE_CLOSED");
+  expect(lines.join()).toContain("LANE_FINISHED");
   expect(lines.join()).toContain("TOODO_TASK_NOT_COMPLETED");
   expect(lines.join()).toContain("result.json: missing");
   expect(task.status).toBe("in_progress");
@@ -380,7 +385,7 @@ test("a task-linked lane closing after its merge has its task completed and read
   const task = inProgress([manual(1), manual(2, true)]);
   const { lines, calls, shown } = await closeMerged(lane, task);
 
-  expect(lines[0]).toBe(`LANE_CLOSED demo-lane closed seen-claim toodo=done ${PR}`);
+  expect(lines[0]).toBe(`LANE_FINISHED demo-lane finished seen-claim toodo=done ${PR}`);
   expect(eventClass(lines[0] ?? "")).toBe("lead-digest");
   expect(lines[1]).toBe(`TOODO_TASK_COMPLETED demo-lane #951 ${PR} merge=${SHA}`);
   expect(eventClass(lines[1] ?? "")).toBe("lead-digest");
@@ -452,7 +457,7 @@ test("a task toodo refuses to complete wakes the lead with the reason, and the m
   // A URL criterion toodo has not seen met: complete_task is refused.
   const task = inProgress([{ id: 1, text: "deployed", kind: "url", state: "pending", evidence: null }]);
   const { lines, shown } = await closeMerged(lane, task);
-  expect(lines[0]).toBe(`LANE_CLOSED demo-lane closed seen-claim toodo=failed ${PR}`);
+  expect(lines[0]).toBe(`LANE_FINISHED demo-lane finished seen-claim toodo=failed ${PR}`);
   expect(eventClass(lines[0] ?? "")).toBe("lead-urgent");
   expect(lines[1]).toStartWith("TOODO_TASK_NOT_COMPLETED demo-lane #951 toodo: toodo-server refused complete_task: Rejected: criteriaUnmet;");
   expect(eventClass(lines[1] ?? "")).toBe("lead-urgent");
@@ -465,24 +470,26 @@ test("a task toodo refuses to complete wakes the lead with the reason, and the m
 test("a merged lane whose task the lead already completed with other refs says toodo=done, warns no one, and still shows the merge", async () => {
   const task: Task = { ...inProgress([manual(1, true)]), status: "done", resolution: "completed", refs: ["https://github.com/acme/app/pull/2"] };
   const { lines, calls, shown } = await closeMerged(lane, task);
-  expect(lines).toEqual([`LANE_CLOSED demo-lane closed seen-claim toodo=done ${PR}`, `MERGE_FACT demo-lane ${PR} merge=${SHA}`]);
+  expect(lines).toEqual([`LANE_FINISHED demo-lane finished seen-claim toodo=done ${PR}`, `MERGE_FACT demo-lane ${PR} merge=${SHA}`]);
   expect(calls.map((c) => c.name)).toEqual(["get_task"]);
   expect(task.refs).toEqual(["https://github.com/acme/app/pull/2"]);
   expect(shown).toEqual(["demo-lane merged"]);
 });
 
 test("a lane whose PR does not read back merged with a merge SHA wakes the lead and its task is left alone", async () => {
-  // The Done check and the cleanup read the PR merged while the lane is open; once its pane is closed, the finish read
-  // gets the PR back MERGED with no merge commit.
+  // The Done check reads the PR merged, then its checks are read; the finish read after them gets it back MERGED with
+  // no merge commit.
+  let judged = false;
   const github = (base: GitHubApi): GitHubApi => fakeGitHubApi({
     ...base,
     pull: async (repo, number, opts) => {
       const r = await base.pull(repo, number, opts);
-      return r.ok && world.ops.some((e) => e.op === "close") ? { ok: true, value: { ...r.value, mergeCommit: null } } : r;
+      judged ||= opts?.checks === true;
+      return r.ok && judged && !opts?.checks ? { ok: true, value: { ...r.value, mergeCommit: null } } : r;
     },
   });
   const { lines, calls } = await closeMerged(lane, inProgress([manual(1)]), { github });
-  expect(lines[0]).toBe(`LANE_CLOSED demo-lane closed seen-claim toodo=unmerged ${PR}`);
+  expect(lines[0]).toBe(`LANE_FINISHED demo-lane finished seen-claim toodo=unmerged ${PR}`);
   expect(eventClass(lines[0] ?? "")).toBe("lead-urgent");
   expect(lines[1]).toStartWith("TOODO_TASK_NOT_COMPLETED demo-lane #951 no merge read back: acme/app#1 reads MERGED with no merge commit;");
   // The task is only read: nothing is written to it.
@@ -775,14 +782,21 @@ const settleNoPr = async (task: Task, conclusion?: string, report?: string, manu
   return { announced, lines, calls: toodo.calls, shown, lane: await at(T0).registry.read(subject.key), finishing };
 };
 
+/** Lane `key` once the time it stays open for its owner is over: it closes with one digest line and writes no task. */
+const afterHold = async (finishing: (time: number) => Parameters<typeof watchTick>[0], key: string): Promise<Lane | null> => {
+  expect(await watchTick(finishing(T0 + 30 * MIN - 1))).toEqual([]);
+  expect(await watchTick(finishing(T0 + 30 * MIN))).toEqual([`LANE_CLOSED ${key} closed seen-claim toodo=handed-over`]);
+  return at(T0).registry.read(key);
+};
+
 test("an autopilot lane that concludes not adopted with no PR closes without an objection and its task is concluded not_adopted", async () => {
   const task = inProgress([manual(1)]);
-  const { announced, lines, shown, lane: closed } = await settleNoPr(task, "# Not adopted\nHigh findings: 0.\n");
+  const { announced, lines, shown, lane: open, finishing } = await settleNoPr(task, "# Not adopted\nHigh findings: 0.\n");
   expect(announced[0]).toEndWith("| verified: pr=none sig=not-adopted");
   expect(lines.filter((l) => l.startsWith("LANE_NOT_DONE ") || l.startsWith("AUTOPILOT_LANE_FAILED ") || l.startsWith("TOODO_TASK_NOT_COMPLETED "))).toEqual([]);
   const conclusion = laneNotAdoptedFile(at(T0).config.stateDir, "ap-951-1");
   expect(lines).toEqual([
-    "LANE_CLOSED ap-951-1 closed seen-claim toodo=not-adopted",
+    "LANE_FINISHED ap-951-1 finished seen-claim toodo=not-adopted",
     `TOODO_TASK_NOT_ADOPTED ap-951-1 #951 conclusion=${conclusion}`,
     "AUTOPILOT_LANE_DONE #951 lane=ap-951-1 attempt=1 toodo=not-adopted: toodo task #951 concluded not adopted and read back by the supervisor",
   ]);
@@ -793,7 +807,8 @@ test("an autopilot lane that concludes not adopted with no PR closes without an 
   expect(task.notes.map((n) => n.kind)).toEqual(["conclusion"]);
   // The lane's conclusion, then the outcome as the owner reads it.
   expect(task.notes[0]?.body).toBe(`# Not adopted\nHigh findings: 0.\n\n${renderOwnerPost(outcomeOf("not-adopted"), "Korean")}`);
-  expect(closed?.closedAt).toBeDefined();
+  expect(open?.closedAt).toBeUndefined();
+  const closed = await afterHold(finishing, "ap-951-1");
   expect(closed?.receipt).toMatchObject({ notAdopted: { conclusion } });
   expect(shown).toEqual(["ap-951-1 not-adopted"]);
   expect(attemptData()).toMatchObject({ outcome: "done", toodo: "not-adopted" });
@@ -801,11 +816,11 @@ test("an autopilot lane that concludes not adopted with no PR closes without an 
 
 test("an autopilot lane that finished its work with no PR closes on its report and its task is completed, not concluded not_adopted", async () => {
   const task = inProgress([manual(1), manual(2)]);
-  const { announced, lines, shown, lane: closed } = await settleNoPr(task, undefined, "# Report\n1. criterion 1 holds: done, see the notes.\n2. **Criterion 2 holds**: done.\n");
+  const { announced, lines, shown, finishing } = await settleNoPr(task, undefined, "# Report\n1. criterion 1 holds: done, see the notes.\n2. **Criterion 2 holds**: done.\n");
   expect(announced[0]).toEndWith("| verified: pr=none sig=reported");
   const report = laneReportFile(at(T0).config.stateDir, "ap-951-1");
   expect(lines).toEqual([
-    "LANE_CLOSED ap-951-1 closed seen-claim toodo=done",
+    "LANE_FINISHED ap-951-1 finished seen-claim toodo=done",
     `TOODO_TASK_COMPLETED ap-951-1 #951 report=${report}`,
     "AUTOPILOT_LANE_DONE #951 lane=ap-951-1 attempt=1 toodo=done: toodo task #951 completed and read back by the supervisor",
   ]);
@@ -816,7 +831,7 @@ test("an autopilot lane that finished its work with no PR closes on its report a
     ["met", "1. criterion 1 holds: done, see the notes."], ["met", "2. **Criterion 2 holds**: done."],
   ]);
   expect(task.notes.map((n) => n.kind)).toEqual([]);
-  expect(closed?.receipt).toMatchObject({ reported: { report } });
+  expect((await afterHold(finishing, "ap-951-1"))?.receipt).toMatchObject({ reported: { report } });
   expect(shown).toEqual(["ap-951-1 report"]);
   expect(attemptData()).toMatchObject({ outcome: "done", toodo: "done" });
 });
@@ -837,10 +852,10 @@ test("a repo-less lane whose file Done signal holds is completed on its report o
   const report = laneReportFile(at(T0).config.stateDir, "ap-951-1");
   const task = inProgress([manual(1)]);
   const subject: Lane = { ...apLane, task: 951, done: `file ${JSON.stringify(report)}` };
-  const { announced, lines, lane: closed } = await settleNoPr(task, undefined, "# Report\n1. criterion 1 holds: done.\n", subject);
+  const { announced, lines, lane: open } = await settleNoPr(task, undefined, "# Report\n1. criterion 1 holds: done.\n", subject);
   expect(announced[0]).toEndWith("| verified: pr=none sig=ok");
-  expect(closed?.closedAt).toBe(new Date(T0).toISOString());
-  expect(lines[0]).toBe("LANE_CLOSED ap-951-1 closed seen-claim toodo=done");
+  expect(open?.finished?.at).toBe(new Date(T0).toISOString());
+  expect(lines[0]).toBe("LANE_FINISHED ap-951-1 finished seen-claim toodo=done");
   expect(task.status).toBe("done");
   expect(task.criteria.map((c) => c.state)).toEqual(["met"]);
 });
@@ -848,14 +863,14 @@ test("a repo-less lane whose file Done signal holds is completed on its report o
 test("a lane that installed both not-adopted.md and report.md is concluded not_adopted", async () => {
   const task = inProgress([manual(1)]);
   const { lines } = await settleNoPr(task, "nothing to change", "# Report\n");
-  expect(lines[0]).toBe("LANE_CLOSED ap-951-1 closed seen-claim toodo=not-adopted");
+  expect(lines[0]).toBe("LANE_FINISHED ap-951-1 finished seen-claim toodo=not-adopted");
   expect(task.resolution).toBe("not_adopted");
 });
 
 test("a not-adopted lane whose task the lead already finished closes with toodo=done and writes nothing", async () => {
   const task: Task = { ...inProgress([manual(1, true)]), status: "done", resolution: "completed" };
   const { lines, calls } = await settleNoPr(task, "nothing to change");
-  expect(lines[0]).toBe("LANE_CLOSED ap-951-1 closed seen-claim toodo=done");
+  expect(lines[0]).toBe("LANE_FINISHED ap-951-1 finished seen-claim toodo=done");
   expect(lines.some((l) => l.startsWith("AUTOPILOT_LANE_FAILED ") || l.startsWith("LANE_NOT_DONE "))).toBe(false);
   expect(calls.map((c) => c.name)).toEqual(["get_task"]);
   expect(task.notes).toEqual([]);
@@ -875,19 +890,19 @@ const taskLane: Lane = { ...lane, key: "man-951-1", done: "pr acme/app task/951"
 
 test("a manual task lane that finished with no PR and a report.md is accepted and its task is completed on that report", async () => {
   const task = inProgress([manual(1)]);
-  const { announced, lines, lane: closed } = await settleNoPr(task, undefined, "# Report\n1. criterion 1 holds: done.\n", taskLane);
+  const { announced, lines, finishing } = await settleNoPr(task, undefined, "# Report\n1. criterion 1 holds: done.\n", taskLane);
   expect(announced[0]).toEndWith("| verified: pr=none sig=reported");
   expect(lines.some((l) => l.startsWith("LANE_NOT_DONE "))).toBe(false);
-  expect(lines[0]).toBe("LANE_CLOSED man-951-1 closed seen-claim toodo=done");
+  expect(lines[0]).toBe("LANE_FINISHED man-951-1 finished seen-claim toodo=done");
   expect(task.status).toBe("done");
   expect(task.resolution).toBe("completed");
-  expect(closed?.receipt).toMatchObject({ reported: { report: laneReportFile(at(T0).config.stateDir, "man-951-1") } });
+  expect((await afterHold(finishing, "man-951-1"))?.receipt).toMatchObject({ reported: { report: laneReportFile(at(T0).config.stateDir, "man-951-1") } });
 });
 
 test("a manual task lane that concludes with not-adopted.md is accepted and its task is concluded not_adopted", async () => {
   const task = inProgress([manual(1)]);
   const { lines } = await settleNoPr(task, "# Not adopted\nnothing to change\n", undefined, taskLane);
-  expect(lines[0]).toBe("LANE_CLOSED man-951-1 closed seen-claim toodo=not-adopted");
+  expect(lines[0]).toBe("LANE_FINISHED man-951-1 finished seen-claim toodo=not-adopted");
   expect(task.status).toBe("done");
   expect(task.resolution).toBe("not_adopted");
 });

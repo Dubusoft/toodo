@@ -1,7 +1,10 @@
-/** Finishing a closed lane (done-flow.ts): its close handoff, follow-up suggestions, merges, and task follow-up. */
+/**
+ * Finishing a lane (done-flow.ts): its close handoff, follow-up suggestions, merges, and task follow-up. A lane that
+ * stays open for its owner has its task finished before it closes (finishOpenLane).
+ */
 import { existsSync } from "node:fs";
 
-import { type Claim, claimVersion, type Lane, ownerWithdrew, statusOf } from "./registry.ts";
+import { type Claim, claimVersion, handedOver, type Lane, ownerWithdrew, statusOf } from "./registry.ts";
 import { type Operation, settleOperation } from "./operations.ts";
 import { tryStateLock } from "./state-lock.ts";
 import { doneRepos } from "./signals.ts";
@@ -17,7 +20,11 @@ import { postsInConversation } from "./conversation-posts.ts";
 import type { FlowDeps, Emit } from "./done-flow.ts";
 import type { EventMeta } from "./supervise-journal.ts";
 import { machineClose } from "./done-claim.ts";
-import { cwdWorktree, closeId, closePlan, pendingTaskFinish, closeLockPath, taskLane, receiptPath, autopilotOutcome, pushOutcomes, laneMeta } from "./done-close.ts";
+import {
+  cwdWorktree, closedEvent, closeId, closePlan, pendingTaskFinish, closeLockPath, taskLane, receiptPath, autopilotOutcome, type NoPrClose, pushOutcomes, laneMeta,
+} from "./done-close.ts";
+import type { OperationStore } from "./operations.ts";
+import { iso } from "./run.ts";
 import { viewPull } from "./done-watch.ts";
 import { endContinuation } from "./continuation-end.ts";
 
@@ -35,12 +42,12 @@ export const showStalledClaim = async (deps: FlowDeps, push: Emit, lane: Lane, c
 /**
  * Hands the lead the follow-up work closed lane `lane` suggested (lane-toodo.ts laneFollowUps), once per claim: the
  * owner decides whether each becomes a task, and only the lead can ask. A lane whose claim was withdrawn suggests it
- * again.
+ * again; one whose task's result was handed over suggested it then.
  */
 export const pushFollowUps = async (
   deps: Pick<FlowDeps, "config">, push: (line: string, id: string, meta: EventMeta) => Promise<unknown>, lane: Lane, finish: TaskFinish | undefined,
 ): Promise<void> => {
-  if (finish?.held) return;
+  if (finish?.held || lane.finished) return;
   const { stateDir, ownerLanguage, ownerBannedTerms } = deps.config;
   const followUps = laneFollowUps(stateDir, lane.key, ownerLanguage, { shas: (lane.claim?.pulls ?? []).map((p) => p.sha), bannedTerms: ownerBannedTerms });
   if (!followUps.length) return;
@@ -55,16 +62,71 @@ export const pushClaimClose = async (
   // A close whose claim announcement already reached the lead, or whose claim the supervisor verified, is marked
   // seen-claim. It wakes the lead unless the supervisor finished the lane's task itself or it has none (`seen-claim
   // toodo=done` / `toodo=no-task`, digest).
-  const event = lane.claim?.event;
-  const seen = lane.claim?.verified || (event !== undefined && (!deps.leadDelivered || deps.leadDelivered(event)));
-  const marked = seen ? line.replace(/^(LANE_CLOSED \S+ closed)(?= |$)/, "$1 seen-claim") : line;
-  const closed = finish ? marked.replace(/^(LANE_CLOSED \S+ closed(?: seen-claim)?)(?= |$)/, `$1 toodo=${finish.tag}`) : marked;
+  const closed = markedEnd(deps, lane, line, finish);
   if (!(await endContinuation(deps, lane, push))) {
-    await push(machineClose(lane) ? `LANE_AUTO_CLOSED ${closed.slice("LANE_CLOSED ".length)}` : closed, finish ? `lane-closed:${lane.key}` : undefined, laneMeta(lane));
+    // The lead heard of a machine-closed lane whose task's result was handed over then.
+    const auto = machineClose(lane) && !lane.finished;
+    await push(auto ? `LANE_AUTO_CLOSED ${closed.slice("LANE_CLOSED ".length)}` : closed, finish ? `lane-closed:${lane.key}` : undefined, laneMeta(lane));
   }
+  await pushResult(deps, push, lane, finish, outcomes);
+};
+
+/**
+ * `line` (LANE_CLOSED or LANE_FINISHED) with whether the lead knows of the claim, and how the task's follow-up went.
+ */
+const markedEnd = (deps: FlowDeps, lane: Lane, line: string, finish: TaskFinish | undefined): string => {
+  const event = lane.claim?.event;
+  const seen = lane.finished !== undefined || lane.claim?.verified || (event !== undefined && (!deps.leadDelivered || deps.leadDelivered(event)));
+  const marks = [...(seen ? ["seen-claim"] : []), ...(finish ? [`toodo=${finish.tag}`] : [])];
+  return line.replace(/^LANE_\S+ \S+ (?:closed|finished)(?= |$)/, (head) => [head, ...marks].join(" "));
+};
+
+/**
+ * What the end of `lane` tells beside its own line: its task's follow-up, the work it suggested, its attempt's outcome.
+ */
+const pushResult = async (deps: FlowDeps, push: Emit, lane: Lane, finish: TaskFinish | undefined, outcomes: readonly string[]): Promise<void> => {
   for (const extra of finish?.lines ?? []) await push(extra, resultNotPostedId(lane, extra), laneMeta(lane));
   await pushFollowUps(deps, push, lane, finish);
   await pushOutcomes(push, lane, outcomes);
+};
+
+/**
+ * The outcome lines of `lane`'s launch attempt, settled done now or before; none once its task's result was handed
+ * over.
+ */
+const doneOutcomes = (deps: FlowDeps, store: OperationStore, lane: Lane, cancelled?: null): string[] => {
+  if (lane.finished) return [];
+  const ready = autopilotOutcome(deps, store, lane, cancelled);
+  const settled = ready.length ? undefined : settledDoneOutcome(store, lane.key);
+  return settled ? [settled] : ready;
+};
+
+/**
+ * Finishes the task of `lane`, whose claim is ready to close on (`noPr` when it has no PR), while the lane stays open
+ * for its owner's next message: the task's completion, its follow-up suggestions and its attempt's outcome are handed
+ * over as the close would, under LANE_FINISHED, and the lane is marked `finished` so that nothing it does later changes
+ * the task. The close lock keeps a close, and its own follow-up, apart from this. `busy`: a close runs or the claim
+ * moved, so the next pass looks again. `moved-back`: the task was moved back after the claim, and the lane closes on
+ * that. A crash before the mark runs this again: the task and the attempt read done then, and each line keeps its
+ * journal id.
+ */
+export const finishOpenLane = async (
+  deps: FlowDeps, push: Emit, lane: Lane, evidence: string, noPr: NoPrClose | undefined,
+): Promise<"finished" | "busy" | "moved-back"> => {
+  const release = tryStateLock(closeLockPath(deps, lane.key));
+  if (!release) return "busy";
+  try {
+    const open = await deps.registry.read(lane.key);
+    if (!open || statusOf(open) !== "done-claimed" || claimVersion(open.claim) !== claimVersion(lane.claim)) return "busy";
+    const finish = await finishClosedTask(deps, open, noPr);
+    if (finish?.held) return "moved-back";
+    const outcomes = await withOperations(deps, async (store) => doneOutcomes(deps, store, open, null));
+    const line = closedEvent(open.key, `Done: ${evidence}`, []).replace(/^LANE_CLOSED (\S+) closed/, "LANE_FINISHED $1 finished");
+    await push(markedEnd(deps, open, line, finish), `lane-finished:${open.key}`, laneMeta(open));
+    await pushResult(deps, push, open, finish, outcomes.map((outcome) => finishedOutcome(outcome, finish)));
+    await deps.registry.patch(open.key, { finished: { at: iso(deps.clock), claim: claimVersion(open.claim) } });
+    return "finished";
+  } finally { release(); }
 };
 
 /**
@@ -89,11 +151,7 @@ export const finishSupervisorClose = async (
     }
     // A standalone watcher can replay the mechanical close, but it cannot consume the supervisor's task intent.
     if (!deps.finishTask) return;
-    const outcomes = await withOperations(deps, async (store) => {
-      const ready = autopilotOutcome(deps, store, closed);
-      const settled = ready.length ? undefined : settledDoneOutcome(store, lane.key);
-      return settled ? [settled] : ready;
-    });
+    const outcomes = await withOperations(deps, async (store) => doneOutcomes(deps, store, closed));
     const finish = await finishClosedTask(deps, closed);
     await handoff(closed, finish, outcomes.map((line) => finishedOutcome(line, finish)));
     await withOperations(deps, async (store) => settleOperation(store, deps.clock.now(), id, "verified", "lane recorded closed; task follow-up handed over"));
@@ -103,14 +161,15 @@ export const finishSupervisorClose = async (
 const PR_SUBJECT = /^([\w.-]+\/[\w.-]+)#(\d+)(?:@\S+)?$/;
 
 /**
- * The PRs of a closed lane, each read back merged with its merge SHA: the PRs its claim bound and those the supervisor
- * merged or verified merged for it (`merge` / `merge-verify` operations, CI_MERGED / MERGE_VERIFIED). A lane with none,
- * or with one GitHub does not read MERGED with a merge commit, has `why` instead.
+ * The PRs of a lane, each read back merged with its merge SHA: the PRs its claim bound and those the supervisor merged
+ * or verified merged for it (`merge` / `merge-verify` operations, CI_MERGED / MERGE_VERIFIED). Of a lane whose task's
+ * result was handed over, only its claim's: the earlier ones were told with that result. A lane with none, or with one
+ * GitHub does not read MERGED with a merge commit, has `why` instead.
  */
 export const laneMerges = async (deps: FlowDeps, lane: Lane): Promise<LaneMergeRead> => {
   const pulls = new Map<string, { readonly repo: string; readonly number: number }>();
   for (const p of lane.claim?.pulls ?? []) pulls.set(`${p.repo.toLowerCase()}#${p.number}`, { repo: p.repo, number: p.number });
-  const ops = await withOperations(deps, async (store) => store.list({ lane: lane.key }).filter((op) => (op.action === "merge" || op.action === MERGE_VERIFY) && op.state === "verified"));
+  const ops = lane.finished ? [] : await withOperations(deps, async (store) => store.list({ lane: lane.key }).filter((op) => (op.action === "merge" || op.action === MERGE_VERIFY) && op.state === "verified"));
   for (const op of ops) {
     const m = PR_SUBJECT.exec(op.target);
     if (m?.[1] && m[2]) pulls.set(`${m[1].toLowerCase()}#${m[2]}`, { repo: m[1], number: Number(m[2]) });
@@ -138,23 +197,36 @@ const laneReport = (deps: FlowDeps, lane: Lane): LaneMergeRead => {
 };
 
 /**
- * What closed lane `lane` ended with, as its task's finisher reads it: a not-adopted conclusion, its report (a lane closed
- * on its report, or one with no repo to merge), else its merges. `attempt` is its autopilot launch attempt, if any. The
- * lane passed in may predate its close receipt, so the receipt is read again.
+ * What lane `lane` ended with, as its task's finisher reads it: a not-adopted conclusion, its report (a lane closed on
+ * its report, or one with no repo to merge), else its merges. `attempt` is its autopilot launch attempt, if any. A lane
+ * still open passes how its claim closes with no PR (`noPr`). The lane passed in may predate its close receipt, so the
+ * receipt is read again.
  */
-export const closedLaneRead = async (deps: FlowDeps, lane: Lane, attempt: Operation | undefined): Promise<LaneMergeRead> => {
+export const closedLaneRead = async (deps: FlowDeps, lane: Lane, attempt: Operation | undefined, noPr?: NoPrClose): Promise<LaneMergeRead> => {
   const byReport = attempt !== undefined || taskLane(lane);
   const closed = byReport ? ((await deps.registry.read(lane.key)) ?? lane) : undefined;
-  const notAdopted = byReport && closed ? receiptPath(closed, "notAdopted", "conclusion") : undefined;
-  const reported = byReport && closed ? receiptPath(closed, "reported", "report") !== undefined : false;
+  const notAdopted = byReport && closed ? noPr?.notAdopted?.conclusion ?? receiptPath(closed, "notAdopted", "conclusion") : undefined;
+  const reported = byReport && closed ? (noPr?.reported?.report ?? receiptPath(closed, "reported", "report")) !== undefined : false;
   return notAdopted ? { notAdopted } : byReport && (reported || !doneRepos(lane.done).length) ? laneReport(deps, lane) : laneMerges(deps, lane);
 };
 
-/** The supervisor's task follow-up of a lane it closed (deps.finishTask), or undefined when it has none to run. */
-export const finishClosedTask = async (deps: FlowDeps, lane: Lane): Promise<TaskFinish | undefined> => {
+/**
+ * The supervisor's task follow-up (deps.finishTask) of a lane it closed, or of one that stays open for its owner, or
+ * undefined when it has none to run.
+ */
+export const finishClosedTask = async (deps: FlowDeps, lane: Lane, noPr?: NoPrClose): Promise<TaskFinish | undefined> => {
   // A web-manual lane's task is its owner's to complete: the supervisor never finishes it.
   if (!deps.finishTask || lane.webManual) return undefined;
-  // The lane is already closed: a throw here would lose its close line, so any failure is the lead's to finish.
+  if (lane.finished) {
+    // Its task is not written again. A pull request it merged for its owner since is told in its conversation.
+    if (handedOver(lane) || !lane.claim?.pulls?.length) return { tag: "handed-over", lines: [] };
+    try {
+      return { ...await deps.finishTask(lane, undefined, await laneMerges(deps, lane)), tag: "handed-over" };
+    } catch (e) {
+      return { tag: "handed-over", lines: [resultNotPostedLine(lane, errLine(e))] };
+    }
+  }
+  // The lane may be closed already: a throw here would lose its close line, so any failure is the lead's to finish.
   let attempt: Operation | undefined;
   try {
     attempt = await withOperations(deps, async (store) => laneAttempt(store, lane.key));
@@ -182,7 +254,7 @@ export const finishClosedTask = async (deps: FlowDeps, lane: Lane): Promise<Task
     // A lane closed not adopted concludes its task with its conclusion, one closed on its report (or repo-less) finishes it
     // on that report, criterion by criterion (task-finish.ts reportFinish). With no merge (or no report) read back the
     // finisher completes nothing; it only reads whether the task is already done.
-    finish = await deps.finishTask(lane, task, await closedLaneRead(deps, lane, attempt), deps.registry, deps.config.stateDir);
+    finish = await deps.finishTask(lane, task, await closedLaneRead(deps, lane, attempt, noPr), deps.registry, deps.config.stateDir);
   } catch (e) {
     why = e instanceof Error ? e.message : String(e);
     finish = { tag: "failed", lines: [notCompletedLine(lane, task, why)] };

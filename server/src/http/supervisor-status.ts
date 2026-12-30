@@ -163,6 +163,7 @@ const isLane = (value: unknown): boolean =>
   isNullableText(value.model) &&
   Number.isFinite(value.ageMin) &&
   (value.closedAt === undefined || Number.isFinite(value.closedAt)) &&
+  (value.closesAt === undefined || Number.isFinite(value.closesAt)) &&
   isNullableText(value.progress) &&
   isReport(value.report) &&
   isOptionalLink(value.prUrl) &&

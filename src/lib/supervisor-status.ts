@@ -193,6 +193,11 @@ export type SupervisorLane = {
    * its model calls work, and from an older supervisor or runner.
    */
   readonly modelStop?: "login" | "limit" | "other";
+  /**
+   * When (epoch ms) the lane closes, while its work is done and it only stays open for the owner's next message. Absent
+   * on every other lane, and from an older supervisor.
+   */
+  readonly closesAt?: number;
   /** The lane's omo session id: absent until its runner reported it, and from an older supervisor. */
   readonly omoSession?: string;
   /**

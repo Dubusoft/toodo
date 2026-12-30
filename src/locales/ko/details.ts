@@ -332,7 +332,7 @@ export const details: Partial<Messages["details"]> = {
       openLane: (key) => `${key} 열기`,
       continues: "이전 레인:",
       continuedIn: "이어서 일하는 레인:",
-      answerDone: "답변이 끝났습니다. 여기에 이어서 써도 됩니다.",
+      answerDone: "이 레인의 작업이 끝났습니다. 여기에 이어서 써도 됩니다.",
       closesAt: (time) => `이 레인은 ${time}쯤 닫힙니다.`,
       closesSoon: "이 레인은 곧 닫힙니다.",
       notContinued: {

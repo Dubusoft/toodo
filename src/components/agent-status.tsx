@@ -7,7 +7,7 @@ import { DecisionFlag, decisionFill } from "@/components/chat/place-list";
 import { OpenLaneButton, OpenLaneNote } from "@/components/open-lane";
 import { useDoriConnected } from "@/components/dori-config-panel";
 import { ErrorBoundary } from "@/components/error-boundary";
-import { laneRuns, laneStatus, LaneStatusBadge } from "@/components/lane-status";
+import { laneRuns, laneStatus, LaneStatusBadge, laneWaits } from "@/components/lane-status";
 import { LaneView, laneWorkflow, LoneLane } from "@/components/lane-view";
 import { MachineStateIcon, useMachineName } from "@/components/machine-state";
 import { activityLine, laneLine, openLaneLine } from "@/components/machine-tree";
@@ -40,10 +40,11 @@ import { useSupervisorStatus } from "@/web/supervisor-status";
  *   says it is blocked.
  * - `claimed`: it claimed to be done and waits for Dori to verify and close it.
  * - `working`: everything else.
+ * - `waiting`: its work is done, and it stays open for the owner's next message (see `laneWaits`).
  */
-export type LaneStanding = "answer" | "blocked" | "claimed" | "working";
+export type LaneStanding = "answer" | "blocked" | "claimed" | "working" | "waiting";
 
-const standingRank: Record<LaneStanding, number> = { answer: 0, blocked: 1, claimed: 2, working: 3 };
+const standingRank: Record<LaneStanding, number> = { answer: 0, blocked: 1, claimed: 2, working: 3, waiting: 4 };
 
 export type StandingLane = { lane: SupervisorLane; standing: LaneStanding };
 
@@ -55,6 +56,7 @@ function finished(lane: SupervisorLane): boolean {
 function standingOf(lane: SupervisorLane, awaiting: (lane: SupervisorLane) => boolean): LaneStanding {
   const status = laneStatus(lane);
   if (awaiting(lane)) return "answer";
+  if (laneWaits(lane)) return "waiting";
   if (status === "paused" || status === "not-done" || (status === "working" && !laneRuns(lane)) || lane.report?.kind === "blocked") return "blocked";
   if (status === "done-claimed") return "claimed";
   return "working";
@@ -161,7 +163,7 @@ function LaneCard({
       ? activityLine(activity, m)
       : standing === null
         ? finishedLine(lane, m)
-        : openLaneLine(lane, standing === "answer", m);
+        : openLaneLine(lane, standing === "answer", m, locale);
   // A lane opened in a workspace without a task sends no reports: when it was opened tells it from the others there.
   const openedAt = lane.workspace === undefined ? -Infinity : now - lane.ageMin * 60_000;
   const at =

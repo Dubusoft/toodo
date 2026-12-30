@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { onServerHost } from "@/components/machine-state";
+import { formatMessageTime } from "@/lib/timeline";
 import { activityLine, collapsedView, isViewed, laneLine, machineTree, openLaneLine } from "@/components/machine-tree";
 import { parseCollapsedMachines } from "@/lib/collapsed-machines";
 import { messagesFor } from "@/lib/i18n";
@@ -159,6 +160,15 @@ describe("openLaneLine", () => {
       expect(openLaneLine(open("paused"), false, m)).toBe(pick(["It is paused.", "잠시 멈췄습니다."]));
       expect(openLaneLine(open("not-done"), false, m)).toBe(m.app.machines.laneStatusHint["not-done"]);
       expect(openLaneLine(open("done-claimed"), false, m)).toBe(pick(["Completion is being checked.", "완료 확인 중입니다."]));
+    });
+
+    it(`says until when the owner can write to a lane that finished, whatever it reported last, in ${locale}`, () => {
+      const closesAt = Date.now() + 20 * 60_000;
+      const time = formatMessageTime(closesAt / 1000, locale);
+      for (const report of [progress, { kind: "result", text: "Merged.", at: 1, state: { stage: "merged" } }]) {
+        expect(openLaneLine(open("done-claimed", { closesAt, report }), false, m, locale)).toBe(m.app.machines.laneWaitsUntil(time));
+      }
+      expect(openLaneLine(open("done-claimed", { closesAt: Date.now() - 1 }), false, m, locale)).toBe(m.app.machines.laneWaitsSoon);
     });
 
     it(`keeps the report's line of a paused lane whose report is not a progress report, in ${locale}`, () => {

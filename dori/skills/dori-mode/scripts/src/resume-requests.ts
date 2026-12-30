@@ -60,7 +60,8 @@ export const resumeRequestedTasks = async (
 ): Promise<void> => {
   const requested = (await reader.flaggedTasks()).filter((task) => task.resumeRequestedAt !== undefined);
   if (requested.length === 0) return;
-  const open = await deps.registry.open();
+  // One whose task's result is handed over only stays open for its owner: the task runs again in a lane of its own.
+  const open = (await deps.registry.open()).filter((lane) => !lane.finished);
   const openKeys = new Set(open.map((lane) => lane.key));
   for (const task of requested) {
     // A launch reservation reads as paused only to keep recovery off it: its launch is already under way.

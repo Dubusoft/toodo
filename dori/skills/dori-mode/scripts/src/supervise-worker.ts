@@ -15,7 +15,7 @@ import { loadConfig } from "./config.ts";
 import { MachineAdmin } from "./machine-admin.ts";
 import { LaneOpsError } from "./lane-ops.ts";
 import { answerLane } from "./lane-answer.ts";
-import { heldUntil, resultPending } from "./done-flow.ts";
+import { closesAt, heldUntil, resultPending } from "./done-flow.ts";
 import { laneLinks, sendOwnerText, withRecordedTexts } from "./lane-continue.ts";
 import { isLaneDirPath, type LaneLinks } from "../../../../../src/lib/lane-conversation.ts";
 import { errText } from "./line-text.ts";
@@ -95,8 +95,8 @@ const handleLaneRequest = async (message: LaneHostToWorker): Promise<void> => {
         const conversation = withRecordedTexts(stateDir, lane, read, before !== undefined);
         // Read again after the conversation, whose read may have waited until the lane claimed done or was written to.
         const now = await deps.registry.read(laneKey);
-        const until = now ? heldUntil(deps, now) : undefined;
-        const open = links.links && until !== undefined ? { links: { ...links.links, closesAt: Math.floor(until / 1000) } } : links;
+        const until = now ? (now.continues === undefined ? closesAt(deps, now) : heldUntil(deps, now)) : undefined;
+        const open = until !== undefined ? { links: { ...links.links, closesAt: Math.floor(until / 1000) } } : links;
         post({ type, id, reply: { ok: true, conversation, ...open } });
       } catch (e) {
         const error = errText(e);

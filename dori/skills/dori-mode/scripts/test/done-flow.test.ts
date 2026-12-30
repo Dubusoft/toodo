@@ -1314,9 +1314,14 @@ test("a clean PR claim reaches the lead as digest, its open PR waits for the mer
   expect(waiting.objection).toBeUndefined();
   expect(closedVia()).toHaveLength(0);
   pr.state = "MERGED";
-  // No window: the lead never took the line, yet the close follows the merge and is seen.
-  const closed = await watchTick(deps(T0 + 11 * MIN));
-  expect(closed[0]).toStartWith("LANE_CLOSED ap-12-1 closed seen-claim toodo=done");
+  // No window: the lead never took the line, yet the task finishes on the merge and is seen.
+  const finished = await watchTick(deps(T0 + 11 * MIN));
+  expect(finished[0]).toStartWith("LANE_FINISHED ap-12-1 finished seen-claim toodo=done");
+  expect(supervisor.finished).toEqual(["ap-12-1"]);
+  expect(closedVia()).toHaveLength(0);
+  // It stays open for its owner until 30 minutes after the claim.
+  const closed = await watchTick(deps(T0 + 30 * MIN));
+  expect(closed).toEqual([expect.stringMatching(/^LANE_CLOSED ap-12-1 closed seen-claim toodo=handed-over/)]);
   expect(closedVia()).toEqual(["ap-12-1"]);
   expect(supervisor.finished).toEqual(["ap-12-1"]);
   expect(supervisor.shown).toEqual([]);

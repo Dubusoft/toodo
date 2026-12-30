@@ -4,6 +4,7 @@ import type { DoriConfig, GuardThresholds, PlacementConfig } from "./config.ts";
 import { doneRepos } from "./signals.ts";
 import { LaneOpsError, type LaneOps } from "./lane-ops.ts";
 import { type SampleResult, UNSUPPORTED_SHELL } from "./remote-guard.ts";
+import { waitingLanes } from "./launch-admission.ts";
 import { canLaunch, type LaunchVerdict } from "./routing.ts";
 import type { RunnerRow } from "./runner/hub.ts";
 import type { WorkspaceEntry } from "./runner/protocol.ts";
@@ -204,8 +205,17 @@ export type MachineCheck = {
   readonly machine: string; readonly verdict: LaunchVerdict; readonly summary: string; readonly freeSlots?: number;
   /** Admission inputs from the same observation; absent for an unobservable or offline machine. */
   readonly paneCap?: number; readonly paneCount?: number; readonly paneIds?: readonly string[];
+  /** The names of its panes: a lane's pane has its key, also before the lane's record names the pane. */
+  readonly paneNames?: readonly string[];
   /** placement.maxLanes for this machine, for this host its cores when unset; absent: no lane cap. */
   readonly laneCap?: number;
+  /**
+   * The machine's lanes that only wait for their owner's next message, the longest waiting first. Their panes count as
+   * free in `verdict` and `freeSlots` (not in `paneCount`): a launch that needs one closes it first.
+   */
+  readonly waiting?: readonly string[];
+  /** Whether its free memory is below the floor of a launch, which closing a waiting lane raises. */
+  readonly memoryShort?: boolean;
 };
 
 const freeSlots = (panes: number, t: GuardThresholds): { freeSlots?: number } =>
@@ -261,14 +271,18 @@ export const checkMachine = async (ops: LaneOps, config: DoriConfig, machine: st
     return { machine, verdict: { ok: false, reasons: [unobservable(machine, error)] }, summary: "" };
   }
   const s = seen.sample;
+  const paneIds = seen.panes.map((p) => p.pane_id);
+  const paneNames = seen.panes.flatMap((p) => p.label ?? []);
+  const waiting = waitingLanes(config.stateDir, machine, new Set(paneIds));
   const cap = config.placement.maxLanes?.[machine] ?? (machine === LOCAL_MACHINE ? availableParallelism() : undefined);
   const laneCap = cap === undefined ? {} : { laneCap: cap };
   if (machine === LOCAL_MACHINE) {
     const cores = availableParallelism(), limit = cores * LOAD_PER_CORE_MAX;
-    const reasons = [...canLaunch(s, config.guard).reasons, ...(s.load1 > limit ? [`load ${s.load1.toFixed(1)} > ${limit} (${cores} cores x ${LOAD_PER_CORE_MAX})`] : [])];
+    const held = s.panes - waiting.length;
+    const reasons = [...canLaunch({ ...s, panes: held }, config.guard).reasons, ...(s.load1 > limit ? [`load ${s.load1.toFixed(1)} > ${limit} (${cores} cores x ${LOAD_PER_CORE_MAX})`] : [])];
     return {
-      machine, verdict: { ok: reasons.length === 0, reasons }, summary: summaryOf(s.memFreePct, s.diskFreeGb, s.panes), ...freeSlots(s.panes, config.guard),
-      paneCap: config.guard.panesMax, paneCount: s.panes, paneIds: seen.panes.map((p) => p.pane_id), ...laneCap,
+      machine, verdict: { ok: reasons.length === 0, reasons }, summary: summaryOf(s.memFreePct, s.diskFreeGb, s.panes), ...freeSlots(held, config.guard),
+      paneCap: config.guard.panesMax, paneCount: s.panes, paneIds, paneNames, ...laneCap, waiting, memoryShort: s.memFreePct < config.guard.memFreeMinPct,
     };
   }
   const panes = s.panes >= 0 ? seen.panes.length : -1;
@@ -277,9 +291,10 @@ export const checkMachine = async (ops: LaneOps, config: DoriConfig, machine: st
     sample: { os: seen.os, load1: s.load1, memFreePct: s.memFreePct, swapFreeGb: s.swapFreeGb, swapTotalGb: s.swapTotalGb, diskFreeGb: s.diskFreeGb },
   };
   const guard: GuardThresholds = { ...config.guard, ...seen.guard };
+  const held = panes < 0 ? panes : panes - waiting.length;
   return {
-    machine, verdict: machineVerdict(result, panes, guard, machine), summary: summaryOf(s.memFreePct, s.diskFreeGb, panes), ...freeSlots(panes, guard),
-    paneCap: guard.panesMax, paneCount: panes, paneIds: seen.panes.map((p) => p.pane_id), ...laneCap,
+    machine, verdict: machineVerdict(result, held, guard, machine), summary: summaryOf(s.memFreePct, s.diskFreeGb, panes), ...freeSlots(held, guard),
+    paneCap: guard.panesMax, paneCount: panes, paneIds, paneNames, ...laneCap, waiting, memoryShort: s.memFreePct !== -1 && s.memFreePct < guard.memFreeMinPct,
   };
 };
 

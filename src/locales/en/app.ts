@@ -388,6 +388,11 @@ export const app = {
       "not-done": "The check found the work is not done yet.",
       closed: "The lane is closed.",
     },
+    // A lane whose work is done and which stays open for the owner's next message, then one of its two closing times.
+    laneWaits: "Open for questions",
+    laneWaitsHint: "The lane finished its work and stays open for a while, so you can still write to it.",
+    laneWaitsUntil: (time: string) => `It finished. You can write to it until around ${time}.`,
+    laneWaitsSoon: "It finished and closes soon.",
     showLane: (key: string) => `Show lane ${key}`,
     /**
      * A lane's status line, in the words Dori writes it in (owner-post.ts SENTENCES): by the kind of its latest
