@@ -118,7 +118,7 @@ On a supervised start the lead:
 3. starts no sweeps and no inbound pollers;
 4. before each turn ends, records a promise to the owner becomes a Toodo task (`create_task`, with a due date when it promised it by a date), a question awaiting the owner an entry in memory or the registry (what was asked, its chat ref and message id, what waits on it) so a fresh lead continues when the `INBOUND` answer arrives, and a decision the owner put off such an entry plus a `dori wait` reminder, and writes pointers to them and any other state it needs into memory or the registry, since the next turn may be a fresh session.
 
-Set `cacheTtlMin` in the config. The lead runs on `leadModel` if set, else `defaultModel`; `leadThinking` sets its `--thinking` level without touching lanes. `references/scripts.md` has the fields.
+The lead runs on `leadModel` if set, else `defaultModel`; `leadThinking` sets its `--thinking` level without touching lanes. `references/scripts.md` has the fields.
 
 After editing `leadModel` or `leadThinking`, run `dori lead-restart` to request a fresh lead at its next idle moment; `--model ID` and `--thinking LEVEL` override those settings for the request. `dori status` and `dori doctor` show pending requests. If hc no longer lists the lead pane, `doctor` names it and gives `dori lead-restart` as the repair command; keep the supervisor running to recreate it.
 

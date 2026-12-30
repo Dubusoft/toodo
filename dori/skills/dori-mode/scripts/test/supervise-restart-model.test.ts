@@ -82,7 +82,7 @@ test("a config.json lead model change clears a pinned model, so the next restart
   expect(lines[0]).toStartWith("LEAD_MODEL_OVERRIDE_CLEARED leadModel ");
   expect(readJournal(f.state.dir).models).toBeUndefined();
   f.cold();
-  supervisor.enqueue("after-edit", "INBOUND after edit");
+  supervisor.enqueue("after-edit", "WAIT_DONE after edit");
   await quiet(() => supervisor.flush());
   expect(typedTexts(f)).toContain("/model edited/lead");
   expect(typedTexts(f).some((text) => text?.includes("pinned/model"))).toBe(false);

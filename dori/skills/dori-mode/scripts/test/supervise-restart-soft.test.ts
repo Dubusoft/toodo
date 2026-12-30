@@ -25,7 +25,7 @@ test.each(["idle", "done"])("an %s cold lead switches session, model and thinkin
     return base(argv, options);
   };
   const supervisor = new Supervisor({ ...f.deps, run });
-  supervisor.enqueue("soft", "INBOUND soft");
+  supervisor.enqueue("soft", "WAIT_DONE soft");
   // When the cold delivery restarts it.
   const lines = await quiet(() => supervisor.flush());
   // Then the four submissions are ordered and all confirmation uses the actual new id.
@@ -45,7 +45,7 @@ test.each(["idle", "done"])("an %s cold lead switches session, model and thinkin
   expect(lines).toContain(`LEAD_RESTARTED hc:t1 ${f.session()}`);
   expect(readWakes(f.state.dir, 0).at(-1)?.session).toBe(f.session());
   // argv still names the old session: a later event must nevertheless reach the new, warm session.
-  supervisor.enqueue("after", "INBOUND after");
+  supervisor.enqueue("after", "WAIT_DONE after");
   await supervisor.flush();
   expect(restartStarts(f)).toHaveLength(1);
 });
@@ -57,7 +57,7 @@ test.each(["request", "context cap", "stale cache"])("a restart due to %s relaun
   else {
     if (trigger === "context cap") appendFileSync(f.file, `${JSON.stringify({ message: { usage: { totalTokens: 1_000_000 } } })}\n`);
     else f.cold();
-    supervisor.enqueue("moved", "INBOUND moved");
+    supervisor.enqueue("moved", "WAIT_DONE moved");
   }
   const lines = await quiet(() => supervisor.flush());
   expect(restartStarts(f).map((call) => isLaunch(call) ? call[5]?.split(" && ")[0] : call[5])).toEqual(["cd /repo"]);
@@ -143,7 +143,7 @@ test("a soft restart without a new session file falls back to a process launch",
   f.cold();
   f.softEvidence(false);
   const supervisor = new Supervisor(f.deps);
-  supervisor.enqueue("fallback", "INBOUND fallback");
+  supervisor.enqueue("fallback", "WAIT_DONE fallback");
   const before = f.clock.now();
   // When its evidence deadline expires.
   const lines = await quiet(() => supervisor.flush());
@@ -153,7 +153,7 @@ test("a soft restart without a new session file falls back to a process launch",
   expect(f.calls.filter((call) => call[0] === "kill").map((call) => call[2])).toContain("101");
   expect(lines.filter((line) => line.startsWith("LEAD_SOFT_RESTART_FAILED "))).toHaveLength(1);
   expect(lines.some((line) => line.endsWith("; falling back to a process restart"))).toBe(true);
-  expect(f.log()).toEqual([{ id: "fallback", line: "INBOUND fallback" }]);
+  expect(f.log()).toEqual([{ id: "fallback", line: "WAIT_DONE fallback" }]);
   expect(restartSession(f)).toBeUndefined();
 });
 
@@ -170,7 +170,7 @@ test("a soft restart types nothing after /new until the new session has started"
     return base(argv, options);
   };
   const supervisor = new Supervisor({ ...f.deps, run });
-  supervisor.enqueue("soft-start", "INBOUND soft");
+  supervisor.enqueue("soft-start", "WAIT_DONE soft");
   // When the cold delivery restarts it in place.
   const lines = await quiet(() => supervisor.flush());
   // Then /model, /thinking and the prompt are typed only once the new session has started and settled.
@@ -186,14 +186,14 @@ test("a /new session that never starts falls back to a process launch without ty
   f.cold();
   f.startDelay(Number.POSITIVE_INFINITY);
   const supervisor = new Supervisor(f.deps);
-  supervisor.enqueue("soft-stall", "INBOUND stall");
+  supervisor.enqueue("soft-stall", "WAIT_DONE stall");
   // When its start deadline expires.
   const lines = await quiet(() => supervisor.flush());
   // Then no further command is typed into it and the batch is launched once through the hard path.
   expect(f.calls.filter((call) => isTyped(call) && /^\/(model|thinking) |^Dori mode\. /.test(call[5] ?? ""))).toEqual([]);
   expect(lines.filter((line) => line.startsWith("LEAD_SOFT_RESTART_FAILED new session did not start after /new"))).toHaveLength(1);
   expect(f.calls.filter((call) => isLaunch(call))).toHaveLength(1);
-  expect(f.log()).toEqual([{ id: "soft-stall", line: "INBOUND stall" }]);
+  expect(f.log()).toEqual([{ id: "soft-stall", line: "WAIT_DONE stall" }]);
 });
 
 test.each([
@@ -205,7 +205,7 @@ test.each([
   const f = fixture({ leadModel, ...(defaultModel ? { defaultModel } : {}) });
   f.cold();
   const supervisor = new Supervisor(f.deps);
-  supervisor.enqueue("soft-model", "INBOUND model");
+  supervisor.enqueue("soft-model", "WAIT_DONE model");
   // When the cold delivery restarts it in place.
   const lines = await quiet(() => supervisor.flush());
   // Then only a differing value is typed, and a model always with its provider.
@@ -220,7 +220,7 @@ test("a soft restart waits out the agent release gap while omo switches to the /
   f.cold();
   f.releaseAfterNew(1_000, 2_000);
   const supervisor = new Supervisor(f.deps);
-  supervisor.enqueue("soft-gap", "INBOUND gap");
+  supervisor.enqueue("soft-gap", "WAIT_DONE gap");
   // When the cold delivery restarts it in place.
   const lines = await quiet(() => supervisor.flush());
   // Then the same process is reused: nothing is killed or launched.
@@ -236,7 +236,7 @@ test.each([["dead", 1_000, Infinity, true], ["missing past the grace", 1_000, 60
   f.cold();
   f.releaseAfterNew(delay, gap, dead);
   const supervisor = new Supervisor(f.deps);
-  supervisor.enqueue("soft-dead", "INBOUND dead");
+  supervisor.enqueue("soft-dead", "WAIT_DONE dead");
   const before = f.clock.now();
   // When the cold delivery restarts it.
   const lines = await quiet(() => supervisor.flush());
@@ -247,7 +247,7 @@ test.each([["dead", 1_000, Infinity, true], ["missing past the grace", 1_000, 60
   if (dead) expect(f.clock.now() - before).toBeLessThan(SOFT_RELEASE_GRACE_MS);
   else expect(f.clock.now() - before).toBeGreaterThanOrEqual(SOFT_RELEASE_GRACE_MS);
   expect(f.calls.filter((call) => isLaunch(call))).toHaveLength(1);
-  expect(f.log()).toEqual([{ id: "soft-dead", line: "INBOUND dead" }]);
+  expect(f.log()).toEqual([{ id: "soft-dead", line: "WAIT_DONE dead" }]);
   expect(restartSession(f)).toBeUndefined();
 });
 
@@ -260,19 +260,19 @@ test("a soft fallback preserves the journaled offset and records each batch even
   const run: Runner = async (argv, options) => {
     if (isTyped(argv) && argv[5] === "/new") {
       offset = restartSession(f).offset;
-      appendFileSync(join(f.state.dir, "lead-events.log"), `${JSON.stringify({ id: "later", line: "INBOUND later" })}\n`);
+      appendFileSync(join(f.state.dir, "lead-events.log"), `${JSON.stringify({ id: "later", line: "WAIT_DONE later" })}\n`);
       return { code: 1, out: "", err: "send failed" };
     }
     return base(argv, options);
   };
   const supervisor = new Supervisor({ ...f.deps, run });
-  supervisor.enqueue("first", "INBOUND first");
-  supervisor.enqueue("second", "INBOUND second");
+  supervisor.enqueue("first", "WAIT_DONE first");
+  supervisor.enqueue("second", "WAIT_DONE second");
   // When the first command fails and a hard launch takes over.
   await quiet(() => supervisor.flush());
   // Then neither batch recording nor the soft-entry tail offset is repeated.
   expect(f.log()).toEqual([
-    { id: "first", line: "INBOUND first" }, { id: "second", line: "INBOUND second" }, { id: "later", line: "INBOUND later" },
+    { id: "first", line: "WAIT_DONE first" }, { id: "second", line: "WAIT_DONE second" }, { id: "later", line: "WAIT_DONE later" },
   ]);
   expect(offset).toBeGreaterThan(0);
   expect(f.prompt()).toContain(`tail -c +${(offset ?? 0) + 1} -F`);
@@ -283,7 +283,7 @@ test.each([false, true])("a live omo blocks hard launch after soft failure, reco
   // Given a soft failure before /new, or its recovered intent, and kills that have not taken effect.
   const f = fixture();
   f.cold();
-  const event = { id: "guarded", line: "INBOUND guarded" };
+  const event = { id: "guarded", line: "WAIT_DONE guarded" };
   if (recovery) {
     const log = `${JSON.stringify(event)}\n`;
     writeFileSync(join(f.state.dir, "lead-events.log"), log);
@@ -331,7 +331,7 @@ test("a soft restart ignores existing quota lines during commands and quota text
   const run: Runner = async (argv, options) => argv[0] === "ps" && argv[1] === "eww"
     ? { code: 0, out: "PI_SESSION_ID=other", err: "" } : base(argv, options);
   const supervisor = new Supervisor({ ...f.deps, run });
-  supervisor.enqueue("soft-quota-text", "INBOUND soft");
+  supervisor.enqueue("soft-quota-text", "WAIT_DONE soft");
   // When the new session persists the prompt pointer.
   const lines = await quiet(() => supervisor.flush());
   // Then live session evidence succeeds without killing or relaunching omo.
@@ -377,7 +377,7 @@ test("a soft command whose first Enter only accepts the autocomplete is entered 
     return result;
   };
   const supervisor = new Supervisor({ ...f.deps, run });
-  supervisor.enqueue("soft-popup", "INBOUND soft");
+  supervisor.enqueue("soft-popup", "WAIT_DONE soft");
   // When the cold delivery restarts it in place.
   const lines = await quiet(() => supervisor.flush());
   // Then each command is submitted on its own line and the soft restart succeeds.
@@ -403,7 +403,7 @@ test.each([false, true])("soft evidence only accepts prompt files modified at or
     utimesSync(file, (startedAt - 1) / 1000, (startedAt - 1) / 1000);
   });
   const supervisor = new Supervisor(f.deps);
-  supervisor.enqueue("mtime", "INBOUND mtime");
+  supervisor.enqueue("mtime", "WAIT_DONE mtime");
   // When the prompt file's mtime is either just before or exactly at soft entry.
   const lines = await quiet(() => supervisor.flush());
   // Then only current evidence confirms; stale evidence exhausts the bounded deadline.
@@ -452,14 +452,14 @@ test.each(["send", "busy", "screen"])("a soft %s failure forces a single hard fa
     return base(argv, options);
   };
   const supervisor = new Supervisor({ ...f.deps, run });
-  supervisor.enqueue("toodo:chat:22", "INBOUND 11 22 owner retry");
+  supervisor.enqueue("toodo:chat:22", "WAIT_DONE 11 22 owner retry");
   // When the step fails.
   const lines = await quiet(() => supervisor.flush());
   // Then a busy reused process is still stopped and the hard launch receives the batch exactly once.
   expect(f.calls.filter((call) => isLaunch(call))).toHaveLength(1);
   expect(f.calls.some((call) => call[0] === "kill" && call[2] === "101")).toBe(true);
   expect(lines.filter((line) => line.startsWith("LEAD_SOFT_RESTART_FAILED "))).toHaveLength(1);
-  expect(taken(f)).toEqual(["toodo:chat:22\tINBOUND 11 22 owner retry"]);
+  expect(taken(f)).toEqual(["toodo:chat:22\tWAIT_DONE 11 22 owner retry"]);
 });
 
 test("recovering soft intent without evidence falls back without another new command", async () => {

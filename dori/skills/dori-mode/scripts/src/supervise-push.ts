@@ -8,7 +8,7 @@ import { type InputState, inputState as boxState, paneRow, type Pane, PASTE_PLAC
 import { sessionRuntime } from "./runtime/index.ts";
 import { omoSendKey, type OmoSendResult, omoThreadSend } from "./runner/omo-send.ts";
 import { type Event, type InboxPush, type Journal, type JournalCore, type LaneOutcome, type Obligation, TransientSuperviseError } from "./supervise-journal.ts";
-import { type LeadLifecycle, PAUSED } from "./supervise-lead-lifecycle.ts";
+import { fromOwner, type LeadLifecycle, PAUSED } from "./supervise-lead-lifecycle.ts";
 
 /**
  * Push delivery. Every delivery pass ends here: events appended to lead-events.log but
@@ -188,6 +188,17 @@ export class PushDelivery {
     if (push && push.attempts > delivery.push.retries && !push.untakenLogged) {
       console.log(`LEAD_PUSH_UNTAKEN ${batch} ${untaken.length + owed.length + open.length} event(s) after ${push.attempts} pushes`);
       this.savePush({ ...push, untakenLogged: true });
+    }
+    // A stale lead gets an owner message in place (coldReason). When its session wrote nothing since the first push for
+    // it, the lead hangs: it restarts after all.
+    if (idle && push && push.attempts > delivery.push.retries && !inbox.modelFailure && untaken.some(fromOwner)) {
+      const cwd = pane.cwd ?? config.leadCwd;
+      const cold = await this.lead.coldReason(cwd, [], push.first);
+      if (cold && !(await this.lead.deferForChildren(cwd, cold.kind, cold.detail))) {
+        await this.lead.noteRestart(cold.kind, cold.detail);
+        this.lead.setRestart({ session: randomUUID(), events: pending.map(({ id, line }) => ({ id, line })), offset: this.core.logSize(), phase: "stopping" });
+        return true;
+      }
     }
     const first = push?.first ?? now;
     const attempts = push?.attempts ?? 0;
