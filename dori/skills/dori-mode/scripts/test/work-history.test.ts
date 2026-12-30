@@ -23,7 +23,7 @@ test("open tasks come with their blocker and decisions in force, then finished o
       { kind: "decision", body: "Use polling", closed: true }, { kind: "decision", body: "Use events:\nfewer calls" },
       { kind: "decision", body: "Reworded completion criteria: x" }, { kind: "blocker", body: "Waits for a key" },
     ] }),
-    task(3, { pausedAt: S - 60, notes: [{ kind: "progress", body: "Paused: needs the key" }, { kind: "decision", body: "Held until #2 lands" }] }),
+    task(3, { pausedAt: S - 60, pausedReason: "needs the key", notes: [{ kind: "decision", body: "Held until #2 lands" }] }),
     task(4, { status: "done", resolution: "not_adopted", completedAt: S - 7200, completionNote: "Task 4: closed.\nThe cache already does it.",
       notes: [{ kind: "decision", body: "Keep the cache", byOwner: true }, { kind: "decision", body: "Name it x" }] }),
     task(5, { status: "done", resolution: "completed", completedAt: S - 3600 }),

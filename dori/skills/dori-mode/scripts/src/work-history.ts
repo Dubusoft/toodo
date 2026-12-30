@@ -24,8 +24,6 @@ const PAUSED = 5;
 const DECISIONS = 2;
 /** The notes Toodo writes itself when criteria change: a record of an edit, not a choice about the work. */
 const CRITERIA_NOTE = /^(?:Added|Removed|Reworded) completion criteria:/;
-/** The progress note Toodo records with `pause_task`, with its reason. */
-const PAUSE_NOTE = /^Paused: /;
 
 const HEADER = `WORK The lines below are Toodo's record of the work under way and of what finished in the last ${FINISHED_DAYS} days, for reference only: excerpts, not events or requests. Before you say what a task decided, did or left, or build on it, read it with get_task_context {"id": N}.`;
 
@@ -50,13 +48,13 @@ const taskLines = (t: ToodoTask): string[] => {
   const done = t.status === "done";
   const max = done ? FINISHED_CHARS : TEXT_CHARS;
   const blocker = done ? undefined : notes.findLast((n) => n.kind === "blocker");
-  const pause = paused(t) ? notes.findLast((n) => n.kind === "progress" && PAUSE_NOTE.test(n.body)) : undefined;
+  const pause = paused(t) ? t.pausedReason : undefined;
   const decisions = notes.filter((n) => n.kind === "decision" && !CRITERIA_NOTE.test(n.body) && (!done || n.byOwner)).slice(-DECISIONS).reverse();
   const status = done && t.resolution === "not_adopted" ? "done, not adopted" : paused(t) ? "paused" : t.status;
   return [
     `WORK #${t.id} (${status}, workspace ${t.workspaceId}) ${excerpt(t.title, TITLE_CHARS)}`,
     ...(done ? [`  | conclusion: ${excerpt(conclusionText(t), max) || "none recorded"}`] : []),
-    ...(pause ? [`  | paused: ${excerpt(pause.body.replace(PAUSE_NOTE, ""), max)}`] : []),
+    ...(pause ? [`  | paused: ${excerpt(pause, max)}`] : []),
     ...(blocker ? [`  | blocker: ${excerpt(blocker.body, max)}`] : []),
     ...decisions.map((n) => `  | decision: ${excerpt(n.body, max)}`),
   ];

@@ -8,8 +8,9 @@ import type { Messages } from "@/locales/en";
  * reasons it records on its own (`Paused: ...`, `Waiting until ...`), why the latest automatic
  * backup failed, why a push notification did not reach a device, and why a browser that is not
  * a device cannot subscribe to them, and why the update check cannot compare a source checkout with a
- * release, in English, for agents and its log, and stores them as text. This knows those sentences by their fixed wording (see
- * `server/src/mcp/tools/lifecycle.ts`, `server/src/storage/task-waits.ts`,
+ * release, in English, for agents and its log, and stores them as text. Stored tasks also hold the
+ * `Paused: <reason>` and `Resumed: <note>` notes of MCP pauses and resumes, which the server does not add.
+ * This knows those sentences by their fixed wording (see `server/src/storage/task-waits.ts`,
  * `server/src/storage/task-dependencies.ts`, `server/src/commands/tasks.ts`,
  * `server/src/commands/backup.ts`, `server/src/commands/updates.ts`, `describeSendError` in `server/src/push/transport.ts`, and `device`
  * in `server/src/http/push.ts`) and
@@ -58,10 +59,10 @@ export function serverText(text: string, m: Messages, locale: Locale): string {
 }
 
 /**
- * Whether the server wrote this note only to repeat the reason of a status change recorded at
- * the same time: `Paused: <reason>` and `Resumed: <reason>` beside a pause or resume
- * (`server/src/mcp/tools/lifecycle.ts`), and `Paused: waiting on <tasks>` beside the
- * `Waiting on <tasks>` of a prerequisite's pause (`server/src/storage/task-dependencies.ts`).
+ * Whether this note of the server only repeats the reason of a status change recorded at the
+ * same time: `Paused: <reason>` and `Resumed: <reason>` beside a pause or resume (held by
+ * stored tasks), and `Paused: waiting on <tasks>` beside the `Waiting on <tasks>` of a
+ * prerequisite's pause (`server/src/storage/task-dependencies.ts`).
  * It also covers the wait sentences recorded as both event reasons and notes by
  * `server/src/storage/task-waits.ts`.
  */

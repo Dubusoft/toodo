@@ -198,7 +198,8 @@ Every task keeps an append-only status history. Each entry is a `TaskEvent`:
 Status changes carry their reasons, so the history explains itself:
 
 - `start_task` takes an optional `reason`: why the work starts now.
-- `pause_task` requires a `reason`. A task paused by a new prerequisite records the
+- `pause_task` requires a `reason`. It and the note of `resume_task` are recorded in the
+  status history, not as task notes. A task paused by a new prerequisite records the
   prerequisites it waits on, and reopening records why.
 - `complete_task` and `conclude_task` record their `note`, which is also the task's
   completion note.
