@@ -1,6 +1,6 @@
 /**
- * Finishing a lane (done-flow.ts): its close handoff, follow-up suggestions, merges, and task follow-up. A lane that stays
- * open for its owner has its task finished before it closes (finishOpenLane).
+ * Finishing a lane (done-flow.ts): its close handoff, follow-up suggestions, merges, and task follow-up. A lane that
+ * stays open for its owner has its task finished before it closes (finishOpenLane).
  */
 import { existsSync } from "node:fs";
 
@@ -71,7 +71,9 @@ export const pushClaimClose = async (
   await pushResult(deps, push, lane, finish, outcomes);
 };
 
-/** `line` (LANE_CLOSED or LANE_FINISHED) with whether the lead knows of the claim, and how the task's follow-up went. */
+/**
+ * `line` (LANE_CLOSED or LANE_FINISHED) with whether the lead knows of the claim, and how the task's follow-up went.
+ */
 const markedEnd = (deps: FlowDeps, lane: Lane, line: string, finish: TaskFinish | undefined): string => {
   const event = lane.claim?.event;
   const seen = lane.finished !== undefined || lane.claim?.verified || (event !== undefined && (!deps.leadDelivered || deps.leadDelivered(event)));
@@ -79,14 +81,19 @@ const markedEnd = (deps: FlowDeps, lane: Lane, line: string, finish: TaskFinish 
   return line.replace(/^LANE_\S+ \S+ (?:closed|finished)(?= |$)/, (head) => [head, ...marks].join(" "));
 };
 
-/** What the end of `lane` tells beside its own line: its task's follow-up, the work it suggested, its attempt's outcome. */
+/**
+ * What the end of `lane` tells beside its own line: its task's follow-up, the work it suggested, its attempt's outcome.
+ */
 const pushResult = async (deps: FlowDeps, push: Emit, lane: Lane, finish: TaskFinish | undefined, outcomes: readonly string[]): Promise<void> => {
   for (const extra of finish?.lines ?? []) await push(extra, resultNotPostedId(lane, extra), laneMeta(lane));
   await pushFollowUps(deps, push, lane, finish);
   await pushOutcomes(push, lane, outcomes);
 };
 
-/** The outcome lines of `lane`'s launch attempt, settled done now or before; none once its task's result was handed over. */
+/**
+ * The outcome lines of `lane`'s launch attempt, settled done now or before; none once its task's result was handed
+ * over.
+ */
 const doneOutcomes = (deps: FlowDeps, store: OperationStore, lane: Lane, cancelled?: null): string[] => {
   if (lane.finished) return [];
   const ready = autopilotOutcome(deps, store, lane, cancelled);
@@ -95,12 +102,13 @@ const doneOutcomes = (deps: FlowDeps, store: OperationStore, lane: Lane, cancell
 };
 
 /**
- * Finishes the task of `lane`, whose claim is ready to close on (`noPr` when it has no PR), while the lane stays open for
- * its owner's next message: the task's completion, its follow-up suggestions and its attempt's outcome are handed over as
- * the close would, under LANE_FINISHED, and the lane is marked `finished` so that nothing it does later changes the task.
- * The close lock keeps a close, and its own follow-up, apart from this. `busy`: a close runs or the claim moved, so the
- * next pass looks again. `moved-back`: the task was moved back after the claim, and the lane closes on that. A crash
- * before the mark runs this again: the task and the attempt read done then, and each line keeps its journal id.
+ * Finishes the task of `lane`, whose claim is ready to close on (`noPr` when it has no PR), while the lane stays open
+ * for its owner's next message: the task's completion, its follow-up suggestions and its attempt's outcome are handed
+ * over as the close would, under LANE_FINISHED, and the lane is marked `finished` so that nothing it does later changes
+ * the task. The close lock keeps a close, and its own follow-up, apart from this. `busy`: a close runs or the claim
+ * moved, so the next pass looks again. `moved-back`: the task was moved back after the claim, and the lane closes on
+ * that. A crash before the mark runs this again: the task and the attempt read done then, and each line keeps its
+ * journal id.
  */
 export const finishOpenLane = async (
   deps: FlowDeps, push: Emit, lane: Lane, evidence: string, noPr: NoPrClose | undefined,
@@ -153,10 +161,10 @@ export const finishSupervisorClose = async (
 const PR_SUBJECT = /^([\w.-]+\/[\w.-]+)#(\d+)(?:@\S+)?$/;
 
 /**
- * The PRs of a lane, each read back merged with its merge SHA: the PRs its claim bound and those the supervisor merged or
- * verified merged for it (`merge` / `merge-verify` operations, CI_MERGED / MERGE_VERIFIED). Of a lane whose task's result
- * was handed over, only its claim's: the earlier ones were told with that result. A lane with none,
- * or with one GitHub does not read MERGED with a merge commit, has `why` instead.
+ * The PRs of a lane, each read back merged with its merge SHA: the PRs its claim bound and those the supervisor merged
+ * or verified merged for it (`merge` / `merge-verify` operations, CI_MERGED / MERGE_VERIFIED). Of a lane whose task's
+ * result was handed over, only its claim's: the earlier ones were told with that result. A lane with none, or with one
+ * GitHub does not read MERGED with a merge commit, has `why` instead.
  */
 export const laneMerges = async (deps: FlowDeps, lane: Lane): Promise<LaneMergeRead> => {
   const pulls = new Map<string, { readonly repo: string; readonly number: number }>();
@@ -189,10 +197,10 @@ const laneReport = (deps: FlowDeps, lane: Lane): LaneMergeRead => {
 };
 
 /**
- * What lane `lane` ended with, as its task's finisher reads it: a not-adopted conclusion, its report (a lane closed on its
- * report, or one with no repo to merge), else its merges. `attempt` is its autopilot launch attempt, if any. A lane still
- * open passes how its claim closes with no PR (`noPr`). The lane passed in may predate its close receipt, so the receipt
- * is read again.
+ * What lane `lane` ended with, as its task's finisher reads it: a not-adopted conclusion, its report (a lane closed on
+ * its report, or one with no repo to merge), else its merges. `attempt` is its autopilot launch attempt, if any. A lane
+ * still open passes how its claim closes with no PR (`noPr`). The lane passed in may predate its close receipt, so the
+ * receipt is read again.
  */
 export const closedLaneRead = async (deps: FlowDeps, lane: Lane, attempt: Operation | undefined, noPr?: NoPrClose): Promise<LaneMergeRead> => {
   const byReport = attempt !== undefined || taskLane(lane);

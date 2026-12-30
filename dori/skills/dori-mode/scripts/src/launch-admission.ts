@@ -51,7 +51,10 @@ const openLanes = (stateDir: string, machine: string): Lane[] => {
   });
 };
 
-/** Keys of the lanes on `machine` that only wait for their owner's next message in one of `panes`, the longest waiting first. */
+/**
+ * Keys of the lanes on `machine` that only wait for their owner's next message in one of `panes`, the longest waiting
+ * first.
+ */
 export const waitingLanes = (stateDir: string, machine: string, panes: ReadonlySet<string>): string[] =>
   openLanes(stateDir, machine).filter((lane) => awaitsOwner(lane) && lane.pane !== undefined && panes.has(lane.pane))
     .sort((a, b) => Date.parse(a.claim!.at) - Date.parse(b.claim!.at)).map((lane) => lane.key);

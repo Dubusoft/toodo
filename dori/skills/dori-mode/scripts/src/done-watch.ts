@@ -137,9 +137,9 @@ const openAsks = (stateDir: string, lane: string): string[] => [
  * finisher, and the lane has a Toodo task or continues a closed one, never a review lane), the preverify snapshot is
  * clean, the claim bound a PR (a claim without one is the lead's to check), and the lane has no objection on record and
  * nothing open for the lead (openAsks). Anything else is an urgent LANE_DONE_CLAIMED. The owner's next message to a
- * lane that serves its owner alone (servesOwner) found nothing wrong with it, so it is no objection here, and such a lane
- * is settled alone only while its close waits for the merge (boundMergeWait); any other claim of it keeps the lead's
- * window.
+ * lane that serves its owner alone (servesOwner) found nothing wrong with it, so it is no objection here, and such a
+ * lane is settled alone only while its close waits for the merge (boundMergeWait); any other claim of it keeps the
+ * lead's window.
  */
 const settledAlone = async (deps: FlowDeps, lane: Lane, claim: Claim, clean: boolean): Promise<boolean> => {
   if (claim.verified) return true;
@@ -292,8 +292,8 @@ type Settled = { readonly line: string; readonly outcomes?: readonly string[] } 
  * waiting for the supervisor's merge of its bound PR (mergeWait, boundMergeWait) is kept: undefined, nothing to report,
  * and the next pass settles it again. `held` is a claim that would close now, but its lane is back at work or owed an
  * owner message: it is kept too, and so is one with nothing left to do whose lane waits for the owner's next message
- * (`holding`), which is `waits` with how it closes when it has no PR. Returns the line to report and, after a close, the autopilot outcome lines it
- * produced.
+ * (`holding`), which is `waits` with how it closes when it has no PR. Returns the line to report and, after a close,
+ * the autopilot outcome lines it produced.
  */
 const settle = async (deps: FlowDeps, lane: Lane, evidence: string, start: number, holding: boolean): Promise<Settled | { readonly waits: NoPrClose | undefined } | undefined> => {
   const judged = await judge(deps, lane, start);
@@ -359,11 +359,11 @@ const closeJudged = async (deps: FlowDeps, lane: Lane, evidence: string, { check
 };
 
 /**
- * One lane's pass: announces a new claim, then settles it. A claim the lead is asked to judge closes closeAfterMin after
- * the lead receives it (sooner once its PR is merged, or once a claim with no PR is confirmed, noPrConfirmed);
+ * One lane's pass: announces a new claim, then settles it. A claim the lead is asked to judge closes closeAfterMin
+ * after the lead receives it (sooner once its PR is merged, or once a claim with no PR is confirmed, noPrConfirmed);
  * any other claim is settled on the pass that announced it. A lane that stays for its owner then waits for the next
- * message until heldUntil, with the result of its task handed over at once (finishOpenLane), unless its terminal is gone
- * or it is to give up its slot (`yielding`).
+ * message until heldUntil, with the result of its task handed over at once (finishOpenLane), unless its terminal is
+ * gone or it is to give up its slot (`yielding`).
  */
 const watchLane = async (deps: FlowDeps, listed: Lane, push: Emit, yielding = false): Promise<void> => {
   const status = statusOf(listed);
@@ -398,7 +398,8 @@ const watchLane = async (deps: FlowDeps, listed: Lane, push: Emit, yielding = fa
       return;
     }
     // A lane that serves its owner alone and needs no pull request answered the owner itself: its claim is not
-    // announced, and the close of one that continues a closed lane tells only of a missing answer (continuation-end.ts).
+    // announced, and the close of one that continues a closed lane tells only of a missing answer
+    // (continuation-end.ts).
     const silent = servesOwner(lane) && (await noPrConfirmed(deps, lane)) !== undefined;
     const event = machine || silent ? undefined : claimEventId(lane.key, claim);
     const verified = pre !== undefined && (await settledAlone(deps, lane, claim, pre.clean));
@@ -492,9 +493,9 @@ const windowStart = async (deps: FlowDeps, lane: Lane, claim: NonNullable<Lane["
 
 /**
  * On each machine without a free slot, or short of memory, closes the one lane that has waited longest for its owner's
- * next message (awaitsOwner). A new lane makes its own room as it launches (launch-service.ts makeRoom); this keeps a slot
- * for the starts that do not, such as a merge lane's, and gives back the memory a waiting lane holds. A lane owed a
- * message is passed over, as its claim does not settle.
+ * next message (awaitsOwner). A new lane makes its own room as it launches (launch-service.ts makeRoom); this keeps a
+ * slot for the starts that do not, such as a merge lane's, and gives back the memory a waiting lane holds. A lane owed
+ * a message is passed over, as its claim does not settle.
  */
 const yieldSlots = async (
   deps: FlowDeps, lanes: readonly Lane[], admitted: (machine?: string) => Promise<boolean>, visit: (lane: Lane, yielding: true) => Promise<void>,

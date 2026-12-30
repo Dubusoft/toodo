@@ -82,11 +82,11 @@ const URGENT_KINDS = [
   // A lane's done claim wakes the lead when the lane finishes; its window then starts at that delivery (done-flow.ts).
   // A clean claim the supervisor settles itself is digest LANE_DONE_VERIFIED (below).
   "LANE_DONE_CLAIMED",
-  // A lane that ended is news the lead acts on: free the slot, finish its Toodo task. That holds for
-  // a close after a claim the lead already received (`LANE_CLOSED <key> closed seen-claim`) too: the lead's task cleanup
-  // waits on the close itself, so it must not sit in the digest. Only a seen-claim close with no task left to finish
-  // (`toodo=done`, `toodo=not-adopted` or `toodo=no-task`, below) is digest; a task it could not finish is TOODO_TASK_NOT_COMPLETED.
-  // A lane that stays open for its owner tells the same as LANE_FINISHED once its task is finished (done-finish.ts), and
+  // A lane that ended is news the lead acts on: free the slot, finish its Toodo task. That holds for a close after a
+  // claim the lead already received (`LANE_CLOSED <key> closed seen-claim`) too: the lead's task cleanup waits on the
+  // close itself, so it must not sit in the digest. Only a seen-claim close with no task left to finish (`toodo=done`,
+  // `toodo=not-adopted` or `toodo=no-task`, below) is digest; a task it could not finish is TOODO_TASK_NOT_COMPLETED. A
+  // lane that stays open for its owner tells the same as LANE_FINISHED once its task is finished (done-finish.ts), and
   // its later close is digest (`toodo=handed-over`).
   "LANE_CLOSED", "LANE_FINISHED", "LANE_AUTO_CLOSED", "CI_MERGED", "TOODO_TASK_NOT_COMPLETED",
   // The automatic `dori update --dev` after a merge of dori's own repo failed (update.ts AutoUpdate); its success is digest.

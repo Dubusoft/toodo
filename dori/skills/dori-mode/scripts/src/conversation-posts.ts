@@ -7,8 +7,9 @@ import { withStateLockSync } from "./state-lock.ts";
 
 /*
  * The result and state posts of a lane that works for its owner outside a Toodo task: one that continues a closed lane
- * (lane-continue.ts), or one whose task's result is handed over already. Its posts are kept under `<stateDir>/conversation-posts/<lane key>.json` and shown in its
- * conversation (lane-continue.ts withRecordedTexts), where the owner wrote to it.
+ * (lane-continue.ts), or one whose task's result is handed over already. Its posts are kept under
+ * `<stateDir>/conversation-posts/<lane key>.json` and shown in its conversation (lane-continue.ts withRecordedTexts),
+ * where the owner wrote to it.
  */
 
 /** One post: `fact` names what it says, so that a fact is posted once. */
@@ -17,7 +18,10 @@ type ConversationPost = { readonly fact: string; readonly text: string; readonly
 const directory = (stateDir: string): string => join(stateDir, "conversation-posts");
 const recordPath = (stateDir: string, lane: string): string => join(directory(stateDir), `${lane}.json`);
 
-/** Whether posts about `lane` go to its conversation: it has no task of its own to show them on, or that task is finished. */
+/**
+ * Whether posts about `lane` go to its conversation: it has no task of its own to show them on, or that task is
+ * finished.
+ */
 export const postsInConversation = (lane: Pick<Lane, "task" | "continues" | "finished">): boolean =>
   lane.finished !== undefined || (lane.task === undefined && lane.continues !== undefined);
 

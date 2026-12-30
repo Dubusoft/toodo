@@ -255,8 +255,8 @@ export const shownTask = (lane: Pick<Lane, "task" | "continues" | "parentTask">)
 export const ownerDriven = (lane: Pick<Lane, "webManual" | "ownerTakeover">): boolean => lane.webManual === true || lane.ownerTakeover !== undefined;
 
 /**
- * Whether the lane stays open for its owner's next message after its done claim (continuation-end.ts heldUntil): one run
- * for a task of its own, or one that continues a closed lane.
+ * Whether the lane stays open for its owner's next message after its done claim (continuation-end.ts heldUntil): one
+ * run for a task of its own, or one that continues a closed lane.
  */
 export const staysForOwner = (lane: Lane): boolean =>
   !lane.review && lane.records === undefined && !ownerDriven(lane)
@@ -272,7 +272,10 @@ export const servesOwner = (lane: Pick<Lane, "continues" | "finished">): boolean
 export const handedOver = (lane: Pick<Lane, "finished" | "claim">): boolean =>
   lane.finished !== undefined && lane.finished.claim === claimVersion(lane.claim);
 
-/** Whether the lane has nothing left to do and only waits for its owner's next message: it gives up its slot to a new lane. */
+/**
+ * Whether the lane has nothing left to do and only waits for its owner's next message: it gives up its slot to a new
+ * lane.
+ */
 export const awaitsOwner = (lane: Lane): boolean =>
   statusOf(lane) === "done-claimed" && lane.claim?.settled === true && staysForOwner(lane);
 

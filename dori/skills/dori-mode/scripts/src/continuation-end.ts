@@ -1,9 +1,9 @@
 /**
- * How long a claimed lane stays open for its owner's next message (heldUntil), and how a lane that continues a closed one
- * for the owner (lane-continue.ts) ends. When its last claim bound no pull request, its answer is the
- * message it wrote in its conversation, where the owner reads it: its claim and close are not announced, and only an
- * answer that is not there reaches the lead, once, as LANE_ANSWER_MISSING. One that merged a pull request is announced
- * as any lane is, and the supervisor posts its result in its conversation (conversation-posts.ts).
+ * How long a claimed lane stays open for its owner's next message (heldUntil), and how a lane that continues a closed
+ * one for the owner (lane-continue.ts) ends. When its last claim bound no pull request, its answer is the message it
+ * wrote in its conversation, where the owner reads it: its claim and close are not announced, and only an answer that
+ * is not there reaches the lead, once, as LANE_ANSWER_MISSING. One that merged a pull request is announced as any lane
+ * is, and the supervisor posts its result in its conversation (conversation-posts.ts).
  */
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";

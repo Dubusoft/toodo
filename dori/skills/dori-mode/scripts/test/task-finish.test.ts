@@ -477,8 +477,8 @@ test("a merged lane whose task the lead already completed with other refs says t
 });
 
 test("a lane whose PR does not read back merged with a merge SHA wakes the lead and its task is left alone", async () => {
-  // The Done check reads the PR merged, then its checks are read; the finish read after them gets it back MERGED with no
-  // merge commit.
+  // The Done check reads the PR merged, then its checks are read; the finish read after them gets it back MERGED with
+  // no merge commit.
   let judged = false;
   const github = (base: GitHubApi): GitHubApi => fakeGitHubApi({
     ...base,

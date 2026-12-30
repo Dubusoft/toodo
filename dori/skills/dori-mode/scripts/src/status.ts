@@ -124,7 +124,9 @@ export type StatusLane = {
   readonly takeover?: true;
   /** Why a failed model call stopped the lane (Lane.modelStop): it is open but does not work. Absent otherwise. */
   readonly modelStop?: ModelStop["cause"];
-  /** When (epoch ms) the lane closes, whose work is done and which waits for its owner's next message. Absent otherwise. */
+  /**
+   * When (epoch ms) the lane closes, whose work is done and which waits for its owner's next message. Absent otherwise.
+   */
   readonly closesAt?: number;
   /** The omo session id the lane's runner saw its agent run (Lane.omoSession); absent until the runner reported one. */
   readonly omoSession?: string;

@@ -73,6 +73,8 @@ test("nothing resumes without a request, before the prerequisites are done, or f
   expect(await pass([paused], asked({ resumeRequestedAt: undefined }))).toMatchObject(untouched);
   expect(await pass([paused], asked({ dependsOn: [11] }), asked({ id: 11 }))).toMatchObject(untouched);
   expect(await pass([{ ...lane, status: "done-claimed" }], asked())).toMatchObject(untouched);
+  // It answers its owner after its task's result was handed over: the task runs again in a lane of its own.
+  expect(await pass([{ ...lane, finished: { at: new Date(T0).toISOString(), claim: "c" } }], asked())).toMatchObject(untouched);
   expect(await pass([{ ...paused, task: 13 }], asked())).toMatchObject(untouched);
 });
 

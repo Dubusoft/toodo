@@ -239,8 +239,9 @@ export const removeLaunchWorktree = async (deps: FlowDeps, input: LaunchInput, p
 
 /**
  * Closes lanes on `check`'s machine that only wait for their owner's next message, the longest waiting first, until the
- * claimed launch `key` fits beside the panes and lanes there. The machine is read again after each close, so launches that
- * run at once each close the lanes they need. A lane that does not close (its owner just wrote to it) is passed over.
+ * claimed launch `key` fits beside the panes and lanes there. The machine is read again after each close, so launches
+ * that run at once each close the lanes they need. A lane that does not close (its owner just wrote to it) is passed
+ * over.
  */
 const makeRoom = async (deps: FlowDeps, placed: MachineCheck, key: string): Promise<LaunchVerdict> => {
   const passed = new Set<string>();
@@ -264,12 +265,13 @@ export type LaunchOutcome =
   | { readonly kind: "launched"; readonly lane: Lane; readonly startup: string; readonly notes: readonly string[]; readonly notices: readonly string[] };
 
 /**
- * Admits a placed launch, for which lanes that wait for their owner give up their slots (makeRoom): a held machine queues it in launch-hold.json (a web-manual launch and one that continues a
- * closed lane are answered held and never queued, as the owner starts them again, and so is one that records a session,
- * which the supervisor starts again); otherwise it launches there and leaves
- * the queue. A held task lane keeps its task and flags, not a brief: `dori launch <key> --task <id>` renders it again
- * from the task when there is room. A held internal lane keeps its brief file, its parent task and its review profile.
- * A sandbox refusal reaches the owner (its notice lines go to `err`) before it is rethrown.
+ * Admits a placed launch, for which lanes that wait for their owner give up their slots (makeRoom): a held machine
+ * queues it in launch-hold.json (a web-manual launch and one that continues a closed lane are answered held and never
+ * queued, as the owner starts them again, and so is one that records a session, which the supervisor starts again);
+ * otherwise it launches there and leaves the queue. A held task lane keeps its task and flags, not a brief: `dori
+ * launch <key> --task <id>` renders it again from the task when there is room. A held internal lane keeps its brief
+ * file, its parent task and its review profile. A sandbox refusal reaches the owner (its notice lines go to `err`)
+ * before it is rethrown.
  */
 export const admitLaunch = async (deps: FlowDeps, input: LaunchInput, placed: PlacedLaunch, err: (line: string) => void): Promise<LaunchOutcome> => {
   const { stateDir } = deps.config;

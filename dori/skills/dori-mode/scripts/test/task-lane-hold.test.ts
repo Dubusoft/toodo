@@ -21,8 +21,8 @@ import { Supervisor } from "../src/supervise.ts";
 import { taskFinisher, type TaskFinisherDeps } from "../src/task-finish.ts";
 import { depsFor, fakeClock, fakePull, newWorld, readJournal, storePath, taskInput, withState } from "./fakes.ts";
 
-// A lane run for a task, from its done claim on: its task finishes as the claim settles, and the lane stays open for its
-// owner's next message.
+// A lane run for a task, from its done claim on: its task finishes as the claim settles, and the lane stays open for
+// its owner's next message.
 
 const MIN = 60_000;
 const T0 = Date.parse("2026-12-03T09:00:00Z");

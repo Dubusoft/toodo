@@ -517,9 +517,9 @@ export const laneLinks = (stateDir: string, lane: Pick<Lane, "key" | "continues"
 };
 
 /**
- * `conversation` of lane `lane` with what its session does not hold: the owner's texts the brief of one that continues a
- * closed lane carried, which are a file it read there, and the results posted to it (conversation-posts.ts). Each shows as a message of the
- * owner's or the lane's at its time, when the window or page spans that time.
+ * `conversation` of lane `lane` with what its session does not hold: the owner's texts the brief of one that continues
+ * a closed lane carried, which are a file it read there, and the results posted to it (conversation-posts.ts). Each
+ * shows as a message of the owner's or the lane's at its time, when the window or page spans that time.
  */
 export const withRecordedTexts = (stateDir: string, lane: Pick<Lane, "key" | "continues">, conversation: LaneConversation, page = false): LaneConversation => {
   const briefed = lane.continues === undefined ? []
