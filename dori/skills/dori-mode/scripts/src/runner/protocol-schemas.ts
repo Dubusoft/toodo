@@ -251,7 +251,7 @@ export const COMMAND_SCHEMAS = {
   /**
    * Installs or updates hc or omo (`install`), or signs omo provider `provider` in the way `auth` names (`login`, tool
    * `omo`; its account `account` again, when named, or one more account with `add`) or removes `account` of it
-   * (`account-remove`), on the runner's host (Settings > Dori), as job `job`; its state and log are read with
+   * (`account-remove`), on the runner's host (Settings > Agent), as job `job`; its state and log are read with
    * `q.tool.job`. A runner reports it can with `q.machine.observe` `toolJobs` (and `accounts` for sign-in, each with
    * `signedIn` for `account` and `canAdd` for `add`), so no proto bump: an older runner refuses it
    * `RUNNER_CMD_REJECTED unknown-type`.
@@ -270,7 +270,7 @@ export const COMMAND_SCHEMAS = {
   /**
    * Sets omo category `category`'s model in the runner host's ~/.omo/omo.jsonc to `model` (`provider/model`, "" unsets
    * the category's models) with `reasoning` ("" for none), changing only that span (omo-config.ts setCategoryModel),
-   * for Settings > Dori. A runner reports it can with `q.machine.observe` `omoConfig`, so no proto bump: an older runner
+   * for Settings > Agent. A runner reports it can with `q.machine.observe` `omoConfig`, so no proto bump: an older runner
    * refuses it `RUNNER_CMD_REJECTED unknown-type`.
    */
   "omo.config.set": cmd({ category: req("string"), model: req("string"), reasoning: req("string") }),

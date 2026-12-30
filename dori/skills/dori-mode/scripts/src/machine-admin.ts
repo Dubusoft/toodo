@@ -1,4 +1,4 @@
-// Settings > Dori in the supervisor Worker (src/lib/machines.ts): the host relays each request of the
+// Settings > Agent in the supervisor Worker (src/lib/machines.ts): the host relays each request of the
 // Toodo web app here, so every command runs on this thread and none on the core's. It lists the server host and the
 // runners the hub knows with hc's and omo's versions, reads and edits a runner's runner-config.json (the local one, or
 // a worker's over ssh; the runner's own file watch applies a saved change without a restart), reads and sets omo's

@@ -5,6 +5,7 @@ import { Heading } from "@astryxdesign/core/Heading";
 import { AccountSettings } from "@/components/account-settings";
 import { breakAtHyphens } from "@/components/break-at-hyphens";
 import { Button } from "@/components/button";
+import { DifferentServer } from "@/components/different-server";
 import { GitHubSettings } from "@/components/github-settings";
 import { formatFull, formatWhen } from "@/lib/timeline";
 import { escapeCloses } from "@/components/workspace-list";
@@ -169,8 +170,8 @@ export function DevicesStatus() {
  * follows on a server with the host. Under a "Signed-in devices" heading follow a one-line intro and the devices signed
  * in to this server (this one badged), one row per device name, with that name's older sign-ins folded away under it;
  * devices revoked or expired are folded away below them. Closed "For server admins" help follows, saying how a browser
- * signs in and whether the server password does. The GitHub block and the password are asked of the server only while
- * shown (`active`).
+ * signs in and whether the server password does. The way to a different server (`DifferentServer`) comes last. The
+ * GitHub block and the password are asked of the server only while shown (`active`).
  */
 export function DevicesPanel({ active = false }: { active?: boolean }) {
   const m = useMessages();
@@ -245,6 +246,7 @@ export function DevicesPanel({ active = false }: { active?: boolean }) {
           </details>
         )}
       </div>
+      <DifferentServer />
     </section>
   );
 }

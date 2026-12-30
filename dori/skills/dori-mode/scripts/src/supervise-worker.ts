@@ -40,7 +40,7 @@ const controller = new AbortController();
 const configured = loadConfig();
 // The GitHub event queue's pages the host reads, kept until the polling task re-reads what they name.
 const githubSignals = new GitHubSignals();
-// Settings > Dori, relayed by the host: every install, sign-in and ssh read runs here, never on the core's
+// Settings > Agent, relayed by the host: every install, sign-in and ssh read runs here, never on the core's
 // thread. Built once the supervisor's lane operations exist, which reach the workers' runners for their tools.
 const machinesReady = Promise.withResolvers<MachineAdmin>();
 const lanesReady = Promise.withResolvers<{

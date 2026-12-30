@@ -109,7 +109,7 @@ Layout:
     theme and, in its Language section, the two language settings (App language and Agent language,
     Dori's language), and the account menu (the account row at the foot of the
     sidebar, `src/components/account-menu.tsx`) offers the same as a shortcut: the theme and,
-    under Language, the two language settings, plus Dori's usage (Usage, the same as Settings > Dori shows). App language (`get_app_language` /
+    under Language, the two language settings, plus Dori's usage (Usage). App language (`get_app_language` /
     `set_app_language`, the server's `app_language` setting in
     `server/src/storage/app-language.ts`, shared by every device) picks the language of the
     screens: `ko` shows `src/locales/ko/`, `en` shows `src/locales/en/`. While it is unset
@@ -204,7 +204,7 @@ Layout:
     Dori status panel's latest snapshot and its stream (`supervisor-status.ts`), the
     scheduled jobs panel's requests, which the host hands to the supervisor
     (`supervisor-schedules.ts`), requests for a review summary from Dori's lead, handed over the same way
-    (`review-summary-request.ts`), Settings > Dori's computer requests and job stream, which
+    (`review-summary-request.ts`), Settings > Agent's computer requests and job stream, which
     the host hands to and relays from the supervisor (`machines.ts`), the downloads and the
     enrollment exchange of a computer added by a pasted command (`runner-enroll.ts`), remote
     access through toodo.dev, which the host runs and only this machine may switch

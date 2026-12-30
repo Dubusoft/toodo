@@ -61,7 +61,7 @@ export type TestServerOptions = {
   lanes?: LaneBridge;
   doriConfig?: DoriConfigStore;
   doriSecrets?: DoriSecretStore;
-  /** Settings > Dori, as the host hands it over, and the jobs the supervisor sends. */
+  /** Settings > Agent, as the host hands it over, and the jobs the supervisor sends. */
   machines?: MachineBridge;
   machineJobs?: MachineJobFeed;
   /** This server's own addresses for a pasted command. */

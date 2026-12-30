@@ -4,28 +4,15 @@ import { TextInput } from "@astryxdesign/core/TextInput";
 import { breakAtHyphens } from "@/components/break-at-hyphens";
 import { Button } from "@/components/button";
 import { useCloseOnBack } from "@/lib/close-on-back";
-import { fill, useMessages } from "@/lib/i18n";
+import { useMessages } from "@/lib/i18n";
 import { useNarrow } from "@/lib/narrow";
-import { ENROLL_SHELLS, type EnrollShell, type EnrollSource, enrollCommands, type RunnerProblem } from "@/lib/machines";
+import { ENROLL_SHELLS, type EnrollShell, type EnrollSource, enrollCommands } from "@/lib/machines";
 import type { Messages } from "@/locales/en";
 import { useEnrollCode, useMachines, useServerAddresses } from "@/web/machines";
 import { useRemoteAccess } from "@/web/remote-access";
 import { relayHost } from "@/web/server";
 
 type Texts = Messages["settings"]["machines"];
-
-const HC_INSTALL_COMMAND = "curl -fsSL https://releases.herdr.dev/core/install.sh | sh";
-
-/** One problem in plain words, with what the host saw folded under it. */
-export function ProblemText({ problem, t }: { problem: Pick<RunnerProblem, "code"> & { detail?: string }; t: Texts }) {
-  const text = t.add.problems[problem.code];
-  return (
-    <>
-      <p>{problem.code === "no-hc" ? fill(text, { command: <code className="wrap-anywhere">{HC_INSTALL_COMMAND}</code> }) : text}</p>
-      {problem.detail && <p className="break-words text-xs text-muted-foreground">{breakAtHyphens(t.add.detail(problem.detail))}</p>}
-    </>
-  );
-}
 
 /** Whether `origin` is this computer's own loopback, which no other computer can download from. */
 const loopback = (origin: string): boolean => /^https?:\/\/(localhost|127(\.\d+){3}|\[::1\])(:\d+)?$/.test(origin);

@@ -1,5 +1,5 @@
 /**
- * Settings > Dori's work computers' calls: `GET /api/machines` lists the machines and the latest
+ * Settings > Agent's work computers' calls: `GET /api/machines` lists the machines and the latest
  * jobs, `GET /api/machines/<label>/config` reads a runner's runner-config.json, `GET
  * /api/machines/<label>/omo` a machine's omo category models, `POST
  * /api/machines` changes a key, starts a job, pre-checks a computer to add or makes its enrollment

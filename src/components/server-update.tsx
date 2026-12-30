@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Button } from "@/components/button";
-import { JobCard, JobConfirm } from "@/components/job-controls";
-import type { UpdateCheck } from "@/lib/bindings";
+import { JobConfirm, JobFailed, lastLogLine } from "@/components/job-controls";
+import type { ServerUpdateStatus, UpdateCheck } from "@/lib/bindings";
 import { useMessages } from "@/lib/i18n";
 import { platform } from "@/platform";
 import { ServerUpdateUnreachable, useServerUpdate, useStartServerUpdate } from "@/web/server-update";
@@ -15,6 +15,19 @@ const COPIED_MS = 2_000;
 /** Whether the update log says no version was installed. */
 function isUpToDate(log: string) {
   return log.split("\n").some((line) => line.startsWith("UP_TO_DATE "));
+}
+
+/** The exit code of an update that installed the new version while some work after the install failed. */
+const DEGRADED = 2;
+
+/**
+ * Why an update failed, in one line of its log without the code it starts with: the line it stopped at, else the work
+ * after the install its summary names as failed, else the last line.
+ */
+function failureReason(log: string): string {
+  const stopped = /^UPDATE_(?:FAILED|STASH_CONFLICT|NOT_FAST_FORWARD)\s+(.+)$/m.exec(log);
+  const summary = /^UPDATE_SUMMARY .*failed: (?!none$)(.+)$/m.exec(log);
+  return (stopped ?? summary)?.[1] ?? lastLogLine(log);
 }
 
 /** The update command with a button that copies it, as the Show command disclosure holds it. */
@@ -59,20 +72,32 @@ function UpdateElsewhere() {
 }
 
 /**
- * Update server, then the confirm step in its place, which says why a start failed. The button is disabled while an
- * update runs and while the update check finds the server on the newest version; when a newer one is out it names it.
+ * Update server, then the confirm step in its place, which says why a start failed; after a failed update (`status`),
+ * why it failed with a button that starts it again. The button is disabled while the update check finds the server on
+ * the newest version, which also outdates a failure to install one; when a newer one is out it names it.
  * An unknown check (still loading, or failed: GitHub unreachable, a source checkout) leaves the button enabled with
  * its plain label, as the update itself asks npm or git and ends with "nothing installed" when there is nothing new.
  */
-function StartUpdate({ running, check }: { running: boolean; check: UpdateCheck | undefined }) {
-  const m = useMessages();
-  const t = m.settings.serverUpdate;
+function StartUpdate({ status, check }: { status: ServerUpdateStatus; check: UpdateCheck | undefined }) {
+  const t = useMessages().settings.serverUpdate;
   const upToDate = check !== undefined && check.error === null && !check.newer;
   const label = check?.newer && check.latest ? t.actionTo(`v${check.latest}`) : t.action;
   const [confirming, setConfirming] = useState(false);
   const start = useStartServerUpdate();
+  const degraded = status.exitCode === DEGRADED;
+  if (status.state === "failed" && (degraded || !upToDate)) {
+    return (
+      <JobFailed
+        label={t.retry}
+        reason={(degraded ? t.degraded : t.failed)(failureReason(status.log))}
+        pending={start.isPending}
+        error={start.error}
+        onRetry={() => start.mutate()}
+      />
+    );
+  }
   if (!confirming) {
-    return <Button size="sm" variant="secondary" className="self-start" label={label} isDisabled={running || upToDate} onClick={() => setConfirming(true)} />;
+    return <Button size="sm" variant="secondary" className="self-start max-md:min-h-11" label={label} isDisabled={upToDate} onClick={() => setConfirming(true)} />;
   }
   return (
     <JobConfirm
@@ -81,7 +106,6 @@ function StartUpdate({ running, check }: { running: boolean; check: UpdateCheck 
       error={start.error}
       onRun={() => start.mutate(undefined, { onSuccess: () => setConfirming(false) })}
       onBack={() => setConfirming(false)}
-      t={m.settings.machines}
     >
       {t.confirm}
     </JobConfirm>
@@ -90,35 +114,24 @@ function StartUpdate({ running, check }: { running: boolean; check: UpdateCheck 
 
 /**
  * The server's update, under its version: Update server, which has Dori's supervisor update the server after a confirm
- * step, disabled while an update runs or while the server's update `check` finds it on the newest version, and the
- * latest update's state and log, read until it ends while the server restarts on the way. A server that cannot update itself from the app (no Dori supervisor, an older server, or no
- * answer yet) shows how to update it on its computer instead, with the command. It reads the update once mounted and
- * again each time it is shown (`active`).
+ * step, and in its place one line on the update while it runs, also while the server restarts on the way and does not
+ * answer. A finished update says so in one line until a newer version is out. A server that cannot update itself from
+ * the app (no Dori supervisor, an older server, or no answer yet) shows how to update it on its computer instead, with
+ * the command. It reads the update once mounted and again each time it is shown (`active`).
  */
 export function ServerUpdate({ active, check }: { active: boolean; check: UpdateCheck | undefined }) {
-  const m = useMessages();
-  const t = m.settings.serverUpdate;
+  const t = useMessages().settings.serverUpdate;
   const update = useServerUpdate(active);
   const status = update.data;
   if (status?.supported !== true) return <UpdateElsewhere />;
   const unreachable = update.error instanceof ServerUpdateUnreachable;
   return (
     <div className="flex flex-col gap-2">
-      <StartUpdate running={status.state === "running"} check={check} />
-      {status.state !== "idle" && (
-        <ul>
-          <JobCard
-            title={status.trigger === "auto" ? t.autoJobTitle : t.jobTitle}
-            state={status.state}
-            exitCode={status.exitCode}
-            log={status.log}
-            t={m.settings.machines}
-          >
-            {status.state === "running" && unreachable && <p role="status" className="text-muted-foreground">{t.reconnecting}</p>}
-            {status.state === "succeeded" && <p role="status">{isUpToDate(status.log) ? t.upToDate : t.succeeded}</p>}
-            {status.state === "failed" && status.exitCode === 2 && <p>{t.degraded}</p>}
-          </JobCard>
-        </ul>
+      {status.state === "succeeded" && !check?.newer && <p role="status">{isUpToDate(status.log) ? t.upToDate : t.succeeded}</p>}
+      {status.state === "running" ? (
+        <p role="status" className="text-muted-foreground">{unreachable ? t.reconnecting : t.updating}</p>
+      ) : (
+        <StartUpdate status={status} check={check} />
       )}
       {update.error && !unreachable && <p role="alert" className="break-words text-destructive">{update.error.message}</p>}
     </div>

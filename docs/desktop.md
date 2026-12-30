@@ -156,7 +156,7 @@ page's install command there connects it again. toodo.dev refuses a second serve
 account has one, with a message that names it; Dori runners link next to the server as before.
 
 The app itself can also forget the server it opens, without disconnecting it: Settings >
-Advanced > **Use a different server** asks for confirmation, then returns the app to its first
+Account & devices > **Use a different server** asks for confirmation, then returns the app to its first
 screen. When the server does not answer before sign-in, its screen offers the toodo.dev sign-in,
 which opens the account's current server instead.
 

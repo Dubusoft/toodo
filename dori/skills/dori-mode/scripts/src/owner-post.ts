@@ -278,7 +278,7 @@ const LABELS = [...Object.values(RETIRED_SUMMARY_LABELS).flatMap((l) => SUMMARY_
 const secretProblem = (kind: SecretKind, slot: string): Problem => ({
   slot, code: "SECRET",
   detail: `it holds ${kind === "stored" ? "a value from the secret store" : "a credential (a token, key or password)"}; `
-    + "never send a secret to the owner: remove it and send again. A secret value is never sent or requested; the owner stores secrets himself in Toodo Settings > Dori > Details > Work secret keys, and work uses the stored ones through dori secret exec",
+    + "never send a secret to the owner: remove it and send again. A secret value is never sent or requested; the owner stores secrets himself in Toodo Settings > Agent > Details > Work secret keys, and work uses the stored ones through dori secret exec",
 });
 
 /** One SECRET problem per file that holds a secret (see fileSecretKind). */

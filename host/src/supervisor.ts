@@ -181,7 +181,7 @@ export class SupervisorHost {
     return this.#request<ReviewSummaryOrderReply>((id) => ({ type: "review-summary", id, order }), this.#tune.requestTimeoutMs);
   }
 
-  /** Hands a Settings > Dori request to the running Worker, like `schedules`. */
+  /** Hands a Settings > Agent request to the running Worker, like `schedules`. */
   machines(request: MachineRequest): Promise<MachineReply> {
     return this.#request<MachineReply>((id) => ({ type: "machines", id, request }), this.#tune.machinesTimeoutMs);
   }

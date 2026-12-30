@@ -371,7 +371,7 @@ export const app = {
       other: "Model error",
     },
     modelStopHint: {
-      login: "Its AI sign-in ended. Sign in again under Settings > Dori and it goes on.",
+      login: "Its AI sign-in ended. Sign in again under Settings > Agent and it goes on.",
       limit: "The lane stopped at its AI account's usage limit.",
       other: "The lane stopped because its last AI model call failed.",
     },

@@ -531,7 +531,7 @@ export default function App() {
                 onSelect={(id) => openPage({ page: "workspace", workspace: id, task: null })}
                 viewing={viewing}
                 onShowLane={showLane}
-                onSetUpDori={doriConnected === false ? () => openSettings("advanced") : undefined}
+                onSetUpDori={doriConnected === false ? () => openSettings("dori") : undefined}
               />
             </ErrorBoundary>
           </div>
@@ -687,6 +687,10 @@ export default function App() {
             setSettingsOpen(false);
             setChatTarget({ channel: firstChannel, thread: null });
             setChatOpen(true);
+          }}
+          onOpenAgents={() => {
+            setSettingsOpen(false);
+            showAgents();
           }}
           returnFocus={() => (settingsFromDrawer.current ? openMenuButton.current : settingsButton.current)}
         />

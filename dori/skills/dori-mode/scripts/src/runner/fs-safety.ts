@@ -314,7 +314,7 @@ const unsafeFix = (e: RunnerDirUnsafe): string => {
     case "symlink": return `remove the link and run the command again: rm ${path}`;
     case "not-directory":
     case "not-file": return `move it out of the runner directory: mv ${path} ${shellQuote(`${e.path}.bak`)}`;
-    case "acl": return "reinstall the runner from Settings > Dori, which resets the directory's permissions";
+    case "acl": return "reinstall the runner from Settings > Agent, which resets the directory's permissions";
     case "remote": return "keep the runner directory on a local disk";
   }
 };

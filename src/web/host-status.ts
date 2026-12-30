@@ -34,23 +34,17 @@ async function hostSupervisor(): Promise<HostSupervisor> {
   return { state: supervisor.state, nextStartAt: next };
 }
 
-/** Why Dori cannot answer, in plain words, and the commands for the server's operator. */
-export type SupervisorNotice = { readonly message: string; readonly advanced: string };
-
-/** Why Dori cannot answer and what to do about it, or `null` while it runs or starts. */
+/** Why Dori cannot answer, in plain words, or `null` while it runs or starts. */
 function supervisorNotice(
   supervisor: HostSupervisor | undefined,
   now: number,
   t: Messages["settings"]["supervisorPanel"],
-): SupervisorNotice | null {
+): string | null {
   if (supervisor === undefined || COMING.has(supervisor.state)) return null;
-  if (supervisor.state === "absent") return { message: t.notConnected, advanced: t.notConnectedAdvanced };
-  if (supervisor.state === "off") return { message: t.off, advanced: t.offAdvanced };
+  if (supervisor.state === "absent") return t.notConnected;
+  if (supervisor.state === "off") return t.off;
   const next = "nextStartAt" in supervisor ? supervisor.nextStartAt : null;
-  return {
-    message: t.notResponding(next === null ? null : Math.max(0, Math.ceil((next - now) / 60_000))),
-    advanced: t.notRespondingAdvanced(supervisor.state),
-  };
+  return t.notResponding(next === null ? null : Math.max(0, Math.ceil((next - now) / 60_000)));
 }
 
 /** Whether the supervisor is known not to run or start: the Dori panels stop waiting for it. */
@@ -75,8 +69,8 @@ export function useRecheckHostSupervisor(): () => void {
   return () => void queryClient.invalidateQueries({ queryKey: hostSupervisorKey });
 }
 
-/** The notice for the supervisor's state, followed while a Dori panel is `active`. */
-export function useSupervisorNotice(active: boolean): SupervisorNotice | null {
+/** Why Dori cannot answer, followed while a Dori panel is `active`. */
+export function useSupervisorNotice(active: boolean): string | null {
   const t = useMessages().settings.supervisorPanel;
   return supervisorNotice(useHostSupervisor(active), Date.now(), t);
 }

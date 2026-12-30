@@ -155,8 +155,8 @@ describe("AgentAccountGate", () => {
 
     const gate = await screen.findByRole("region", { name: TITLE });
     const job = within(gate).getByRole("listitem", { name: "Anthropic Subscription (Claude Pro/Max) sign-in" });
-    expect(within(job).getByText("Failed")).toBeInTheDocument();
-    expect(within(job).getByLabelText("Log of Anthropic Subscription (Claude Pro/Max) sign-in")).toHaveTextContent("The code was rejected.");
+    expect(within(job).getByRole("alert")).toHaveTextContent(/^The sign-in failed: The code was rejected\.$/);
+    expect(gate).not.toHaveTextContent(/exit code|omo --mode rpc/);
     expect(gate).not.toHaveTextContent("An older failure");
   });
 });

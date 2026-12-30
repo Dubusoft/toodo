@@ -1,4 +1,4 @@
-import { type FormEvent, type ReactNode, useState } from "react";
+import { type FormEvent, type ReactNode, useEffect, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { AlertDialog } from "@astryxdesign/core/AlertDialog";
 import { Badge } from "@astryxdesign/core/Badge";
@@ -7,11 +7,10 @@ import { DropdownMenu, DropdownMenuGroup, DropdownMenuItem } from "@astryxdesign
 import { Icon } from "@astryxdesign/core/Icon";
 import { Selector } from "@astryxdesign/core/Selector";
 import { TextInput } from "@astryxdesign/core/TextInput";
-import { ProblemText } from "@/components/add-machine";
 import { breakAtHyphens } from "@/components/break-at-hyphens";
 import { Button } from "@/components/button";
 import { type ChoiceOption, ConfigEntryRow } from "@/components/dori-config-panel";
-import { JobCard, JobConfirm } from "@/components/job-controls";
+import { JobConfirm, JobFailed, lastLogLine } from "@/components/job-controls";
 import { MachineStateIcon } from "@/components/machine-state";
 import { useCloseOnBack } from "@/lib/close-on-back";
 import { DORI_THINKING_LEVELS } from "@/lib/dori-config";
@@ -117,28 +116,54 @@ function GitHubProblem({ title, why, children }: { title: string; why: string; c
   );
 }
 
-/** Install or update one tool on a machine, after a confirm step: the job runs a command there. */
-function InstallButton({ machine, tool, installed, busy, t }: { machine: string; tool: MachineTool; installed: boolean; busy: boolean; t: Texts }) {
+/**
+ * Install or update one tool on a machine, after a confirm step, as the job runs a command there. The latest such job
+ * (`listed`) shows in the button's place in one line: that it runs, or why it failed with a button that starts it
+ * again. A finished one says so and leaves the button, unless it installed the tool (`installed` is false).
+ */
+function InstallButton({ machine, tool, installed, listed, busy, onStart, t }: {
+  machine: string; tool: MachineTool; installed: boolean; listed: MachineJob | undefined; busy: boolean; onStart?: () => void; t: Texts;
+}) {
   const [confirming, setConfirming] = useState(false);
   const action = useMachineJobAction();
   const name = t.toolNames[tool];
   const label = installed ? t.update(name) : t.install(name);
-  if (!confirming) {
-    return <Button size="sm" variant="secondary" label={label} isDisabled={busy} onClick={() => setConfirming(true)} />;
+  // The job just started, until the list or the job stream has it.
+  const job = action.data && action.data.startedAt > (listed?.startedAt ?? 0) ? action.data : listed;
+  const start = () => action.mutate({ op: "install", machine, tool }, {
+    onSuccess: () => {
+      setConfirming(false);
+      onStart?.();
+    },
+  });
+  if (job?.state === "running") return <p role="status" className="text-muted-foreground">{installed ? t.updating(name) : t.installing(name)}</p>;
+  if (job?.state === "failed") {
+    return (
+      <JobFailed
+        label={t.retryTool(name)}
+        reason={(installed ? t.updateFailed : t.installFailed)(name, lastLogLine(job.log))}
+        pending={busy || action.isPending}
+        error={action.error}
+        onRetry={start}
+      />
+    );
   }
+  if (confirming) {
+    return (
+      <JobConfirm label={label} pending={action.isPending} error={action.error} onRun={start} onBack={() => setConfirming(false)}>
+        {breakAtHyphens(
+          installed ? t.confirmUpdate(name, machineHere(machine, t)) : t.confirmInstall(name, machineHere(machine, t)),
+        )}
+      </JobConfirm>
+    );
+  }
+  const done = job?.state === "succeeded" && job.version !== null && <p role="status">{t.nowVersion(name, job.version)}</p>;
+  if (done && !installed) return done;
   return (
-    <JobConfirm
-      label={label}
-      pending={action.isPending}
-      error={action.error}
-      onRun={() => action.mutate({ op: "install", machine, tool }, { onSuccess: () => setConfirming(false) })}
-      onBack={() => setConfirming(false)}
-      t={t}
-    >
-      {breakAtHyphens(
-        installed ? t.confirmUpdate(name, machineHere(machine, t)) : t.confirmInstall(name, machineHere(machine, t)),
-      )}
-    </JobConfirm>
+    <div className="flex flex-wrap items-center gap-2">
+      <Button size="sm" variant="secondary" className="pointer-coarse:min-h-11" label={label} isDisabled={busy} onClick={() => setConfirming(true)} />
+      {done}
+    </div>
   );
 }
 
@@ -332,7 +357,7 @@ function SignedInRow({ machine, place, provider, account, job, effect, busy, onS
         </div>
       )}
       {signIn.error && <p role="alert" className="break-words text-destructive">{breakAtHyphens(signIn.error.message)}</p>}
-      {removeFailed && <p role="alert" className="break-words text-destructive">{breakAtHyphens(t.removeAccount.failed(job.log.trim().split("\n").at(-1) ?? ""))}</p>}
+      {removeFailed && <p role="alert" className="break-words text-destructive">{breakAtHyphens(t.removeAccount.failed(lastLogLine(job.log)))}</p>}
       {confirming && (
         <AlertDialog
           isOpen
@@ -352,8 +377,9 @@ function SignedInRow({ machine, place, provider, account, job, effect, busy, onS
 
 /**
  * The sign-in a provider's button started, over the page it was started from, so what it asks shows where it was
- * asked for: the provider's page to open, the code, address or key to send back, the sign-in's progress and log, and
- * that it is signed in once it is. Closing it leaves a running sign-in running; its row's Continue opens it again.
+ * asked for: the provider's page to open, the code, address or key to send back, Cancel, why it failed, and that it is
+ * signed in once it is. Closing it leaves a running sign-in running; its row's Continue opens it again. It closes by
+ * itself once the sign-in is cancelled, which is when another one can start.
  * While it adds an OAuth account beside those listed (`addsBesideListed`), a note over it asks for another account:
  * the browser may still be signed in to a listed one, and signing that one in adds none.
  */
@@ -362,6 +388,10 @@ function SignInDialog({ job, addsBesideListed, onClose, t }: {
 }) {
   const narrow = useNarrow();
   useCloseOnBack(true, onClose);
+  const cancelled = job.state === "cancelled";
+  useEffect(() => {
+    if (cancelled) onClose();
+  }, [cancelled]);
   return (
     <Dialog
       isOpen
@@ -371,12 +401,12 @@ function SignInDialog({ job, addsBesideListed, onClose, t }: {
       width={560}
       maxHeight="min(40rem, calc(100dvh - 4rem))"
     >
-      {/* The job's card under it names the provider. */}
+      {/* The sign-in under it names the provider. */}
       <DialogHeader title={t.accounts} onOpenChange={(open) => !open && onClose()} />
       <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto overscroll-contain py-3 text-sm break-words-keep">
         {addsBesideListed && <p className="text-muted-foreground">{t.addAccountNote}</p>}
         <ul>
-          <MachineJobCard job={job} t={t} />
+          <SignInJob job={job} t={t} />
         </ul>
       </div>
     </Dialog>
@@ -456,14 +486,53 @@ function SignInMenu({ machine, name, offered, replacesOAuth, primary, busy, onSh
   );
 }
 
+/** Whether omo can no longer use a signed-in provider's account, or one of them, until it is signed in again. */
+const mustSignInAgain = (account: MachineAccount) =>
+  account.configured && (!!account.needsSignIn?.length || !!account.signedIn?.some((held) => held.state === "needs-sign-in"));
+
+/** How many AI accounts are signed in on a machine; a provider whose accounts are not counted holds at least one. */
+const accountCount = (accounts: readonly MachineAccount[]) =>
+  accounts.reduce((sum, account) => sum + (account.configured ? (account.signedIn?.length ?? account.accounts ?? 1) : 0), 0);
+
+/**
+ * A machine's AI sign-ins, folded into one line with how many accounts are signed in. While one of them must be signed
+ * in again, or none is signed in, the line says so. It opens by itself then and while a sign-in runs, which its row
+ * continues; it does not fold again by itself, as a sign-in's dialog may be open in it.
+ */
+function AccountsDetails({ row, jobs, busy, t }: { row: MachineRow; jobs: readonly MachineJob[]; busy: boolean; t: Texts }) {
+  const accounts = row.accounts ?? [];
+  const count = accountCount(accounts);
+  const problem = accounts.some(mustSignInAgain) ? t.signInNeeded : count === 0 ? t.signedOut : null;
+  const needsOwner = problem !== null || jobs.some((job) => job.kind === "login" && job.machine === row.label && job.state === "running");
+  const [open, setOpen] = useState(needsOwner);
+  const [needed, setNeeded] = useState(needsOwner);
+  if (needsOwner !== needed) {
+    setNeeded(needsOwner);
+    if (needsOwner) setOpen(true);
+  }
+  if (row.accounts === null) return <p className="text-muted-foreground">{t.loginsUnknown}</p>;
+  return (
+    <details open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
+      <summary className="cursor-pointer text-muted-foreground pointer-coarse:-my-3 pointer-coarse:py-3">
+        {t.accounts}
+        {count > 0 && ` · ${t.accountCount(count)}`}
+        {problem !== null && <Badge className="ml-2 align-middle" variant="error" label={problem} />}
+      </summary>
+      <div className="pt-3">
+        <AgentAccounts row={row} jobs={jobs} busy={busy} t={t} />
+      </div>
+    </details>
+  );
+}
+
 /**
  * The AI accounts omo signs in on a machine. Its list holds only the providers signed in there with their accounts,
  * those with one omo can no longer use first, and any other provider whose sign-in still runs, so its row can open that
  * sign-in again. Every other provider is in the menu of the Sign in button under the list, which is hidden once none is
  * left, and so is one signed in by the environment alone, since omo can hold an account of its own beside that, unless
  * its own row adds that account (`canAdd`). Until a provider is signed in or being signed in, a hint asks for one
- * and the Sign in button is the primary action; the section is titled while none is signed in or one must sign in
- * again. A sign-in started here, or continued from its row, shows in a dialog over the list, followed in `jobs`.
+ * and the Sign in button is the primary action. A sign-in started here, or continued from its row, shows in a dialog
+ * over the list, followed in `jobs`.
  */
 export function AgentAccounts({ row, jobs, busy, t }: { row: MachineRow; jobs: readonly MachineJob[]; busy: boolean; t: Texts }) {
   const [shown, setShown] = useState<MachineJob | null>(null);
@@ -474,14 +543,13 @@ export function AgentAccounts({ row, jobs, busy, t }: { row: MachineRow; jobs: r
   const running = (account: MachineAccount) => jobs.find((job) =>
     job.kind === "login" && job.state === "running" && job.machine === row.label
     && job.provider?.id === account.id && job.provider.authType === account.authType);
-  const rejected = accounts.filter((a) => a.configured && (a.needsSignIn?.length ?? 0) > 0);
+  const rejected = accounts.filter(mustSignInAgain);
   const signedIn = accounts.filter((a) => a.configured && !rejected.includes(a));
   const signingIn = accounts.filter((a) => !a.configured && running(a) !== undefined);
   const environmentOnly = (a: MachineAccount) => !!a.signedIn?.length && a.signedIn.every((held) => held.environment);
   const offered = accounts.filter((a) =>
     (!a.configured || (environmentOnly(a) && !a.canAdd)) && running(a) === undefined);
   const listed = [...rejected, ...signedIn, ...signingIn];
-  const noneSignedIn = signedIn.length === 0 && rejected.length === 0;
   const name = machineName(row, t);
   const usable = (a: MachineAccount, removed: SignedInAccount) =>
     a.signedIn?.some((held) => held !== removed && held.state !== "needs-sign-in") ?? (a.configured && !a.needsSignIn?.length);
@@ -495,7 +563,6 @@ export function AgentAccounts({ row, jobs, busy, t }: { row: MachineRow; jobs: r
   const showing = shown && (jobs.find((job) => job.id === shown.id) ?? shown);
   return (
     <div className="flex flex-col gap-2">
-      {(noneSignedIn || rejected.length > 0) && <span className="text-muted-foreground">{t.accounts}</span>}
       {listed.length === 0 && <p className="text-muted-foreground">{t.noneSignedIn}</p>}
       {listed.length > 0 && (
         <ul aria-label={t.accountsOf(name)} className="flex flex-col gap-4">
@@ -600,7 +667,7 @@ function MachineConfig({ row, t }: { row: MachineRow; t: Texts }) {
   );
 }
 
-/** Settings > Advanced > Runner settings: each machine's runner settings. It asks the server only while shown (`active`). */
+/** Settings > Agent > Details > Runner settings, each machine's. It asks the server only while shown (`active`). */
 export function RunnerSettings({ active }: { active: boolean }) {
   const t = useMessages().settings.machines;
   const machines = useMachines(active);
@@ -782,20 +849,23 @@ function OmoModelsDetails({ row, t }: { row: MachineRow; t: Texts }) {
 
 /**
  * One machine: its name, state and OS, then only what needs the owner (tools that could not be asked, a missing tool
- * with its Install button, git or gh missing or signed out of GitHub, tool jobs this runner cannot run), the AI
- * sign-ins, and, where its omo.jsonc can be reached (the host, a connected runner, or one over ssh), its AI models by
- * category. The runner and tool versions and the Update buttons are folded into Technical details.
+ * with its Install button, git or gh missing or signed out of GitHub, tool jobs this runner cannot run), its AI
+ * sign-ins folded unless one needs the owner, and, where its omo.jsonc can be reached (the host, a connected runner,
+ * or one over ssh), its AI models by category. The runner and tool versions and the Update buttons are folded into Technical details.
  */
 function MachineCard({ row, jobs, t }: { row: MachineRow; jobs: readonly MachineJob[]; t: Texts }) {
   const host = row.label === HOST_MACHINE;
   const busy = (tool: MachineTool) => jobs.some((job) => job.machine === row.label && job.tool === tool && job.state === "running");
+  const latestInstall = (tool: MachineTool) => jobs.find((job) => job.kind === "install" && job.machine === row.label && job.tool === tool);
+  // A tool installed from this card keeps its line there, which says that it is done.
+  const [installedHere, setInstalledHere] = useState<readonly MachineTool[]>([]);
   const { tools, git } = row;
   const runsJobs = tools !== null && row.jobsUnavailable === null;
   const missing = MACHINE_TOOLS.filter((tool) => tools?.[tool] === null);
   const installed = MACHINE_TOOLS.filter((tool) => tools?.[tool] != null);
   const problems = githubProblems(row);
   const toolAttention =
-    (tools === null && row.toolsError !== null) || missing.length > 0 || Object.values(problems).includes(true) ||
+    (tools === null && row.toolsError !== null) || missing.length > 0 || installedHere.length > 0 || Object.values(problems).includes(true) ||
     (tools !== null && row.jobsUnavailable !== null);
   const versions = [
     ...installed.map((tool) => `${t.toolNames[tool]} ${tools?.[tool]}`),
@@ -813,17 +883,27 @@ function MachineCard({ row, jobs, t }: { row: MachineRow; jobs: readonly Machine
       {toolAttention && (
         <div className="flex flex-col gap-2">
           {tools === null && row.toolsError && <p className="break-words text-muted-foreground">{breakAtHyphens(t.toolsUnknown(row.toolsError))}</p>}
-          {missing.map((tool) => (
+          {MACHINE_TOOLS.filter((tool) => missing.includes(tool) || installedHere.includes(tool)).map((tool) => (
             <div key={tool} className="flex flex-wrap items-center gap-2">
-              <span className="text-muted-foreground">{t.notInstalled(t.toolNames[tool])}</span>
-              {runsJobs && <InstallButton machine={row.label} tool={tool} installed={false} busy={busy(tool)} t={t} />}
+              {missing.includes(tool) && latestInstall(tool)?.state !== "succeeded" && <span className="text-muted-foreground">{t.notInstalled(t.toolNames[tool])}</span>}
+              {runsJobs && (
+                <InstallButton
+                  machine={row.label}
+                  tool={tool}
+                  installed={false}
+                  listed={latestInstall(tool)}
+                  busy={busy(tool)}
+                  onStart={() => setInstalledHere((tools) => [...tools, tool])}
+                  t={t}
+                />
+              )}
             </div>
           ))}
           <GitHubProblems problems={problems} os={row.os} machine={row.label} t={t} />
           {tools && row.jobsUnavailable !== null && <p className="text-muted-foreground">{t.jobsUnavailable[row.jobsUnavailable]}</p>}
         </div>
       )}
-      {tools?.omo != null && runsJobs && <AgentAccounts row={row} jobs={jobs} busy={busy("omo")} t={t} />}
+      {tools?.omo != null && runsJobs && <AccountsDetails row={row} jobs={jobs} busy={busy("omo")} t={t} />}
       {row.omo && <OmoModelsDetails row={row} t={t} />}
       {hasDetails && (
         <details>
@@ -836,8 +916,10 @@ function MachineCard({ row, jobs, t }: { row: MachineRow; jobs: readonly Machine
               </div>
             )}
             {runsJobs && installed.length > 0 && (
-              <div className="flex flex-wrap gap-2">
-                {installed.map((tool) => <InstallButton key={tool} machine={row.label} tool={tool} installed busy={busy(tool)} t={t} />)}
+              <div className="flex flex-col gap-2">
+                {installed.map((tool) => (
+                  <InstallButton key={tool} machine={row.label} tool={tool} installed listed={latestInstall(tool)} busy={busy(tool)} t={t} />
+                ))}
               </div>
             )}
           </div>
@@ -921,55 +1003,48 @@ function SignInBox({ job, signIn, t }: { job: MachineJob; signIn: SignInPrompt; 
   );
 }
 
-/** One job as a list item: what it does and where, its state, its log, and, while it runs, its Stop button and what a sign-in asks. */
-export function MachineJobCard({ job, t }: { job: MachineJob; t: Texts }) {
-  const title =
-    job.kind === "login" ? t.jobTitle.login(job.provider?.name ?? t.toolNames.omo, job.account)
-    : job.kind === "account-remove" ? t.jobTitle.removeAccount(job.provider?.name ?? t.toolNames.omo, job.account ?? "")
-    : job.kind === "runner" ? t.jobTitle.runner(job.machine)
-    : t.jobTitle.install(job.tool ? t.toolNames[job.tool] : "");
+/**
+ * One sign-in as a list item, named after its provider: what it asks with Cancel while it runs, why it failed, or that
+ * the provider is signed in. A cancelled sign-in runs until omo has let go of it, and Cancel says so meanwhile.
+ */
+export function SignInJob({ job, t }: { job: MachineJob; t: Texts }) {
+  const m = useMessages();
+  const provider = job.provider?.name ?? t.toolNames.omo;
+  const title = t.signInTitle(provider, job.account);
   const cancel = useMachineJobAction();
+  const cancelling = cancel.isPending || cancel.isSuccess;
   return (
-    <JobCard
-      title={title}
-      state={job.state}
-      exitCode={job.exitCode}
-      log={job.log}
-      t={t}
-      meta={job.kind !== "runner" && <span className="text-muted-foreground">{breakAtHyphens(t.jobOn(machineHere(job.machine, t)))}</span>}
-      // omo signs an account out and then forgets it, which cannot be stopped halfway.
-      action={job.state === "running" && job.kind !== "account-remove" && (
-        <Button
-          changesData
-          size="sm"
-          variant="ghost"
-          className="ml-auto pointer-coarse:min-h-11"
-          label={t.stop}
-          isDisabled={cancel.isPending}
-          onClick={() => cancel.mutate({ op: "cancel", job: job.id })}
-        />
+    <li aria-label={title} className="flex flex-col gap-3">
+      <span className="font-medium">{breakAtHyphens(title)}</span>
+      {job.state === "running" && (
+        <>
+          {job.signIn && !cancelling && <SignInBox job={job} signIn={job.signIn} t={t} />}
+          <Button
+            changesData
+            size="sm"
+            variant="secondary"
+            className="self-start pointer-coarse:min-h-11"
+            label={t.cancelSignIn(provider)}
+            isDisabled={cancelling}
+            onClick={() => cancel.mutate({ op: "cancel", job: job.id })}
+          >
+            {cancelling ? t.cancellingSignIn : m.common.cancel}
+          </Button>
+          {cancel.error && <p role="alert" className="break-words text-destructive">{breakAtHyphens(cancel.error.message)}</p>}
+        </>
       )}
-      footer={cancel.error && <p role="alert" className="break-words text-destructive">{breakAtHyphens(cancel.error.message)}</p>}
-    >
-      {job.state === "running" && job.signIn && <SignInBox job={job} signIn={job.signIn} t={t} />}
-      {job.state === "succeeded" && job.kind === "login" && job.provider && <p role="status">{breakAtHyphens(t.signedInNow(job.provider.name))}</p>}
-      {job.state === "succeeded" && job.kind === "install" && job.tool && job.version && <p role="status">{t.nowVersion(t.toolNames[job.tool], job.version)}</p>}
-      {job.state === "succeeded" && job.kind === "runner" && <p role="status">{breakAtHyphens(t.runnerAdded(job.machine))}</p>}
-      {job.state === "failed" && job.problem && (
-        <div role="alert" className="flex flex-col gap-1 rounded-md border border-destructive/50 p-2">
-          <ProblemText problem={{ code: job.problem }} t={t} />
-        </div>
-      )}
-    </JobCard>
+      {job.state === "succeeded" && <p role="status">{breakAtHyphens(t.signedInNow(provider))}</p>}
+      {job.state === "failed" && <p role="alert" className="wrap-anywhere text-destructive">{breakAtHyphens(t.signInFailed(lastLogLine(job.log)))}</p>}
+    </li>
   );
 }
 
 /**
- * Settings > Dori's work computers: the server host and every runner Dori knows, with their state,
+ * Settings > Agent's work computers: the server host and every runner Dori knows, with their state,
  * what needs the owner there (a missing tool, git to install, an AI sign-in to make again),
- * the rest folded away under display names rather than hc and omo, and the jobs that install
- * or update hc and omo or sign AI accounts in, or remove them, on the host or a runner, their logs streamed while
- * they run. It asks the server only while shown (`active`).
+ * and the rest folded away under display names rather than hc and omo. The jobs that install
+ * or update hc and omo, or sign AI accounts in or remove them, are followed while they run and show where they were
+ * started. It asks the server only while shown (`active`).
  */
 export function MachinesPanel({ active = false }: { active?: boolean }) {
   const m = useMessages();
@@ -994,14 +1069,6 @@ export function MachinesPanel({ active = false }: { active?: boolean }) {
         <ul aria-label={t.list} className="flex flex-col gap-3">
           {rows.map((row) => <MachineCard key={row.label} row={row} jobs={jobs} t={t} />)}
         </ul>
-      )}
-      {jobs.length > 0 && (
-        <div className="flex flex-col gap-2">
-          <h4 className="font-medium">{t.jobs}</h4>
-          <ul aria-label={t.jobs} className="flex flex-col gap-3">
-            {jobs.map((job) => <MachineJobCard key={job.id} job={job} t={t} />)}
-          </ul>
-        </div>
       )}
     </section>
   );

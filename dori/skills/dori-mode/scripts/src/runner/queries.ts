@@ -583,7 +583,7 @@ export const queryWebTerminal = async (deps: Pick<QueryDeps, "run" | "lane" | "c
 /**
  * `q.machine.observe`: this host's guard sample (its `panes` filled from the pane list, -1 when unreadable), pane list,
  * the guard thresholds its runner-config.json sets (`guard`, only when it sets any), its agent profiles (`profiles`), and
- * hc's and omo's versions and git's and gh's (`git`) when the query asks for `tools` (Settings > Dori), with
+ * hc's and omo's versions and git's and gh's (`git`) when the query asks for `tools` (Settings > Agent), with
  * `toolJobs` (and `windowsToolJobs`: on Windows too) and the providers omo signs in with their sign-ins (`accounts`)
  * when this runner can install, update and sign in through `tool.job`, and `omoConfig` (asked for `tools` or not)
  * when it reads and sets omo's category models itself.
