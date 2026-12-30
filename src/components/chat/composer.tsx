@@ -4,7 +4,7 @@ import { DropdownMenu } from "@astryxdesign/core/DropdownMenu";
 import type { ChatComposerTrigger } from "@astryxdesign/core/Chat";
 import { Button } from "@/components/button";
 import { firstChannel } from "@/components/chat/storage";
-import { StatusBadge } from "@/components/task-common";
+import { suggestedTasks, TaskSuggestion, unloadedNumber } from "@/components/task-suggestions";
 import type { ChatAttachment, ChatChannelId, Task, TaskId } from "@/lib/bindings";
 import { listTasks, useChatChannels } from "@/lib/queries";
 import { useMessages } from "@/lib/i18n";
@@ -18,25 +18,6 @@ export function taskName(task: Pick<Task, "id" | "title">): string {
 /** Whether typing goes through a touch keyboard, where Enter starts a new line and only the send button sends. */
 export function hasTouchKeyboard(): boolean {
   return window.matchMedia?.("(pointer: coarse)").matches ?? false;
-}
-
-/** How many tasks the composer's `#` menu lists at most. */
-const suggestedTaskCount = 10;
-
-/**
- * The tasks the composer's `#` menu suggests for `query`, the text after the `#`, newest first:
- * for digits, those whose number starts with them, that number itself first; otherwise those
- * whose title holds the text, so a bare `#` lists the latest tasks.
- */
-export function suggestedTasks(tasks: readonly Task[], query: string): Task[] {
-  const newestFirst = [...tasks].sort((a, b) => b.id - a.id);
-  if (/^\d+$/.test(query)) {
-    const matching = newestFirst.filter((task) => String(task.id).startsWith(query));
-    const exact = matching.filter((task) => String(task.id) === query);
-    return [...exact, ...matching.filter((task) => String(task.id) !== query)].slice(0, suggestedTaskCount);
-  }
-  const text = query.toLocaleLowerCase();
-  return newestFirst.filter((task) => task.title.toLocaleLowerCase().includes(text)).slice(0, suggestedTaskCount);
 }
 
 /**
@@ -62,22 +43,16 @@ export function taskTrigger(loaded: () => readonly Task[], words: LocaleMessages
       bootstrap: () => items("", loaded()),
       search: async (query) => {
         const known = loaded();
-        if (!/^[1-9]\d*$/.test(query) || known.some((task) => String(task.id) === query)) return items(query, known);
+        const unloaded = unloadedNumber(query, known);
+        if (unloaded === null) return items(query, known);
         // While the server is unreachable the menu still suggests from the loaded tasks.
-        const found = await listTasks({ ids: [Number(query)] }).catch(() => []);
+        const found = await listTasks({ ids: [unloaded] }).catch(() => []);
         return items(query, [...known, ...found]);
       },
     },
     renderItem: (item) => {
       const entry = listed.get(item.id);
-      if (entry === undefined) return item.label;
-      return (
-        <span className="flex min-w-0 flex-1 items-center gap-2">
-          <span className="shrink-0 tabular-nums text-muted-foreground">#{entry.task.id}</span>
-          <span className="min-w-0 flex-1 truncate">{entry.task.title}</span>
-          <StatusBadge task={entry.task} byId={entry.byId} />
-        </span>
-      );
+      return entry === undefined ? item.label : <TaskSuggestion {...entry} />;
     },
     onSelect: (item) => `#${item.id} `,
   };

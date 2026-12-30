@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
-import { suggestedTasks } from "@/components/chat/composer";
+import { suggestedTasks } from "@/components/task-suggestions";
 import { uploadChatAttachment } from "@/lib/queries";
 import { message, mocked, renderChat, serve, setupChatTests, task } from "@/components/chat/test-fixtures";
 
