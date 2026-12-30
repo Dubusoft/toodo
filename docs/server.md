@@ -925,7 +925,10 @@ the same place, one line per item as its body and `formOf: { messageId, answers 
 answer `{ item, choice, text }`; the agent's message shows it in `form.submitted`. Both
 commands announce `chat-changed`. A later submission with other answers is a new message
 that replaces it, until the agent calls `close_chat_actions` on the message, which closes
-the form as it closes actions. A person may also close the form without answering
+the form as it closes actions. An item without options may set `one_time`: it asks for a
+one-time value such as a login code, never a password or key. That answer is left out of the
+draft, reads `***` in the message's body, and stays in the submission's `answers` only until
+the form closes, when its `text` becomes empty. A person may also close the form without answering
 (`dismiss_chat_form`): that reaches the agent as a person's message whose `formOf` has no
 answers, and it closes the form's actions at once.
 While the form takes answers, the agent may set a notice on it with `set_form_notice`

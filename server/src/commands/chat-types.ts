@@ -109,6 +109,9 @@ export function chatForm(form: B.ChatForm): ChatForm {
         `${what} has no options, so it must take a text answer: set allow_text to true and recommend to null`,
       );
     }
+    if (item.oneTime && item.options.length > 0) {
+      throw invalidInput(`${what} asks for a one-time value, which is a text answer: give it no options`);
+    }
     if (item.recommend !== null && (item.recommend < 1 || item.recommend > item.options.length)) {
       throw invalidInput(`${what} recommends option ${item.recommend}, but its options are 1 to ${item.options.length}`);
     }
@@ -124,6 +127,7 @@ export function chatForm(form: B.ChatForm): ChatForm {
       ...(descriptions === null ? {} : { optionDescriptions: descriptions }),
       recommend: item.recommend,
       allowText: item.allowText,
+      ...(item.oneTime ? { oneTime: true } : {}),
     });
   }
   return { title, items };
@@ -345,6 +349,7 @@ export function message(m: ChatMessage, now: number): B.ChatMessage {
           ...(item.optionDescriptions === undefined ? {} : { optionDescriptions: [...item.optionDescriptions] }),
           recommend: item.recommend,
           allowText: item.allowText,
+          ...(item.oneTime ? { oneTime: true } : {}),
         })),
       },
       draft: m.form.draft.map(answer),

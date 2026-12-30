@@ -544,6 +544,11 @@ test("A form item with no options takes a text answer and refuses a choice", asy
     form: { title: "Ask", items: [{ id: "Q1", question: "Name?", options: [] }] },
   });
   expect(JSON.stringify(refused)).toContain("has no options, so it must take a text answer");
+  const code = { id: "Q1", question: "Which code?", options: [], allow_text: true, one_time: true };
+  const oneTime = await value(served, "reply_in_chat", { body: "Code", form: { title: "Sign in", items: [code] } });
+  expect(oneTime.form.form.items[0].oneTime).toBe(true);
+  const mixed = await call(served, "reply_in_chat", { body: "Bad", form: { title: "Sign in", items: [{ ...code, options: ["A"] }] } });
+  expect(JSON.stringify(mixed)).toContain("asks for a one-time value");
 
   expect(() =>
     submitChatForm(

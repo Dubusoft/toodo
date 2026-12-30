@@ -37,12 +37,18 @@ function byItem(answers: readonly ChatFormAnswer[]): Answers {
   return Object.fromEntries(answers.map((answer) => [answer.item, answer]));
 }
 
-/** What `answer` sends for `item`: its option, or its text trimmed; nothing while it has neither. */
+/** What `answer` sends for `item`: its option, or its text trimmed; nothing while it has neither. A one-time value the
+ * server erased is still an answer. */
 function sentAnswer(item: ChatFormItem, answer: ChatFormAnswer | undefined): ChatFormAnswer | null {
   if (answer === undefined) return null;
   if (answer.choice !== null) return { item: item.id, choice: answer.choice, text: null };
   const text = answer.text?.trim() ?? "";
-  return text === "" ? null : { item: item.id, choice: null, text };
+  return text === "" && !isErased(item, answer) ? null : { item: item.id, choice: null, text };
+}
+
+/** Whether `answer` was a one-time value, which the server empties when the form closes. */
+function isErased(item: ChatFormItem, answer: ChatFormAnswer): boolean {
+  return item.oneTime === true && answer.text === "";
 }
 
 /** The answers to send, in the form's order, without the items not answered. */
@@ -152,7 +158,9 @@ export function ItemPanel({
         <TextArea
           label={t.ownAnswer}
           // The hint says a text clears the option chosen above, which an item with no options has none of.
-          description={readOnly || item.options.length === 0 ? undefined : t.ownAnswerHint}
+          description={
+            readOnly ? undefined : item.oneTime ? t.oneTimeHint : item.options.length === 0 ? undefined : t.ownAnswerHint
+          }
           value={text}
           rows={3}
           htmlMaxLength={textLimit}
@@ -164,7 +172,8 @@ export function ItemPanel({
   );
 }
 
-/** How the review shows an item's answer: its option, its text in quotes, or that it has none yet. */
+/** How the review shows an item's answer: its option, its text in quotes, that its one-time value was erased, or that
+ * it has none yet. */
 function ReviewAnswer({ item, answer }: { item: ChatFormItem; answer: ChatFormAnswer | null }) {
   const t = useMessages().chat.form;
   if (answer === null)
@@ -174,6 +183,7 @@ function ReviewAnswer({ item, answer }: { item: ChatFormItem; answer: ChatFormAn
         {t.notAnswered}
       </span>
     );
+  if (isErased(item, answer)) return <span className="text-muted-foreground">{t.oneTimeErased}</span>;
   if (answer.choice === null)
     return <span className="whitespace-pre-wrap break-words-keep">{breakAtHyphens(t.ownAnswerShown(answer.text ?? ""))}</span>;
   return <OptionLabel item={item} choice={answer.choice} />;
@@ -271,7 +281,8 @@ function ReviewPanel({
  * under a plain line with the form's title: a tab for each item, named by its place in the form (`1/3`) and marked once
  * it is answered, then a review of every answer, with a note the person may add to them all, that submits them all at
  * once. Answers are saved as the form's draft once they rest for DRAFT_DELAY_MS, and when the content goes, so the form
- * opens again with them on any device. It opens at the first item not yet answered, or at the review once every item
+ * opens again with them on any device, except a one-time value, which only a submission sends.
+ * It opens at the first item not yet answered, or at the review once every item
  * is or the form was submitted. The note is no part of the draft: the content opens with the newest submission's note,
  * and a note written since goes only with a submission, trimmed, or as null while it is blank. A submitted form takes
  * a new submission, which corrects it, until the agent closes it, and a changed note makes one as a changed answer
@@ -294,7 +305,11 @@ export function FormContent({ message, state }: { message: ChatMessage; state: C
   const closed = message.actionsClosed !== null;
   // A server older than the notice sends none.
   const notice = closed ? "" : (state.notice?.trim() ?? "");
-  const [given, setGiven] = useState<Answers>(() => byItem(state.draft));
+  const isOneTime = (answer: ChatFormAnswer) => form.items.some((item) => item.oneTime && item.id === answer.item);
+  // The draft holds no one-time value; the newest submission does until the form closes.
+  const [given, setGiven] = useState<Answers>(() =>
+    byItem([...state.draft, ...(submitted?.answers.filter(isOneTime) ?? [])]),
+  );
   // Closed, the form shows the answers submitted, even when it closed while the content showed others.
   const answers = closed ? byItem(submitted?.answers ?? state.draft) : given;
   // The note starts as the newest submission's; closed, the form shows the one submitted, as it does the answers.
@@ -307,24 +322,26 @@ export function FormContent({ message, state }: { message: ChatMessage; state: C
   );
   const sent = sentAnswers(form, answers);
   const key = JSON.stringify(sent);
+  const drafted = sent.filter((answer) => !isOneTime(answer));
+  const draftKey = JSON.stringify(drafted);
   // The draft the server holds, as far as the content knows: the one it opened with, then each one it saved.
-  const savedKey = useRef(key);
+  const savedKey = useRef(draftKey);
   // The draft is saved while the form takes answers: not once it is closed, nor while a person closes it without
   // answering, since the server refuses a draft once the form is closed.
   const drafting = !closed && !dismiss.isPending && !dismiss.isSuccess;
-  const latest = useRef({ key, sent, drafting });
-  latest.current = { key, sent, drafting };
+  const latest = useRef({ draftKey, drafted, drafting });
+  latest.current = { draftKey, drafted, drafting };
   const saveDraft = () => {
-    const { key, sent, drafting } = latest.current;
-    if (!drafting || key === savedKey.current) return;
-    savedKey.current = key;
-    save.mutate({ messageId: message.id, answers: sent });
+    const { draftKey, drafted, drafting } = latest.current;
+    if (!drafting || draftKey === savedKey.current) return;
+    savedKey.current = draftKey;
+    save.mutate({ messageId: message.id, answers: drafted });
   };
   useEffect(() => {
-    if (!drafting || key === savedKey.current) return;
+    if (!drafting || draftKey === savedKey.current) return;
     const timer = setTimeout(saveDraft, DRAFT_DELAY_MS);
     return () => clearTimeout(timer);
-  }, [key, drafting]);
+  }, [draftKey, drafting]);
   // Going, the content saves the answers the delay still holds.
   useEffect(() => saveDraft, []);
 
@@ -347,7 +364,7 @@ export function FormContent({ message, state }: { message: ChatMessage; state: C
       {
         onSuccess: () => {
           // The server makes the submitted answers the draft.
-          savedKey.current = key;
+          savedKey.current = draftKey;
         },
       },
     );

@@ -708,6 +708,31 @@ describe("chat actions and attachments", () => {
     expect(failure(() => submit(answers, "c5", 500)).kind).toBe("chat_actions_closed");
   });
 
+  test("a one-time value is in no draft or message body, and its submissions lose it once the form closes", () => {
+    const db = openMemoryDatabase();
+    const form = {
+      title: "Sign in",
+      items: [
+        { id: "Q1", question: "Which code?", details: [], options: [], recommend: null, allowText: true, oneTime: true },
+        { id: "Q2", question: "Which site?", details: [], options: [], recommend: null, allowText: true },
+      ],
+    };
+    const asked = reply(db, { place: GENERAL, body: "Questions", form });
+    const site = { item: "Q2", choice: null, text: "The store" };
+    const answers = (code: string) => [{ item: "Q1", choice: null, text: code }, site];
+    expect(saveChatFormDraft(db, asked.id, answers("493027"), 150).form?.draft).toEqual([site]);
+    const submit = (code: string, clientId: string, at: number) =>
+      submitChatForm(db, { message: asked.id, answers: answers(code), clientId, note: null }, at).answer;
+    submit("493027", "c1", 200);
+    const corrected = submit("581640", "c2", 210);
+    expect([corrected.body, corrected.formOf?.answers]).toEqual(['Q1 → ***\nQ2 → "The store"', answers("581640")]);
+
+    const closed = closeChatActions(db, asked.id, 300);
+    expect([closed.form?.draft, closed.form?.submitted?.answers]).toEqual([[site], answers("")]);
+    const stored = JSON.stringify([allMessages(db), db.query("SELECT * FROM chat_form_answers").all(), db.query("SELECT * FROM chat_forms").all()]);
+    expect(stored).not.toMatch(/493027|581640/);
+  });
+
   test("a form closed without answering records a message with no answers and closes its actions", () => {
     const db = openMemoryDatabase();
     const form = {

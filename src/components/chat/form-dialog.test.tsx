@@ -418,6 +418,45 @@ describe("a form on the agent's message", () => {
     expect(second[2]).not.toBe(first[2]);
   });
 
+  it("submits a one-time value without saving it as a draft, and says a closed form no longer has it", async () => {
+    const ask: ChatForm = {
+      ...form,
+      items: [
+        { id: "Q1", question: "Which code did your phone get?", details: [], options: [], recommend: null, allowText: true, oneTime: true },
+      ],
+    };
+    const erased = [text("Q1", "")];
+    serve([
+      formMessage({ form: ask }),
+      message(3, "agent", "Earlier", {
+        form: { form: ask, draft: [], draftAt: null, submitted: { at: 1700000050, answerId: 2, answers: erased, note: null } },
+        actionsClosed: { at: 1700000060 },
+      }),
+    ]);
+    renderChat();
+    fireEvent.click(await screen.findByRole("button", { name: "Open chat" }));
+    await screen.findAllByText("Toodo #42");
+    const card = row(1);
+    const field = within(card).getByRole("textbox", { name: "Write your own" });
+    expect(field).toHaveAccessibleDescription(/^Used once and not kept/);
+
+    vi.useFakeTimers();
+    try {
+      fireEvent.change(field, { target: { value: "493 027" } });
+      await act(() => vi.advanceTimersByTimeAsync(600));
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(mocked.saveChatFormDraft).not.toHaveBeenCalled();
+    fireEvent.click(within(card).getByRole("button", { name: "Next" }));
+    fireEvent.click(within(card).getByRole("button", { name: "Submit" }));
+    await waitFor(() => expect(mocked.submitChatForm).toHaveBeenCalledOnce());
+    expect(mocked.submitChatForm.mock.calls[0]).toEqual([1, [text("Q1", "493 027")], expect.any(String), null]);
+
+    expect(within(row(3)).getByText("One-time value, not kept")).toBeInTheDocument();
+    expect(within(row(3)).queryByText("Not answered")).not.toBeInTheDocument();
+  });
+
   it("shows a closed form's submitted answers and takes no change", async () => {
     const submitted = [choice("D1", 1), choice("D2", 2), text("D3", "After the release")];
     serve([

@@ -561,6 +561,10 @@ export type ChatFormItem = {
 	recommend: number | null,
 	/**  Whether a free-text answer is taken in place of an option. */
 	allowText: boolean,
+	/**  Whether the text answer is a one-time value, such as a login code: only on an item without options. It is in no
+	 * draft or message body, and its submission holds it only until the form closes; the text is empty from then on.
+	 * Omitted when it is not. */
+	oneTime?: boolean,
 };
 
 /**  The form on the agent's message, with what people saved and submitted on it. */

@@ -80,15 +80,17 @@ const chatFormItemFields = struct("ChatFormItem", {
   option_descriptions: optional(vec(nullable(string))),
   recommend: optional(i64),
   allow_text: flag,
+  one_time: flag,
 });
 
-/** A form item as `reply_in_chat` takes it, with `option_descriptions` and `allow_text` in snake case. */
+/** A form item as `reply_in_chat` takes it, with its longer names in snake case. */
 const chatFormItem: Decoder<B.ChatFormItem> = (value) => {
-  const { option_descriptions, allow_text, ...item } = chatFormItemFields(value);
+  const { option_descriptions, allow_text, one_time, ...item } = chatFormItemFields(value);
   return {
     ...item,
     ...(option_descriptions === null ? {} : { optionDescriptions: option_descriptions }),
     allowText: allow_text,
+    ...(one_time ? { oneTime: true } : {}),
   };
 };
 

@@ -56,6 +56,8 @@ export const chat: Partial<Messages["chat"]> = {
     ownAnswer: "직접 입력",
     ownAnswerHint: "직접 입력하면 위에서 고른 선택지가 해제됩니다.",
     ownAnswerShown: (text) => `“${text}”`,
+    oneTimeHint: "한 번만 쓰고 남기지 않습니다. 이 폼이 닫히면 지워집니다. 비밀번호나 API 키는 입력하지 마세요.",
+    oneTimeErased: "한 번 쓰는 값 (남기지 않음)",
     previous: "이전",
     next: "다음",
     saving: "저장 중...",
