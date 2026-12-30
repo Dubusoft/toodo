@@ -34,8 +34,8 @@ export type PostState = {
   readonly task: TaskState;
   /** For `cancelled`: a claimed PR still reads open. */
   readonly openPr?: boolean;
-  /** For `report` and `review-failed`: the report is attached to the task (read back). */
-  readonly reportAttached?: boolean;
+  /** For `report` and `review-failed`: the task has the report, as a document or an attachment (read back). */
+  readonly reportOnTask?: boolean;
 };
 
 /** The stages that report an outcome or a done claim (even without a PR), and can settle its report obligation. */
@@ -372,7 +372,7 @@ type Sentences = {
   readonly pr: Readonly<Record<Checks, string>>;
   readonly taskUnknown: string;
   readonly openPr: string;
-  readonly reportAttached: string;
+  readonly reportOnTask: string;
   /** The terminal mark a sentence gets when it lacks one, and what joins sentences on a line. */
   readonly mark: string;
   readonly join: string;
@@ -399,7 +399,7 @@ const SENTENCES: Readonly<Record<Language, Sentences>> = {
     },
     pr: { pending: "수정안을 올렸고 자동 검사 중입니다. 아직 병합 전입니다.", passed: "수정안이 자동 검사를 통과했습니다. 아직 병합 전입니다.", failed: "수정안의 자동 검사가 실패했습니다." },
     taskUnknown: "작업 완료 기록은 확인하지 못했습니다.",
-    openPr: "수정안은 닫히지 않은 채 남아 있습니다.", reportAttached: "보고서는 작업의 첨부에 있습니다.",
+    openPr: "수정안은 닫히지 않은 채 남아 있습니다.", reportOnTask: "보고서는 작업에서 볼 수 있습니다.",
     mark: ".", join: " ", ownerLead: "부탁드릴 일이 있습니다.",
     takes: { lead: "이어서 리드가 맡습니다.", lane: "이어서 작업 담당이 맡습니다." }, more: (n) => `외 ${n}건`,
     kinds: { progress: "작업 중", milestone: "진행 단계 갱신", blocked: "리드 확인 중", done: "완료 확인 대기" },
@@ -414,7 +414,7 @@ const SENTENCES: Readonly<Record<Language, Sentences>> = {
     },
     pr: { pending: "修正案を出し、自動チェック中です。まだマージしていません。", passed: "修正案は自動チェックを通りました。まだマージしていません。", failed: "修正案の自動チェックが失敗しました。" },
     taskUnknown: "タスクの完了記録は確認できませんでした。",
-    openPr: "修正案は閉じられずに残っています。", reportAttached: "報告書はタスクに添付されています。",
+    openPr: "修正案は閉じられずに残っています。", reportOnTask: "報告書はタスクで確認できます。",
     mark: "。", join: "", ownerLead: "お願いしたいことがあります。",
     takes: { lead: "この後はリードが引き継ぎます。", lane: "この後は担当が引き継ぎます。" }, more: (n) => `ほか${n}件`,
     kinds: { progress: "作業中", milestone: "進捗を更新", blocked: "リードが確認中", done: "完了確認待ち" },
@@ -429,7 +429,7 @@ const SENTENCES: Readonly<Record<Language, Sentences>> = {
     },
     pr: { pending: "已提交修改，自动检查进行中。尚未合并。", passed: "修改已通过自动检查。尚未合并。", failed: "修改的自动检查失败了。" },
     taskUnknown: "无法确认任务的完成记录。",
-    openPr: "修改仍处于打开状态。", reportAttached: "报告附在任务中。",
+    openPr: "修改仍处于打开状态。", reportOnTask: "报告可在任务中查看。",
     mark: "。", join: "", ownerLead: "有一件事需要您处理。",
     takes: { lead: "接下来由负责人跟进。", lane: "接下来由执行者跟进。" }, more: (n) => `等${n}项`,
     kinds: { progress: "进行中", milestone: "进度已更新", blocked: "负责人确认中", done: "等待完成确认" },
@@ -444,7 +444,7 @@ const SENTENCES: Readonly<Record<Language, Sentences>> = {
     },
     pr: { pending: "The fix is up and its checks are running. Not merged yet.", passed: "The fix passed its checks. Not merged yet.", failed: "The fix failed its checks." },
     taskUnknown: "The task's completion could not be read back.",
-    openPr: "Its pull request is still open.", reportAttached: "The report is attached to the task.",
+    openPr: "Its pull request is still open.", reportOnTask: "The report is on the task.",
     mark: ".", join: " ", ownerLead: "There is one thing for you to do.",
     takes: { lead: "The lead takes it from here.", lane: "The lane takes it from here." }, more: (n) => `and ${n} more`,
     kinds: { progress: "Working", milestone: "Progress updated", blocked: "Lead is checking", done: "Waiting for completion check" },
@@ -458,7 +458,7 @@ export const stateSentence = (state: PostState, language: string | undefined): s
   const head = state.stage === "pr-open" ? s.pr[state.checks ?? "pending"] : s.stage[state.stage];
   const extra = [
     ...(state.stage === "cancelled" && state.openPr ? [s.openPr] : []),
-    ...((state.stage === "report" || state.stage === "review-failed") && state.reportAttached ? [s.reportAttached] : []),
+    ...((state.stage === "report" || state.stage === "review-failed") && state.reportOnTask ? [s.reportOnTask] : []),
     ...(state.task === "unknown" && isResultStage(state.stage) ? [s.taskUnknown] : []),
   ];
   return [head, ...extra].join(" ");

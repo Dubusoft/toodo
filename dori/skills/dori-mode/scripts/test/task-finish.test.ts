@@ -640,7 +640,7 @@ test("a report cannot finish a lane that reads not-done after its close snapshot
   const task = inProgress([manual(1)]);
   const { finish, calls } = await finishRepoless(task, async () => {
     await at(T0).registry.write({ ...apLane, status: "not-done" });
-    return true;
+    return "document";
   });
   expect(finish?.tag).toBe("failed");
   expect(finish?.lines[0]).toStartWith("TOODO_TASK_NOT_COMPLETED ap-951-1 #951 lane is not done;");
@@ -701,18 +701,21 @@ test("a report that only restates a criterion, as a list item or a heading with 
 /** A report whose only citation names a file path, which the task never shows. */
 const LEAKY_REPORT = "# result\n- criterion 1 holds: the run at /srv/out/run.log shows it.\n";
 
-test("a cited block carrying an execution detail is not the evidence: the report attached to the task is", async () => {
+test.each([
+  ["document", "Evidence is in the lane's report (report.md), a document of this task."],
+  ["attachment", "Evidence is in the lane's report (report.md) attached to this task."],
+] as const)("a cited block carrying an execution detail is not the evidence: the report the task keeps as its %s is", async (place, evidence) => {
   const attachedTo: string[] = [];
   const task = inProgress([manual(1)]);
-  const { finish } = await finishOnReport(task, LEAKY_REPORT, async (l) => { attachedTo.push(l.key); return true; });
+  const { finish } = await finishOnReport(task, LEAKY_REPORT, async (l) => { attachedTo.push(l.key); return place; });
   expect(finish?.tag).toBe("done");
   expect(attachedTo).toEqual(["ap-951-1"]);
-  expect(task.criteria.map((c) => [c.state, c.evidence])).toEqual([["met", "Evidence is in the lane's report (report.md) attached to this task."]]);
+  expect(task.criteria.map((c) => [c.state, c.evidence])).toEqual([["met", evidence]]);
 });
 
 test("a cited block carrying an execution detail leaves its criterion uncited when the task does not have the report", async () => {
   const task = inProgress([manual(1)]);
-  const { finish, calls } = await finishOnReport(task, LEAKY_REPORT, async () => false);
+  const { finish, calls } = await finishOnReport(task, LEAKY_REPORT, async () => undefined);
   expect(finish?.tag).toBe("failed");
   expect(task.criteria.map((c) => c.state)).toEqual(["pending"]);
   expect(calls.some((c) => c.name === "check_criterion" || c.name === "complete_task")).toBe(false);
@@ -848,7 +851,7 @@ test("an autopilot lane that finished its work with no PR closes on its report a
 test("a not-adopted lane has its outputs attached to its task, and a failed attach still concludes the task", async () => {
   const attachedTo: string[] = [];
   const task = inProgress([manual(1)]);
-  await settleNoPr(task, "# Not adopted\nnothing to change\n", undefined, undefined, async (l) => { attachedTo.push(l.key); return false; });
+  await settleNoPr(task, "# Not adopted\nnothing to change\n", undefined, undefined, async (l) => { attachedTo.push(l.key); return undefined; });
   expect(attachedTo).toEqual(["ap-951-1"]);
   expect(task.resolution).toBe("not_adopted");
   const failing = inProgress([manual(1)]);
@@ -1023,7 +1026,7 @@ test("a merge leaves a real-device criterion unchecked, checks the others, does 
 test("a merged lane has its outputs attached to its task, and a failed attach still completes the task", async () => {
   const attachedTo: string[] = [];
   const task = inProgress([manual(1)]);
-  await closeMerged(lane, task, { attachReport: async (l) => { attachedTo.push(l.key); return true; } });
+  await closeMerged(lane, task, { attachReport: async (l) => { attachedTo.push(l.key); return "document"; } });
   expect(attachedTo).toEqual(["demo-lane"]);
   expect(task.status).toBe("done");
   const failing = inProgress([manual(1)]);

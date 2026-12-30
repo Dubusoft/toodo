@@ -3,7 +3,7 @@ import { dirname, join } from "node:path";
 
 import { AUTO_RETRY_LIMIT, LANE_DONE_EVENT, LANE_FAILED_EVENT } from "./autopilot.ts";
 import { postsInConversation } from "./conversation-posts.ts";
-import { laneRunId, pullRequestRef } from "./lane-toodo.ts";
+import { laneRunId, pullRequestRef, type ReportPlace } from "./lane-toodo.ts";
 import { installedResult, type LaneResult, type ResultBrief } from "./lane-result.ts";
 import { type Lane, type Registry, statusOf } from "./registry.ts";
 import type { ToodoTaskRecord, ToodoWriter } from "./toodo-client.ts";
@@ -68,11 +68,11 @@ export type TaskFinisherDeps = {
   /** Posts `post`, the follow-up of `lane`'s outcome, to the owner as the fact `anchor` names (lane-toodo.ts publishOwnerPost). */
   readonly append: (lane: Lane, post: OwnerPost, anchor: string) => Promise<AppendOutcome>;
   /**
-   * Attaches the lane's outputs (its report, not-adopted.md and review media) to its task and says whether the task now
-   * has report.md (lane-toodo.ts attachLaneOutput). Called on every close that finishes a task: a merge, a report, a
-   * not-adopted conclusion; a file the task has already is not attached again.
+   * Puts the lane's outputs on its task (its report and not-adopted.md as documents, its review media as attachments)
+   * and says how the task now keeps report.md (lane-toodo.ts attachLaneOutput). Called on every close that finishes a
+   * task: a merge, a report, a not-adopted conclusion; a file the task has already is not added again.
    */
-  readonly attachReport?: (lane: Lane) => Promise<boolean>;
+  readonly attachReport?: (lane: Lane) => Promise<ReportPlace | undefined>;
   /** The owner's language (config ownerLanguage), read at each finish so a config reload applies. */
   readonly language?: () => string | undefined;
   /** The summary lines lane `lane` wrote for the owner (lane-toodo.ts laneSummary), shown in each follow-up and its note. */
@@ -419,13 +419,19 @@ const reportFinish = (deps: TaskFinisherDeps, lane: Lane, task: number, report: 
   return reportCompletion(deps, lane, task, report, result);
 };
 
-/** The evidence a criterion gets when the block its report cites carries execution details: the report itself, attached to the task. */
-const REPORT_EVIDENCE = "Evidence is in the lane's report (report.md) attached to this task.";
+/**
+ * The evidence a criterion gets when the block its report cites carries execution details: the report itself, where the
+ * task keeps it.
+ */
+const REPORT_EVIDENCE: Record<ReportPlace, string> = {
+  document: "Evidence is in the lane's report (report.md), a document of this task.",
+  attachment: "Evidence is in the lane's report (report.md) attached to this task.",
+};
 
 const reportCompletion = async (deps: TaskFinisherDeps, lane: Lane, task: number, report: string, result?: LaneResult): Promise<TaskFinish> => {
   const post = finishPost(deps, lane, { state: { stage: "report", task: "done" }, links: [], next: null });
   const head = `TOODO_TASK_COMPLETED ${lane.key} #${task} report=${report}`;
-  const attached = await deps.attachReport?.(lane).catch(() => false);
+  const place = await deps.attachReport?.(lane).catch(() => undefined);
   if (result && lane.resultBrief) {
     const stopped = await writeResult(deps, lane, task, lane.resultBrief, result, []);
     return stopped ?? completedPost(deps, lane, head, post, "report");
@@ -436,12 +442,12 @@ const reportCompletion = async (deps: TaskFinisherDeps, lane: Lane, task: number
   } catch {
     // An unreadable report cites nothing: no criterion is checked and the task is left to the lead.
   }
-  // A cited block the task shows as is must pass the public checks; otherwise the attached report is the evidence.
+  // A cited block the task shows as is must pass the public checks; otherwise the report on the task is the evidence.
   return noPrFinish(deps, lane, task, {
     evidence: (criterion) => {
       const block = criterionEvidence(text, criterion);
       if (block === undefined || !checkNote(block, { laneKeys: [lane.key] }).length) return block;
-      return attached ? REPORT_EVIDENCE : undefined;
+      return place && REPORT_EVIDENCE[place];
     },
     uncited: `report ${report} gives no evidence the task can show`,
     note: renderOwnerPost(post, deps.language?.()),
@@ -469,7 +475,7 @@ const notAdoptedFinish = async (
 ): Promise<TaskFinish> => {
   const head = `TOODO_TASK_NOT_ADOPTED ${lane.key} #${task} conclusion=${file}`;
   const post = notAdoptedPost(deps, lane);
-  await deps.attachReport?.(lane).catch(() => false);
+  await deps.attachReport?.(lane).catch(() => undefined);
   try {
     const record = await readForFinish(deps, lane, task);
     if ("tag" in record) return record;
@@ -579,7 +585,7 @@ export const taskFinisher = (base: TaskFinisherDeps): TaskFinisher => async (lan
   if ("notAdopted" in read) return notAdoptedFinish(deps, lane, task, read.notAdopted, result);
   const { merges } = read;
   const post = mergePost(deps, lane, merges, "done");
-  await deps.attachReport?.(lane).catch(() => false);
+  await deps.attachReport?.(lane).catch(() => undefined);
   if (result && lane.resultBrief) {
     const stopped = await writeResult(deps, lane, task, lane.resultBrief, result, merges);
     if (stopped?.tag === "failed" && !stopped.held) {
