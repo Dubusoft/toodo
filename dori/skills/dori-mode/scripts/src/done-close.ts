@@ -24,7 +24,7 @@ import type { FlowDeps, Emit } from "./done-flow.ts";
 import { GitHubAuthError } from "./github-types.ts";
 import { eventText, unpushedIn } from "./done-claim.ts";
 import { releaseClosedFinalReport, pushClaimClose, finishSupervisorClose } from "./done-finish.ts";
-import { claimHold } from "./owner-withdrawal.ts";
+import { beginClosing, claimHold } from "./owner-withdrawal.ts";
 import { requestSessionRecord } from "./session-record-store.ts";
 
 /**
@@ -155,9 +155,11 @@ const supersededClose = (fresh: Lane, opts: CloseOptions): CloseResult | undefin
 /**
  * The last check before the runner closes the lane. A close on a verified claim also asks whether the owner replied
  * since or the lane is back at work (owner-withdrawal.ts claimHold); a claim that only waits goes back to done-claimed,
- * so the watcher settles it again.
+ * so the watcher settles it again. The lane is marked closing (`mark`) before the messages are read, so a text of the
+ * owner's is either seen here or waits for the close.
  */
-const lastCheck = async (deps: FlowDeps, lane: Lane, opts: CloseOptions): Promise<CloseResult | undefined> => {
+const lastCheck = async (deps: FlowDeps, lane: Lane, opts: CloseOptions, mark: () => void): Promise<CloseResult | undefined> => {
+  mark();
   const fresh = (await deps.registry.read(lane.key)) ?? lane;
   const refused = supersededClose(fresh, opts);
   if (refused || opts.cancelled || opts.preserveWork || opts.verifiedClaim === undefined) return refused;
@@ -187,6 +189,8 @@ export const closeLane = async (deps: FlowDeps, lane: Lane, note: string, opts: 
     if (e instanceof StateLockError) return { closed: false, lines: [`REFUSED ${lane.key}: another close of this lane is still running`] };
     throw e;
   }
+  let opened = (): void => {};
+  const mark = (): void => { opened = beginClosing(deps.registry, lane.key); };
   try {
     // A close with a task follow-up to run releases a final report once that follow-up ran (finishSupervisorClose).
     let finishing = false;
@@ -222,8 +226,8 @@ export const closeLane = async (deps: FlowDeps, lane: Lane, note: string, opts: 
       let result: CloseResult;
       try {
         result = preserveWork
-          ? await closePreservingWork(deps, fresh, note, cancelled, store.get(id)?.updatedAt ?? deps.clock.now())
-          : await closeSequence(deps, lane, note, intent, actRecorded(deps, store, lane), store);
+          ? await closePreservingWork(deps, fresh, note, cancelled, store.get(id)?.updatedAt ?? deps.clock.now(), mark)
+          : await closeSequence(deps, lane, note, intent, actRecorded(deps, store, lane), store, mark);
       } catch (e) {
         if (!(e instanceof GitHubAuthError)) throw e;
         if (!verifiedClaim) settleOperation(store, deps.clock.now(), id, "failed", e.message);
@@ -243,7 +247,7 @@ export const closeLane = async (deps: FlowDeps, lane: Lane, note: string, opts: 
     // A close with no task follow-up, such as the lead's cancellation, makes no merged post.
     if (closed.closed && !finishing) await releaseClosedFinalReport(deps, lane.key);
     return await blockFailedAttempt(deps, lane, closed);
-  } finally { release(); }
+  } finally { opened(); release(); }
 };
 
 /** The Toodo task that ends with `lane`: none while another open lane works on it. */
@@ -277,10 +281,11 @@ const agentGone = async (deps: FlowDeps, lane: Lane, err: string): Promise<boole
 
 /** Even a vanished pane needs a runner close to retire its files, token and runner record. */
 const closePreservingWork = async (
-  deps: FlowDeps, lane: Lane, note: string, cancelled: CloseOptions["cancelled"], attempt: number,
+  deps: FlowDeps, lane: Lane, note: string, cancelled: CloseOptions["cancelled"], attempt: number, mark: () => void,
 ): Promise<{ readonly closed: boolean; readonly lines: string[] }> => {
   // The lane's last workflow graph goes to its task before the runner close retires the DAG file (never fails the close).
   await attachLaneDag(deps, lane);
+  mark();
   const result = await closeEffect(deps, lane, true)(`lane-end:${lane.key}:${attempt}`);
   if (result.code !== 0 && !await agentGone(deps, lane, result.err)) return { closed: false, lines: [`REFUSED ${lane.key}: ${result.err}; the lane is left open`] };
   const at = iso(deps.clock);
@@ -397,7 +402,7 @@ export const pushOutcomes = async (push: Emit, lane: Lane, lines: readonly strin
 };
 
 const closeSequence = async (
-  deps: FlowDeps, lane: Lane, note: string, opts: CloseOptions, act: Act, store: OperationStore,
+  deps: FlowDeps, lane: Lane, note: string, opts: CloseOptions, act: Act, store: OperationStore, mark: () => void,
 ): Promise<CloseResult> => {
   const cancelled = opts.cancelled;
   const notAdopted = opts.notAdopted;
@@ -499,7 +504,7 @@ const closeSequence = async (
   // runner still has the DAG file the close retires (attachLaneDag never fails the close).
   await attachLaneDag(deps, lane);
   // Signal checks and the DAG upload can outlast a claim. Check again before touching the runner.
-  const refused = await lastCheck(deps, lane, opts);
+  const refused = await lastCheck(deps, lane, opts, mark);
   if (refused) return refused;
   // The lane's thread stays open: only the owner closes it, with the button on the lead's report.
   if (lane.tab) {

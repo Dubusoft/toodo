@@ -1,10 +1,12 @@
 /**
- * How a lane that continues a closed one for the owner (lane-continue.ts) ends when it opened no pull request. Its
- * answer is the message it wrote in its conversation, where the owner reads it, so the lead owes no report of it: its
- * claim and close are not announced and open no report obligation (lane-outcomes.ts). Only an answer that is not there
- * reaches the lead, once, as LANE_ANSWER_MISSING. One that merged a pull request is announced as any lane is, and the
- * supervisor posts its result in its conversation (conversation-posts.ts), which is its report.
+ * How a lane that continues a closed one for the owner (lane-continue.ts) ends. After its done claim it stays open for
+ * a while for the owner's next message (heldUntil). When its last claim bound no pull request, its answer is the
+ * message it wrote in its conversation, where the owner reads it, so the lead owes no report of it: its claim and close
+ * are not announced and open no report obligation (lane-outcomes.ts). Only an answer that is not there reaches the
+ * lead, once, as LANE_ANSWER_MISSING. One that merged a pull request is announced as any lane is, and the supervisor
+ * posts its result in its conversation (conversation-posts.ts), which is its report.
  */
+import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 
 import { conversationPosts, postsInConversation } from "./conversation-posts.ts";
@@ -14,7 +16,7 @@ import type { FlowDeps } from "./done-flow.ts";
 import { laneReportFile } from "./lane-files.ts";
 import { pendingReported, publishedUnreported, recordReported } from "./lane-outcomes.ts";
 import { errLine } from "./line-text.ts";
-import { type Lane, statusOf } from "./registry.ts";
+import { type Lane, ownerDriven, statusOf } from "./registry.ts";
 import { laneTranscript } from "./session-transcript.ts";
 import { doneRepos } from "./signals.ts";
 import type { EventMeta } from "./supervise-journal.ts";
@@ -33,13 +35,26 @@ const ANSWER_SHARE = 0.2;
 /** How long after its close the app is told to wait for a lane's result, which the close's follow-up posts in seconds. */
 const RESULT_WAIT_MS = 5 * 60_000;
 
+/**
+ * Until when (epoch ms) claimed lane `lane` stays open for the owner's next message, counted from its done claim: only
+ * a lane that continues a closed one does. It closes later when its pull request is still to merge then, and sooner
+ * when its machine has no free slot, its terminal is gone, or its owner ends it.
+ */
+export const heldUntil = (deps: Pick<FlowDeps, "tunables">, lane: Lane): number | undefined =>
+  lane.continues !== undefined && lane.claim && statusOf(lane) === "done-claimed" && !ownerDriven(lane)
+    ? Date.parse(lane.claim.at) + deps.tunables.continueHoldMin * 60_000 : undefined;
+
 const wordsOf = (text: string): Set<string> => new Set(text.toLowerCase().match(/[\p{L}\p{N}]{2,}/gu));
 
-/** The file closed lane `lane` ended on, when it continued a lane and opened no pull request; else undefined. */
+/**
+ * The file closed lane `lane` ended on, when it continued a lane and its last claim bound no pull request; else
+ * undefined. A lane that answered again after its pull request merged ended on the report of that answer.
+ */
 const endedOn = (deps: Pick<FlowDeps, "config">, lane: Lane): string | undefined => {
   if (lane.continues === undefined || statusOf(lane) !== "closed" || cancellationOf(lane) || lane.claim?.pulls?.length) return undefined;
+  const report = laneReportFile(deps.config.stateDir, lane.key);
   return receiptPath(lane, "notAdopted", "conclusion") ?? receiptPath(lane, "reported", "report")
-    ?? (doneRepos(lane.done).length ? undefined : laneReportFile(deps.config.stateDir, lane.key));
+    ?? (existsSync(report) || !doneRepos(lane.done).length ? report : undefined);
 };
 
 /** Why the answer in `file` is not in `lane`'s conversation, else undefined. Throws when either cannot be read. */
@@ -67,7 +82,7 @@ export const endContinuation = async (deps: Pick<FlowDeps, "config" | "ops">, la
   try { why = await answerMissing(deps, lane, file); } catch (e) { why = `its answer could not be checked (${errLine(e)})`; }
   if (why === undefined) console.log(`LANE_CONTINUATION_ENDED ${lane.key} answered in its conversation`);
   else {
-    await push(`LANE_ANSWER_MISSING ${lane.key} closed with no pull request and ${why}: read ${file} and tell the owner the answer; no dori reported is owed`,
+    await push(`LANE_ANSWER_MISSING ${lane.key} closed on an answer with no pull request and ${why}: read ${file} and tell the owner the answer; no dori reported is owed`,
       `answer-missing:${lane.key}`, laneMeta(lane));
   }
   return true;

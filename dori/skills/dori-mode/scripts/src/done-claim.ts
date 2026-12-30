@@ -199,7 +199,11 @@ const announceClaim = async (
   const when = claimWaitsForLead(deps, lane)
     ? `as soon as its Done signals read back live when the supervisor settles this claim itself, or as soon as, with no PR, every Done signal reads back live and none is a pr signal, or its report.md or not-adopted.md is confirmed, else ${deps.tunables.closeAfterMin} minutes after the lead receives it,`
     : "as soon as its Done signals read back live";
-  await steerLane(deps, lane, "claim", `[system] done claim recorded for ${lane.key}: this lane closes automatically ${when} unless the lead objects with reasons; a PR the claim recorded is merged by the supervisor first. Stop here and stay idle: do not watch or wait for the merge. An objection arrives here as [system] not done. If you go back to work instead (the scope changed, the claim was premature), send a progress or milestone report saying so: it withdraws this claim, so the lane is not closed on it; claim done again when finished. A message from the user withdraws it too.`, Date.parse(at));
+  // The lane stays open for the owner's next message (continuation-end.ts heldUntil); its PR is merged all the same.
+  const closes = lane.continues === undefined
+    ? `this lane closes automatically ${when} unless the lead objects with reasons; a PR the claim recorded is merged by the supervisor first`
+    : `this lane stays open for the owner's next message, up to ${deps.tunables.continueHoldMin} minutes after this claim, then closes automatically; a PR the claim recorded is merged by the supervisor meanwhile`;
+  await steerLane(deps, lane, "claim", `[system] done claim recorded for ${lane.key}: ${closes}. Stop here and stay idle: do not watch or wait for the merge. An objection arrives here as [system] not done. If you go back to work instead (the scope changed, the claim was premature), send a progress or milestone report saying so: it withdraws this claim, so the lane is not closed on it; claim done again when finished. A message from the user withdraws it too.`, Date.parse(at));
 };
 
 /** The ids of the lane's blocking owner decisions still waiting on an answer (decision-store.ts), space-separated; undefined when none. */

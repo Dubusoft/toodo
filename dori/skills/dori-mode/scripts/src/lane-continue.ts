@@ -6,14 +6,15 @@ import {
   type LaneContinuation, type LaneContinueRefusal, type LaneConversation, type LaneConversationEntry, type LaneLinks, type LaneSendReply,
 } from "../../../../../src/lib/lane-conversation.ts";
 import { basePin } from "./autopilot-plan.ts";
-import type { FlowDeps } from "./done-flow.ts";
+import { endWait, type FlowDeps } from "./done-flow.ts";
 import { conversationPosts } from "./conversation-posts.ts";
 import { writeFileAtomic } from "./durable-write.ts";
 import { briefBody, laneOutputDir } from "./lane-files.ts";
 import { LaneOpsError } from "./lane-ops.ts";
-import { closedLaneCommand, type LaneSendResult, sendToLane } from "./lane-send.ts";
+import { closedLaneText, sendToLane } from "./lane-send.ts";
 import { continuedSession, type InternalLaunch } from "./launch.ts";
 import { admitLaunch, createLaunchWorktree, defaultWorktreeBase, type PlacedLaunch, placeLaunch, removeLaunchWorktree } from "./launch-service.ts";
+import { closingNow } from "./owner-withdrawal.ts";
 import { LOCAL_MACHINE, verdictLine } from "./placement.ts";
 import { type Lane, statusOf } from "./registry.ts";
 import { doneRepos, doneSyntaxErrors, parseSignal, splitDone } from "./signals.ts";
@@ -30,7 +31,8 @@ import { ToodoClient } from "./toodo-client.ts";
  * record, and the supervisor's sweep finishes a start that was interrupted. The texts of the start go to the new lane
  * as files its brief names, never inside the brief, whose paths would be read as attachments; later ones are sent to it
  * as any text of the owner's is (lane-send.ts). The new lane serves the closed lane's task (`parentTask`) without
- * owning it, so a completed task stays completed.
+ * owning it, so a completed task stays completed. Once it claimed done it stays open for a while for the owner's next
+ * message (continuation-end.ts heldUntil).
  */
 
 /**
@@ -102,15 +104,34 @@ const nextKey = async (deps: Pick<FlowDeps, "registry">, from: string): Promise<
   }
 };
 
-/** The lane that carries on `closed` now: itself while nothing continues it, else the newest lane of its chain. */
-const newest = async (deps: Pick<FlowDeps, "registry" | "config">, closed: Lane): Promise<{ readonly lane: Lane; readonly starting?: Continuation }> => {
+/**
+ * The lane that carries on `closed` now: itself while nothing continues it, else the newest lane of its chain; and
+ * `passed`, the closed lanes of that chain up to it.
+ */
+const newest = async (deps: Pick<FlowDeps, "registry" | "config">, closed: Lane): Promise<{ readonly lane: Lane; readonly passed: readonly string[] }> => {
+  const passed: string[] = [];
   for (let lane = closed; ;) {
-    const next = statusOf(lane) === "closed" ? readContinuation(deps.config.stateDir, lane.key) : undefined;
-    if (!next || next.state === "failed") return { lane };
-    const started = next.state === "started" ? await deps.registry.read(next.key) : undefined;
-    if (!started) return { lane, starting: next };
+    if (statusOf(lane) !== "closed") return { lane, passed };
+    passed.push(lane.key);
+    const next = readContinuation(deps.config.stateDir, lane.key);
+    const started = next?.state === "started" ? await deps.registry.read(next.key) : undefined;
+    if (!started) return { lane, passed };
     lane = started;
   }
+};
+
+/**
+ * What became of the owner's text `clientId` on the closed lanes `passed`, else undefined: the brief or a send took it
+ * to the lane that continues one, or one got it, or may have, while it was open. Such a text goes to no other lane.
+ */
+const knownText = (deps: FlowDeps, passed: readonly string[], clientId: string): LaneSendReply | undefined => {
+  for (const key of passed) {
+    const got = closedLaneText(deps, key, clientId);
+    if (got) return got;
+    const next = readContinuation(deps.config.stateDir, key);
+    if (next?.texts.some((t) => t.clientId === clientId && t.state)) return { ok: true, delivery: "delivered", laneKey: next.key };
+  }
+  return undefined;
 };
 
 /** What a digest says of one entry; a thought adds nothing. */
@@ -272,6 +293,15 @@ const continueBrief = ({ closed, key, repo, branch, base, messages, digest, inst
       ]
       : ["- Write the answer or result to report.md in DORI_LANE_OUT and claim done."]),
     "",
+    "## When the owner writes again",
+    "- After your done claim the lane stays open for a while, and the owner may write again at any time. Answer in this conversation as before, write report.md anew for that answer, and claim done again, also when nothing had to change.",
+    ...(repo && base
+      ? [
+        `- Other pull requests may have merged by then. Each time the owner writes, run \`git fetch\` first and read the files you speak of or edit at ${base}; never answer about the current code from memory.`,
+        `- While your pull request is open, a further change goes to it. Once it has merged, a new change starts over from the latest ${base}: make the branch ${branch} again there (\`git switch -C ${branch} ${base}\`), push it with --force-with-lease and open a new pull request that holds only that change. The rule against a second pull request does not cover this one.`,
+      ]
+      : ["- What you read before may have changed by then: read it again before you answer from it."]),
+    "",
   ].join("\n");
 };
 
@@ -387,12 +417,8 @@ const sendWaiting = async (deps: FlowDeps, from: string): Promise<void> => {
     const text = record?.texts.find((t) => !t.state);
     const lane = text && await deps.registry.read(record!.key);
     if (!text || !lane) return;
-    const closed = statusOf(lane) === "closed";
-    if (!closed && !lane.pane) return;
-    const sent = closed
-      ? await sendToClosedLane(deps, lane, text.text, text.clientId)
-      : await sendToLane(deps, lane, text.text, "owner", text.clientId);
-    if (!sent.ok) return;
+    if (statusOf(lane) !== "closed" && !lane.pane) return;
+    if (!(await sendOwnerText(deps, lane, text.text, text.clientId)).ok) return;
     markTexts(stateDir, from, new Set([text.clientId]), "sent");
   }
 };
@@ -411,32 +437,46 @@ export const sweepContinuations = async (deps: FlowDeps): Promise<string[]> => {
   return [];
 };
 
-export const sendReply = (sent: LaneSendResult): LaneSendReply =>
-  sent.ok
-    ? { ok: true, delivery: sent.delivery ?? "delivered", ...(sent.command ? { command: sent.command } : {}) }
-    : { ok: false, code: sent.refusal ?? "unavailable", error: sent.line };
+/**
+ * The owner's text to lane `listed`, open or closed. A lane that closes at this moment is waited for: the text goes to
+ * it when it stays open after all, else to the lane that continues it. So does a text to a lane that waits for one but
+ * whose terminal is gone, which closes first. A text the lane may have taken is never sent to another.
+ */
+export const sendOwnerText = async (
+  deps: FlowDeps, listed: Lane, text: string, clientId: string = randomUUID(), start?: (from: string) => void,
+): Promise<LaneSendReply> => {
+  for (let lane = listed; ;) {
+    if (statusOf(lane) === "closed") return sendToClosedLane(deps, lane, text, clientId, start);
+    const sent = await sendToLane(deps, lane, text, "owner", clientId);
+    if (sent.ok) return { ok: true, delivery: sent.delivery ?? "delivered", ...(sent.command ? { command: sent.command } : {}) };
+    await closingNow(deps.registry, lane.key);
+    const now = (await deps.registry.read(lane.key)) ?? lane;
+    if (sent.refusal === "closing" || (sent.refusal === "gone" && (statusOf(now) === "closed" || await endWait(deps, now)))) {
+      lane = (await deps.registry.read(lane.key)) ?? now;
+      continue;
+    }
+    return { ok: false, code: sent.refusal === "takeover" || sent.refusal === "asking" ? sent.refusal : "unavailable", error: sent.line };
+  }
+};
 
 /**
  * The owner's text to closed lane `closed`: recorded, and answered `starting` while the one lane that continues it
  * starts (`start` runs it, in the background), or sent to that lane once it is open. A text known by its `clientId` is
- * answered again and never recorded twice. A lane that cannot be continued now is refused with why, and nothing is
- * recorded.
+ * answered again and never recorded twice, and one a closed lane may have taken stays `unconfirmed`. A lane that cannot
+ * be continued now is refused with why, and nothing is recorded.
  */
 export const sendToClosedLane = async (
   deps: FlowDeps, closed: Lane, text: string, clientId: string = randomUUID(),
   start: (from: string) => void = (from) => { void runContinuation(deps, from); },
 ): Promise<LaneSendReply> => {
   const { stateDir } = deps.config;
-  // The app asks how a running command ended by sending its text again, which must not start a lane.
-  const command = closedLaneCommand(deps, closed.key, clientId);
-  if (command) return { ok: true, delivery: "delivered", command };
-  const { lane } = await newest(deps, closed);
+  const { lane, passed } = await newest(deps, closed);
+  // The app sends a text again to hear what became of it, or how its command ended, which must not start a lane.
+  const known = knownText(deps, passed, clientId);
+  if (known) return known;
   if (statusOf(lane) !== "closed") {
-    const known = lane.continues === undefined ? undefined
-      : readContinuation(stateDir, lane.continues)?.texts.find((t) => t.clientId === clientId);
-    if (known?.state) return { ok: true, delivery: "delivered", laneKey: lane.key };
-    const sent = sendReply(await sendToLane(deps, lane, text, "owner", clientId));
-    return sent.ok ? { ...sent, laneKey: lane.key } : sent;
+    const sent = await sendOwnerText(deps, lane, text, clientId, start);
+    return sent.ok ? { ...sent, laneKey: sent.laneKey ?? lane.key } : sent;
   }
   const from = lane.key;
   const going = (c: Continuation | undefined): c is Continuation => c !== undefined && c.state !== "failed";
@@ -457,9 +497,6 @@ export const sendToClosedLane = async (
     const joined = texts.some((t) => t.clientId === clientId) ? texts : [...texts, owner];
     return going(c) ? { ...c, texts: joined } : { key, state: "starting", texts: joined };
   });
-  if (record.state === "started" && record.texts.find((t) => t.clientId === clientId)?.state) {
-    return { ok: true, delivery: "delivered", laneKey: record.key };
-  }
   start(from);
   return { ok: true, delivery: "starting", laneKey: record.key };
 };
