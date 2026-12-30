@@ -1,6 +1,6 @@
 // Settings > Agent on the core (src/lib/machines.ts): `GET /api/machines` lists
-// the machines and the latest jobs, `GET /api/machines/<label>/config` reads a runner's
-// runner-config.json, `GET /api/machines/<label>/omo` a machine's omo category models, and `POST /api/machines` makes one change or starts a job. The core runs
+// the machines and the latest jobs, `GET /api/machines/<label>/omo` reads a machine's omo
+// category models, and `POST /api/machines` makes one change or starts a job. The core runs
 // no command for any of them: the host hands each request to the supervisor Worker, which runs
 // it and sends each job's state back while it runs; the core keeps the latest of those in memory
 // and streams them (`GET /api/machines/jobs`). A server without the supervisor answers 503. A
@@ -34,7 +34,7 @@ import { EventLog } from "./event-log.ts";
 /** Hands a request to the supervisor and resolves with its answer; rejects when it cannot. */
 export type MachineBridge = (request: MachineRequest) => Promise<MachineReply>;
 
-/** The largest request body, in bytes: a runner-config value is short. */
+/** The largest request body, in bytes: every value a request carries is short. */
 export const REQUEST_LIMIT = 16 * 1024;
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
@@ -42,22 +42,17 @@ const isObject = (value: unknown): value is Record<string, unknown> =>
 
 const isName = (value: unknown): value is string => typeof value === "string" && value.length > 0 && value.length <= 128;
 
-/** A request body in the shape the supervisor takes, or `null`. Which keys may change and
- * which machines exist is the supervisor's to check: it answers why it refused. */
+/** A request body in the shape the supervisor takes, or `null`. Which machines
+ * exist is the supervisor's to check: it answers why it refused. */
 export function parseMachineRequest(value: unknown): MachineRequest | null {
   if (!isObject(value) || !(MACHINE_OPS as readonly unknown[]).includes(value.op)) return null;
   const op = value.op as (typeof MACHINE_OPS)[number];
   switch (op) {
     case "list":
       return { op };
-    case "config":
     case "omo-models":
     case "revoke":
       return isName(value.machine) ? { op, machine: value.machine } : null;
-    case "config-set":
-      return isName(value.machine) && isName(value.key) && typeof value.value === "string"
-        ? { op, machine: value.machine, key: value.key, value: value.value }
-        : null;
     case "omo-model-set":
       return isName(value.machine) && typeof value.category === "string" && OMO_CATEGORY_PATTERN.test(value.category)
         && typeof value.model === "string" && value.model.length <= 256 && typeof value.reasoning === "string" && value.reasoning.length <= 32
@@ -156,11 +151,6 @@ async function relay(bridge: MachineBridge | null, request: MachineRequest): Pro
 /** `GET /api/machines`: every machine with its tools, and the latest jobs. */
 export function list(bridge: MachineBridge | null): Promise<Response> {
   return relay(bridge, { op: "list" });
-}
-
-/** `GET /api/machines/<label>/config`: that runner's runner-config.json. */
-export function config(bridge: MachineBridge | null, machine: string): Promise<Response> {
-  return relay(bridge, { op: "config", machine });
 }
 
 /** `GET /api/machines/<label>/omo`: that machine's ~/.omo/omo.jsonc categories and the models omo there can run. */

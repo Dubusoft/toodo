@@ -9,7 +9,7 @@ import { Selector } from "@astryxdesign/core/Selector";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { breakAtHyphens } from "@/components/break-at-hyphens";
 import { Button } from "@/components/button";
-import { type ChoiceOption, ConfigEntryRow } from "@/components/dori-config-panel";
+import type { ChoiceOption } from "@/components/dori-config-panel";
 import { JobConfirm, JobFailed, lastLogLine } from "@/components/job-controls";
 import { MachineStateIcon } from "@/components/machine-state";
 import { useCloseOnBack } from "@/lib/close-on-back";
@@ -24,7 +24,6 @@ import {
   type MachineTool,
   type OmoCategoryModel,
   type OmoModelsView,
-  type RunnerConfigView,
   type SignedInAccount,
   type SignInPrompt,
 } from "@/lib/machines";
@@ -37,9 +36,7 @@ import {
   useMachineJobs,
   useMachines,
   useOmoModels,
-  useRunnerConfig,
   useSaveOmoModel,
-  useSaveRunnerConfig,
 } from "@/web/machines";
 
 type Texts = Messages["settings"]["machines"];
@@ -612,80 +609,6 @@ export function AgentAccounts({ row, jobs, busy, t }: { row: MachineRow; jobs: r
   );
 }
 
-function RunnerConfig({ machine, t }: { machine: string; t: Texts }) {
-  const config = useRunnerConfig(machine, true);
-  const save = useSaveRunnerConfig(machine);
-  const view: RunnerConfigView | undefined = config.data;
-  const editable = view?.entries.filter((e) => e.access === "edit") ?? [];
-  const others = view?.entries.filter((e) => e.access !== "edit") ?? [];
-  const row = (entry: RunnerConfigView["entries"][number]) => (
-    <ConfigEntryRow
-      key={entry.key}
-      entry={entry}
-      readOnlyNote={t.machineOnly}
-      save={async (value) => { await save(entry.key, value); return t.savedApplied; }}
-    />
-  );
-  return (
-    <div className="flex flex-col gap-3 pt-2">
-      {config.isPending && <p className="text-muted-foreground">{t.loading}</p>}
-      {config.error && <p role="alert" className="break-words text-destructive">{breakAtHyphens(config.error.message)}</p>}
-      {view && (
-        <>
-          <p className="text-muted-foreground">{fill(t.configWhere, { path: <code className="break-all">{view.where}</code> })}</p>
-          {!view.present && <p>{t.configAbsent}</p>}
-          <ul aria-label={`${t.config} ${machine}`} className="flex flex-col gap-3">{editable.map(row)}</ul>
-          {others.length > 0 && (
-            <details>
-              <summary className="cursor-pointer text-muted-foreground pointer-coarse:-my-3 pointer-coarse:py-3">{t.machineOnlyKeys(others.length)}</summary>
-              <ul className="flex flex-col gap-3 pt-3">{others.map(row)}</ul>
-            </details>
-          )}
-        </>
-      )}
-    </div>
-  );
-}
-
-/** One machine's runner settings, read only once they are opened. */
-function MachineConfig({ row, t }: { row: MachineRow; t: Texts }) {
-  const [open, setOpen] = useState(false);
-  const name = machineName(row, t);
-  if (!row.config) {
-    return (
-      <div className="flex flex-col gap-1">
-        <span className="font-medium">{breakAtHyphens(name)}</span>
-        <p className="text-muted-foreground">{t.configElsewhere}</p>
-      </div>
-    );
-  }
-  return (
-    <details onToggle={(event) => setOpen(event.currentTarget.open)}>
-      <summary className="cursor-pointer font-medium pointer-coarse:-my-3 pointer-coarse:py-3">{breakAtHyphens(name)}</summary>
-      {open && <RunnerConfig machine={row.label} t={t} />}
-    </details>
-  );
-}
-
-/** Settings > Agent > Details > Runner settings, each machine's. It asks the server only while shown (`active`). */
-export function RunnerSettings({ active }: { active: boolean }) {
-  const t = useMessages().settings.machines;
-  const machines = useMachines(active);
-  // With no supervisor the server answers 503; the host's state tells that apart from a real load failure.
-  const doriOff = supervisorDown(useHostSupervisor(active));
-  const rows = machines.data?.machines ?? [];
-  return (
-    <div className="flex flex-col gap-3">
-      {machines.isPending && <p className="text-muted-foreground">{t.loading}</p>}
-      {machines.error && doriOff && <p className="text-muted-foreground">{t.doriOff}</p>}
-      {machines.error && !doriOff && (
-        <p role="alert" className="break-words text-destructive">{breakAtHyphens(machines.error.message)}</p>
-      )}
-      {machines.data && rows.length === 0 && <p className="text-muted-foreground">{t.empty}</p>}
-      {rows.map((row) => <MachineConfig key={row.label} row={row} t={t} />)}
-    </div>
-  );
-}
 /** A category's model or reasoning level that the file leaves unset: the AI agent tool's own default applies. */
 const UNSET = "";
 
@@ -1050,6 +973,7 @@ export function MachinesPanel({ active = false }: { active?: boolean }) {
   const m = useMessages();
   const t = m.settings.machines;
   const machines = useMachines(active);
+  // With no supervisor the server answers 503; the host's state tells that apart from a real load failure.
   const doriOff = supervisorDown(useHostSupervisor(active));
   const jobs = useMachineJobs(active, machines.data?.jobs ?? []);
   const rows = machines.data?.machines ?? [];

@@ -304,10 +304,6 @@ export function createHandler(options: RouterOptions): Handler {
       connection.keepOpen();
       return machineJobs.stream();
     }],
-    ["GET", /^\/api\/machines\/([^/]+)\/config$/, (_request, _caller, [label]) => {
-      const decoded = segment(label!);
-      return decoded === null ? NOT_FOUND() : machines.config(machineBridge, decoded);
-    }],
     ["GET", /^\/api\/machines\/([^/]+)\/omo$/, (_request, _caller, [label]) => {
       const decoded = segment(label!);
       return decoded === null ? NOT_FOUND() : machines.omoModels(machineBridge, decoded);

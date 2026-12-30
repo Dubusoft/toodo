@@ -159,7 +159,6 @@ export const settings: Partial<Messages["settings"]> = {
         label: "리드 메모리 한도",
         description: "리드 메모리가 커질 수 있는 한도입니다. humanMaxKb(15), systemMaxTokens(30000), triggerPct(80, 넘으면 리드를 바로 깨움).",
       },
-      autoReport: { label: "완료 보고", description: "레인이 끝났을 때 누가 알려 주는지 정합니다." },
       laneConversation: {
         label: "스레드에서 직접 답하는 레인",
         description: "새 레인이 태스크 스레드에서 직접 답하게 할 레인 이름 패턴입니다(*는 아무 글자와 일치). 서버와 레인의 러너가 지원할 때 적용됩니다.",
@@ -634,11 +633,6 @@ export const settings: Partial<Messages["settings"]> = {
     how: "Toodo 서버가 실행 중인 컴퓨터에서 {init} 명령을 다시 실행하세요(설치 스크립트를 다시 실행해도 됩니다). 설정이 멈춘 이유를 알려 주고, omo와 hc를 설치하고 omo를 이 서버에 연결한 뒤 에이전트를 켠 상태로 Toodo를 다시 시작합니다. 저장소 체크아웃에서는 대신 {setup} 명령을 실행하세요. toodo.service에 {off}(안전 모드) 설정이 있으면 지우고 서비스를 다시 시작하세요. 에이전트를 실행할 다른 컴퓨터에서는 {runner} 명령을 실행하세요.",
     setupPrerequisites:
       "에이전트를 실행하는 모든 컴퓨터에는 GitHub에 로그인한 git과 gh도 필요하며, {doctor} 명령으로 확인할 수 있습니다. 에이전트는 그 로그인으로 GitHub 작업을 하고, 풀 리퀘스트는 Toodo 서버 컴퓨터의 gh 로그인으로 병합합니다. Toodo Connector for GitHub 앱은 변경 알림만 보냅니다. 이 서버를 toodo.dev 계정에 연결한 뒤 설정 > 계정 및 기기의 GitHub에서 앱을 설치하세요.",
-    autoReportOptions: {
-      off: "에이전트가 직접 보고를 써요",
-      autopilot: "오토파일럿 결과는 자동으로 보고해요",
-      all: "모든 결과를 자동으로 보고해요",
-    },
   },
   machines: {
     intro: "Toodo가 실행 중인 컴퓨터와 코딩 에이전트를 돌리는 각 컴퓨터입니다. 확인이 필요한 항목만 표시됩니다.",
@@ -779,13 +773,6 @@ export const settings: Partial<Messages["settings"]> = {
     sendAnswer: "보내기",
     signInWaiting: "로그인을 기다리는 중...",
     signedInNow: (provider: string) => `${provider}에 로그인했습니다.`,
-    config: "러너 설정",
-    configWhere: "{path}. 저장한 변경은 러너가 재시작 없이 바로 적용합니다.",
-    configAbsent: "파일이 아직 없습니다. 키를 저장하면 그 키만 담은 파일이 만들어집니다.",
-    configElsewhere: "이 러너의 설정은 그 컴퓨터에서 dori runner setup으로 바꿉니다.",
-    savedApplied: "저장했습니다. 러너가 재시작 없이 바로 적용합니다.",
-    machineOnly: "그 컴퓨터에서 dori runner setup으로만 바꿉니다.",
-    machineOnlyKeys: (count: number) => `그 컴퓨터에서만 바꾸는 키 (${count})`,
     omoModels: {
       title: "카테고리별 AI 모델",
       listOf: (machine: string) => `${machine}의 AI 모델 카테고리`,

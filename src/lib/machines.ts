@@ -1,14 +1,13 @@
-// Settings > Agent's work computers: the server host and the runner machines Dori knows, each
-// runner's runner-config.json, the jobs that install or update hc and omo on the host or a
-// runner or sign the provider accounts omo uses in there, and adding another computer as a runner: over ssh from the host, or by a
-// one-line command pasted on the new computer (`/runner-enroll/...`). The web app calls the core (`GET /api/machines`, `GET
-// /api/machines/<label>/config`, `POST /api/machines`, and the job stream `GET
-// /api/machines/jobs`); the core hands each request to the host and the host to the supervisor
-// Worker, which runs every command. The core runs none and keeps only the latest jobs in memory.
+// Settings > Agent's work computers: the server host and the runner machines Dori knows, the jobs that install or
+// update hc and omo on the host or a runner or sign the provider accounts omo uses in there, and adding another
+// computer as a runner: over ssh from the host, or by a one-line command pasted on the new computer
+// (`/runner-enroll/...`). The web app calls the core (`GET /api/machines`, `GET /api/machines/<label>/omo`,
+// `POST /api/machines`, and the job stream `GET /api/machines/jobs`); the core hands each request to the
+// host and the host to the supervisor Worker, which runs every command. The core runs none and keeps only the latest
+// jobs in memory.
 // Types and constants only: the server, the host, the web app, and the supervisor in `dori/`
 // all import this file.
 
-import type { DoriConfigEntry } from "./dori-config.ts";
 import type { SupervisorMachine } from "./supervisor-status.ts";
 
 /** The tools a job installs, updates, or signs in. */
@@ -135,23 +134,12 @@ export type MachineRow = {
    * could not be asked, or the runner predates this list (its tools can still be shown).
    */
   readonly accounts: readonly MachineAccount[] | null;
-  /** Whether the host can read its runner-config.json: the host's own, or a runner it reaches over ssh. */
-  readonly config: boolean;
   /**
    * Whether its omo category models can be read and changed from here (`omo-models`, `omo-model-set`): the host's own,
    * a connected runner that edits its omo.jsonc itself (a runner older than that cannot), or a runner the host reaches
    * over ssh.
    */
   readonly omo: boolean;
-};
-
-/** A runner's runner-config.json, its keys in the shape of the Dori config entries. */
-export type RunnerConfigView = {
-  readonly machine: string;
-  /** Where the file is (a path on the host, `label:~/.dori/runner/...` for another machine). */
-  readonly where: string;
-  readonly present: boolean;
-  readonly entries: readonly DoriConfigEntry[];
 };
 
 /** omo's built-in categories (omo 5.1.108), shown on every machine; a file may add others under `categories`. */
@@ -342,7 +330,7 @@ export const MACHINE_JOB_KEPT_UPDATES = 64;
 
 /** The requests the web app makes (`POST /api/machines`). */
 export const MACHINE_OPS = [
-  "list", "config", "config-set", "omo-models", "omo-model-set", "install", "login", "login-answer", "account-remove", "cancel", "precheck", "add-ssh", "enroll-code", "revoke", "rename",
+  "list", "omo-models", "omo-model-set", "install", "login", "login-answer", "account-remove", "cancel", "precheck", "add-ssh", "enroll-code", "revoke", "rename",
 ] as const;
 
 /**
@@ -374,9 +362,6 @@ export type EnrollRequest =
 export type MachineRequest =
   | EnrollRequest
   | { readonly op: "list" }
-  | { readonly op: "config"; readonly machine: string }
-  /** One key's new value as text, "" to unset it. */
-  | { readonly op: "config-set"; readonly machine: string; readonly key: string; readonly value: string }
   /** `machine`'s ~/.omo/omo.jsonc categories and the models omo there can run; read where `MachineRow.omo` is true. */
   | { readonly op: "omo-models"; readonly machine: string }
   /**
@@ -426,8 +411,6 @@ export type MachineOp = MachineRequest["op"];
 /** What each request answers with. */
 export type MachineResults = {
   readonly list: { readonly machines: readonly MachineRow[]; readonly jobs: readonly MachineJob[] };
-  readonly config: { readonly config: RunnerConfigView };
-  readonly "config-set": { readonly config: RunnerConfigView };
   readonly "omo-models": { readonly omo: OmoModelsView };
   readonly "omo-model-set": { readonly omo: OmoModelsView };
   readonly install: { readonly job: MachineJob };

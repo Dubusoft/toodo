@@ -1,11 +1,10 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Button } from "@/components/button";
-import { ChoiceSetting, DoriConfigPanel, useDoriConfig, useDoriConnected } from "@/components/dori-config-panel";
+import { DoriConfigPanel, useDoriConnected } from "@/components/dori-config-panel";
 import { DoriSecretsPanel } from "@/components/dori-secrets-panel";
-import { MachinesPanel, RunnerSettings } from "@/components/machines-panel";
+import { MachinesPanel } from "@/components/machines-panel";
 import { SchedulesPanel } from "@/components/schedules-panel";
 import { STALE_AFTER_MS, useNow } from "@/components/supervisor-status-panel";
-import type { DoriConfigEntry } from "@/lib/dori-config";
 import { fill, useMessages } from "@/lib/i18n";
 import { supervisorDown, useHostSupervisor, useRecheckHostSupervisor } from "@/web/host-status";
 import { reopenSupervisorStatus, useSupervisorStatus, workingLanes } from "@/web/supervisor-status";
@@ -96,38 +95,10 @@ function StatusSummary({ active, onRetry, onOpenAgents }: { active: boolean; onR
 }
 
 /**
- * The value an option for a key's default saves: the value itself when the host wrote it out,
- * else unset, so picking the default leaves an unset key unset.
- */
-const defaultValue = (entry: DoriConfigEntry, value: string) => (entry.value === value ? value : "");
-
-/** Who tells the owner when a lane finishes, in plain words and with choices. */
-function CompletionReports() {
-  const m = useMessages();
-  const t = m.settings.doriPanel;
-  const autoReport = useDoriConfig().data?.entries.find((entry) => entry.key === "autoReport");
-  if (!autoReport) return null;
-  const text = m.settings.doriConfig.keys.autoReport;
-  return (
-    <ChoiceSetting
-      entry={autoReport}
-      label={text.label}
-      description={text.description}
-      options={[
-        { value: "off", label: t.autoReportOptions.off },
-        { value: "autopilot", label: t.autoReportOptions.autopilot },
-        { value: defaultValue(autoReport, "all"), label: t.autoReportOptions.all },
-      ]}
-    />
-  );
-}
-
-/**
- * Settings > Agent, everything about Dori in one place: its status at a glance, the computers it works on, its
- * routines, and who reports a finished task; then, folded away under Details, the secret keys its lanes work with, its
- * config file key by key, and each machine's runner settings. On a server known to be without Dori it only says how to
- * turn it on. It follows Dori only while `active` (shown); `onOpenChat` opens the chat, where the owner asks for a
- * routine, and `onOpenAgents` the Agents page.
+ * Settings > Agent, everything about Dori in one place: its status at a glance, the computers it works on, and its
+ * routines; then, folded away under Details, the secret keys its lanes work with and its config file key by key. On a
+ * server known to be without Dori it only says how to turn it on. It follows Dori only while `active` (shown);
+ * `onOpenChat` opens the chat, where the owner asks for a routine, and `onOpenAgents` the Agents page.
  */
 export function DoriPanel({ active, onOpenChat, onOpenAgents }: { active: boolean; onOpenChat: () => void; onOpenAgents: () => void }) {
   const m = useMessages();
@@ -160,7 +131,6 @@ export function DoriPanel({ active, onOpenChat, onOpenAgents }: { active: boolea
           <Block title={m.settings.schedules.title}>
             <SchedulesPanel active={active} onOpenChat={onOpenChat} />
           </Block>
-          <CompletionReports />
           <details>
             <summary className="cursor-pointer font-medium pointer-coarse:-my-3 pointer-coarse:py-3">{t.details}</summary>
             <div className="flex flex-col gap-6 pt-4">
@@ -168,14 +138,9 @@ export function DoriPanel({ active, onOpenChat, onOpenAgents }: { active: boolea
                 <DoriSecretsPanel active={active} />
               </Block>
               {connected && (
-                <>
-                  <Block title={m.settings.doriConfig.title}>
-                    <DoriConfigPanel active={active} />
-                  </Block>
-                  <Block title={m.settings.machines.config}>
-                    <RunnerSettings active={active} />
-                  </Block>
-                </>
+                <Block title={m.settings.doriConfig.title}>
+                  <DoriConfigPanel active={active} />
+                </Block>
               )}
             </div>
           </details>

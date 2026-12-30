@@ -173,7 +173,6 @@ export const settings = {
         label: "Lead memory limits",
         description: "How large the lead's memory may grow: humanMaxKb (15), systemMaxTokens (30000), and triggerPct (80; past it the lead is woken at once).",
       },
-      autoReport: { label: "Result reports", description: "Who tells you when a lane finishes." },
       laneConversation: {
         label: "Lanes that answer in their threads",
         description: "Lane name patterns (* matches anything) whose new lanes answer you in their task threads themselves, when the server and the lane's runner support it.",
@@ -656,11 +655,6 @@ export const settings = {
     /** {doctor}: dori doctor. */
     setupPrerequisites:
       "Every computer that runs agents also needs git and gh, both signed in to GitHub; {doctor} checks them. Agents work on GitHub with those sign-ins, and pull requests are merged with the gh sign-in of the Toodo server's machine. The Toodo Connector for GitHub app only sends updates: once this server is linked to your toodo.dev account, install it under GitHub in Settings > Account & devices.",
-    autoReportOptions: {
-      off: "The agent writes each report itself",
-      autopilot: "Autopilot results are reported automatically",
-      all: "Every result is reported automatically",
-    },
   },
   machines: {
     intro: "The computer that runs Toodo and each computer that runs coding agents. Only what needs your attention is shown.",
@@ -826,13 +820,6 @@ export const settings = {
     sendAnswer: "Send",
     signInWaiting: "Waiting for the sign-in...",
     signedInNow: (provider: string) => `${provider} is signed in.`,
-    config: "Runner settings",
-    configWhere: "{path}. The runner applies a saved change itself, without a restart.",
-    configAbsent: "The file does not exist yet; saving a key creates it with that key alone.",
-    configElsewhere: "This runner's settings are changed on that machine, with dori runner setup.",
-    savedApplied: "Saved. The runner applies it now, without a restart.",
-    machineOnly: "Changed only on that machine, with dori runner setup.",
-    machineOnlyKeys: (count: number) => `Changed only on that machine (${count})`,
     /**
      * A work computer's AI models by category: the model and reasoning level the AI agent tool gives each category of
      * work it delegates, as its ~/.omo/omo.jsonc ({path}) sets them.

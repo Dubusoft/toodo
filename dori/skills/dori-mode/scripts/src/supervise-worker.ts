@@ -25,7 +25,6 @@ import { attachOwnerFile } from "./owner-file.ts";
 import { Registry } from "./registry.ts";
 import { handleScheduleRequest } from "./schedule-admin.ts";
 import { realClock, run, setDefaultRunTimeout } from "./run.ts";
-import { defaultRunnerDir } from "./runner/fs-safety.ts";
 import { readHcMachines } from "./runner/hc-machines.ts";
 import { hcExecutable } from "./runtime/hc.ts";
 import { HcTerminalConnection } from "./runtime/hc-terminal.ts";
@@ -258,7 +257,7 @@ const terminals = new WebTerminals({
 if (controller.signal.aborted) terminals.closeAll();
 lanesReady.resolve({ deps, terminals });
 machinesReady.resolve(new MachineAdmin({
-  stateDir: config.stateDir, guardMachines: config.guardMachines, runnerDir: defaultRunnerDir(), home: process.env.HOME || homedir(),
+  stateDir: config.stateDir, guardMachines: config.guardMachines, home: process.env.HOME || homedir(),
   env: process.env, run, now: realClock.now, agentCommand: config.agentCommand,
   runners: deps.ops,
   openLanes: () => registry.open(),
