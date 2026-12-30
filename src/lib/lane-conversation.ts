@@ -287,8 +287,11 @@ export type LaneContinuation = {
   readonly error?: string;
 };
 
-/** The closed lane a lane continues (`continues`), and the newest of the lanes that continue it (`continuedIn`). */
-export type LaneLinks = { readonly continues?: string; readonly continuedIn?: LaneContinuation };
+/**
+ * The closed lane a lane continues (`continues`), and the newest of the lanes that continue it (`continuedIn`).
+ * `resultPending`: the lane just closed on its pull request, and its result is about to show in its conversation.
+ */
+export type LaneLinks = { readonly continues?: string; readonly continuedIn?: LaneContinuation; readonly resultPending?: true };
 
 // The owner's message to a lane: `POST /api/supervisor/lanes/<key>/messages` with the JSON body `{ text, clientId }`.
 // The core hands it to the host, the host to the supervisor Worker, which delivers it as `dori lane send` does

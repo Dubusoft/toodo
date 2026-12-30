@@ -7,7 +7,7 @@ import type { LaneConversation } from "../../../../../src/lib/lane-conversation.
 import type { FlowDeps } from "../src/done-flow.ts";
 import { noPrClose } from "../src/done-close.ts";
 import {
-  CONTINUE_FORK_MAX_TOKENS, CONTINUE_RUNNER_WAIT_MS, conversationDigest, laneLinks, runContinuation, sendToClosedLane, sweepContinuations, withOwnerTexts,
+  CONTINUE_FORK_MAX_TOKENS, CONTINUE_RUNNER_WAIT_MS, conversationDigest, laneLinks, runContinuation, sendToClosedLane, sweepContinuations, withRecordedTexts,
 } from "../src/lane-continue.ts";
 import { laneOps, LaneOpsError, type LaneOps, type StartInput } from "../src/lane-ops.ts";
 import { openLaneMessages, updateLaneMessage } from "../src/lane-messages.ts";
@@ -288,7 +288,7 @@ test("the new lane's conversation shows the texts its brief carried where they w
   const lane = (await h.deps.registry.read("ap-7-1-c1"))!;
   const after = { kind: "assistant" as const, id: "4".repeat(16), text: "Because.", at: T0 + 1_000 };
   const shown = (conversation: LaneConversation, page = false) =>
-    withOwnerTexts(h.state.dir, lane, conversation, page).entries.map((e) => ("text" in e ? e.text : e.kind));
+    withRecordedTexts(h.state.dir, lane, conversation, page).entries.map((e) => ("text" in e ? e.text : e.kind));
   expect(shown({ ...said, entries: [...said.entries, after] })).toEqual(["Fix the login form", "tool", "Fixed and merged.", "Why?", "Because."]);
   expect(shown({ ...said, entries: [after], more: true })).toEqual(["Because."]);
   expect(shown(said, true)).toEqual(["Fix the login form", "tool", "Fixed and merged."]);
