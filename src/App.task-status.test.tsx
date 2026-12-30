@@ -466,7 +466,9 @@ describe("App: task status and completion", () => {
     const details = await openDetails("Speed up sign-in");
     const conclusion = within(details).getByRole("region", { name: "Conclusion" });
     expect(within(conclusion).getByLabelText("Completion note of #1")).toHaveTextContent("Sign-in takes half as long.");
-    const description = await within(details).findByText("Measure where sign-in spends its time.");
+    // The fold's line starts with the description too.
+    const [description, whole] = await within(details).findAllByText("Measure where sign-in spends its time.");
+    expect(whole.closest("details")).not.toHaveAttribute("open");
     expect(conclusion.compareDocumentPosition(description) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
@@ -748,11 +750,14 @@ describe("App: task status and completion", () => {
     const bars = timeline.querySelector(".react-flow__nodes") as HTMLElement;
     fireEvent.click((await within(bars).findByText("Add login")).closest(".react-flow__node") as HTMLElement);
     const details = await within(timeline).findByRole("complementary", { name: "Task details" });
-    const notes = await within(details).findByRole("list", { name: "Notes of #1" });
+    // The open blocker stands above, never in the fold.
+    const blockers = await within(details).findByRole("list", { name: "Open blockers of #1" });
+    expect(blockers).toHaveTextContent("Need a test account for the provider");
+    expect(blockers.closest("details")).toBeNull();
+    const notes = within(details).getByRole("list", { name: "Notes of #1" });
     const items = within(notes).getAllByRole("listitem");
-    expect(items.map((item) => item.querySelector("[data-note-kind]")?.textContent)).toEqual(["Progress", "Blocker"]);
+    expect(items.map((item) => item.querySelector("[data-note-kind]")?.textContent)).toEqual(["Progress"]);
     expect(await within(items[0]).findByText("PKCE")).toBeInTheDocument();
-    expect(items[1]).toHaveTextContent("Need a test account for the provider");
     expect(within(notes).queryByText("Paused: Waiting for the provider")).not.toBeInTheDocument();
   });
 

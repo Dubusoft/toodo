@@ -205,7 +205,14 @@ Status changes carry their reasons, so the history explains itself:
 - `complete_task` and `conclude_task` record their `note`, which is also the task's
   completion note.
 
-The task details list these under Timeline.
+The task details list these under Timeline, in one list with the changes that have no reason.
+
+The task details show first what matters in the task's status and fold its records to one line
+each, with a count or summary. The actions, open blockers, and what the task waits on stand under
+the title. A task that is not done then shows its description, criteria, linked tasks, and results
+(links, documents, and files), and folds its notes and timeline. A done task shows its conclusion
+and results, and also folds its description, linked tasks, and the criteria it met; a criterion
+that was not met never folds.
 
 - Creating a task records its initial status (`planned`). Every later status change
   records one event in the same transaction as the change itself. Dependency changes

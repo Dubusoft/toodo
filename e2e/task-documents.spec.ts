@@ -61,10 +61,12 @@ test("folds a replaced decision below the decisions in force, naming the one tha
   await app.getByRole("region", { name: "Tasks" }).getByRole("button", { name: task.title }).click();
 
   const details = app.getByRole("complementary", { name: "Task details" });
+  const notes = details.getByRole("group", { name: "Notes (2)" });
+  await notes.getByText("Notes", { exact: true }).click();
   const standing = details.getByRole("list", { name: `Notes of #${task.id}` });
   await expect(standing).toContainText("Cap the delay at 30 seconds");
   await expect(standing).not.toContainText("60 seconds");
-  await details.getByText("Former decisions (1)").click();
+  await notes.getByText("Former decisions (1)", { exact: true }).click();
   await expect(details.getByRole("list", { name: `Resolved blockers and former decisions of #${task.id}` })).toContainText(
     /Cap the delay at 60 seconds.*Superseded .+ by \u201cCap the delay at 30 seconds\u201d/,
   );

@@ -1,7 +1,7 @@
 import { errorMessage } from "@/lib/error-messages";
 import { useI18n } from "@/lib/i18n";
 import { serverText } from "@/lib/server-text";
-import { createContext, lazy, memo, Suspense, useContext, useState } from "react";
+import { createContext, lazy, memo, Suspense, useContext, useRef, useState } from "react";
 import { AlarmClock, AlarmClockOff, Check, CircleSlash, FileText, Flag, GitMerge, Hourglass, PanelRight, Pause, Pencil, Play, RotateCcw, StickyNote, Trash2, X } from "lucide-react";
 import { Badge } from "@astryxdesign/core/Badge";
 import { Selector } from "@astryxdesign/core/Selector";
@@ -35,7 +35,7 @@ import {
 } from "@/lib/task-graph";
 import { shownStatus } from "@/lib/task-filter";
 import { sharedUnblocksOf } from "@/lib/unblocks";
-import { openBlocker } from "@/lib/attention";
+import { openBlockers } from "@/lib/attention";
 import { hasAutopilotLane } from "@/lib/task-chats";
 import { reachedMilestones } from "@/lib/timeline";
 import { When } from "@/components/when";
@@ -50,6 +50,8 @@ import {
   type TaskContext,
   taskRef,
   DetailField,
+  DetailFold,
+  DetailSection,
   DueDate,
   LinkedTask,
   MissingPlanMark,
@@ -70,8 +72,10 @@ const TaskTechnicalInfo = lazy(() => taskDetails().then((module) => ({ default: 
 const TaskPlan = lazy(() => taskDetails().then((module) => ({ default: module.TaskPlan })));
 const TaskCriteria = lazy(() => taskDetails().then((module) => ({ default: module.TaskCriteria })));
 const AutopilotToggle = lazy(() => taskDetails().then((module) => ({ default: module.AutopilotToggle })));
-const TaskAttachments = lazy(() => taskDetails().then((module) => ({ default: module.TaskAttachments })));
-const TaskDocuments = lazy(() => taskDetails().then((module) => ({ default: module.TaskDocuments })));
+const MetCriteria = lazy(() => taskDetails().then((module) => ({ default: module.MetCriteria })));
+const TaskBlockers = lazy(() => taskDetails().then((module) => ({ default: module.TaskBlockers })));
+const TaskResults = lazy(() => taskDetails().then((module) => ({ default: module.TaskResults })));
+const LinkedCounts = lazy(() => taskDetails().then((module) => ({ default: module.LinkedCounts })));
 const TaskWorkspace = lazy(() => taskDetails().then((module) => ({ default: module.TaskWorkspace })));
 
 /** Statuses whose task is not being worked on, so it can be deleted. */
@@ -208,7 +212,10 @@ export const TaskRow = memo(function TaskRow({
       ? undefined
       : { task: unblocks.dueTask!, date: formatDueDate(unblocks.due, locale) };
   // What an agent reported blocks the work, or the prerequisites a pause waits on.
-  const blocker = openBlocker(task, context.byId);
+  const blockers = openBlockers(task, context.byId);
+  const blocker = blockers.at(-1);
+  // The details' fold of notes, which takes the focus when the blocker being resolved moves into it.
+  const notesFold = useRef<HTMLElement>(null);
   const changingDependencies = addDependency.isPending || removeDependency.isPending;
   const serverDown = useServerDown();
   const actionError =
@@ -413,6 +420,13 @@ export const TaskRow = memo(function TaskRow({
   const metCriteria = task.criteria.filter((criterion) => criterion.state === "met").length;
   const failedCriteria = task.criteria.filter((criterion) => criterion.state === "failed").length;
   const preview = detailed ? "" : firstParagraph(task.description);
+  const description = detailed && task.description.trim() !== "" && (
+    <Suspense
+      fallback={<p className="whitespace-pre-line break-words-keep text-sm text-foreground">{breakAtHyphens(task.description)}</p>}
+    >
+      <Markdown source={task.description} className="text-foreground" />
+    </Suspense>
+  );
   const actionsShown = !editing && !concluding && correcting === null && !waiting;
   // A row with no action button has the "More" menu at the end of its metadata line instead of a row of its own.
   const menuInMeta = !detailed && primary === null && !confirming && actionsShown && menu.length > 0;
@@ -435,6 +449,203 @@ export const TaskRow = memo(function TaskRow({
     );
   }
 
+  // The error of the last action, the form one opened, or the buttons: under the title in the details, last in a row.
+  const actions = (
+    <>
+      {actionError && (
+        <p role="alert" className="text-xs text-destructive">
+          {errorMessage(actionError, m)}
+        </p>
+      )}
+      {concluding && !editing && (
+        <ConcludeForm
+          task={task}
+          onDone={() => setConcluding(false)}
+          onShipped={() => {
+            setConcluding(false);
+            setCorrecting("shipped");
+          }}
+        />
+      )}
+      {correcting === "shipped" && !editing && (
+        <LiveShippedByForm task={task} fallback={{ tasks, context }} onDone={() => setCorrecting(null)} />
+      )}
+      {correcting === "outcome" && !editing && <OutcomeForm task={task} onDone={() => setCorrecting(null)} />}
+      {correcting === "reopen" && !editing && (
+        <ReopenForm task={task} onDone={() => setCorrecting(null)} />
+      )}
+      {waiting && !editing && <WaitForm task={task} onDone={() => setWaiting(false)} />}
+      {actionsShown && (detailed || primary !== null || confirming) && (
+        <div className="flex flex-wrap items-center gap-1 max-md:gap-2">
+          {primary && actionButton(primary, detailed ? "primary" : "secondary")}
+          {detailed && others.map((action) => actionButton(action, "secondary"))}
+          <div
+            role={confirming ? "group" : undefined}
+            aria-label={confirming ? m.tasks.deleteTaskQuestion(task.id) : undefined}
+            className={cn(
+              "ml-auto flex items-center gap-1 max-md:gap-2",
+              confirming && "basis-full flex-wrap justify-end",
+            )}
+            onKeyDown={confirming ? escapeCloses(() => setConfirming(false), deleteTask.isPending) : undefined}
+          >
+            {confirming ? (
+              <>
+                <span className="break-words-keep min-w-0 flex-1 basis-48 text-xs">
+                  {m.tasks.deleteTaskDescription(task.id)}
+                </span>
+                {/* The two buttons wrap as one unit, so Confirm never stays beside the text while Back drops. */}
+                <div className="flex shrink-0 items-center gap-1 max-md:gap-2">
+                  <Button
+                    size="sm"
+                    variant="destructive"
+                    label={deleteTask.isPending ? m.tasks.deleting : m.tasks.confirmDelete}
+                    icon={<Trash2 />}
+                    aria-label={m.tasks.confirmDeleteTask(task.id)}
+                    isDisabled={deleteTask.isPending}
+                    onClick={() => deleteTask.mutate(task.id, { onSettled: () => setConfirming(false) })}
+                  />
+                  {/* Focus lands on Back, under the pointer, so a double click cannot delete. */}
+                  <Button key="back" size="sm" variant="ghost" label={m.tasks.back} autoFocus onClick={() => setConfirming(false)} />
+                </div>
+              </>
+            ) : (
+              menu.length > 0 && <MoreMenu label={m.tasks.moreTaskActions(task.id)} actions={menu} />
+            )}
+          </div>
+        </div>
+      )}
+    </>
+  );
+
+  // The tasks linked to this one, in the details.
+  const linked = (
+    <div role="group" aria-label={m.tasks.linkedTasksOf(task.id)} className="flex flex-col gap-2">
+      {/* The question takes the place of the prerequisites, so the groups below stay put. */}
+      {confirmingPrerequisite !== null ? (
+        <PrerequisiteConfirmation
+          taskId={task.id}
+          prerequisite={taskRef(confirmingPrerequisite, task.workspaceId, context)}
+          pending={addDependency.isPending}
+          onConfirm={() =>
+            addDependency.mutate(
+              { id: task.id, dependsOn: confirmingPrerequisite, confirmPause: true },
+              { onSettled: () => setConfirmingPrerequisite(null) },
+            )
+          }
+          onCancel={() => setConfirmingPrerequisite(null)}
+        />
+      ) : (
+        <>
+        {prerequisitesShown && (
+          <DetailField label={m.tasks.dependsOn}>
+            <ul aria-label={m.tasks.prerequisitesOf(task.id)} className="flex flex-wrap items-center gap-1 max-md:gap-2">
+              {task.dependsOn.map((id) => (
+                <LinkedTask
+                  key={id}
+                  id={id}
+                  of={task.workspaceId}
+                  context={context}
+                  navigation={navigation}
+                  openLabel={m.tasks.openLinkedTask}
+                >
+                  {dependenciesEditable && (
+                    <IconButton
+                      size="sm"
+                      variant="ghost"
+                      label={m.tasks.removeTaskDependency(id, task.id)}
+                      tooltip={m.tasks.removeDependency}
+                      icon={<X />}
+                      className="max-md:min-h-11 max-md:min-w-11"
+                      isDisabled={changingDependencies || serverDown}
+                      onClick={() => removeDependency.mutate({ id: task.id, dependsOn: id })}
+                    />
+                  )}
+                </LinkedTask>
+              ))}
+              {dependenciesEditable && candidates.length > 0 && (
+                <li className="inline-flex">
+                  <Selector
+                    label={m.tasks.addTaskDependency(task.id)}
+                    isLabelHidden
+                    size="sm"
+                    width={192}
+                    controlClassName="max-md:min-h-11"
+                    // The list grows to its longest label; a capped label keeps it inside the sheet.
+                    renderOption={(option) => (
+                      <span className="block max-w-72 truncate" title={option.label}>
+                        {option.label}
+                      </span>
+                    )}
+                    placeholder={m.tasks.addDependency}
+                    // Nothing stays chosen: picking a task adds it and the picker resets.
+                    value=""
+                    isDisabled={changingDependencies || serverDown}
+                    options={candidateGroups.map((group) => ({
+                      type: "section" as const,
+                      title: context.workspaceName(group.workspaceId),
+                      options: group.tasks.map((other) => ({ value: String(other.id), label: `#${other.id} ${other.title}` })),
+                    }))}
+                    onChange={(value) => {
+                      const prerequisite = Number(value);
+                      // The server tells whether it pauses this started task; then the user confirms it first.
+                      addDependency.mutate(
+                        { id: task.id, dependsOn: prerequisite, confirmPause: false },
+                        { onSuccess: (outcome) => outcome === "confirm_pause" && setConfirmingPrerequisite(prerequisite) },
+                      );
+                    }}
+                  />
+                </li>
+              )}
+            </ul>
+            {dependenciesEditable && candidates.length > 0 && task.status === "in_progress" && (
+              // Said before the pick, so the confirmation that follows is no surprise.
+              <p className="text-xs text-muted-foreground">{m.tasks.dependencyPauses}</p>
+            )}
+          </DetailField>
+        )}
+        {showRoots && (
+          <DetailField label={m.tasks.rootBlockers}>
+            <ul aria-label={m.tasks.rootBlockersOf(task.id)} className="flex flex-wrap items-center gap-1 max-md:gap-2">
+              {roots.map((id) => (
+                <LinkedTask
+                  key={id}
+                  id={id}
+                  of={task.workspaceId}
+                  context={context}
+                  navigation={navigation}
+                  openLabel={m.tasks.openLinkedTask}
+                />
+              ))}
+            </ul>
+          </DetailField>
+        )}
+        </>
+      )}
+      {dependents.length > 0 && (
+        <DetailField label={m.tasks.blocks}>
+          <ul aria-label={m.tasks.dependentsOf(task.id)} className="flex flex-wrap items-center gap-1 max-md:gap-2">
+            {dependents.map((id) => (
+              <LinkedTask
+                key={id}
+                id={id}
+                of={task.workspaceId}
+                context={context}
+                navigation={navigation}
+                openLabel={m.tasks.openLinkedTask}
+              />
+            ))}
+          </ul>
+          {downstream > dependents.length && (
+            <p className="text-xs text-muted-foreground">{m.tasks.downstreamCount(downstream)}</p>
+          )}
+        </DetailField>
+      )}
+      <Suspense fallback={null}>
+        <RelatedTasks task={task} tasks={tasks} context={context} navigation={navigation} />
+      </Suspense>
+    </div>
+  );
+
   return (
     <li
       data-task-row={detailed ? undefined : task.id}
@@ -444,7 +655,7 @@ export const TaskRow = memo(function TaskRow({
       className={cn(
         "flex flex-col",
         detailed
-          ? "gap-3 p-4"
+          ? "gap-4 p-4"
           : "gap-1.5 px-4 py-3 [contain-intrinsic-size:auto_96px] [content-visibility:auto] max-md:gap-2",
         // The tint follows the list's rounded corners at either end, as the sidebar marks its open workspace.
         selected && "bg-primary/10 first:rounded-t-xl last:rounded-b-xl",
@@ -529,7 +740,8 @@ export const TaskRow = memo(function TaskRow({
                 <span className="break-words-keep line-clamp-2">{breakAtHyphens(task.title)}</span>
               </button>
             )}
-            {blocker && (
+            {/* The details show the whole blocker under the title instead. */}
+            {!detailed && blocker && (
               <span
                 role="note"
                 aria-label={m.tasks.blockerOnTask(task.id, serverText(blocker.body, m, locale))}
@@ -542,19 +754,6 @@ export const TaskRow = memo(function TaskRow({
             )}
           </div>
           {detailed && <h3 className="break-words-keep text-base font-semibold leading-snug">{breakAtHyphens(task.title)}</h3>}
-          {/* What a finished task came to comes first, before what it set out to do. */}
-          {detailed && final && (task.completionNote !== null || addingNote) && (
-            <DetailField label={m.details.fields.conclusion}>
-              <CompletionNote task={task} adding={addingNote} onAdded={() => setAddingNote(false)} />
-            </DetailField>
-          )}
-          {detailed && task.description.trim() && (
-            <Suspense
-              fallback={<p className="whitespace-pre-line break-words-keep text-sm text-foreground">{breakAtHyphens(task.description)}</p>}
-            >
-              <Markdown source={task.description} className="text-foreground" />
-            </Suspense>
-          )}
           {preview && <p className="break-words-keep line-clamp-2 text-sm text-muted-foreground">{breakAtHyphens(preview)}</p>}
           {!detailed && documentHit && (
             // Positioned, so it stays above the touch area that the title extends below itself on a phone.
@@ -614,220 +813,59 @@ export const TaskRow = memo(function TaskRow({
           )}
         </div>
       )}
-      {detailed && !editing && <Suspense fallback={null}><TaskCriteria task={task} detailed /></Suspense>}
-      {detailed && linkedShown && (
-        <div role="group" aria-label={m.tasks.linkedTasksOf(task.id)} className="flex flex-col gap-2">
-          <h4 className="text-xs font-semibold">{m.tasks.linkedTasks}</h4>
-          {/* The question takes the place of the prerequisites, so the groups below stay put. */}
-          {confirmingPrerequisite !== null ? (
-            <PrerequisiteConfirmation
-              taskId={task.id}
-              prerequisite={taskRef(confirmingPrerequisite, task.workspaceId, context)}
-              pending={addDependency.isPending}
-              onConfirm={() =>
-                addDependency.mutate(
-                  { id: task.id, dependsOn: confirmingPrerequisite, confirmPause: true },
-                  { onSettled: () => setConfirmingPrerequisite(null) },
-                )
-              }
-              onCancel={() => setConfirmingPrerequisite(null)}
-            />
-          ) : (
-            <>
-            {prerequisitesShown && (
-              <DetailField label={m.tasks.dependsOn}>
-                <ul aria-label={m.tasks.prerequisitesOf(task.id)} className="flex flex-wrap items-center gap-1 max-md:gap-2">
-                  {task.dependsOn.map((id) => (
-                    <LinkedTask
-                      key={id}
-                      id={id}
-                      of={task.workspaceId}
-                      context={context}
-                      navigation={navigation}
-                      openLabel={m.tasks.openLinkedTask}
-                    >
-                      {dependenciesEditable && (
-                        <IconButton
-                          size="sm"
-                          variant="ghost"
-                          label={m.tasks.removeTaskDependency(id, task.id)}
-                          tooltip={m.tasks.removeDependency}
-                          icon={<X />}
-                          className="max-md:min-h-11 max-md:min-w-11"
-                          isDisabled={changingDependencies || serverDown}
-                          onClick={() => removeDependency.mutate({ id: task.id, dependsOn: id })}
-                        />
-                      )}
-                    </LinkedTask>
-                  ))}
-                  {dependenciesEditable && candidates.length > 0 && (
-                    <li className="inline-flex">
-                      <Selector
-                        label={m.tasks.addTaskDependency(task.id)}
-                        isLabelHidden
-                        size="sm"
-                        width={192}
-                        controlClassName="max-md:min-h-11"
-                        // The list grows to its longest label; a capped label keeps it inside the sheet.
-                        renderOption={(option) => (
-                          <span className="block max-w-72 truncate" title={option.label}>
-                            {option.label}
-                          </span>
-                        )}
-                        placeholder={m.tasks.addDependency}
-                        // Nothing stays chosen: picking a task adds it and the picker resets.
-                        value=""
-                        isDisabled={changingDependencies || serverDown}
-                        options={candidateGroups.map((group) => ({
-                          type: "section" as const,
-                          title: context.workspaceName(group.workspaceId),
-                          options: group.tasks.map((other) => ({ value: String(other.id), label: `#${other.id} ${other.title}` })),
-                        }))}
-                        onChange={(value) => {
-                          const prerequisite = Number(value);
-                          // The server tells whether it pauses this started task; then the user confirms it first.
-                          addDependency.mutate(
-                            { id: task.id, dependsOn: prerequisite, confirmPause: false },
-                            { onSuccess: (outcome) => outcome === "confirm_pause" && setConfirmingPrerequisite(prerequisite) },
-                          );
-                        }}
-                      />
-                    </li>
-                  )}
-                </ul>
-                {dependenciesEditable && candidates.length > 0 && task.status === "in_progress" && (
-                  // Said before the pick, so the confirmation that follows is no surprise.
-                  <p className="text-xs text-muted-foreground">{m.tasks.dependencyPauses}</p>
-                )}
-              </DetailField>
-            )}
-            {showRoots && (
-              <DetailField label={m.tasks.rootBlockers}>
-                <ul aria-label={m.tasks.rootBlockersOf(task.id)} className="flex flex-wrap items-center gap-1 max-md:gap-2">
-                  {roots.map((id) => (
-                    <LinkedTask
-                      key={id}
-                      id={id}
-                      of={task.workspaceId}
-                      context={context}
-                      navigation={navigation}
-                      openLabel={m.tasks.openLinkedTask}
-                    />
-                  ))}
-                </ul>
-              </DetailField>
-            )}
-            </>
-          )}
-          {dependents.length > 0 && (
-            <DetailField label={m.tasks.blocks}>
-              <ul aria-label={m.tasks.dependentsOf(task.id)} className="flex flex-wrap items-center gap-1 max-md:gap-2">
-                {dependents.map((id) => (
-                  <LinkedTask
-                    key={id}
-                    id={id}
-                    of={task.workspaceId}
-                    context={context}
-                    navigation={navigation}
-                    openLabel={m.tasks.openLinkedTask}
-                  />
-                ))}
-              </ul>
-              {downstream > dependents.length && (
-                <p className="text-xs text-muted-foreground">{m.tasks.downstreamCount(downstream)}</p>
-              )}
-            </DetailField>
-          )}
-          <Suspense fallback={null}>
-            <RelatedTasks task={task} tasks={tasks} context={context} navigation={navigation} />
-          </Suspense>
-        </div>
+      {detailed && !editing && <Suspense fallback={null}><TaskPlan task={task} /></Suspense>}
+      {detailed && actions}
+      {detailed && (
+        <Suspense fallback={null}>
+          <TaskBlockers task={task} blockers={blockers} notesFold={notesFold} />
+        </Suspense>
       )}
       {detailed && waitingOn.length > 0 && (
-        <p
-          role="note"
-          aria-label={m.tasks.waitingPrerequisites(task.id)}
-          className={cn("break-words-keep text-xs", toneText.neutral)}
-        >
+        <p role="note" aria-label={m.tasks.waitingPrerequisites(task.id)} className={cn("break-words-keep text-sm", toneText.neutral)}>
           {m.tasks.waitingOn(waitingOn.map((id) => taskRef(id, task.workspaceId, context)).join(", "))}
         </p>
       )}
       {detailed && task.wait !== null && (
-        <p role="note" aria-label={m.tasks.taskWait(task.id)} className={cn("break-words-keep text-xs", toneText.neutral)}>
+        <p role="note" aria-label={m.tasks.taskWait(task.id)} className={cn("break-words-keep text-sm", toneText.neutral)}>
           {waitText}
         </p>
       )}
-      {detailed && <Suspense fallback={null}><TaskPlan task={task} /></Suspense>}
-      {detailed && <Suspense fallback={null}><TaskTimeline task={task} detailed /></Suspense>}
-      {detailed && <Suspense fallback={null}><TaskTechnicalInfo task={task} /></Suspense>}
-      {detailed && <Suspense fallback={null}><TaskNotes task={task} /></Suspense>}
-      {detailed && <Suspense fallback={null}><TaskDocuments task={task} /></Suspense>}
-      {detailed && <Suspense fallback={null}><TaskAttachments task={task} /></Suspense>}
+      {/* What a finished task came to comes first; what it set out to do folds away below. */}
+      {detailed && !editing && final && (task.completionNote !== null || addingNote) && (
+        <DetailSection label={m.details.fields.conclusion}>
+          <CompletionNote task={task} adding={addingNote} onAdded={() => setAddingNote(false)} />
+        </DetailSection>
+      )}
+      {detailed && final && <Suspense fallback={null}><TaskResults task={task} /></Suspense>}
+      {/* No heading of its own: descriptions bring theirs. */}
+      {detailed && !editing && !final && description}
+      {detailed && !editing && <Suspense fallback={null}><TaskCriteria task={task} /></Suspense>}
+      {detailed && !final && linkedShown && <DetailSection label={m.tasks.linkedTasks}>{linked}</DetailSection>}
+      {detailed && !final && <Suspense fallback={null}><TaskResults task={task} /></Suspense>}
+      {detailed && (
+        <div className="flex flex-col divide-y border-y empty:hidden">
+          {!editing && final && description && (
+            <DetailFold label={m.details.fields.description} summary={breakAtHyphens(firstParagraph(task.description))}>
+              {description}
+            </DetailFold>
+          )}
+          <Suspense fallback={null}>
+            {!editing && final && <MetCriteria task={task} />}
+            {final && linkedShown && (
+              <DetailFold label={m.tasks.linkedTasks} summary={<LinkedCounts task={task} dependents={dependents.length} context={context} />}>
+                {linked}
+              </DetailFold>
+            )}
+            <TaskNotes task={task} blockers={blockers} fold={notesFold} />
+            <TaskTimeline task={task} />
+            <TaskTechnicalInfo task={task} />
+          </Suspense>
+        </div>
+      )}
       {final && !editing && !detailed && addingNote && (
         <CompletionNote task={task} adding onAdded={() => setAddingNote(false)} />
       )}
-      {actionError && (
-        <p role="alert" className="text-xs text-destructive">
-          {errorMessage(actionError, m)}
-        </p>
-      )}
-      {concluding && !editing && (
-        <ConcludeForm
-          task={task}
-          onDone={() => setConcluding(false)}
-          onShipped={() => {
-            setConcluding(false);
-            setCorrecting("shipped");
-          }}
-        />
-      )}
-      {correcting === "shipped" && !editing && (
-        <LiveShippedByForm task={task} fallback={{ tasks, context }} onDone={() => setCorrecting(null)} />
-      )}
-      {correcting === "outcome" && !editing && <OutcomeForm task={task} onDone={() => setCorrecting(null)} />}
-      {correcting === "reopen" && !editing && (
-        <ReopenForm task={task} onDone={() => setCorrecting(null)} />
-      )}
-      {waiting && !editing && <WaitForm task={task} onDone={() => setWaiting(false)} />}
-      {actionsShown && (detailed || primary !== null || confirming) && (
-        <div className="flex flex-wrap items-center gap-1 max-md:gap-2">
-          {primary && actionButton(primary, detailed ? "primary" : "secondary")}
-          {detailed && others.map((action) => actionButton(action, "secondary"))}
-          <div
-            role={confirming ? "group" : undefined}
-            aria-label={confirming ? m.tasks.deleteTaskQuestion(task.id) : undefined}
-            className={cn(
-              "ml-auto flex items-center gap-1 max-md:gap-2",
-              confirming && "basis-full flex-wrap justify-end",
-            )}
-            onKeyDown={confirming ? escapeCloses(() => setConfirming(false), deleteTask.isPending) : undefined}
-          >
-            {confirming ? (
-              <>
-                <span className="break-words-keep min-w-0 flex-1 basis-48 text-xs">
-                  {m.tasks.deleteTaskDescription(task.id)}
-                </span>
-                {/* The two buttons wrap as one unit, so Confirm never stays beside the text while Back drops. */}
-                <div className="flex shrink-0 items-center gap-1 max-md:gap-2">
-                  <Button
-                    size="sm"
-                    variant="destructive"
-                    label={deleteTask.isPending ? m.tasks.deleting : m.tasks.confirmDelete}
-                    icon={<Trash2 />}
-                    aria-label={m.tasks.confirmDeleteTask(task.id)}
-                    isDisabled={deleteTask.isPending}
-                    onClick={() => deleteTask.mutate(task.id, { onSettled: () => setConfirming(false) })}
-                  />
-                  {/* Focus lands on Back, under the pointer, so a double click cannot delete. */}
-                  <Button key="back" size="sm" variant="ghost" label={m.tasks.back} autoFocus onClick={() => setConfirming(false)} />
-                </div>
-              </>
-            ) : (
-              menu.length > 0 && <MoreMenu label={m.tasks.moreTaskActions(task.id)} actions={menu} />
-            )}
-          </div>
-        </div>
-      )}
+      {!detailed && actions}
     </li>
   );
 }, sameTaskRow);

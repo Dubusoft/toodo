@@ -425,20 +425,47 @@ describe("TaskList of a workspace", () => {
 
   it("lists the files attached to a task and removes one only once confirmed", async () => {
     const report = { id: 7, name: "report.md", contentType: "text/markdown", size: 2048 };
-    const shot = { id: 8, name: "shot.png", contentType: "image/png", size: 10 };
-    mocked.listTaskAttachments.mockResolvedValueOnce(ok([report, shot])).mockResolvedValue(ok([report]));
+    const data = { id: 8, name: "data.json", contentType: "application/json", size: 10 };
+    // What the app saved to draw a closed lane's workflow is no file of the owner's.
+    const workflow = { id: 9, name: "lane-dag-app-4.json", contentType: "application/json", size: 90 };
+    mocked.listTaskAttachments
+      .mockResolvedValueOnce(ok([report, data, workflow]))
+      .mockResolvedValue(ok([report, workflow]));
     mocked.removeTaskAttachment.mockResolvedValue(ok(null));
     renderTasks(app, [task(4, app, "Draft chapter", { status: "in_progress" })]);
 
     const details = await openDetails("Draft chapter");
     const files = await within(details).findByRole("list", { name: "Files of #4" });
-    expect(within(files).getAllByRole("listitem").map((item) => item.textContent)).toEqual(["report.md2.0 KB", "shot.png10 B"]);
+    expect(within(files).getAllByRole("listitem").map((item) => item.textContent)).toEqual(["report.md2.0 KB", "data.json10 B"]);
+    expect(within(details).getByRole("region", { name: "Files (2)" })).toBeInTheDocument();
     expect(mocked.listTaskAttachments).toHaveBeenCalledWith(4);
-    fireEvent.click(within(files).getByRole("button", { name: "Remove shot.png" }));
+    fireEvent.click(within(files).getByRole("button", { name: "Remove data.json" }));
     expect(mocked.removeTaskAttachment).not.toHaveBeenCalled();
     fireEvent.click(within(files).getByRole("button", { name: "Remove" }));
     await waitFor(() => expect(mocked.removeTaskAttachment).toHaveBeenCalledWith(4, 8));
-    await waitFor(() => expect(within(files).queryByText("shot.png")).not.toBeInTheDocument());
+    await waitFor(() => expect(within(files).queryByText("data.json")).not.toBeInTheDocument());
+  });
+
+  it("shows a task's images as previews, each with a menu that removes it once confirmed", async () => {
+    // jsdom has no object URLs.
+    URL.createObjectURL = () => "blob:shot";
+    onTestFinished(() => void Reflect.deleteProperty(URL, "createObjectURL"));
+    const shot = { id: 8, name: "shot.png", contentType: "image/png", size: 10 };
+    mocked.listTaskAttachments.mockResolvedValueOnce(ok([shot])).mockResolvedValue(ok([]));
+    mocked.removeTaskAttachment.mockResolvedValue(ok(null));
+    vi.mocked(apiRequest).mockImplementation(async () => new Response("png"));
+    renderTasks(app, [task(4, app, "Draft chapter", { status: "in_progress" })]);
+
+    const details = await openDetails("Draft chapter");
+    const images = await within(details).findByRole("list", { name: "Images of #4" });
+    expect(await within(images).findByRole("button", { name: "shot.png" })).toHaveAttribute("src", "blob:shot");
+    expect(within(details).queryByRole("list", { name: "Files of #4" })).not.toBeInTheDocument();
+    fireEvent.click(within(images).getByRole("button", { name: "Actions for shot.png" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Remove shot.png" }));
+    expect(mocked.removeTaskAttachment).not.toHaveBeenCalled();
+    fireEvent.click(await within(images).findByRole("button", { name: "Remove" }));
+    await waitFor(() => expect(mocked.removeTaskAttachment).toHaveBeenCalledWith(4, 8));
+    await waitFor(() => expect(images).not.toBeInTheDocument());
   });
 
   it("leaves a report stored as a document out of the files and their count", async () => {

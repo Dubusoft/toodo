@@ -88,7 +88,11 @@ export const details = {
   },
   notes: {
     ofTask: (id: number) => `Notes of #${id}`,
+    title: "Notes",
     count: (n: number) => `Notes (${n})`,
+    blockersOf: (id: number) => `Open blockers of #${id}`,
+    // How many notes of a kind there are, among the counts that sum up the folded notes.
+    kindCount: (kind: string, n: number) => `${kind} (${n})`,
     // The notes that no longer stand, folded below the others: resolved blockers, and decisions replaced or withdrawn.
     ended: (blockers: number, decisions: number) =>
       decisions === 0
@@ -127,7 +131,7 @@ export const details = {
     },
   },
   fields: {
-    reasons: (id: number) => `Reasons of #${id}`,
+    runsOf: (id: number) => `Runs of #${id}`,
     refsOf: (id: number) => `Links of #${id}`,
     rawRefsOf: (id: number) => `Refs of #${id}`,
     technicalOf: (id: number) => `Technical details of #${id}`,
@@ -139,8 +143,18 @@ export const details = {
     planOf: (id: number) => `Plan of #${id}`,
     refs: "Links",
     technical: "Technical details",
+    technicalCount: (refs: number, runs: number) =>
+      [
+        ...(refs > 0 ? [`${refs} ${refs === 1 ? "ref" : "refs"}`] : []),
+        ...(runs > 0 ? [`${runs} ${runs === 1 ? "run" : "runs"}`] : []),
+      ].join(" · "),
     timeline: "Timeline",
+    changes: (n: number) => `${n} ${n === 1 ? "entry" : "entries"}`,
+    description: "Description",
     conclusion: "Conclusion",
+    results: "Results and files",
+    linkedCount: (kind: string, n: number) => `${kind} (${n})`,
+    noneLinked: "None",
     addRelatedHint: "Add related task...",
     related: "For reference",
     relatedHint: "Neither waits on nor blocks this task",
@@ -162,6 +176,9 @@ export const details = {
   attachments: {
     count: (n: number) => (n === 0 ? "Files" : `Files (${n})`),
     ofTask: (id: number) => `Files of #${id}`,
+    photosOf: (id: number) => `Images of #${id}`,
+    actionsOf: (name: string) => `Actions for ${name}`,
+    downloadFile: "Download",
     choose: "Files to attach to the task",
     add: "Attach files",
     uploading: "Uploading...",
@@ -524,7 +541,12 @@ export const details = {
   criteria: {
     checkedBy: "Checked by {who}{when}",
     ofTask: (id: number) => `Criteria of #${id}`,
+    title: "Criteria",
     count: (met: number, total: number) => `Criteria (${met} of ${total} met)`,
+    allMet: (n: number) => (n === 1 ? "1 criterion met" : `All ${n} met`),
+    // Of a finished task that did not meet them all, whose other criteria show above the fold.
+    metTitle: "Met criteria",
+    metCount: (n: number) => `${n}`,
     check: (criterion: number, id: number) => `Check criterion ${criterion} of #${id}`,
     evidence: (id: number) => `Evidence for criterion ${id}`,
     discardEvidence: (id: number) => `Discard evidence for criterion ${id}`,
@@ -601,6 +623,8 @@ export const details = {
     shippedHint: "How the other task shipped this work. This becomes the completion note.",
     submitShipped: "Complete as shipped",
     editNoteTooltip: "Edit note",
+    showWhole: "Show the whole conclusion",
+    showLess: "Show less",
     noteHint: "What did this achieve? Impact, decisions, follow-ups. Reviews include this note.",
     saveNote: "Save note",
     concludeDescription: (id: number) => `Finish #${id} without completing it. It is marked not adopted, and tasks that depend on it are released.`,

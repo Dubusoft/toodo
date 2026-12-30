@@ -1,10 +1,11 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render as renderBare, screen, within } from "@testing-library/react";
-import type { ReactElement } from "react";
+import { useRef, type ReactElement } from "react";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { loadMarkdown } from "@/components/task-common";
-import { TaskNotes } from "@/components/task-details/activity";
+import { TaskBlockers, TaskNotes } from "@/components/task-details/activity";
 import type { NoteKind, Task, TaskNote } from "@/lib/bindings";
+import { openBlockers } from "@/lib/attention";
 import { I18nProvider } from "@/lib/i18n";
 
 const at = 1_750_000_000;
@@ -41,6 +42,18 @@ const record = withNotes([
 const kinds = (list: HTMLElement) =>
   within(list).getAllByRole("listitem").map((item) => item.querySelector("[data-note-kind]")?.textContent);
 
+/** A task's notes as its details show them: the open blockers, then the fold of the others. */
+function Notes({ task }: { task: Task }) {
+  const fold = useRef<HTMLElement>(null);
+  const blockers = openBlockers(task, new Map());
+  return (
+    <>
+      <TaskBlockers task={task} blockers={blockers} notesFold={fold} />
+      <TaskNotes task={task} blockers={blockers} fold={fold} />
+    </>
+  );
+}
+
 beforeAll(async () => {
   await loadMarkdown();
 });
@@ -50,11 +63,19 @@ describe("TaskNotes", () => {
     localStorage.removeItem("toodo-locale");
   });
 
-  it("keeps decisions in force and open blockers apart from those that ended, folded below and marked in words", () => {
-    render(<TaskNotes task={record} />);
+  it("shows open blockers outside the fold, and in it what stands apart from what ended, marked in words", () => {
+    render(<Notes task={record} />);
 
+    const blockers = screen.getByRole("list", { name: "Open blockers of #1" });
+    expect(blockers).toHaveTextContent("Waiting for the API key");
+    expect(blockers.closest("details")).toBeNull();
+    const fold = screen.getByRole("group", { name: "Notes (5)" });
+    expect(fold).not.toHaveAttribute("open");
+    expect(fold.querySelector("summary")).toHaveTextContent(
+      "NotesDecision (1) · Progress (1) · Resolved blockers and former decisions (3)",
+    );
     const standing = screen.getByRole("list", { name: "Notes of #1" });
-    expect(kinds(standing)).toEqual(["Decision", "Blocker", "Progress"]);
+    expect(kinds(standing)).toEqual(["Decision", "Progress"]);
     expect(standing).toHaveTextContent("Cap retries at 30 s");
     expect(standing).not.toHaveTextContent("60 s");
 
@@ -66,15 +87,14 @@ describe("TaskNotes", () => {
     expect(superseded).toHaveTextContent(/^Decision.+Cap retries at 60 sSuperseded .+ by “Cap retries at 30 s”$/);
     expect(resolved).toHaveTextContent(/Need a test accountResolved .+The provider sent one$/);
     expect(withdrawn).toHaveTextContent(/Cache the tokenWithdrawn .+Not needed after all$/);
-    expect(screen.getByRole("region", { name: "Notes (6)" })).toBeInTheDocument();
   });
 
   it("offers to close only open blockers and decisions in force", () => {
-    render(<TaskNotes task={record} />);
+    render(<Notes task={record} />);
 
     expect(screen.getAllByRole("button", { hidden: true }).map((button) => button.getAttribute("aria-label"))).toEqual([
-      "Withdraw decision: Cap retries at 30 s",
       "Resolve blocker: Waiting for the API key",
+      "Withdraw decision: Cap retries at 30 s",
     ]);
   });
 
@@ -84,15 +104,15 @@ describe("TaskNotes", () => {
       { kind: "blocker", body: "Need a test account", at: at + 60 },
       { kind: "progress", body: "Retries work", at: at + 120 },
     ]);
-    const { container } = render(<TaskNotes task={older} />);
+    render(<Notes task={older} />);
 
     expect(kinds(screen.getByRole("list", { name: "Notes of #1" }))).toEqual(["Decision", "Blocker", "Progress"]);
-    expect(container.querySelector("details")).toBeNull();
+    expect(screen.queryByText(/Resolved blockers|Former decisions/)).not.toBeInTheDocument();
     expect(screen.queryByRole("button")).not.toBeInTheDocument();
   });
 
   it("names a folded group by what it holds", () => {
-    render(<TaskNotes task={withNotes([note(1, "blocker", "Need a test account", { closedAt: at + 900 })])} />);
+    render(<Notes task={withNotes([note(1, "blocker", "Need a test account", { closedAt: at + 900 })])} />);
 
     expect(screen.getByText("Resolved blockers (1)")).toBeInTheDocument();
     expect(screen.queryByRole("list", { name: "Notes of #1" })).not.toBeInTheDocument();
@@ -102,7 +122,7 @@ describe("TaskNotes", () => {
     localStorage.setItem("toodo-locale", "ko");
     render(
       <I18nProvider>
-        <TaskNotes task={record} />
+        <Notes task={record} />
       </I18nProvider>,
     );
 

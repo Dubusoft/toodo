@@ -92,7 +92,10 @@ export const details: Partial<Messages["details"]> = {
   },
   notes: {
     ofTask: (id: number) => `#${id} 메모`,
+    title: "메모",
     count: (n: number) => `메모 (${n}개)`,
+    blockersOf: (id: number) => `#${id}의 열린 차단 요인`,
+    kindCount: (kind: string, n: number) => `${kind} ${n}개`,
     ended: (blockers: number, decisions: number) =>
       decisions === 0
         ? `해결된 차단 요인 (${blockers}개)`
@@ -128,7 +131,7 @@ export const details: Partial<Messages["details"]> = {
     },
   },
   fields: {
-    reasons: (id: number) => `#${id} 상태 변경 사유`,
+    runsOf: (id: number) => `#${id} 실행 기록`,
     refsOf: (id: number) => `#${id} 관련 링크`,
     rawRefsOf: (id: number) => `#${id} 참조`,
     technicalOf: (id: number) => `#${id} 기술 정보`,
@@ -140,8 +143,15 @@ export const details: Partial<Messages["details"]> = {
     planOf: (id: number) => `#${id} 계획`,
     refs: "관련 링크",
     technical: "기술 정보",
+    technicalCount: (refs: number, runs: number) =>
+      [...(refs > 0 ? [`참조 ${refs}개`] : []), ...(runs > 0 ? [`실행 ${runs}회`] : [])].join(" · "),
     timeline: "타임라인",
+    changes: (n: number) => `기록 ${n}개`,
+    description: "설명",
     conclusion: "결론",
+    results: "결과물과 파일",
+    linkedCount: (kind: string, n: number) => `${kind} ${n}개`,
+    noneLinked: "없음",
     addRelatedHint: "관련 태스크 추가...",
     related: "참고용",
     relatedHint: "이 태스크를 기다리지도 막지도 않음",
@@ -163,6 +173,9 @@ export const details: Partial<Messages["details"]> = {
   attachments: {
     count: (n: number) => (n === 0 ? "첨부 파일" : `첨부 파일 (${n}개)`),
     ofTask: (id: number) => `#${id} 첨부 파일`,
+    photosOf: (id: number) => `#${id} 첨부 이미지`,
+    actionsOf: (name: string) => `${name} 동작`,
+    downloadFile: "다운로드",
     choose: "태스크에 첨부할 파일",
     add: "파일 첨부",
     uploading: "올리는 중...",
@@ -479,7 +492,11 @@ export const details: Partial<Messages["details"]> = {
   criteria: {
     checkedBy: "{who} 확인{when}",
     ofTask: (id: number) => `#${id} 완료 기준`,
+    title: "완료 기준",
     count: (met: number, total: number) => `완료 기준 (${total}개 중 ${met}개 충족)`,
+    allMet: (n: number) => `${n}개 모두 충족`,
+    metTitle: "충족한 완료 기준",
+    metCount: (n: number) => `${n}개`,
     check: (criterion: number, id: number) => `#${id} 완료 기준 ${criterion} 확인`,
     evidence: (id: number) => `완료 기준 ${id}의 근거`,
     discardEvidence: (id: number) => `완료 기준 ${id}의 근거 버리기`,
@@ -556,6 +573,8 @@ export const details: Partial<Messages["details"]> = {
     shippedHint: "다른 태스크에서 이 작업이 어떻게 해결됐는지 적으세요. 이 내용은 완료 메모가 됩니다.",
     submitShipped: "해결됨으로 완료",
     editNoteTooltip: "메모 편집",
+    showWhole: "결론 모두 보기",
+    showLess: "줄이기",
     noteHint: "성과, 영향, 결정 사항, 후속 조치를 적으세요. 이 메모는 리뷰에 포함됩니다.",
     saveNote: "메모 저장",
     concludeDescription: (id: number) => `#${id}${objectParticle(id)} 완료하지 않고 하지 않기로 합니다. 이 태스크에 의존하는 태스크는 차단이 풀립니다.`,

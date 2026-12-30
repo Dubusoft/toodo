@@ -1,13 +1,15 @@
 import { useMessages } from "@/lib/i18n";
 import { Download, Paperclip, Plus, Trash2 } from "lucide-react";
-import { useRef, useState } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { Button, IconButton } from "@/components/button";
-import { downloadLogged, formatSize } from "@/components/chat/attachments";
+import { downloadLogged, formatSize, isImage, usePhotoViewer } from "@/components/chat/attachments";
 import { isMarkdown, MarkdownAttachmentViewer } from "@/components/markdown-viewer";
+import { MoreMenu } from "@/components/more-menu";
 import { DetailField } from "@/components/task-common";
 import { escapeCloses } from "@/components/workspace-list";
 import type { ChatAttachment, ChatAttachmentId, Task } from "@/lib/bindings";
 import { useAttachToTask, useRemoveTaskAttachment, useTaskAttachments } from "@/lib/queries";
+import { savedDagLane } from "@/lib/saved-lane-dag";
 import { platform } from "@/platform";
 import { cn } from "@/lib/utils";
 import { apiRequest } from "@/web/session";
@@ -50,10 +52,109 @@ function open(file: ChatAttachment) {
     });
 }
 
+/** Asks whether to remove `file`: the focus starts on Cancel, and Escape cancels too. */
+function RemoveConfirm({ file, onRemove, onCancel }: { file: ChatAttachment; onRemove: () => void; onCancel: () => void }) {
+  const m = useMessages();
+  return (
+    <span
+      role="group"
+      aria-label={m.details.attachments.removeFile(file.name)}
+      className="flex shrink-0 items-center gap-1"
+      onKeyDown={escapeCloses(onCancel)}
+    >
+      <Button
+        size="sm"
+        variant="destructive"
+        className="max-md:min-h-11"
+        label={m.details.attachments.remove}
+        changesData
+        onClick={onRemove}
+      />
+      <Button size="sm" variant="ghost" className="max-md:min-h-11" label={m.common.cancel} autoFocus onClick={onCancel} />
+    </span>
+  );
+}
+
 /**
- * The files attached to the task, such as the outputs of the work on it: a Markdown file opens in
- * the app's viewer, any other in a new tab or as a download, and people attach more or remove one
- * here. A report that is also one of the task's documents is listed with those only.
+ * The task's images as small previews. Each opens in a viewer that pages through them, and its menu downloads or
+ * removes it; `confirmOf` gives the question that takes a preview's place while its removal is asked.
+ */
+function TaskPhotos({
+  task,
+  photos,
+  confirmOf,
+  onRemove,
+}: {
+  task: Task;
+  photos: readonly ChatAttachment[];
+  confirmOf: (photo: ChatAttachment) => ReactNode;
+  onRemove: (id: ChatAttachmentId) => void;
+}) {
+  const m = useMessages();
+  const copy = m.details.attachments;
+  const { urls, viewer } = usePhotoViewer(photos, "task-photo-viewer");
+  return (
+    <>
+      <ul aria-label={copy.photosOf(task.id)} className="flex flex-wrap gap-2">
+        {photos.map((photo, index) => {
+          const confirm = confirmOf(photo);
+          const url = urls[index];
+          return confirm ? (
+            <li key={photo.id} className="flex min-w-0 basis-full items-center gap-1.5 text-sm">
+              <span className="min-w-0 flex-1 break-words-keep">{breakAtHyphens(photo.name)}</span>
+              {confirm}
+            </li>
+          ) : (
+            <li key={photo.id} className="relative" title={photo.name}>
+              {url.data === undefined ? (
+                <div className="flex size-28 items-center justify-center overflow-hidden rounded-md border bg-muted p-2 text-xs text-muted-foreground">
+                  <span className="line-clamp-3 min-w-0 break-words-keep">{breakAtHyphens(photo.name)}</span>
+                </div>
+              ) : (
+                <img
+                  src={url.data}
+                  alt={photo.name}
+                  className="size-28 cursor-zoom-in rounded-md border object-cover object-top focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                  {...viewer.getTriggerProps(index)}
+                />
+              )}
+              <span className="absolute top-1 right-1 rounded-md bg-card">
+                <MoreMenu
+                  label={copy.actionsOf(photo.name)}
+                  actions={[
+                    {
+                      key: "download",
+                      label: copy.downloadFile,
+                      ariaLabel: copy.download(photo.name),
+                      icon: <Download />,
+                      onSelect: () => downloadLogged(photo),
+                    },
+                    {
+                      key: "remove",
+                      label: copy.remove,
+                      ariaLabel: copy.removeFile(photo.name),
+                      icon: <Trash2 />,
+                      destructive: true,
+                      changesData: true,
+                      onSelect: () => onRemove(photo.id),
+                    },
+                  ]}
+                />
+              </span>
+            </li>
+          );
+        })}
+      </ul>
+      {viewer.element}
+    </>
+  );
+}
+
+/**
+ * The files attached to the task, such as the outputs of the work on it: images show as previews (`TaskPhotos`), a
+ * Markdown file opens in the app's viewer, any other in a new tab or as a download, and people attach more or remove
+ * one here. A report that is also one of the task's documents is listed with those only, and a lane's workflow, which
+ * the app keeps here to draw it (`savedDagLane`), is not listed.
  */
 export function TaskAttachments({ task }: { task: Task }) {
   const m = useMessages();
@@ -65,18 +166,33 @@ export function TaskAttachments({ task }: { task: Task }) {
   const [viewing, setViewing] = useState<ChatAttachment | null>(null);
   // The file whose remove button takes the focus back once its confirm closes without removing.
   const [refocus, setRefocus] = useState<ChatAttachmentId | null>(null);
-  const list = (files.data ?? []).filter((file) => file.storedAsDocument !== true);
+  const shown = (files.data ?? []).filter((file) => file.storedAsDocument !== true && savedDagLane(file.name) === null);
+  const photos = shown.filter(isImage);
+  const list = shown.filter((file) => !isImage(file));
   const failure = files.error ?? attach.error ?? remove.error;
   // Shown once its files are known, rather than first as an empty section.
   if (files.isPending) return null;
 
-  function keep(id: ChatAttachmentId) {
-    setRemoving(null);
-    setRefocus(id);
+  function confirmOf(file: ChatAttachment): ReactNode {
+    return (
+      removing === file.id && (
+        <RemoveConfirm
+          file={file}
+          onRemove={() => {
+            setRemoving(null);
+            remove.mutate(file.id);
+          }}
+          onCancel={() => {
+            setRemoving(null);
+            setRefocus(file.id);
+          }}
+        />
+      )
+    );
   }
 
   return (
-    <DetailField label={m.details.attachments.count(list.length)}>
+    <DetailField label={m.details.attachments.count(shown.length)}>
       <input
         ref={picker}
         type="file"
@@ -89,6 +205,7 @@ export function TaskAttachments({ task }: { task: Task }) {
           if (chosen.length > 0) attach.mutate(chosen);
         }}
       />
+      {photos.length > 0 && <TaskPhotos task={task} photos={photos} confirmOf={confirmOf} onRemove={setRemoving} />}
       {list.length > 0 && (
         <ul aria-label={m.details.attachments.ofTask(task.id)} className="flex flex-col gap-1">
           {list.map((file) => (
@@ -112,57 +229,28 @@ export function TaskAttachments({ task }: { task: Task }) {
                 </span>
               </button>
               <span className="ml-auto shrink-0 tabular-nums text-muted-foreground">{formatSize(file.size)}</span>
-              <span
-                role={removing === file.id ? "group" : undefined}
-                aria-label={removing === file.id ? m.details.attachments.removeFile(file.name) : undefined}
-                className="flex shrink-0 items-center gap-1"
-                onKeyDown={removing === file.id ? escapeCloses(() => keep(file.id)) : undefined}
-              >
-                {removing === file.id ? (
-                  <>
-                    <Button
-                      size="sm"
-                      variant="destructive"
-                      className="max-md:min-h-11"
-                      label={m.details.attachments.remove}
-                      changesData
-                      onClick={() => {
-                        setRemoving(null);
-                        remove.mutate(file.id);
-                      }}
-                    />
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      className="max-md:min-h-11"
-                      label={m.common.cancel}
-                      autoFocus
-                      onClick={() => keep(file.id)}
-                    />
-                  </>
-                ) : (
-                  <>
-                    <IconButton
-                      variant="ghost"
-                      size="sm"
-                      className="max-md:min-h-11 max-md:min-w-11"
-                      label={m.details.attachments.download(file.name)}
-                      icon={<Download />}
-                      onClick={() => downloadLogged(file)}
-                    />
-                    <IconButton
-                      variant="ghost"
-                      size="sm"
-                      className="max-md:min-h-11 max-md:min-w-11"
-                      label={m.details.attachments.removeFile(file.name)}
-                      icon={<Trash2 />}
-                      changesData
-                      autoFocus={refocus === file.id}
-                      onClick={() => setRemoving(file.id)}
-                    />
-                  </>
-                )}
-              </span>
+              {confirmOf(file) || (
+                <span className="flex shrink-0 items-center gap-1">
+                  <IconButton
+                    variant="ghost"
+                    size="sm"
+                    className="max-md:min-h-11 max-md:min-w-11"
+                    label={m.details.attachments.download(file.name)}
+                    icon={<Download />}
+                    onClick={() => downloadLogged(file)}
+                  />
+                  <IconButton
+                    variant="ghost"
+                    size="sm"
+                    className="max-md:min-h-11 max-md:min-w-11"
+                    label={m.details.attachments.removeFile(file.name)}
+                    icon={<Trash2 />}
+                    changesData
+                    autoFocus={refocus === file.id}
+                    onClick={() => setRemoving(file.id)}
+                  />
+                </span>
+              )}
             </li>
           ))}
         </ul>
