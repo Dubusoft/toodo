@@ -28,9 +28,9 @@ class StatusStreamError extends Error {
   constructor(readonly display: (m: Messages) => string) { super(); }
 }
 
-/** The working lanes of a snapshot; one from an older supervisor holds only those. */
+/** The working lanes of a snapshot, with a paused one whose turn has not stopped; an older supervisor sends no others. */
 export function workingLanes(snapshot: SupervisorStatusSnapshot): SupervisorLane[] {
-  return snapshot.lanes.filter((lane) => lane.status === undefined || lane.status === "working");
+  return snapshot.lanes.filter((lane) => lane.status === undefined || lane.status === "working" || lane.stillWorking === true);
 }
 
 /** The open lanes of a snapshot, each until it closes; one without a status, from an older supervisor, is working. */

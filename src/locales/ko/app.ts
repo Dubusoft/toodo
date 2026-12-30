@@ -364,6 +364,8 @@ export const app: Partial<Messages["app"]> = {
       "not-done": "확인 결과 작업이 아직 끝나지 않았습니다.",
       closed: "레인이 닫혔습니다.",
     },
+    laneStillWorks: "아직 작업 중",
+    laneStillWorksHint: "일시정지했지만 하던 작업이 아직 멈추지 않았습니다. 도리가 계속 멈추려 하고 있습니다.",
     laneWaits: "질문 가능",
     laneWaitsHint: "작업을 마친 레인입니다. 얼마 동안 열려 있어 이어서 글을 쓸 수 있습니다.",
     laneWaitsUntil: (time) => `작업을 마쳤습니다. ${time}쯤까지 이어서 글을 쓸 수 있습니다.`,

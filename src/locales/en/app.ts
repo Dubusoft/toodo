@@ -388,6 +388,9 @@ export const app = {
       "not-done": "The check found the work is not done yet.",
       closed: "The lane is closed.",
     },
+    // A paused lane whose running turn has not stopped yet.
+    laneStillWorks: "Still working",
+    laneStillWorksHint: "The lane was paused, but the work it was doing has not stopped yet. Dori keeps trying to stop it.",
     // A lane whose work is done and which stays open for the owner's next message, then one of its two closing times.
     laneWaits: "Open for questions",
     laneWaitsHint: "The lane finished its work and stays open for a while, so you can still write to it.",

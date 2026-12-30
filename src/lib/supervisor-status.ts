@@ -188,6 +188,11 @@ export type SupervisorLane = {
    */
   readonly takeover?: true;
   /**
+   * The lane is `paused`, but the turn it was running has not stopped: it still works, and Dori keeps stopping it.
+   * Absent once the turn stopped, on every other lane, and from an older supervisor.
+   */
+  readonly stillWorking?: true;
+  /**
    * Why a failed model call stopped the lane while its `status` still reads working: `login` until an AI account of its
    * machine signs in again, `limit` for a usage limit, `other` for any other failure omo does not retry. Absent while
    * its model calls work, and from an older supervisor or runner.

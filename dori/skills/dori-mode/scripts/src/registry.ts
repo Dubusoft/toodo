@@ -225,6 +225,11 @@ export type Lane = {
   readonly lastRecoveryAt?: number;
   /** A paused lane whose pane read working on the previous freshness tick (two in a row is reported, never a resume). */
   readonly pausedSeenWorking?: boolean;
+  /**
+   * A paused lane whose running turn is not known to have stopped: set from the pause until the turn is seen stopped,
+   * and by the freshness sweep whenever Escape does not stop it. The app shows such a lane as still working.
+   */
+  readonly stillWorking?: true;
   /** The status a paused lane had before it was paused; `resume` restores it. */
   readonly pausedFrom?: LaneStatus;
   readonly receipt?: unknown;
@@ -305,6 +310,7 @@ export const withStatus = (lane: Lane, status: LaneStatus, note: string, at: str
   ...patch,
   status,
   ...(status === "closed" ? { asking: undefined, modelStop: undefined } : {}),
+  ...(status === "paused" ? {} : { stillWorking: undefined }),
   history: [...(lane.history ?? []), { at, status, note }],
 });
 

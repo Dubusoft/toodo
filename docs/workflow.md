@@ -160,7 +160,9 @@ of every open lane that works on the task, and only then is the task paused. The
 their worktrees stay open, and Resume has the same lanes go on, whether autopilot or a
 person started them. When a lane does not confirm that it stopped or went on (its machine
 is not connected, or Dori does not run), the task keeps its status and the app says why, so
-the user can press the button again. A lane that claimed done has nothing left to stop and
+the user can press the button again. A lane that was paused while its running turn did not
+stop shows as "Still working" rather than "Paused"; Dori keeps stopping the turn, and the lane
+shows as paused once it stopped. A lane that claimed done has nothing left to stop and
 its pull request would still merge, so its task is not paused; a message to the lane takes
 the claim back. A pause by `pause_task`, a wait, or a new prerequisite changes only the task,
 and its lane keeps working.

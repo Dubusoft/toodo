@@ -162,6 +162,13 @@ describe("openLaneLine", () => {
       expect(openLaneLine(open("done-claimed"), false, m)).toBe(pick(["Completion is being checked.", "완료 확인 중입니다."]));
     });
 
+    it(`says a paused lane whose turn has not stopped still works, whatever it reported last, in ${locale}`, () => {
+      for (const report of [progress, { kind: "blocked", text: "Stuck", at: 1 }]) {
+        const line = openLaneLine(open("paused", { stillWorking: true, report }), false, m);
+        expect(line).toBe(m.app.machines.laneStillWorksHint);
+      }
+    });
+
     it(`says until when the owner can write to a lane that finished, whatever it reported last, in ${locale}`, () => {
       const closesAt = Date.now() + 20 * 60_000;
       const time = formatMessageTime(closesAt / 1000, locale);

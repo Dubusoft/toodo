@@ -894,6 +894,7 @@ export const supervise = async (
         machines: () => readRunnerRows(deps.config.stateDir).map((row) => row.label),
         activities: async () => hub.activities.snapshot(await deps.registry.open()),
         asking: async () => (await deps.registry.open()).filter((lane) => lane.asking).map((lane) => lane.key),
+        stillWorking: async () => (await deps.registry.open()).filter((lane) => lane.stillWorking).map((lane) => lane.key),
         formQuestions: () => readDecisions(deps.config.stateDir).decisions.flatMap((decision) =>
           // A question that timed out is no longer on its lane's screen: a prompt there now is another one.
           decision.source === "lane" && decision.state !== "closed" && decision.lane !== undefined
