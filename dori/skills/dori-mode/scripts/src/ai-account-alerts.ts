@@ -72,20 +72,20 @@ const texts = (language: string | undefined, timeZone: string) => {
         return [
           `${machine}의 ${provider} 로그인이 만료됐습니다${who ? `: ${who}` : ". 어느 계정인지는 확인하지 못했습니다"}.`,
           stopped ? `멈춘 작업: ${stopped}.` : left.length ? `남은 계정(${left.join(", ")})으로 작업을 이어 갑니다.` : "쓸 수 있는 계정이 없어 이 컴퓨터에서 이 로그인을 쓰는 작업이 멈춥니다.",
-          `설정 > Dori의 AI 로그인에서 다시 로그인해 주세요.${left.length && !stopped ? "" : " 로그인하면 멈춘 작업이 이어집니다."}`,
+          `설정 > 에이전트의 AI 로그인에서 다시 로그인해 주세요.${left.length && !stopped ? "" : " 로그인하면 멈춘 작업이 이어집니다."}`,
         ].join(" ");
       }
       return [
         `The ${provider} sign-in on ${machine} expired${who ? `: ${who}` : "; which account could not be told"}.`,
         stopped ? `Stopped work: ${stopped}.` : left.length ? `Work goes on with the other accounts (${left.join(", ")}).` : "No account is left there, so work that uses this sign-in stops.",
-        `Sign in again under Settings > Dori.${left.length && !stopped ? "" : " Stopped work goes on once you do."}`,
+        `Sign in again under Settings > Agent.${left.length && !stopped ? "" : " Stopped work goes on once you do."}`,
       ].join(" ");
     },
     ending: (machine: string, provider: string, name: string, endsAt: number): string => {
       const when = displayTime(endsAt, timeZone, "short");
       return ko
-        ? `${machine}의 ${provider} 계정 ${name} 로그인이 ${when}에 끝납니다. 그 전에 설정 > Dori의 AI 로그인에서 다시 로그인하면 작업이 끊기지 않습니다.`
-        : `The sign-in of ${provider} account ${name} on ${machine} ends ${when}. Sign in again under Settings > Dori before then and no work is interrupted.`;
+        ? `${machine}의 ${provider} 계정 ${name} 로그인이 ${when}에 끝납니다. 그 전에 설정 > 에이전트의 AI 로그인에서 다시 로그인하면 작업이 끊기지 않습니다.`
+        : `The sign-in of ${provider} account ${name} on ${machine} ends ${when}. Sign in again under Settings > Agent before then and no work is interrupted.`;
     },
   };
 };

@@ -62,7 +62,7 @@ test("an expired account is told once while another takes over, also across a re
   // The accounts are read every 10 minutes while no lane waits on one.
   expect(await w.after(9 * MINUTE)).toEqual([]);
   expect(await w.after(MINUTE)).toEqual([
-    "The Claude sign-in on mac expired: one. Work goes on with the other accounts (two). Sign in again under Settings > Dori.",
+    "The Claude sign-in on mac expired: one. Work goes on with the other accounts (two). Sign in again under Settings > Agent.",
   ]);
   expect(await w.after(10 * MINUTE)).toEqual([]);
   w.restart();
@@ -109,7 +109,7 @@ test("a lane a refused sign-in stopped is named in the one alert and told to go 
   await w.stopLane();
   w.now.accounts = [account("one", { state: "needs-sign-in" })];
   expect(await w.after(MINUTE)).toEqual([
-    "The Claude sign-in on mac expired: one. Stopped work: #7. Sign in again under Settings > Dori. Stopped work goes on once you do.",
+    "The Claude sign-in on mac expired: one. Stopped work: #7. Sign in again under Settings > Agent. Stopped work goes on once you do.",
   ]);
   expect(await w.after(MINUTE)).toEqual([]);
   expect(w.resumes()).toBe(0);

@@ -10,7 +10,7 @@ import { toolVersions } from "../tool-versions.ts";
 import type { CommandResults, ToolJobView } from "./protocol.ts";
 
 /**
- * The runner's tool jobs (`tool.job`, `tool.answer`, `tool.cancel`, `q.tool.job`): Settings > Dori installs or updates
+ * The runner's tool jobs (`tool.job`, `tool.answer`, `tool.cancel`, `q.tool.job`): Settings > Agent installs or updates
  * hc and omo, and signs in the providers omo lists or removes their accounts, on this host through them, the same way
  * the supervisor does on its own host (tool-jobs.ts, provider-login.ts). The supervisor names each job and reads its
  * state and log while it runs; a replayed `tool.job` for a job this runner already holds answers it again instead of

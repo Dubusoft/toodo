@@ -2,7 +2,7 @@
 // the device authorization flow and turns remote access on there. While it is on, the relay uplink
 // (host/src/relay/uplink.ts) proves the machine's link with its machine token, and the web app built
 // for the relay opens the machine at its host id. Remote access is on by default: signing in turns it on, and it comes
-// back on after every restart until it is turned off (`disconnect`, under Settings > Advanced). What it needs to come
+// back on after every restart until it is turned off (`disconnect`). What it needs to come
 // back (the machine token, the handle, whether it is on, whether it was turned off) is kept in `remote-access.json` in
 // the data directory, readable by the owner only; a file from before the handle's address was removed also holds a
 // `hostname`, which nothing reads.

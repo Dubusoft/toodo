@@ -1,5 +1,5 @@
 // The models omo on a machine can run: `omo --list-models`, kept to the providers `omo auth check` says can run.
-// Settings > Dori's model pickers read them for the host (config-edit.ts) and for omo's category models on any machine
+// Settings > Agent's model pickers read them for the host (config-edit.ts) and for omo's category models on any machine
 // (machine-admin.ts, and a runner on its own host through runner/omo-config.ts), so this module stays inside what the
 // runner bundle may hold.
 

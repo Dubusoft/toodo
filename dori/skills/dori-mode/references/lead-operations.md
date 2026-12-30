@@ -30,7 +30,7 @@ Register it with `dori schedule add`: a kebab-case name, a cron in `displayTimeZ
 
 Register a recurring project summary as a `--text` job (for example `--kind PROJECT_SUMMARY`, text: run `dori summary` and send each block), never `--command`: command output arrives flattened into one 500-character line. For an on-time wake, add the kind to config `eventPolicy.kinds` as `lead-urgent`.
 
-The owner can change its time and whether an interrupted command runs again, or remove it, in Settings > Dori, or ask you (`dori schedule edit|remove`). When such an event arrives, do what its text says.
+The owner can change its time and whether an interrupted command runs again, or remove it, in Settings > Agent, or ask you (`dori schedule edit|remove`). When such an event arrives, do what its text says.
 
 ## Recap summaries
 

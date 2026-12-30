@@ -1,4 +1,4 @@
-// omo's per-category models in a machine's ~/.omo/omo.jsonc, as Settings > Dori's work computers show and change them
+// omo's per-category models in a machine's ~/.omo/omo.jsonc, as Settings > Agent's work computers show and change them
 // (src/lib/machines.ts OmoModelsView). The file is JSONC the owner edits by hand, so a change rewrites only the span of
 // `categories.<category>.models` (a small tokenizer finds it) and keeps every other byte, comments and formatting
 // included; runner/omo-profile.ts rewrites the whole file and is no model for this. The file is read and written on the

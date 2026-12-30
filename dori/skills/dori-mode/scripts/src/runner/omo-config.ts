@@ -5,7 +5,7 @@ import type { CommandResults } from "./protocol.ts";
 
 /**
  * omo's per-category models in this runner host's ~/.omo/omo.jsonc (`q.omo.config`, `omo.config.set`), read and
- * changed here the way the supervisor does on its own host (omo-config.ts), so Settings > Dori reaches a runner it has
+ * changed here the way the supervisor does on its own host (omo-config.ts), so Settings > Agent reaches a runner it has
  * no ssh target for (one added by a pasted command, reached through the relay or its private address). The models
  * omo here can run are listed with the `omo` on ~/.local/bin (%USERPROFILE%\.local\bin on Windows), as the tool jobs
  * find it, and kept MODEL_CACHE_MS.

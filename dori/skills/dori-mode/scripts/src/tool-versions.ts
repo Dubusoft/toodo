@@ -1,4 +1,4 @@
-// The versions of the tools a Dori host needs (hc, omo), and git and gh with their GitHub sign-ins, as Settings > Dori
+// The versions of the tools a Dori host needs (hc, omo), and git and gh with their GitHub sign-ins, as Settings > Agent
 // shows them: read on the supervisor host by the supervisor and on a worker by its runner (`q.machine.observe` with
 // `tools`).
 import type { Runner } from "./run.ts";
