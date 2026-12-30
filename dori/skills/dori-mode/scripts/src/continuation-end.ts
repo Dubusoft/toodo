@@ -2,11 +2,14 @@
  * How a lane that continues a closed one for the owner (lane-continue.ts) ends when it opened no pull request. Its
  * answer is the message it wrote in its conversation, where the owner reads it, so the lead owes no report of it: its
  * claim and close are not announced and open no report obligation (lane-outcomes.ts). Only an answer that is not there
- * reaches the lead, once, as LANE_ANSWER_MISSING. One that merged a pull request is announced as any lane is.
+ * reaches the lead, once, as LANE_ANSWER_MISSING. One that merged a pull request is announced as any lane is, and the
+ * supervisor posts its result in its conversation (conversation-posts.ts), which is its report.
  */
 import { readFile } from "node:fs/promises";
 
+import { conversationPosts, postsInConversation } from "./conversation-posts.ts";
 import { cancellationOf, laneMeta, receiptPath } from "./done-close.ts";
+import { finishClosedTask } from "./done-finish.ts";
 import type { FlowDeps } from "./done-flow.ts";
 import { laneReportFile } from "./lane-files.ts";
 import { pendingReported, publishedUnreported, recordReported } from "./lane-outcomes.ts";
@@ -26,6 +29,9 @@ const MACHINE_WAIT_MS = 24 * 60 * 60_000;
  * the lane's own words shares about a third or more; the notes it writes while it works share under a tenth.
  */
 const ANSWER_SHARE = 0.2;
+
+/** How long after its close the app is told to wait for a lane's result, which the close's follow-up posts in seconds. */
+const RESULT_WAIT_MS = 5 * 60_000;
 
 const wordsOf = (text: string): Set<string> => new Set(text.toLowerCase().match(/[\p{L}\p{N}]{2,}/gu));
 
@@ -67,20 +73,33 @@ export const endContinuation = async (deps: Pick<FlowDeps, "config" | "ops">, la
   return true;
 };
 
+/** Whether `lane` closed on a pull request, whose result the supervisor posts in its conversation. */
+const endsInConversation = (lane: Lane): boolean =>
+  postsInConversation(lane) && statusOf(lane) === "closed" && !cancellationOf(lane) && Boolean(lane.claim?.pulls?.length);
+
+/** Whether the result of `lane`, closed a moment ago, is still to come in its conversation. */
+export const resultPending = (stateDir: string, lane: Lane, now: number): boolean => {
+  const closed = Date.parse(lane.closedAt ?? lane.openedAt);
+  return endsInConversation(lane) && now - closed < RESULT_WAIT_MS && !conversationPosts(stateDir, lane.key).some(({ at }) => at >= closed);
+};
+
 /**
  * Settles the report obligations still open for lanes `endContinuation` covers, which a claim announced before the lane
  * was known to need no pull request, or an older dori, opened. While the lane's machine is not `admitted` (its runner
  * has no admitted connection) the obligation stays open for a later pass, up to MACHINE_WAIT_MS after the close.
+ * One open for a lane that merged its pull request is settled by posting the merge in its conversation, as its close does.
  */
 export const settleContinuations = async (
-  deps: Pick<FlowDeps, "config" | "ops" | "registry" | "clock">, push: Push, admitted: (machine?: string) => Promise<boolean>,
+  deps: FlowDeps, push: Push, admitted: (machine?: string) => Promise<boolean>,
 ): Promise<void> => {
   const { stateDir } = deps.config;
   const settled = new Set(pendingReported(stateDir).map((receipt) => receipt.lane));
   for (const { lane: key } of publishedUnreported(stateDir)) {
     if (settled.has(key)) continue;
     const lane = await deps.registry.read(key);
-    if (!lane || endedOn(deps, lane) === undefined) continue;
+    if (!lane) continue;
+    if (endsInConversation(lane)) await finishClosedTask(deps, lane);
+    if (endedOn(deps, lane) === undefined) continue;
     if (!(await admitted(lane.machine)) && deps.clock.now() - Date.parse(lane.closedAt ?? lane.openedAt) < MACHINE_WAIT_MS) continue;
     if (await endContinuation(deps, lane, push)) recordReported(stateDir, key, deps.clock.now(), "a continuing lane with no pull request owes no report");
   }

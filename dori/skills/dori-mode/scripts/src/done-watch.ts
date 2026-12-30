@@ -17,6 +17,7 @@ import type { FlowDeps, Emit } from "./done-flow.ts";
 import { EVENT_TEXT_MAX, eventText, machineClose, claimWaitsForLead, claimEventId, blockingWait, objectDone, unpushedIn } from "./done-claim.ts";
 import { closedEvent, CLOSE_ACTION, closeId, closeLane, noPrClose, resumeOperations, laneMeta, settleSkipped } from "./done-close.ts";
 import { releaseFinalReport, pushClaimClose, finishSupervisorClose, laneMerges, mergeConfirmed } from "./done-finish.ts";
+import { postsInConversation } from "./conversation-posts.ts";
 import { claimHold, watchOwnerWithdrawal } from "./owner-withdrawal.ts";
 
 /**
@@ -137,7 +138,9 @@ const autoReportable = async (deps: FlowDeps, lane: Lane, claim: Claim, clean: b
  * a crash never posts it twice), the urgent LANE_AUTO_REPORT_FAILED line when the post failed (the claim then wakes the
  * lead as before), or undefined when the claim is not one the supervisor reports or its post published nothing.
  * Under `final` nothing is posted now (`{ final: true }`): the supervisor's merged follow-up at the close (task-finish.ts) is the
- * claim's one result post, so it needs a task finisher and a Toodo task; without them the claim is posted as under `all`.
+ * claim's one result post, so it needs a task finisher and a place to post: a Toodo task, or the conversation of a lane
+ * that continues a closed one. Without them the claim is posted as under `all`. A lane that continues a closed one is
+ * reported only while its close waits for the merge (boundMergeWait); any other claim of it keeps the lead's window.
  */
 const autoReportClaim = async (
   deps: FlowDeps, lane: Lane, claim: Claim, clean: boolean,
@@ -145,7 +148,8 @@ const autoReportClaim = async (
   if (claim.autoReported) return { message: claim.autoReported };
   if (claim.finalReport === "owed") return { final: true };
   if (!deps.autoReport || !(await autoReportable(deps, lane, claim, clean))) return undefined;
-  if (deps.config.autoReport === "final" && deps.finishTask && lane.task !== undefined) return { final: true };
+  if (postsInConversation(lane) && !(await boundMergeWait(deps, lane, deps.clock.now())).waiting) return undefined;
+  if (deps.config.autoReport === "final" && deps.finishTask && (lane.task !== undefined || postsInConversation(lane))) return { final: true };
   let message: string | undefined;
   try {
     message = await deps.autoReport(lane, claim);

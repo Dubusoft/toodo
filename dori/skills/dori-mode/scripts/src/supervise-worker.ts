@@ -15,7 +15,8 @@ import { loadConfig } from "./config.ts";
 import { MachineAdmin } from "./machine-admin.ts";
 import { LaneOpsError } from "./lane-ops.ts";
 import { answerLane } from "./lane-answer.ts";
-import { laneLinks, sendReply, sendToClosedLane, withOwnerTexts } from "./lane-continue.ts";
+import { resultPending } from "./done-flow.ts";
+import { laneLinks, sendReply, sendToClosedLane, withRecordedTexts } from "./lane-continue.ts";
 import { sendToLane } from "./lane-send.ts";
 import { isLaneDirPath, type LaneLinks } from "../../../../../src/lib/lane-conversation.ts";
 import { errText } from "./line-text.ts";
@@ -84,10 +85,11 @@ const handleLaneRequest = async (message: LaneHostToWorker): Promise<void> => {
         const lane = (await deps.registry.open()).find((l) => l.key === laneKey) ?? await deps.registry.read(laneKey);
         if (!lane) { post({ type, id, reply: { ok: false, code: "not-found", error: `No lane ${laneKey}` } }); return; }
         const linked = laneLinks(stateDir, lane);
-        links = linked ? { links: linked } : {};
+        const pending = resultPending(stateDir, lane, deps.clock.now()) ? { resultPending: true as const } : {};
+        links = linked ? { links: { ...linked, ...pending } } : {};
         const all = allSessions ? { ...(visit === undefined ? {} : { visit }) } : undefined;
         const read = await deps.ops.conversation(lane, after, before, outputOnDemand, undefined, undefined, all);
-        const conversation = withOwnerTexts(stateDir, lane, read, before !== undefined);
+        const conversation = withRecordedTexts(stateDir, lane, read, before !== undefined);
         post({ type, id, reply: { ok: true, conversation, ...links } });
       } catch (e) {
         const error = errText(e);

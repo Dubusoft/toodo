@@ -2,6 +2,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 import { AUTO_RETRY_LIMIT, LANE_DONE_EVENT, LANE_FAILED_EVENT } from "./autopilot.ts";
+import { postsInConversation } from "./conversation-posts.ts";
 import { laneRunId, pullRequestRef } from "./lane-toodo.ts";
 import { installedResult, type LaneResult, type ResultBrief } from "./lane-result.ts";
 import { type Lane, type Registry, statusOf } from "./registry.ts";
@@ -64,7 +65,7 @@ export type AppendOutcome = { readonly appended: true; readonly message: string 
 export type TaskFinisherDeps = {
   readonly registry?: Pick<Registry, "read">;
   readonly writer: Pick<ToodoWriter, "read" | "checkCriterion" | "completeTask" | "concludeNotAdopted" | "addDecision">;
-  /** Posts `post`, the follow-up of `lane`'s outcome, into its task thread as the fact `anchor` names (lane-toodo.ts publishOwnerPost). */
+  /** Posts `post`, the follow-up of `lane`'s outcome, to the owner as the fact `anchor` names (lane-toodo.ts publishOwnerPost). */
   readonly append: (lane: Lane, post: OwnerPost, anchor: string) => Promise<AppendOutcome>;
   /**
    * Attaches the lane's outputs (its report, not-adopted.md and review media) to its task and says whether the task now
@@ -141,7 +142,7 @@ const appendYourself = (lane: Lane): string =>
  */
 const appendMergeFact = async (deps: TaskFinisherDeps, lane: Lane, merges: readonly LaneMerge[], task: TaskState = "open"): Promise<string> => {
   const head = `MERGE_FACT ${lane.key} ${merges.map((m) => `${m.url} merge=${m.sha}`).join(" ")}`;
-  if (lane.task === undefined) return `${head}; report not appended: the lane has no Toodo task`;
+  if (lane.task === undefined && !postsInConversation(lane)) return `${head}; report not appended: the lane has no Toodo task`;
   const post = mergePost(deps, lane, merges, task);
   try {
     return `${head}; report ${appendedText(await deps.append(lane, post, mergeAnchor(merges)))}${followUpsTag(post)}`;

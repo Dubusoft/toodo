@@ -7,6 +7,7 @@ import {
 } from "../../../../../src/lib/lane-conversation.ts";
 import { basePin } from "./autopilot-plan.ts";
 import type { FlowDeps } from "./done-flow.ts";
+import { conversationPosts } from "./conversation-posts.ts";
 import { writeFileAtomic } from "./durable-write.ts";
 import { briefBody, laneOutputDir } from "./lane-files.ts";
 import { LaneOpsError } from "./lane-ops.ts";
@@ -483,19 +484,25 @@ export const laneLinks = (stateDir: string, lane: Pick<Lane, "key" | "continues"
 };
 
 /**
- * `conversation` of continuing lane `lane` with the owner's texts its brief carried, which its session holds only as a
- * file it read: each as a message of the owner's at the time it was sent, when the window or page spans that time.
+ * `conversation` of continuing lane `lane` with what its session does not hold: the owner's texts its brief carried, which
+ * are a file it read there, and the results posted to it (conversation-posts.ts). Each shows as a message of the
+ * owner's or the lane's at its time, when the window or page spans that time.
  */
-export const withOwnerTexts = (stateDir: string, lane: Pick<Lane, "continues">, conversation: LaneConversation, page = false): LaneConversation => {
-  const texts = lane.continues === undefined ? [] : readContinuation(stateDir, lane.continues)?.texts.filter((t) => t.state === "briefed") ?? [];
+export const withRecordedTexts = (stateDir: string, lane: Pick<Lane, "key" | "continues">, conversation: LaneConversation, page = false): LaneConversation => {
+  if (lane.continues === undefined) return conversation;
+  const briefed = readContinuation(stateDir, lane.continues)?.texts.filter((t) => t.state === "briefed") ?? [];
+  const texts = [
+    ...briefed.map(({ clientId, text, at }) => ({ kind: "user" as const, name: `owner\0${clientId}`, text, at })),
+    ...conversationPosts(stateDir, lane.key).map(({ fact, text, at }) => ({ kind: "assistant" as const, name: `post\0${fact}`, text, at })),
+  ];
   const entries = [...conversation.entries];
-  for (const { clientId, text, at } of texts) {
+  for (const { kind, name, text, at } of texts) {
     const next = entries.findIndex((entry) => entry.at !== undefined && entry.at > at);
     // Before the window's first entry it belongs to an older page, as it does while the window of a session just opened
     // is empty, and after a page's last one to a newer window.
     if ((next === 0 || entries.length === 0) && conversation.more || (next === -1 && page)) continue;
-    const id = new Bun.CryptoHasher("sha256").update(`owner\0${clientId}`).digest("hex").slice(0, 16);
-    entries.splice(next === -1 ? entries.length : next, 0, { kind: "user", id, text, at });
+    const id = new Bun.CryptoHasher("sha256").update(name).digest("hex").slice(0, 16);
+    entries.splice(next === -1 ? entries.length : next, 0, { kind, id, text, at });
   }
   return texts.length ? { ...conversation, entries } : conversation;
 };

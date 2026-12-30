@@ -589,7 +589,8 @@ function RequestAnswer({ request, place }: { request: string; place: ChatPlace }
  * `takeover`, and `onShowTerminal` are the composer's (`Composer`).
  * Over the entries, buttons open the lane this one continues and the lane that continues it (`LaneLinksLine`).
  * A closed lane's conversation (`closed`) shows as the lane left it: it is read with no version to follow, and once a
- * read gave the conversation it is not read again, except every `LANE_CONTINUE_POLL_MS` while a new lane starts for it.
+ * read gave the conversation it is not read again, except every `LANE_CONTINUE_POLL_MS` while a new lane starts for it
+ * or its result is still to come (`resultPending`).
  * A refused or failed read is said muted rather than as an alert, with Retry beside it, under a thread's cards too, and
  * it is read again when the conversation shows again. Nothing in it works any more (a call without a result got none,
  * and no line says that the session works or its agent thinks). A text sent from its composer goes to the one new lane
@@ -639,13 +640,13 @@ export function LaneConversation(
     },
     enabled: visible,
     // A closed lane's no longer changes: once a read gave it, it stays fresh. A refusal is no conversation.
-    // While the lane that continues it starts, its reads follow that start (`links`).
+    // While the lane that continues it starts, or its own result is still to come, its reads follow that (`links`).
     staleTime: (query) =>
-      closed && query.state.data?.ok === true && !continuing(query.state.data) ? Infinity : 0,
+      closed && query.state.data?.ok === true && !settling(query.state.data) ? Infinity : 0,
     // A streaming read is asked again as soon as it answers (below); a failed one waits like a poll.
     refetchInterval: (query) =>
       closed
-        ? continuing(query.state.data) && LANE_CONTINUE_POLL_MS
+        ? settling(query.state.data) && LANE_CONTINUE_POLL_MS
         : streamVersion(query.state) !== undefined
         ? false
         : working
@@ -1250,8 +1251,9 @@ export function LaneConversation(
   );
 }
 
-/** Whether `reply` says that the lane which continues the closed one it read starts now. */
-const continuing = (reply: LaneConversationReply | undefined): boolean => reply?.links?.continuedIn?.state === "starting";
+/** Whether the closed lane's conversation in `reply` still changes: a lane that continues it starts, or its result comes. */
+const settling = (reply: LaneConversationReply | undefined): boolean =>
+  reply?.links?.continuedIn?.state === "starting" || reply?.links?.resultPending === true;
 
 /** Over a conversation: the lane this one continues and the lane that continues it, each a button that opens it. */
 function LaneLinksLine({ links, task }: { links: LaneLinks; task: TaskId | null }) {

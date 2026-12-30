@@ -17,6 +17,7 @@ import {
   banmalEndings, type CheckContext, checkOwnerPost, type FollowUp, isResultStage, type OwnerPost, parseLaneFollowUps, parseLaneSummary, type PostState, type PostSummary, postStatusText, type Problem,
   problemText, renderOwnerPost, type StatusKind,
 } from "./owner-post.ts";
+import { addConversationPost, postsInConversation } from "./conversation-posts.ts";
 import { digestOf, type OwnerPostRecord, readOwnerPost, unreceipted, writeOwnerPost } from "./owner-post-store.ts";
 import type { AppendOutcome } from "./task-finish.ts";
 
@@ -287,24 +288,35 @@ export const settleOwnerPostReceipts = async (deps: Pick<FlowDeps, "config" | "r
  * checkOwnerPost; refused with OwnerPostRefused, nothing posted), rendered in the owner's language, and posted into the
  * lane's task thread under the effect key of its fact, so a retry never posts it twice and another text for the same
  * fact is a duplicate, never a second post. A result post writes its report receipt (lane-outcomes.ts) for the claim it
- * answered. Every post sets the lane's public status to its state.
+ * answered. Every post sets the lane's public status to its state. A lane that continues a closed one has no task: its
+ * post goes to its conversation instead (conversation-posts.ts), without files or a public status.
  */
 export const publishOwnerPost = async (
   deps: Pick<FlowDeps, "config" | "tunables" | "registry" | "clock">, lane: Lane, post: OwnerPost, opts: PublishOptions,
 ): Promise<Published> => {
-  if (lane.task === undefined) throw new OwnerPostRefused([], `lane ${lane.key} has no Toodo task: its posts go to its task thread`);
+  if (lane.task === undefined && !postsInConversation(lane)) throw new OwnerPostRefused([], `lane ${lane.key} has no Toodo task: its posts go to its task thread`);
   const problems = checkOwnerPost(post, { laneKeys: [lane.key], shas: opts.shas ?? [], bannedTerms: deps.config.ownerBannedTerms });
   if (problems.length) throw new OwnerPostRefused(problems, problemText(problems));
   const body = renderOwnerPost(post, deps.config.ownerLanguage);
   const informal = banmalEndings(body);
   if (informal.length) console.error(`OWNER_POST_TONE_WARNING ${lane.key} ${informal.join(", ")}: end these sentences in polite speech (…요 or …니다); posted anyway`);
-  const chat = toodoChat(deps.tunables.toodoWriter);
-  const thread = await chat.taskThread(lane.task, lane.title);
-  const target = toodoRef(thread);
   const fresh = (await deps.registry.read(lane.key)) ?? lane;
   // A claimed-stage post and its effect key describe the claim read when deriving the stage.
   const claimAt = claimVersion(post.state.stage === "claimed" ? lane.claim : fresh.claim);
   const result = isResultStage(post.state.stage);
+  if (lane.task === undefined) {
+    const { stateDir } = deps.config;
+    const at = deps.clock.now();
+    const message = `conversation:${lane.key}`;
+    const standing = addConversationPost(stateDir, lane.key, { fact: `${post.state.stage}:${opts.anchor}`, text: body, at });
+    // Also for a fact posted before: a crash may have left it without its receipt.
+    if (result) recordReported(stateDir, lane.key, at, opts.note, { message, target: message }, claimAt ?? undefined);
+    if (standing.text !== body) return { kind: "duplicate" };
+    return { kind: "posted", message, target: message, replayed: standing.at !== at, stage: post.state.stage, receipt: result ? "written" : "not-applicable" };
+  }
+  const chat = toodoChat(deps.tunables.toodoWriter);
+  const thread = await chat.taskThread(lane.task, lane.title);
+  const target = toodoRef(thread);
   const posted = (message: string, destination: string, replayed: boolean, receipt: ReceiptStatus): Published =>
     ({ kind: "posted", message, target: destination, replayed, stage: post.state.stage, receipt });
   const status = async (): Promise<void> => {
@@ -636,7 +648,6 @@ export const attachLaneDag = async (deps: Pick<FlowDeps, "tunables" | "ops">, la
 export const appendOwnerPost = async (
   deps: Pick<FlowDeps, "config" | "tunables" | "registry" | "clock">, lane: Lane, post: OwnerPost, anchor: string,
 ): Promise<AppendOutcome> => {
-  if (lane.task === undefined) return { appended: false, why: "the lane has no Toodo task" };
   const published = await publishOwnerPost(deps, lane, post, { anchor, keyed: "required", note: "follow-up posted by the supervisor" });
   switch (published.kind) {
     case "posted": return { appended: true, message: published.message };

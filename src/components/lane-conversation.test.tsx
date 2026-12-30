@@ -2255,6 +2255,22 @@ describe("LaneConversation", () => {
     expect(opened).toEqual(["ap-7-1-c1", "ap-7-1-c1", "ap-7-1-c1"]);
   });
 
+  it("reads a lane that just closed again until its result shows in its conversation", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const result: LaneConversationEntry = { kind: "assistant", id: "e".repeat(16), text: "Export: Merged." };
+    const reads = serve(
+      { ...windowOf(brief), links: { continues: "ap-6-9", resultPending: true } },
+      { ...windowOf(brief, result), links: { continues: "ap-6-9" } },
+    );
+    renderClosedConversation();
+    expect(await screen.findByText(brief.text)).toBeVisible();
+    await act(() => vi.advanceTimersByTimeAsync(LANE_CONTINUE_POLL_MS));
+    expect(await screen.findByText(result.text)).toBeVisible();
+    const settled = reads.length;
+    await act(() => vi.advanceTimersByTimeAsync(LANE_CONTINUE_POLL_MS * 3));
+    expect(reads).toHaveLength(settled);
+  });
+
   it("keeps a text a closed lane cannot take, with why and what to do, and sends the same one on Retry", async () => {
     serve(windowOf(brief));
     const sends = answerSends(
